@@ -13,7 +13,7 @@ Builds run inside the Nix dev shell. With direnv it loads by itself when you
 nix develop            # odin (+ wgpu-native), ols, make, SDL3, Vulkan loader
 nix develop -c make check
 nix develop .#ci       # CI's shell: also Mesa's software Vulkan (Lavapipe,
-                       # SKALD_REQUIRE_GPU=1) and GL (its EGL), and
+                       # SKALD_REQUIRE_GPU=1), and
                        # Chromium for make web-smoke
 ```
 
@@ -21,14 +21,14 @@ The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 `vendor:wgpu` bindings expect (linked statically), `LD_LIBRARY_PATH`, and
 `SKALD_RPATH`. The Makefile bakes `SKALD_RPATH` into built apps as their
 runpath, so `./build/counter` also runs from a plain terminal (it finds the
-Vulkan loader, the Wayland and X11 libraries SDL loads, and libglvnd's libEGL,
-for the OpenGL fallback, in the Nix store). SDL3 is linked statically, built
+Vulkan loader and the Wayland and X11 libraries SDL loads in the Nix store). SDL3 is linked statically, built
 with only what a window needs (`sdlStatic` in `flake.nix`).
 
 On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
 the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
-so (on 6 cores). It keeps only what Skald uses: WGSL shaders in, the Vulkan
-backend and the OpenGL ES fallback; it is link-time optimized for size,
+so (on 6 cores). It keeps only what Skald uses: the Vulkan backend, taking
+SPIR-V as it is (`SKALD_WGPU_SPIRV=1`, exported by the shell: the Makefile
+then leaves the shader's text out of apps); it is link-time optimized for size,
 aborts on a panic, and creates devices with wgpu's `Manual` memory hint
 (GPU memory taken in blocks that start at 256 KiB, double with each block of
 a memory type and stop at 64 MiB, rather than starting at 128 MiB; the C API
@@ -39,10 +39,7 @@ and free its upload's memory: a 1920x34 window holds 2-18 MiB less GPU
 memory, a usual one 6 MiB less); a device lost at a submit,
 a poll or a surface texture is reported instead of aborting (patched too;
 the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
-case run); its GL backend binds textures itself where the GLSL version
-cannot (below 4.20: NVIDIA's GL 3.3 drew white frames, gfx-rs/wgpu#11427;
-`SKALD_WGPU_GL_BINDINGS=1` lets the GL test run). The tests run GL on Mesa
-as version 3.3 (`MESA_GL_VERSION_OVERRIDE`, unless set). A shell entered
+case run). A shell entered
 before the flake changed keeps the old `ODIN_ROOT` (and library) and
 variables: after pulling a flake change, enter it again or prefix commands
 with `nix develop -c`. It also builds Odin's vendored kb_text_shape again with
@@ -63,7 +60,7 @@ bytes); `make web` compiles the same patched header. It builds stb_truetype agai
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
-(`make release`) is about 7.4 MB. macOS uses the prebuilt release.
+(`make release`) is about 6.8 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
@@ -123,6 +120,7 @@ stylesheet hot reload (`build/release/`).
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, and mutated font, image and SVG files (the SVG fixtures of `tests/data/svg`), 22 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; the font workers mutate Inter, or the fonts `FUZZ_FONTS` lists (`FUZZ_FONTS=a.otf:b.ttc:c.ttf`: CFF, CFF2, gvar and CBDT fonts reach parsers Inter does not); the `ci` shell sets it to Inter, a CFF font (Source Code Pro), CFF2 and gvar variable fonts (Source Sans 3 VF, OpenType and TrueType) and a CBDT emoji font (Noto Color Emoji), all from nixpkgs; a crash leaves its input in `build/fuzz/` (`FUZZ_DIR` to change it; it outlives the dev shell, whose `TMPDIR` goes with it), replay it with `make fuzz-repro FUZZ_REPRO=FILE`; `make fuzz-asan` runs them under AddressSanitizer |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio, and in a browser through Web Audio) |
 | `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections and unwinding tables (`tools/release.ld`) dropped, relocations packed (glibc 2.36 or newer to run; `RELR=0` for older) and symbols and debug info stripped, in `build/release/`|
+| `make shaders` | Compile `skald/shaders/ui.wgsl` to the SPIR-V that Linux apps carry (`skald/shaders/ui.spv`, `skald/ui_spirv.odin`), with `tools/shader` and SPIR-V's own tools from Nix |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 | `make bench` | A report, not a gate: builds the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`, 1,500 blocks) like `release` into `build/bench/`, runs their bench files without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (for `tools/bench.py` directly: `--runs N` takes each time's minimum over N runs and prints their spread, `--json OUT` writes the result, `--compare BASE` puts the change from another app, run alternately, or from a `--json` file beside every time and fails when a counter grew). Times vary from run to run, counters do not; fails when a command fails |
 | `make budget` | The gate: runs `tools/budget_test.py`, builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact; px per frame, partial and skipped frames are reported, not gated), each bench's peak memory and scale; a scenario or counter measured without a budget, or budgeted and no longer measured, fails too. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |
@@ -247,7 +245,7 @@ the music example's scenarios.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.
 - Rendering changes go into both renderers (`skald/raster` and
-  `shaders/ui.wgsl`); `render_gpu_matches_cpu` in `tests/render_test.odin`
+  `shaders/ui.wgsl`; run `make shaders` after changing it: builds fail until then); `render_gpu_matches_cpu` in `tests/render_test.odin`
   keeps them pixel-equal, and new parity scenes go through its
   `gpu_matches_cpu` helper. Tests create UIs with `no_window = true`, and with
   `no_system_fonts = true` (`new_ui` in `tests/style_test.odin`) wherever text

@@ -2095,7 +2095,7 @@ size. Outlines are border-only rects painted after the node's children.
   squeezed axis and stepped them along a stretched one; a box drawn 4x wide
   and 4x flat had 4-px ramps on its sides and quarter-px ones on its top
   and bottom. The untransformed path is unchanged.
-- **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
+- **GPU** (`wgpu`, one renderer for Vulkan and Metal, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box, glyph, image or shadow is
   a 124-byte instance (10 vertex attributes) whose `state` is a place in the
   frame's data texture (`RGBA32Uint`, 2048 texels a row, as tall as the
@@ -2108,8 +2108,8 @@ size. Outlines are border-only rects painted after the node's children.
   clip and transform in effect
   that instances are drawn under (`gpu_state_of`: the last eight made are
   looked up again, so the clip or transform of a box's parent coming back
-  takes no new one). A texture, not a storage buffer: every backend reads
-  one in the vertex stage, OpenGL ES (the fallback) included. Radii travel
+  takes no new one). A texture, not a storage buffer: every device reads
+  one in the vertex stage. Radii travel
   as f16 (x, y) pairs in `Uint32x4` slots; slots some kinds use for floats
   carry their bits, so no packed value passes a float fetch. An instance's
   kind and its flags (`has_border`) are `GPU_*` constants in `gpu.odin`;
@@ -2119,16 +2119,19 @@ size. Outlines are border-only rects painted after the node's children.
   where a renderer's CPU side starts). The vertex
   stage transforms the quad (grown by a window px across each edge for the
   edge ramp, `raster.ramp_reach`) and hands
-  the inverses to the fragment stage (two entry points: `fs_simple` for a
+  the inverses to the fragment stage (five entry points, `Gpu_Shader`: `fs_simple` for a
   draw holding only boxes with a uniform border, glyphs and images, the
-  common frame, `fs_main` for everything; the smaller shader runs a frame
-  of 2,500 rounded, bordered boxes with text about 30% faster), which
+  common frame; `fs_paint` for one with gradients, shadows or other borders
+  too; `fs_polygon`, `fs_layer` and `fs_filter`. A small shader runs faster,
+  2,500 rounded, bordered boxes with text by about 30%, and compiles faster:
+  a driver takes a second for all of them in one, which a machine's first
+  start waited for. A pipeline is made when a frame first needs it), which
   computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048 texels wide and only as tall as its shelves reach: the texture starts at 64 rows and doubles, up to 2048, when a frame's new slots pass its bottom; the larger texture gets the old one's rows copied in before the frame's uploads, and the packer lays its shelves out the same at any height, so no slot moves and nothing uploads again; shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); after a reset a texture more than twice as tall as the refilled atlas needs is made again smaller, without a copy (its slots upload again anyway); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. A window surface that does not offer
-  `BGRA8Unorm` (OpenGL ES, some browsers) is configured with `RGBA8Unorm`,
+  `BGRA8Unorm` (some browsers) is configured with `RGBA8Unorm`,
   else another format that does not encode (`surface_format`), and a
   second pipeline of that format draws the frame texture onto it. Present mode Mailbox when available (presenting
   never blocks, and a window the compositor hides still shows the latest
@@ -2249,10 +2252,9 @@ size. Outlines are border-only rects painted after the node's children.
   (`line_baseline`: ascent and descent rounded to whole pixels, the
   half-leading floored), and so do decoration positions, so glyphs and lines
   land on the same rows as in a browser.
-- Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
-  alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
-  hybrid laptops (~2 s). Creating a Vulkan instance loads every installed
-  driver, which wakes it too and brings in the software driver's LLVM (25 MB
+- Startup: creating a Vulkan instance loads every installed
+  driver, which wakes a sleeping discrete GPU on hybrid laptops (~2 s) and brings
+  in the software driver's LLVM (25 MB
   resident, 30 ms), so with `Low_Power` on Linux Skald sets
   `VK_LOADER_DRIVERS_SELECT` to the display GPU's driver (`boot_vga`: Intel
   or AMD) while the instance is created, unless the user chose the drivers
@@ -2263,15 +2265,10 @@ size. Outlines are border-only rects painted after the node's children.
   another thread could read the array setenv frees) and set back right
   after: the window makes the instance first, before SDL starts its threads.
   A GPU started later (after a lost device, `render_gpu` in tests) loads
-  every driver. A backend without an adapter (no driver for it) is passed
+  every driver. An instance without an adapter (no driver for it) is passed
   over before a surface is asked of it (wgpu-native aborts on that), and
-  one whose pipelines fail to build fails its start, so the next is tried;
-  when none starts, opening the window reports the error. The GL instance
-  gets the window's Wayland or X11 display (EGL needs it to make the
-  window's surface). The shader is written for GLSL 3.30 and OpenGL ES 3.0,
-  the oldest GL wgpu takes: half floats are decoded by hand
-  (`unpackHalf2x16` needs GLSL 4.20) and no select picks between integer
-  vectors (GLSL's integer `mix` needs 4.50). On Wayland
+  one whose pipelines fail to build fails its start; when none starts, the
+  window draws on the CPU. On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the
@@ -2285,16 +2282,15 @@ size. Outlines are border-only rects painted after the node's children.
   starts are kept off stderr; everything else written there meanwhile (SDL's
   and libwayland's errors) gets through (`window_linux.odin`). From `main`
   to the first frame on screen the music
-  example takes about 70 ms (a Meteor Lake laptop, niri, Mesa; the median of
-  6 launches of an optimized build): fonts 4, SDL 7, the GPU 25 (instance 6,
-  adapter 4, device 5, shader and pipelines 9), the app's tree and
+  example takes about 60 ms (a Meteor Lake laptop, niri, Mesa; the median of
+  6 launches of an optimized build): fonts 4, SDL 7, the GPU 16 (instance 6,
+  adapter 4, device 5, shader and pipelines 1), the app's tree and
   stylesheet 6, the first update and paint 3, encoding the first frame 8 and
   submitting it 17 (one kernel call, the driver's first execbuffer). Shown
   and idle it keeps about 40 MB resident (17 MB of it its own, the rest
   mapped libraries and drivers) and does not wake.
 - wgpu-native: on Linux the flake builds it from source with only what Skald
-  uses (WGSL shaders in; Vulkan, and OpenGL ES for the fallback above; no
-  SPIR-V or GLSL input, no other backends), link-time optimized at
+  uses (Vulkan, taking SPIR-V), link-time optimized at
   opt-level "z", aborting on a panic, and with wgpu's `Manual` memory hint
   patched in (the C API cannot pass one; it reaches a device requested with
   a descriptor, as Skald's are, not one requested with none): the Vulkan
@@ -2318,17 +2314,16 @@ size. Outlines are border-only rects painted after the node's children.
   MiB, and the music player drawing 1676×1804 px frames 60 MiB (the frame
   texture 12 MiB of it; the swapchain not counted; measured with 8 MiB
   blocks).
-  The prebuilt release (the route without Nix, and macOS) has every backend
-  and shader language and keeps the 128 MiB blocks. The GL backend costs
-  about 0.4 MB of the binary. The flake also patches its GL backend to bind
-  textures itself whenever the shading language cannot (below GLSL 4.20 or
-  ES 3.10): it left that to the shaders on any driver with compute shaders,
-  so on GL 3.3 with `GL_ARB_compute_shader` (NVIDIA's driver, Mesa's
-  software GL) every texture read unit 0 and frames came out white
-  (gfx-rs/wgpu#11427; the prebuilt release still has it, and the GL test
-  runs only with `SKALD_WGPU_GL_BINDINGS=1`, which the shell sets). Apps get
-  libglvnd's `libEGL` in their runpath with the display's libraries and the
-  Vulkan loader, so the fallback starts on NixOS too.
+  The prebuilt release (the route without Nix, macOS and Windows) has every
+  backend and shader language and keeps the 128 MiB blocks.
+- The shader reaches a Linux app compiled: `make shaders` turns `ui.wgsl`
+  into `ui.spv` with the compiler (naga) and the options wgpu uses
+  (`tools/shader`), shrinks it and checks it with SPIR-V's validator; the
+  build fails when `ui.wgsl` changed since (`UI_SPIRV_SOURCE`). wgpu parsed
+  and compiled the text on every start, 10 to 25 ms, and naga was most of
+  1.3 MB of the binary, with the OpenGL backend that only machines without
+  Vulkan used (they draw on the CPU). The flake's wgpu-native takes SPIR-V
+  as it is; another one refuses it, and `gpu_shader` gives it the text.
 - SDL3 is linked statically on Linux, built by the flake with only what a
   window needs: no audio, joysticks, renderer or camera, and without its
   table for swapping SDL at run time, which kept every function in the
@@ -2348,8 +2343,8 @@ size. Outlines are border-only rects painted after the node's children.
   symbols, debug info and the stack unwinding tables (`tools/release.ld`:
   0.3 MB nothing reads, as Odin has no exceptions and wgpu-native aborts on
   a panic), and packs the relative relocations (0.5 MB; glibc 2.36 or newer
-  to run, `RELR=0` for older). A release app is about 7.4 MB (`music`
-  8.0 MB): wgpu-native with Rust's runtime about 2 MB of code, Skald's own
+  to run, `RELR=0` for older). A release app is about 6.8 MB (`music`
+  7.4 MB): wgpu-native with Rust's runtime about 1.2 MB of code, Skald's own
   about 2.2 MB, Odin's core library about 0.5 MB, the three embedded Inter
   weights about 0.9 MB, kb_text_shape about 0.55 MB (its Unicode tables
   included). Of Skald's own the tooling is about 0.2 MB (0.5 MB with what
@@ -2364,15 +2359,12 @@ size. Outlines are border-only rects painted after the node's children.
   low|high|off`. Skald never wakes the discrete GPU unless asked. `Off`, and a
   machine whose GPU cannot start, draws on the CPU: the same pixels (parity is
   tested), only the damaged rects, no GPU memory. Each system has one GPU API
-  (`GPU_BACKENDS`): Vulkan on Linux and Windows, Metal on macOS; on Linux
-  OpenGL is tried before the CPU. Not Direct3D 12: wgpu compiles its shaders
+  (`GPU_BACKENDS`): Vulkan on Linux and Windows, Metal on macOS. Not Direct3D 12: wgpu compiles its shaders
   with FXC, about 20 s for Skald's pipelines, and every GPU vendor's Windows
   driver has Vulkan.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel. With a `Gpu_Session` it keeps its
-  GPU between calls and draws partial frames, as a window does; `gl = true`
-  starts that GPU on OpenGL alone, the fallback (the tests pin Mesa to GL
-  3.3, `render_gpu_opengl_matches_cpu`).
+  GPU between calls and draws partial frames, as a window does.
 
 Native backends can replace wgpu later behind the same
 draw list (`gpu.odin` is backend-independent).

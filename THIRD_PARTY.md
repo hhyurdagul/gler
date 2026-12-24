@@ -25,7 +25,7 @@ link is modified: `kb_text_shape` (five patches: script of cached shapers,
 paragraph direction, emoji sequences, speed twice), `stb_truetype` (one: no abort
 on a steep glyph edge) and, on Linux, `wgpu-native` with its crates
 `wgpu-hal` and `gpu-allocator` (smaller GPU memory blocks, a lost device
-reported instead of aborting, GL texture bindings). Without Nix they are
+reported instead of aborting, SPIR-V taken as it is). Without Nix they are
 what Odin and the wgpu-native release ship.
 
 | What | Used for | License |
@@ -33,7 +33,7 @@ what Odin and the wgpu-native release ship.
 | [kb_text_shape](https://github.com/JimmyLefevre/kb) (Jimmy Lefevre's `kb_text_shape.h`; `vendor:kb_text_shape`). Also compiled to wasm32 by `make web` (`web/kb_text_shape_wasm.c`) | Unicode text shaping, bidi, line breaking | zlib (`vendor/kb_text_shape/src/LICENSE`) |
 | [stb_truetype](https://github.com/nothings/stb) (`vendor:stb/truetype`) | Glyph outlines and metrics | MIT or public domain (Unlicense), at your option |
 | [miniaudio](https://miniaud.io) (`vendor:miniaudio`) | Audio output of `examples/music` only | public domain (Unlicense) or MIT-0, at your option |
-| [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1 (`vendor:wgpu`, linked statically; the flake builds it from source with patches on Linux, and downloads the release on macOS) | GPU rendering on the desktop (Vulkan, Metal, OpenGL) | MIT or Apache-2.0, at your option; it bundles [wgpu](https://github.com/gfx-rs/wgpu) and [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) under the same terms |
+| [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1 (`vendor:wgpu`, linked statically; the flake builds it from source with patches on Linux, and downloads the release on macOS) | GPU rendering on the desktop (Vulkan, Metal) | MIT or Apache-2.0, at your option; it bundles [wgpu](https://github.com/gfx-rs/wgpu) and [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) under the same terms |
 | [SDL3](https://libsdl.org) (`vendor:sdl3`; linked statically on Linux, where the flake builds it from source without its audio, joystick, renderer and other parts Skald does not use; elsewhere the system's or Odin's library) | Window, input, clipboard, IME on the desktop | zlib |
 
 The browser build uses the page's own WebGPU, `odin.js` and `wgpu.js` from

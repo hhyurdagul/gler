@@ -1,9 +1,6 @@
 package skald_tests
 
-import "base:runtime"
 import "core:fmt"
-import "core:log"
-import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -203,71 +200,6 @@ render_gpu_matches_cpu_spans :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, {p.x + p.w - 10, p.y + 30})
 	sk.focus(ui, sk.find(ui, "l"))
 	gpu_matches_cpu(t, ui)
-}
-
-// The tests' OpenGL is Mesa's oldest that wgpu's GL backend takes (3.3, GLSL
-// 3.30), as on a machine whose driver offers no more: a shader that needs a
-// later GLSL (half floats, integer mix) or texture bindings in the shader
-// (4.20) fails there (render_gpu_opengl_matches_cpu). Mesa reads these when a
-// context is made; set before the test threads start, and only where the
-// caller has not chosen them. Other drivers ignore them.
-@(init)
-pin_old_opengl :: proc "contextless" () {
-	context = runtime.default_context()
-	if _, set := os.lookup_env("MESA_GL_VERSION_OVERRIDE", context.temp_allocator); !set {
-		_ = os.set_env("MESA_GL_VERSION_OVERRIDE", "3.3")
-		_ = os.set_env("MESA_GLSL_VERSION_OVERRIDE", "330")
-	}
-	free_all(context.temp_allocator)
-}
-
-// The wgpu-native library binds GL textures itself where the GLSL version
-// cannot (the flake patches it; the Makefile sets this from
-// SKALD_WGPU_GL_BINDINGS). Without it every texture reads unit 0 on GL 3.3
-// drivers with compute shaders (Mesa's, NVIDIA's): the frame is white.
-@(private = "file")
-SKALD_WGPU_GL_BINDINGS :: #config(SKALD_WGPU_GL_BINDINGS, false)
-
-// The OpenGL fallback (gpu_start's last resort, when Vulkan cannot start)
-// draws as the CPU does: rounded corners of every radius (half floats
-// decoded in the shader), border styles inset from them, shadows, gradients,
-// text, a polygon, a filter chain and a backdrop blur whose edges mirror.
-@(test)
-render_gpu_opengl_matches_cpu :: proc(t: ^testing.T) {
-	if !SKALD_WGPU_GL_BINDINGS {
-		log.warn("render_gpu_opengl_matches_cpu: this wgpu-native leaves GL texture bindings to shaders that cannot hold them (not the flake's, or a shell entered before the flake patched it); the OpenGL comparison did NOT run")
-		return
-	}
-	ui := new_ui(`
-:root { background: #20242c; color: #e8e8e8 }
-#root { padding: 8px; gap: 6px; align-items: flex-start }
-#card { width: 160px; height: 60px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4.5px 24px 0 / 9px 4.5px 30px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 0 6px 2px rgba(255, 255, 255, 0.5) }
-#ghost { width: 60px; height: 26px; background: #ffffff; opacity: 0.4; border-radius: 13px; transform: rotate(-8deg) scale(1.1) }
-#label { font-size: 18px }
-#sides { width: 120px; height: 44px; border: 5px dashed #f0c040; border-left: 7px double #40f0c0; border-bottom: 6px groove #c0c0c0; border-right: 4px dotted #ff8080; border-radius: 12px 3px 9.5px 20px }
-#grad { width: 120px; height: 34px; border-radius: 8px; background: repeating-linear-gradient(30deg, #c33 0 6px, #fff 6px 12px) }
-#blur { width: 80px; height: 30px; background: #36c; border-radius: 10px; filter: blur(2px) drop-shadow(2px 2px 3px #000) }
-#stripes { width: 200px; height: 50px; background: repeating-linear-gradient(90deg, #202020 0 8px, #f0e0a0 8px 16px) }
-#glass { margin: 10px 0 0 140px; width: 60px; height: 30px; border-radius: 6px; backdrop-filter: blur(4px) }
-.star { width: 40px; height: 40px; background: #f0c040; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%) }
-`, {300, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "card"),
-		sk.col(id = "ghost"),
-		sk.text("OpenGL, AVA wavy", id = "label"),
-		sk.col(id = "sides"),
-		sk.col(id = "grad"),
-		sk.col(id = "blur"),
-		sk.col(id = "stripes", children = {sk.col(id = "glass")}),
-		sk.col(class = "star"),
-	}))
-	// Not starting is reported as no GPU: no libEGL or GL driver, or a
-	// shader this GLSL rejects (its pipelines fail to build; the errors are
-	// in the log).
-	s := sk.Gpu_Session{gl = true}
-	defer sk.end_gpu_session(&s)
-	gpu_matches_cpu(t, ui, s = &s)
 }
 
 // Pixels darker than mid grey (black text on white).

@@ -92,7 +92,7 @@ GPU_SIDE_STYLE_BITS :: u32(4)
 // shaders/ui.wgsl reads the kinds and flags by the same names (less GPU_)
 // and the enums below as numbers: the encodings must fit how it takes them
 // apart (gpu_check_shader holds its constants to these values).
-#assert(GPU_KIND_BOX < GPU_KIND_IMAGE && GPU_KIND_GLYPH < GPU_KIND_IMAGE) // Gpu_Op.simple: kinds up to GPU_KIND_IMAGE, fs_simple's
+#assert(GPU_KIND_BOX < GPU_KIND_IMAGE && GPU_KIND_GLYPH < GPU_KIND_IMAGE) // fs_simple's: kinds up to GPU_KIND_IMAGE (instance_shader)
 #assert(GPU_KIND_IMAGE < GPU_KIND_SHADOW && GPU_KIND_IMAGE < GPU_KIND_GRADIENT && GPU_KIND_IMAGE < GPU_KIND_BORDER)
 #assert(GPU_KIND_GRADIENT + u32(max(raster.Gradient_Kind)) < GPU_KIND_BORDER)
 #assert(GPU_REPEATING < 1 << GPU_SPACE_SHIFT)
@@ -242,11 +242,31 @@ Gpu_Frame :: struct {
 	damage:        Damage,
 }
 
+// What draws a step: a fragment shader of ui.wgsl and how its result goes
+// into the target. The pipeline of each is made when a frame first needs it
+// (gpu_use): a driver takes a while to compile one it has not cached.
+@(private)
+Gpu_Shader :: enum u8 {
+	Simple,  // fs_simple: boxes with a uniform border, glyphs, images
+	Paint,   // fs_paint: those, and gradients, shadows and other borders
+	Polygon, // fs_polygon
+	Layer,   // fs_layer: a group's texture, or a filtered backdrop's
+	Blend,   // fs_layer in a blend mode: it read the backdrop, its result is written as is
+	Filter,  // fs_filter: written as is
+	Present, // fs_layer for a surface whose format is not GPU_FORMAT
+}
+
+// The shader (of a .Draw step) that draws an instance.
+@(private)
+instance_shader :: proc(kind: u32) -> Gpu_Shader {
+	if kind <= GPU_KIND_IMAGE do return .Simple
+	return .Polygon if kind == GPU_KIND_POLYGON else .Paint
+}
+
 // A step of a frame:
 // - Draw: instances first ..< first+count into the open pass, with the
 //   image atlas bound as the images (`image` 0) or the frame's `big` image
-//   `image` - 1; `simple` when they are all boxes, glyphs and images
-//   (GPU_KIND_BOX ..= GPU_KIND_IMAGE: the shader's fs_simple draws them);
+//   `image` - 1, by `shader` (.Simple, .Paint or .Polygon);
 // - Open: a pass on surface `dst`, cleared (`clear`) or as it is;
 // - Close: the open pass ends;
 // - Filter: a pass of its own: instance `first` draws `src` (and `aux`)
@@ -267,7 +287,7 @@ Gpu_Op :: struct {
 	first:         int,
 	count:         int,
 	image:         u32,
-	simple:        bool,
+	shader:        Gpu_Shader,
 	blend:         raster.Blend_Mode,
 	bounds:        [4]u32, // x0, y0, x1, y1
 	src, aux, dst: Gpu_Ref,
@@ -867,14 +887,20 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 	stamp :: proc(out: []Gpu_Instance, state: u32) {
 		for &inst in out do if inst.kind != GPU_KIND_LAYER && inst.kind != GPU_KIND_FILTER do inst.state = state
 	}
-	// Instances since the last step become one draw.
+	// Instances since the last step become one draw, or several: polygons
+	// have a shader of their own, all others share one.
 	flush :: proc(ops: ^[dynamic]Gpu_Op, out: ^[dynamic]Gpu_Instance, run: ^int, image: u32 = 0) {
-		if len(out) > run^ {
-			simple := true
-			for inst in out[run^:] do simple &&= inst.kind <= GPU_KIND_IMAGE
-			append(ops, Gpu_Op{kind = .Draw, first = run^, count = len(out) - run^, image = image, simple = simple})
+		for run^ < len(out) {
+			op := Gpu_Op{kind = .Draw, first = run^, image = image, shader = instance_shader(out[run^].kind)}
+			for inst in out[run^:] {
+				shader := instance_shader(inst.kind)
+				if (shader == .Polygon) != (op.shader == .Polygon) do break
+				op.shader = max(op.shader, shader)
+				op.count += 1
+			}
+			append(ops, op)
+			run^ += op.count
 		}
-		run^ = len(out)
 	}
 	Open_Group :: struct {
 		group:       Draw_Group,

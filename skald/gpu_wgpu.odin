@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
@@ -19,7 +20,7 @@ UI_SHADER :: #load("shaders/ui.wgsl", string)
 // CPU rasterizer and browsers, so both renderers produce the same pixels. The
 // frame texture and every group texture have it; a window surface that does
 // not offer it gets the frame texture drawn onto it by a pipeline of its own
-// (`Gpu.present`).
+// (`Gpu_Shader.Present`).
 @(private)
 GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
 
@@ -68,10 +69,7 @@ Gpu :: struct {
 	bind_layout:   wgpu.BindGroupLayout,
 	layer_layout:  wgpu.BindGroupLayout, // group 1: a group's texture, the backdrop copy
 	layout:        wgpu.PipelineLayout,
-	pipeline:      wgpu.RenderPipeline,
-	simple:        wgpu.RenderPipeline, // `pipeline` with fs_simple, for draws of boxes, glyphs and images alone (Gpu_Op.simple)
-	overwrite:     wgpu.RenderPipeline, // writes a blended composite's result as is
-	present:       wgpu.RenderPipeline, // `pipeline` for a surface whose format is not GPU_FORMAT (nil otherwise)
+	pipelines:     [Gpu_Shader]wgpu.RenderPipeline, // nil until a frame needs one (gpu_use)
 	globals:       wgpu.Buffer, // one GLOBALS_STRIDE slot per pass of a frame
 	globals_cap:   u32, // slots
 	pass_globals:  u32, // the open pass's slot's byte offset
@@ -125,6 +123,8 @@ Gpu :: struct {
 	// An error came while the device was being set up (desktop: its
 	// uncaptured-error callback, synchronous): gpu_init fails the backend.
 	setup_failed:  bool,
+	probing:       bool, // an error now only answers a question (gpu_shader)
+	making:        bool, // a pipeline is made after the start (gpu_use): an error sets setup_failed too
 }
 
 // An atlas's texture: ATLAS_SIZE wide and `rows` tall (atlas_rows), 1x1
@@ -171,9 +171,7 @@ Gpu_Big_Texture :: struct {
 gpu_setup :: proc(g: ^Gpu) -> string {
 	g.queue = wgpu.DeviceGetQueue(g.device)
 
-	g.module = wgpu.DeviceCreateShaderModule(g.device, &{
-		nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = UI_SHADER},
-	})
+	g.module = gpu_shader(g)
 
 	entries := [5]wgpu.BindGroupLayoutEntry {
 		{binding = 0, visibility = {.Vertex, .Fragment}, buffer = {type = .Uniform, hasDynamicOffset = true, minBindingSize = 16}},
@@ -191,9 +189,10 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	group_layouts := [2]wgpu.BindGroupLayout{g.bind_layout, g.layer_layout}
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = len(group_layouts), bindGroupLayouts = raw_data(group_layouts[:])})
 
-	g.pipeline = gpu_pipeline(g, GPU_FORMAT, true)
-	g.simple = gpu_pipeline(g, GPU_FORMAT, true, "fs_simple")
-	g.overwrite = gpu_pipeline(g, GPU_FORMAT, false)
+	// Nearly every frame needs these two. Made here, a GPU that cannot build
+	// them is found out while another way to draw can still be taken.
+	g.pipelines[.Simple] = gpu_pipeline(g, .Simple)
+	g.pipelines[.Layer] = gpu_pipeline(g, .Layer)
 
 	g.globals_cap = 8
 	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
@@ -259,11 +258,70 @@ gpu_cpu_destroy :: proc(g: ^Gpu) {
 	draw_history_destroy(&g.history)
 }
 
-// A pipeline drawing instances into targets of `format` with fragment entry
-// point `fragment`: blending them over what is there, or (`blended` false)
-// writing what they give as is.
+// Whether wgpu-native takes SPIR-V as it is (the flake's; the Makefile sets
+// this from SKALD_WGPU_SPIRV): then the shader's text is left out of the app.
 @(private)
-gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool, fragment := "fs_main") -> wgpu.RenderPipeline {
+SKALD_WGPU_SPIRV :: #config(SKALD_WGPU_SPIRV, false)
+
+#assert(#hash(UI_SHADER, "fnv32a") == UI_SPIRV_SOURCE, "skald: ui.wgsl changed: run `make shaders`")
+
+// The shader. On Linux ui.spv, compiled ahead from ui.wgsl (`make shaders`):
+// compiling the text took a sixth of the time to a window's first frame. A
+// wgpu-native that does not take SPIR-V as it is (the prebuilt ones, which
+// the other platforms use) compiles the text.
+@(private)
+gpu_shader :: proc(g: ^Gpu) -> wgpu.ShaderModule {
+	when ODIN_OS == .Linux {
+		code := #load("shaders/ui.spv", []u32)
+		g.probing = !SKALD_WGPU_SPIRV
+		module := wgpu.DeviceCreateShaderModuleSpirV(g.device, &{sourceSize = u32(len(code)), source = raw_data(code)})
+		g.probing = false
+		if SKALD_WGPU_SPIRV || !g.setup_failed do return module
+		g.setup_failed = false
+		wgpu.ShaderModuleRelease(module)
+	}
+	when ODIN_OS == .Linux && SKALD_WGPU_SPIRV {
+		return nil
+	} else {
+		return wgpu.DeviceCreateShaderModule(g.device, &{
+			nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = UI_SHADER},
+		})
+	}
+}
+
+// Sets `shader`'s pipeline in the pass, making it at its first use.
+@(private)
+gpu_use :: proc(g: ^Gpu, pass: wgpu.RenderPassEncoder, shader: Gpu_Shader) {
+	if g.pipelines[shader] == nil {
+		g.making = true
+		g.pipelines[shader] = gpu_pipeline(g, shader)
+		g.making = false
+		when ODIN_OS != .JS {
+			// It cannot be built: as if the device was lost, but it is not
+			// started again (gpu_start), and the window draws on the CPU.
+			if g.setup_failed {
+				intrinsics.atomic_store(&gpu_broken, true)
+				g.lost = true
+			}
+		}
+	}
+	wgpu.RenderPassEncoderSetPipeline(pass, g.pipelines[shader])
+}
+
+// The pipeline drawing instances with `shader` into the frame's textures (the
+// window surface: .Present), over what is there but for .Blend and .Filter.
+@(private)
+gpu_pipeline :: proc(g: ^Gpu, shader: Gpu_Shader) -> wgpu.RenderPipeline {
+	fragment: string
+	switch shader {
+	case .Simple: fragment = "fs_simple"
+	case .Paint: fragment = "fs_paint"
+	case .Polygon: fragment = "fs_polygon"
+	case .Layer, .Blend, .Present: fragment = "fs_layer"
+	case .Filter: fragment = "fs_filter"
+	}
+	format := g.config.format if shader == .Present else GPU_FORMAT
+	blended := shader != .Blend && shader != .Filter
 	attributes := [10]wgpu.VertexAttribute {
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
 		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
@@ -614,10 +672,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		gpu_release_layer(g, &g.empty)
 		if g.instances != nil do wgpu.BufferRelease(g.instances)
 		wgpu.BufferRelease(g.globals)
-		wgpu.RenderPipelineRelease(g.pipeline)
-		wgpu.RenderPipelineRelease(g.simple)
-		wgpu.RenderPipelineRelease(g.overwrite)
-		if g.present != nil do wgpu.RenderPipelineRelease(g.present)
+		for p in g.pipelines do if p != nil do wgpu.RenderPipelineRelease(p)
 		wgpu.PipelineLayoutRelease(g.layout)
 		wgpu.BindGroupLayoutRelease(g.bind_layout)
 		wgpu.BindGroupLayoutRelease(g.layer_layout)
@@ -653,9 +708,9 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 		format = surface_format(caps.formats[:caps.formatCount])
 		wgpu.SurfaceCapabilitiesFreeMembers(caps)
 	}
-	if format != g.config.format {
-		if g.present != nil do wgpu.RenderPipelineRelease(g.present)
-		g.present = gpu_pipeline(g, format, true) if format != GPU_FORMAT else nil
+	if format != g.config.format && g.pipelines[.Present] != nil {
+		wgpu.RenderPipelineRelease(g.pipelines[.Present])
+		g.pipelines[.Present] = nil
 	}
 	g.config = wgpu.SurfaceConfiguration {
 		device      = g.device,
@@ -836,7 +891,6 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 				clearValue = clear,
 			},
 		})
-		wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
 		wgpu.RenderPassEncoderSetBindGroup(pass, 0, g.bind_group, {g.pass_globals})
 		wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty_group)
 		wgpu.RenderPassEncoderSetVertexBuffer(pass, 0, g.instances, 0, u64(count * size_of(Gpu_Instance)))
@@ -870,14 +924,12 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	}
 	pass: wgpu.RenderPassEncoder
 	on_frame := false // the open pass draws on the frame
-	simple := false // the open pass has `g.simple` set
+	shader: Maybe(Gpu_Shader) // what the open pass has set
 	for op in f.ops {
 		switch op.kind {
 		case .Draw:
-			if op.simple != simple {
-				wgpu.RenderPassEncoderSetPipeline(pass, g.simple if op.simple else g.pipeline)
-				simple = op.simple
-			}
+			if op.shader != shader do gpu_use(g, pass, op.shader)
+			shader = op.shader
 			if op.image == 0 {
 				draw_in(pass, &f.damage, on_frame, op.first, op.count)
 				break
@@ -897,7 +949,7 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 			on_frame = op.dst.kind == .Frame
 			clear := wgpu.Color{1, 1, 1, 1} if on_frame else {0, 0, 0, 0}
 			pass = begin(g, encoder, t, .Clear if op.clear else .Load, clear, count, globals, &slot)
-			simple = false
+			shader = nil
 		case .Close:
 			end(pass)
 		case .Filter:
@@ -905,7 +957,7 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 			src := tex(g, f.regions[:], op.src)
 			aux := tex(g, f.regions[:], op.aux)
 			p := begin(g, encoder, dst, .Clear, {0, 0, 0, 0}, count, globals, &slot)
-			wgpu.RenderPassEncoderSetPipeline(p, g.overwrite)
+			gpu_use(g, p, .Filter)
 			wgpu.RenderPassEncoderSetBindGroup(p, 1, gpu_pair(g, src.layer, aux.layer))
 			wgpu.RenderPassEncoderDraw(p, 6, 1, 0, u32(op.first))
 			end(p)
@@ -927,21 +979,16 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 			}
 		case .Composite:
 			src := tex(g, f.regions[:], op.src)
-			if op.blend != .Normal {
-				wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
-			} else if simple {
-				wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
-			}
+			shader = .Layer if op.blend == .Normal else .Blend
+			gpu_use(g, pass, shader.?)
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, gpu_pair(g, src.layer, &g.backdrop if g.backdrop.texture != nil else &g.empty))
 			draw_in(pass, &f.damage, on_frame, op.first, 1)
-			wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
-			simple = false
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty_group)
 		}
 	}
 	// The frame texture onto the target.
 	pass = begin(g, encoder, {view = view, size = size}, .Clear, {1, 1, 1, 1}, count, globals, &slot)
-	if format != GPU_FORMAT do wgpu.RenderPassEncoderSetPipeline(pass, g.present)
+	gpu_use(g, pass, .Layer if format == GPU_FORMAT else .Present)
 	wgpu.RenderPassEncoderSetBindGroup(pass, 1, gpu_pair(g, &g.main, &g.empty))
 	wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
 	end(pass)

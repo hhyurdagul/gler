@@ -1,0 +1,10 @@
+# ui.wgsl to SPIR-V (`make shaders`), with the naga of the wgpu-native Skald
+# links (AGENTS.md).
+[package]
+name = "ui-spirv"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+naga = { version = "=29.0.3", features = ["wgsl-in", "spv-out"] }

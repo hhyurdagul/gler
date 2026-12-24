@@ -1,6 +1,7 @@
 #+build !js
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
@@ -17,12 +18,9 @@ import "vendor:wgpu"
 @(private)
 GPU_BACKENDS :: wgpu.InstanceBackendFlags{.Metal} when ODIN_OS == .Darwin else wgpu.InstanceBackendFlags{.Vulkan}
 
-// `display`: the window system's connection (Wayland, X11) the GL backend
-// needs at the start (EGL is surfaceless without one, and cannot make a
-// window surface later); none for Vulkan and offscreen use.
 @(private)
-gpu_instance :: proc(backends: wgpu.InstanceBackendFlags, display := wgpu.NativeDisplayHandle{}) -> wgpu.Instance {
-	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = backends, displayHandle = display}
+gpu_instance :: proc() -> wgpu.Instance {
+	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = GPU_BACKENDS}
 	return wgpu.CreateInstance(&{nextInChain = &extras})
 }
 
@@ -41,7 +39,7 @@ Gpu_First :: struct {
 @(private)
 gpu_first_instance :: proc(prefer: Gpu_Preference) -> Gpu_First {
 	limited := prefer == .Low_Power && gpu_limit_drivers()
-	instance := gpu_instance(GPU_BACKENDS)
+	instance := gpu_instance()
 	if limited do gpu_unlimit_drivers() // the loader read it already
 	return {instance, limited}
 }
@@ -52,31 +50,26 @@ gpu_release_instance :: proc(first: Gpu_First) {
 	if first.instance != nil do wgpu.InstanceRelease(first.instance)
 }
 
-// Starts the GPU, trying in order:
-//  1. `first` (gpu_first_instance; made here when it has no instance);
-//  2. the same with every driver (only if 1 was limited and failed);
-//  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s);
-//     not on macOS and Windows, where nothing tests it.
-// When none starts, a window draws on the CPU (window_use_cpu).
-// `make_surface` is nil for offscreen use, and `display` (gpu_instance) is
-// then none; `gl_only` tries 3 alone (tests of the fallback, Gpu_Session.gl).
+// Set once a pipeline Skald needs could not be made after the start (gpu_use):
+// starting again would only fail there again.
 @(private)
-gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator, first := Gpu_First{}, gl_only := false, display := wgpu.NativeDisplayHandle{}) -> string {
+gpu_broken: bool
+
+// Starts the GPU: on `first` (gpu_first_instance; made here when it has no
+// instance), then, if that had one driver only, with every driver. When
+// neither starts, a window draws on the CPU (window_use_cpu). `make_surface`
+// is nil for offscreen use.
+@(private)
+gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator, first := Gpu_First{}) -> string {
 	err := "no GPU backend could start"
 	first := first
-	for attempt in (2 if gl_only else 0) ..< 3 {
-		instance: wgpu.Instance
-		switch attempt {
-		case 0:
-			if first.instance == nil do first = gpu_first_instance(prefer)
-			instance = first.instance
-		case 1:
-			if !first.limited do continue
-			instance = gpu_instance(GPU_BACKENDS)
-		case 2:
-			when ODIN_OS == .Darwin || ODIN_OS == .Windows do continue
-			instance = gpu_instance({.GL}, display)
-		}
+	if intrinsics.atomic_load(&gpu_broken) {
+		gpu_release_instance(first)
+		return "the GPU cannot build Skald's pipelines"
+	}
+	if first.instance == nil do first = gpu_first_instance(prefer)
+	for attempt in 0 ..< (2 if first.limited else 1) {
+		instance := first.instance if attempt == 0 else gpu_instance()
 		if instance == nil do continue
 		// wgpu-native aborts when asked for a surface of an instance without
 		// adapters (no driver for its backends: a machine without Vulkan).
@@ -122,10 +115,11 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	device_desc := wgpu.DeviceDescriptor {
 		uncapturedErrorCallbackInfo = {
 			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
+				g := (^Gpu)(userdata1)
+				if !g.ready || g.making do g.setup_failed = true
+				if g.probing do return
 				context = runtime.default_context()
 				fmt.eprintfln("skald: wgpu %v error: %s", type, message)
-				g := (^Gpu)(userdata1)
-				if !g.ready do g.setup_failed = true
 			},
 			userdata1 = g,
 		},
@@ -236,13 +230,10 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 // `render_gpu` calls, which draws each frame over the one before, again
 // only where they differ, as a window does (`full`: the whole frame, the
 // reference a partial frame must equal). Free it with `end_gpu_session`.
-// `losses` counts the devices it found lost and started again. `gl` starts
-// it on OpenGL alone, the fallback a window takes when Vulkan (Metal, D3D12)
-// cannot start, so tests can check that backend too.
+// `losses` counts the devices it found lost and started again.
 Gpu_Session :: struct {
 	gpu:    Gpu,
 	full:   bool,
-	gl:     bool,
 	losses: int,
 }
 
@@ -293,7 +284,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 			gpu_destroy(g)
 			if session != nil do session.losses += 1
 		}
-		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator, gl_only = session != nil && session.gl) != "" do return {}, false
+		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
 		gpu_sync_atlas(g, &ui.fonts)
 		// Painted again each time, as a window repeating a frame does: the
 		// last one drawn went to the history.

@@ -174,17 +174,7 @@ window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 	}
-	// The connection the window is on, for the OpenGL fallback (EGL needs
-	// it from the start to make the window's surface).
-	display: wgpu.NativeDisplayHandle
-	props := SDL.GetWindowProperties(w.os.handle)
-	switch SDL.GetCurrentVideoDriver() {
-	case "wayland":
-		display = {type = .Wayland, wayland = {display = SDL.GetPointerProperty(props, SDL.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)}}
-	case "x11":
-		display = {type = .Xlib, xlib = {display = SDL.GetPointerProperty(props, SDL.PROP_WINDOW_X11_DISPLAY_POINTER, nil), screen = i32(SDL.GetNumberProperty(props, SDL.PROP_WINDOW_X11_SCREEN_NUMBER, 0))}}
-	}
-	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator, first, display = display); err != "" {
+	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator, first); err != "" {
 		return fmt.tprintf("wgpu: %s", err)
 	}
 	w.backend = .Gpu

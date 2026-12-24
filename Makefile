@@ -8,7 +8,9 @@ BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
 RPATH_LD := $(if $(SKALD_RPATH),-Wl$(comma)-rpath$(comma)$(SKALD_RPATH))
-RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
+# And: its wgpu-native takes SPIR-V as it is, so apps leave the shader's text out.
+SPIRV := $(if $(SKALD_WGPU_SPIRV),-define:SKALD_WGPU_SPIRV=true)
+RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)") $(SPIRV)
 # Release apps: the linker drops sections nothing references and strips
 # symbols and debug info (an assertion still prints its message and place).
 # Apple's linker says it as -dead_strip, -S (no debug info) and -x (no local
@@ -34,7 +36,7 @@ else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
-.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
+.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
 
 APPS := counter todo widgets music
 
@@ -92,7 +94,7 @@ check-darwin:
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
 # log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
 # failure: `SKALD_REQUIRE_GPU=1 make test`.
-TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true) $(if $(SKALD_WGPU_GL_BINDINGS),-define:SKALD_WGPU_GL_BINDINGS=true)
+TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true)
 
 # (-debug on Windows: a crash prints its stack, tests/crash_windows_test.odin.)
 test: # TEST_LOG=1: say which tests start and end (which one hangs)
@@ -138,6 +140,13 @@ smoke: counter todo widgets music
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
+
+# Compiles skald/shaders/ui.wgsl to the SPIR-V apps on Linux carry; run it
+# after a change to the shader (a build fails until then).
+shaders:
+	nix build .#shaders -o $(BUILD)/shaders
+	cp --no-preserve=mode $(BUILD)/shaders/ui.spv skald/shaders/
+	cp --no-preserve=mode $(BUILD)/shaders/ui_spirv.odin skald/
 
 # A report, not a gate: the music example, a large tree (tools/scale,
 # about 10,000 nodes) and a long document (tools/doc), optimized as in `release`, run their bench files

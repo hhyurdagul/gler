@@ -245,32 +245,13 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 	return clamp(0.5 - d, 0.0, 1.0);
 }
 
-// Half float h (the low 16 bits), exactly: unpack2x16float by hand, which
-// OpenGL before 4.2 lacks (GLSL's unpackHalf2x16). A subnormal (exponent 0)
-// is its mantissa times 2^-24, which f32 holds exactly; the rest move their
-// exponent from bias 15 to 127, infinity and NaN (exponent 31) to 255.
-fn half_float(h: u32) -> f32 {
-	let sign = (h & 0x8000u) << 16u;
-	let e = (h >> 10u) & 31u;
-	let m = h & 1023u;
-	if (e == 0u) {
-		return bitcast<f32>(sign | bitcast<u32>(f32(m) * 5.9604645e-8));
-	}
-	return bitcast<f32>(sign | select((e + 112u) << 23u, 0x7f800000u, e == 31u) | (m << 13u));
-}
-
-// An (x, y) pair of half floats: x in the low 16 bits, y in the high.
-fn half_pair(v: u32) -> vec2f {
-	return vec2f(half_float(v & 0xffffu), half_float(v >> 16u));
-}
-
 // The packed radii (top-left, top-right, bottom-right, bottom-left) of the
 // corner whose quadrant offset q falls in.
 fn corner(radii: vec4u, q: vec2f) -> vec2f {
 	if (q.x < 0.0) {
-		return half_pair(select(radii.w, radii.x, q.y < 0.0));
+		return unpack2x16float(select(radii.w, radii.x, q.y < 0.0));
 	}
-	return half_pair(select(radii.z, radii.y, q.y < 0.0));
+	return unpack2x16float(select(radii.z, radii.y, q.y < 0.0));
 }
 
 fn coverage(r: vec4f, radii: vec4u, p: vec2f, m: mat2x2f) -> f32 {
@@ -332,9 +313,9 @@ fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, m: mat2x2f) -> f32
 	let q = p - (s.xy + s.zw * 0.5);
 	var rad: vec2f;
 	if (q.x < 0.0) {
-		rad = select(half_pair(outer.w) - vec2f(d.w, d.z), half_pair(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
+		rad = select(unpack2x16float(outer.w) - vec2f(d.w, d.z), unpack2x16float(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
 	} else {
-		rad = select(half_pair(outer.z) - vec2f(d.y, d.z), half_pair(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
+		rad = select(unpack2x16float(outer.z) - vec2f(d.y, d.z), unpack2x16float(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
 	}
 	return coverage_at(s, max(rad, vec2f(0.0)), p, m);
 }
@@ -644,9 +625,7 @@ fn load_backdrop(t: vec2i, o: vec2i) -> vec4f {
 	return textureLoad(backdrop, q, 0);
 }
 
-// Texel x reflected back into lo..hi (once; the caller clamps). Per axis:
-// a select of integer vectors by a vector condition becomes GLSL's integer
-// mix, which OpenGL before 4.5 and OpenGL ES 3.0 lack.
+// Texel x reflected back into lo..hi (once; the caller clamps).
 fn mirror(x: i32, lo: i32, hi: i32) -> i32 {
 	var m = x;
 	if (m < lo) {
@@ -941,15 +920,27 @@ fn box_cover(f: Out, lp: vec2f, m: mat2x2f) -> vec2f {
 	return vec2f(cov_out, cov_in);
 }
 
-@fragment
-fn fs_main(f: Out) -> @location(0) vec4f {
-	let p = f.pos.xy + globals.origin; // pixel center, window px (physical, origin top-left)
+// The center of the pixel drawn: window px (physical, origin top-left).
+// Outside the clip nothing is drawn.
+fn pixel(f: Out) -> vec2f {
+	let p = f.pos.xy + globals.origin;
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
 	}
-	let kind = f.info.x & (KIND_MOVED - 1u);
+	return p;
+}
+
+// The fragment shaders, one per kind of draw (gpu.odin Gpu_Shader): each is
+// compiled when a frame first needs it, and a driver takes a while to compile
+// them (a second for all of them in one, on a machine's first start).
+
+// A group's texture on the one around it (KIND_LAYER), or a filtered backdrop
+// into its group (KIND_MIX).
+@fragment
+fn fs_layer(f: Out) -> @location(0) vec4f {
+	let p = pixel(f);
 	let hb = f.info.y;
-	if (kind == KIND_LAYER) {
+	if ((f.info.x & (KIND_MOVED - 1u)) == KIND_LAYER) {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
 		// (its corner at radii.zw) and writes the result.
@@ -965,221 +956,242 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return blend_pixel(hb, s, load_backdrop(t, vec2i(f.radii.zw)));
 	}
-	if (kind == KIND_FILTER) {
-		// A filter pass (gpu.odin Filter_Pass in has_border below
-		// FILTER_MIRROR: mirror at the box in params): a color matrix (rows in fill, stroke,
-		// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
-		// along x or y (of the alpha moved by stroke.yz for a shadow, then
-		// colored fill), or the image over its shadow.
-		let t = vec2i(floor(p));
-		let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
-		let ao = vec2i(f.radii.zw);
-		let which = hb & (FILTER_MIRROR - 1u);
-		let box = bitcast<vec4f>(f.params);
-		let clamp_edges = (hb & FILTER_MIRROR) != 0u;
-		if (which == FILTER_COLOR) {
-			let c = filter_src(t, so, box, clamp_edges);
-			if (c.a <= 0.0) {
-				return vec4f(0.0);
-			}
-			let u = c.rgb / c.a;
-			let rgb = clamp(vec3f(dot(f.fill.xyz, u) + f.fill.w, dot(f.stroke.xyz, u) + f.stroke.w, dot(f.inner.xyz, u) + f.inner.w), vec3f(0.0), vec3f(1.0));
-			let a = c.a * bitcast<vec4f>(f.inner_radii).x;
-			return vec4f(rgb * a, a);
-		}
-		if (which == FILTER_LUMINANCE) {
-			// luminanceToAlpha (mask-mode: luminance), premultiplied.
-			let c = filter_src(t, so, box, clamp_edges);
-			return vec4f(dot(c.rgb, vec3f(0.2125, 0.7154, 0.0721)));
-		}
-		if (which == FILTER_MASK) {
-			// The image times the mask's alpha (binding 1).
-			return load_layer(t, so) * load_backdrop(t, ao).a;
-		}
-		if (which == FILTER_OVER) {
-			let s = load_layer(t, so);
-			return s + load_backdrop(t, ao) * (1.0 - s.a);
-		}
-		// A large blur's pyramid (raster.blur_pyramid, gpu.odin blur_pyramid).
-		if (which == FILTER_DOWN) {
-			// A level from the one below: texel t over its texels 2t ..< 2t+4
-			// on each axis, weighted 1 3 3 1 (/8): four bilinear samples, each
-			// between two of them, placed by their weights. The levels cover
-			// what the next one reads.
-			let dims = vec2f(textureDimensions(layer));
-			let b = vec2f(t * 2 - so);
-			let s = textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / dims, 0.0)
-				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / dims, 0.0)
-				+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / dims, 0.0)
-				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / dims, 0.0);
-			return s * 0.25;
-		}
-		if (which == FILTER_DOWN_FIRST || which == FILTER_SHADOW_DOWN) {
-			// Level 1 from the image: as FILTER_DOWN, from the window px
-			// inner.xy on (past the box transparent, or mirrored; a
-			// shadow's: the alpha, moved), reading the px one by one near
-			// the box's edges.
-			let a = vec2i(f.inner.xy) + t * 2;
-			let dims = textureDimensions(layer);
-			var s = vec4f(0.0);
-			if (all(a >= max(vec2i(box.xy), so)) && all(a + vec2i(3) < min(vec2i(box.zw), so + vec2i(dims)))) {
-				let b = vec2f(a - so);
-				let d = vec2f(dims);
-				s = (textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / d, 0.0)
-					+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / d, 0.0)
-					+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / d, 0.0)
-					+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / d, 0.0)) * 0.25;
-			} else {
-				let w = vec4f(0.125, 0.375, 0.375, 0.125);
-				for (var y = 0; y < 4; y++) {
-					var row = vec4f(0.0);
-					for (var x = 0; x < 4; x++) {
-						row += filter_src(a + vec2i(x, y), so, box, clamp_edges) * w[x];
-					}
-					s += row * w[y];
-				}
-			}
-			if (which == FILTER_SHADOW_DOWN) {
-				return vec4f(0.0, 0.0, 0.0, s.a);
-			}
-			return s;
-		}
-		if (which == FILTER_UP || which == FILTER_SHADOW_UP) {
-			// The top level back at window px t: bilinear, at
-			// (px from the box + 0.5 + inner.w) / inner.z - 0.5 of its
-			// texels; a shadow's colored.
-			let u = (vec2f(t - vec2i(box.xy)) + vec2f(0.5) + vec2f(f.inner.w)) / f.inner.z - vec2f(0.5);
-			let i = floor(u);
-			let w = u - i;
-			let q = vec2i(i) + so;
-			let top = mix(load_layer(q, so), load_layer(q + vec2i(1, 0), so), w.x);
-			let bottom = mix(load_layer(q + vec2i(0, 1), so), load_layer(q + vec2i(1, 1), so), w.x);
-			let s = mix(top, bottom, w.y);
-			if (which == FILTER_SHADOW_UP) {
-				return f.fill * s.a;
-			}
-			return s;
-		}
-		let sigma = f.stroke.x;
-		var dir = vec2i(0, 1);
-		if (which == FILTER_BLUR_X || which == FILTER_SHADOW_X) {
-			dir = vec2i(1, 0);
-		}
-		var shift = vec2i(0);
-		if (which == FILTER_SHADOW_X) {
-			shift = vec2i(f.stroke.yz);
-		}
-		var acc = vec4f(0.0);
-		if (sigma < 0.01) {
-			acc = filter_src(t - shift, so, box, clamp_edges);
-		} else {
-			let r = i32(ceil(3.0 * sigma));
-			var sum = 0.0;
-			// Taps that all land inside the box and the texture read it as
-			// they are (what filter_src gives there), without its checks,
-			// two at a time: a bilinear sample between two texels, placed
-			// by their weights, is their weighted sum.
-			let a = t - shift - dir * r - so;
-			let b = t - shift + dir * r - so;
-			let lo = vec2i(box.xy) - so;
-			let hi = vec2i(box.zw) - so;
-			let dims = textureDimensions(layer);
-			if (all(a >= max(lo, vec2i(0))) && all(b < min(hi, vec2i(dims)))) {
-				let first = vec2f(a) + vec2f(0.5);
-				let d = vec2f(dir);
-				var i = -r;
-				for (; i < r; i += 2) {
-					let w0 = exp(-f32(i * i) / (2.0 * sigma * sigma));
-					let w1 = exp(-f32((i + 1) * (i + 1)) / (2.0 * sigma * sigma));
-					let w = w0 + w1;
-					sum += w;
-					let at = first + d * (f32(i + r) + w1 / w);
-					acc += textureSampleLevel(layer, image_sampler, at / vec2f(dims), 0.0) * w;
-				}
-				if (i == r) {
-					let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
-					sum += w;
-					acc += textureLoad(layer, b, 0) * w;
-				}
-			} else {
-				for (var i = -r; i <= r; i++) {
-					let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
-					sum += w;
-					acc += filter_src(t - shift + dir * i, so, box, clamp_edges) * w;
-				}
-			}
-			acc /= sum;
-		}
-		if (which == FILTER_SHADOW_X) {
-			return vec4f(0.0, 0.0, 0.0, acc.a);
-		}
-		if (which == FILTER_SHADOW_Y) {
-			return f.fill * acc.a;
-		}
-		return acc;
-	}
 	let mask = shaped_mask(f, p);
 	let m = mat2x2f(f.inv.xy, f.inv.zw);
 	let lp = m * p + f.inv_t.xy;
-	if (kind == KIND_POLYGON) {
-		// A polygon: its edges are float bits in the image atlas, one float
-		// per texel from stroke.xy over rows of POLYGON_ROW, relative to its origin stroke.zw (so a
-		// scrolled shape keeps its atlas entry); has_border = count <<
-		// POLYGON_COUNT_SHIFT | POLYGON_EVENODD. As raster.polygon_coverage:
-		// winding, then a ramp across the nearest edge that separates the
-		// inside from the outside (its probes' windings differ in the rule).
-		let n = i32(hb >> POLYGON_COUNT_SHIFT);
-		let origin = vec2i(f.stroke.xy);
-		let q = lp - f.stroke.zw;
-		let evenodd = (hb & POLYGON_EVENODD) != 0u;
-		// Distances in window px: the edges and q mapped by m's inverse.
-		let mv = vec4f(m[0], m[1]);
-		let det = mv.x * mv.w - mv.y * mv.z;
-		if (det == 0.0) {
+	// backdrop-filter: the filtered backdrop (its corner at
+	// inner_radii.xy) inside the rounded box `inner`, drawn first into the
+	// box's (clear) group.
+	let t = vec2i(floor(p));
+	return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, m) * mask;
+}
+
+// A filter pass (KIND_FILTER; gpu.odin Filter_Pass in has_border below
+// FILTER_MIRROR: mirror at the box in params): a color matrix (rows in fill, stroke,
+// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
+// along x or y (of the alpha moved by stroke.yz for a shadow, then
+// colored fill), or the image over its shadow.
+@fragment
+fn fs_filter(f: Out) -> @location(0) vec4f {
+	let p = pixel(f);
+	let hb = f.info.y;
+	let t = vec2i(floor(p));
+	let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
+	let ao = vec2i(f.radii.zw);
+	let which = hb & (FILTER_MIRROR - 1u);
+	let box = bitcast<vec4f>(f.params);
+	let clamp_edges = (hb & FILTER_MIRROR) != 0u;
+	if (which == FILTER_COLOR) {
+		let c = filter_src(t, so, box, clamp_edges);
+		if (c.a <= 0.0) {
 			return vec4f(0.0);
 		}
-		let a_px = mat2x2f(vec2f(mv.w, -mv.y) / det, vec2f(-mv.z, mv.x) / det);
-		let qp = a_px * q;
-		let inside = polygon_inside(polygon_winding(origin, n, q), evenodd);
-		var dmin = 3.4e38; // squared
-		for (var e = 0; e < n; e++) {
-			let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
-			let b = vec2f(edge_float(origin, 4 * e + 2), edge_float(origin, 4 * e + 3));
-			let pa = a_px * a;
-			let pab = a_px * b - pa;
-			let l = dot(pab, pab);
-			var tt = 0.0;
-			if (l > 0.0) {
-				tt = clamp(dot(qp - pa, pab) / l, 0.0, 1.0);
+		let u = c.rgb / c.a;
+		let rgb = clamp(vec3f(dot(f.fill.xyz, u) + f.fill.w, dot(f.stroke.xyz, u) + f.stroke.w, dot(f.inner.xyz, u) + f.inner.w), vec3f(0.0), vec3f(1.0));
+		let a = c.a * bitcast<vec4f>(f.inner_radii).x;
+		return vec4f(rgb * a, a);
+	}
+	if (which == FILTER_LUMINANCE) {
+		// luminanceToAlpha (mask-mode: luminance), premultiplied.
+		let c = filter_src(t, so, box, clamp_edges);
+		return vec4f(dot(c.rgb, vec3f(0.2125, 0.7154, 0.0721)));
+	}
+	if (which == FILTER_MASK) {
+		// The image times the mask's alpha (binding 1).
+		return load_layer(t, so) * load_backdrop(t, ao).a;
+	}
+	if (which == FILTER_OVER) {
+		let s = load_layer(t, so);
+		return s + load_backdrop(t, ao) * (1.0 - s.a);
+	}
+	// A large blur's pyramid (raster.blur_pyramid, gpu.odin blur_pyramid).
+	if (which == FILTER_DOWN) {
+		// A level from the one below: texel t over its texels 2t ..< 2t+4
+		// on each axis, weighted 1 3 3 1 (/8): four bilinear samples, each
+		// between two of them, placed by their weights. The levels cover
+		// what the next one reads.
+		let dims = vec2f(textureDimensions(layer));
+		let b = vec2f(t * 2 - so);
+		let s = textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / dims, 0.0)
+			+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / dims, 0.0)
+			+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / dims, 0.0)
+			+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / dims, 0.0);
+		return s * 0.25;
+	}
+	if (which == FILTER_DOWN_FIRST || which == FILTER_SHADOW_DOWN) {
+		// Level 1 from the image: as FILTER_DOWN, from the window px
+		// inner.xy on (past the box transparent, or mirrored; a
+		// shadow's: the alpha, moved), reading the px one by one near
+		// the box's edges.
+		let a = vec2i(f.inner.xy) + t * 2;
+		let dims = textureDimensions(layer);
+		var s = vec4f(0.0);
+		if (all(a >= max(vec2i(box.xy), so)) && all(a + vec2i(3) < min(vec2i(box.zw), so + vec2i(dims)))) {
+			let b = vec2f(a - so);
+			let d = vec2f(dims);
+			s = (textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / d, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / d, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / d, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / d, 0.0)) * 0.25;
+		} else {
+			let w = vec4f(0.125, 0.375, 0.375, 0.125);
+			for (var y = 0; y < 4; y++) {
+				var row = vec4f(0.0);
+				for (var x = 0; x < 4; x++) {
+					row += filter_src(a + vec2i(x, y), so, box, clamp_edges) * w[x];
+				}
+				s += row * w[y];
 			}
-			let v = qp - (pa + pab * tt);
-			let d2 = dot(v, v);
-			if (d2 >= dmin || d2 >= 0.25 || l <= 0.0) {
-				continue;
-			}
-			// The probes: the edge's point there (kept 1/POLYGON_PROBE_ALONG
-			// px from its ends), 1/POLYGON_PROBE_ACROSS px to either side, in
-			// local units.
-			let k = sqrt(l);
-			let s = min(1.0 / (f32(POLYGON_PROBE_ALONG) * k), 0.5);
-			let x = a + (b - a) * clamp(tt, s, 1.0 - s);
-			let nn = vec2f(-pab.y, pab.x) / (f32(POLYGON_PROBE_ACROSS) * k);
-			let off = vec2f(mv.x * nn.x + mv.z * nn.y, mv.y * nn.x + mv.w * nn.y);
-			if (polygon_inside(polygon_winding(origin, n, x - off), evenodd) == polygon_inside(polygon_winding(origin, n, x + off), evenodd)) {
-				continue;
-			}
-			dmin = d2;
 		}
-		let d = sqrt(dmin);
-		return f.fill * clamp(0.5 + select(-d, d, inside), 0.0, 1.0) * mask;
+		if (which == FILTER_SHADOW_DOWN) {
+			return vec4f(0.0, 0.0, 0.0, s.a);
+		}
+		return s;
 	}
-	if (kind == KIND_MIX) {
-		// backdrop-filter: the filtered backdrop (its corner at
-		// inner_radii.xy) inside the rounded box `inner`, drawn first into the
-		// box's (clear) group.
-		let t = vec2i(floor(p));
-		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, m) * mask;
+	if (which == FILTER_UP || which == FILTER_SHADOW_UP) {
+		// The top level back at window px t: bilinear, at
+		// (px from the box + 0.5 + inner.w) / inner.z - 0.5 of its
+		// texels; a shadow's colored.
+		let u = (vec2f(t - vec2i(box.xy)) + vec2f(0.5) + vec2f(f.inner.w)) / f.inner.z - vec2f(0.5);
+		let i = floor(u);
+		let w = u - i;
+		let q = vec2i(i) + so;
+		let top = mix(load_layer(q, so), load_layer(q + vec2i(1, 0), so), w.x);
+		let bottom = mix(load_layer(q + vec2i(0, 1), so), load_layer(q + vec2i(1, 1), so), w.x);
+		let s = mix(top, bottom, w.y);
+		if (which == FILTER_SHADOW_UP) {
+			return f.fill * s.a;
+		}
+		return s;
 	}
+	let sigma = f.stroke.x;
+	var dir = vec2i(0, 1);
+	if (which == FILTER_BLUR_X || which == FILTER_SHADOW_X) {
+		dir = vec2i(1, 0);
+	}
+	var shift = vec2i(0);
+	if (which == FILTER_SHADOW_X) {
+		shift = vec2i(f.stroke.yz);
+	}
+	var acc = vec4f(0.0);
+	if (sigma < 0.01) {
+		acc = filter_src(t - shift, so, box, clamp_edges);
+	} else {
+		let r = i32(ceil(3.0 * sigma));
+		var sum = 0.0;
+		// Taps that all land inside the box and the texture read it as
+		// they are (what filter_src gives there), without its checks,
+		// two at a time: a bilinear sample between two texels, placed
+		// by their weights, is their weighted sum.
+		let a = t - shift - dir * r - so;
+		let b = t - shift + dir * r - so;
+		let lo = vec2i(box.xy) - so;
+		let hi = vec2i(box.zw) - so;
+		let dims = textureDimensions(layer);
+		if (all(a >= max(lo, vec2i(0))) && all(b < min(hi, vec2i(dims)))) {
+			let first = vec2f(a) + vec2f(0.5);
+			let d = vec2f(dir);
+			var i = -r;
+			for (; i < r; i += 2) {
+				let w0 = exp(-f32(i * i) / (2.0 * sigma * sigma));
+				let w1 = exp(-f32((i + 1) * (i + 1)) / (2.0 * sigma * sigma));
+				let w = w0 + w1;
+				sum += w;
+				let at = first + d * (f32(i + r) + w1 / w);
+				acc += textureSampleLevel(layer, image_sampler, at / vec2f(dims), 0.0) * w;
+			}
+			if (i == r) {
+				let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+				sum += w;
+				acc += textureLoad(layer, b, 0) * w;
+			}
+		} else {
+			for (var i = -r; i <= r; i++) {
+				let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+				sum += w;
+				acc += filter_src(t - shift + dir * i, so, box, clamp_edges) * w;
+			}
+		}
+		acc /= sum;
+	}
+	if (which == FILTER_SHADOW_X) {
+		return vec4f(0.0, 0.0, 0.0, acc.a);
+	}
+	if (which == FILTER_SHADOW_Y) {
+		return f.fill * acc.a;
+	}
+	return acc;
+}
+
+// A polygon (KIND_POLYGON): its edges are float bits in the image atlas, one float
+// per texel from stroke.xy over rows of POLYGON_ROW, relative to its origin stroke.zw (so a
+// scrolled shape keeps its atlas entry); has_border = count <<
+// POLYGON_COUNT_SHIFT | POLYGON_EVENODD. As raster.polygon_coverage:
+// winding, then a ramp across the nearest edge that separates the
+// inside from the outside (its probes' windings differ in the rule).
+@fragment
+fn fs_polygon(f: Out) -> @location(0) vec4f {
+	let p = pixel(f);
+	let hb = f.info.y;
+	let mask = shaped_mask(f, p);
+	let m = mat2x2f(f.inv.xy, f.inv.zw);
+	let lp = m * p + f.inv_t.xy;
+	let n = i32(hb >> POLYGON_COUNT_SHIFT);
+	let origin = vec2i(f.stroke.xy);
+	let q = lp - f.stroke.zw;
+	let evenodd = (hb & POLYGON_EVENODD) != 0u;
+	// Distances in window px: the edges and q mapped by m's inverse.
+	let mv = vec4f(m[0], m[1]);
+	let det = mv.x * mv.w - mv.y * mv.z;
+	if (det == 0.0) {
+		return vec4f(0.0);
+	}
+	let a_px = mat2x2f(vec2f(mv.w, -mv.y) / det, vec2f(-mv.z, mv.x) / det);
+	let qp = a_px * q;
+	let inside = polygon_inside(polygon_winding(origin, n, q), evenodd);
+	var dmin = 3.4e38; // squared
+	for (var e = 0; e < n; e++) {
+		let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
+		let b = vec2f(edge_float(origin, 4 * e + 2), edge_float(origin, 4 * e + 3));
+		let pa = a_px * a;
+		let pab = a_px * b - pa;
+		let l = dot(pab, pab);
+		var tt = 0.0;
+		if (l > 0.0) {
+			tt = clamp(dot(qp - pa, pab) / l, 0.0, 1.0);
+		}
+		let v = qp - (pa + pab * tt);
+		let d2 = dot(v, v);
+		if (d2 >= dmin || d2 >= 0.25 || l <= 0.0) {
+			continue;
+		}
+		// The probes: the edge's point there (kept 1/POLYGON_PROBE_ALONG
+		// px from its ends), 1/POLYGON_PROBE_ACROSS px to either side, in
+		// local units.
+		let k = sqrt(l);
+		let s = min(1.0 / (f32(POLYGON_PROBE_ALONG) * k), 0.5);
+		let x = a + (b - a) * clamp(tt, s, 1.0 - s);
+		let nn = vec2f(-pab.y, pab.x) / (f32(POLYGON_PROBE_ACROSS) * k);
+		let off = vec2f(mv.x * nn.x + mv.z * nn.y, mv.y * nn.x + mv.w * nn.y);
+		if (polygon_inside(polygon_winding(origin, n, x - off), evenodd) == polygon_inside(polygon_winding(origin, n, x + off), evenodd)) {
+			continue;
+		}
+		dmin = d2;
+	}
+	let d = sqrt(dmin);
+	return f.fill * clamp(0.5 + select(-d, d, inside), 0.0, 1.0) * mask;
+}
+
+// The other primitives: what fs_simple draws, gradients, shadows and borders
+// of several colors or styles.
+@fragment
+fn fs_paint(f: Out) -> @location(0) vec4f {
+	let p = pixel(f);
+	let kind = f.info.x & (KIND_MOVED - 1u);
+	let hb = f.info.y;
+	let mask = shaped_mask(f, p);
+	let m = mat2x2f(f.inv.xy, f.inv.zw);
+	let lp = m * p + f.inv_t.xy;
 	if (kind == KIND_GLYPH) {
 		return glyph_paint(f, p, lp) * mask;
 	}
@@ -1248,15 +1260,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
 }
 
-// The common primitives alone (KIND_BOX, KIND_GLYPH, KIND_IMAGE: boxes with a uniform
-// border, glyphs, images), for draws that hold nothing else (gpu.odin
-// Gpu_Op.simple): what fs_main does for them, in a smaller shader.
+// The common primitives alone (KIND_BOX, KIND_GLYPH, KIND_IMAGE: boxes with a
+// uniform border, glyphs, images), for draws that hold nothing else: what
+// fs_paint does for them, in a smaller shader.
 @fragment
 fn fs_simple(f: Out) -> @location(0) vec4f {
-	let p = f.pos.xy + globals.origin;
-	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
-		discard;
-	}
+	let p = pixel(f);
 	let kind = f.info.x & (KIND_MOVED - 1u);
 	let mask = shaped_mask(f, p);
 	let m = mat2x2f(f.inv.xy, f.inv.zw);

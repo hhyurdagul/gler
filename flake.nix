@@ -26,9 +26,8 @@
       };
 
       # Linux builds nixpkgs' wgpu-native (the same release) from source as a
-      # static library with only what Skald uses: WGSL shaders in, the Vulkan
-      # backend and the OpenGL ES fallback (gpu_start's last resort); no SPIR-V
-      # or GLSL shader input, no other backends. One link-time optimized
+      # static library with only what Skald uses: the Vulkan backend, taking
+      # SPIR-V (a machine without Vulkan draws on the CPU). One link-time optimized
       # codegen unit at opt-level "z", aborting on a panic without unwind
       # tables (a panic cannot unwind into Odin anyway): a release app is about
       # 4.5 MB smaller than with the prebuilt release, at the same frame cost.
@@ -66,18 +65,20 @@
           # report instead (nothing submitted: index 0; a poll: false; the
           # texture: Lost), and Skald starts the GPU again as it does for
           # every other loss (SKALD_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
-          # The GL backend leaves texture bindings to the shaders whenever the
-          # driver has compute shaders, but naga writes them only for GLSL
-          # 4.20 or ES 3.10 up: on an older GLSL with GL_ARB_compute_shader
-          # (NVIDIA's and Mesa's software GL 3.3) every texture read texture
-          # unit 0 and the frame came out white (gfx-rs/wgpu#11427). The shell
-          # exports SKALD_WGPU_GL_BINDINGS=1 for it: the GL test needs it.
+          # Skald gives its shader as SPIR-V, compiled ahead (`make shaders`):
+          # parsing and compiling the WGSL took wgpu 10-25 ms of every
+          # start. The device takes it as it is with a feature the C API has
+          # no name for (PASSTHROUGH_SHADERS), and the paths from other
+          # shaders to naga, the compiler, are cut (wgpu-hal's, and
+          # wgpu-core's own compute shaders for indirect draws and
+          # timestamps, which Skald has none of), so the linker leaves it
+          # out: 0.9 MB. The shell exports SKALD_WGPU_SPIRV=1 for it
+          # (gpu_shader, gpu_wgpu.odin).
           postPatch = (old.postPatch or "") + ''
-            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/gles/adapter.rs \
-              --replace-fail 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT,' 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT, (shading_language_version >= naga::back::glsl::Version::Desktop(420) || shading_language_version >= naga::back::glsl::Version::new_gles(310)) &&'
             substituteInPlace Cargo.toml \
               --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
             substituteInPlace src/conv.rs \
+              --replace-fail 'required_features: map_features(' 'required_features: wgt::Features::PASSTHROUGH_SHADERS | map_features(' \
               --replace-fail 'memory_hints: Default::default(),' 'memory_hints: wgt::MemoryHints::Manual { suballocated_device_memory_block_size: 256 * 1024..64 * 1024 * 1024 },'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/lib.rs \
               --replace-fail 'device_size.start.clamp(4 * MB, 256 * MB)' 'device_size.start.clamp(MB / 4, 256 * MB)' \
@@ -92,6 +93,13 @@
             substituteInPlace "$cargoDepsCopy"/source-registry-0/gpu-allocator-0.28.0/src/vulkan/mod.rs \
               --replace-fail 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks);' 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks).max(desc.requirements.size.next_power_of_two()).min(if is_host { allocation_sizes.max_host_memblock_size } else { allocation_sizes.max_device_memblock_size });' \
               --replace-fail '|| self.active_general_blocks > 1;' '|| (self.active_general_blocks > 1 && mem_block.size > 2 * 1024 * 1024);'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/vulkan/device.rs \
+              --replace-fail 'let pipeline_options = naga::back::spv::PipelineOptions {' 'if true { unreachable!() } let pipeline_options = naga::back::spv::PipelineOptions {' \
+              --replace-fail 'let mut naga_options = self.naga_options.clone();' 'if true { unreachable!() } let mut naga_options = self.naga_options.clone();'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/device/resource.rs \
+              --replace-fail 'let enable_indirect_validation = instance_flags' 'let enable_indirect_validation = false && instance_flags'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs \
+              --replace-fail '.contains(wgt::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION)' '.contains(wgt::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION) || true'
             substituteInPlace src/lib.rs \
               --replace-fail 'handle_error_fatal(cause.1, "wgpuQueueSubmit");' 'let _ = cause;' \
               --replace-fail 'Err(cause) => handle_error_fatal(cause.1, "wgpuQueueSubmitForIndex"),' 'Err(_) => 0,' \
@@ -99,7 +107,7 @@
               --replace-fail 'Err(cause) => handle_error_fatal(cause, "wgpuSurfaceGetCurrentTexture"),' 'Err(_) => { surface_texture.status = native::WGPUSurfaceGetCurrentTextureStatus_Lost; surface_texture.texture = std::ptr::null_mut(); }'
           '';
           cargoBuildNoDefaultFeatures = true;
-          cargoBuildFeatures = [ "wgsl" "vulkan" "gles" ];
+          cargoBuildFeatures = [ "vulkan" ];
           env = old.env // {
             CARGO_PROFILE_RELEASE_LTO = "fat";
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
@@ -112,6 +120,27 @@
         });
     in
     {
+      # `make shaders`: skald/shaders/ui.wgsl as SPIR-V, shrunk and checked.
+      packages = forAllSystems (pkgs:
+        let
+          compiler = pkgs.rustPlatform.buildRustPackage {
+            pname = "ui-spirv";
+            version = "0";
+            src = ./tools/shader;
+            cargoLock.lockFile = ./tools/shader/Cargo.lock;
+          };
+        in
+        {
+          shaders = pkgs.runCommand "skald-shaders" { nativeBuildInputs = [ compiler pkgs.spirv-tools ]; } ''
+            mkdir $out
+            ui-spirv ${./skald/shaders/ui.wgsl} ui.spv $out/ui_spirv.odin
+            spirv-opt --strip-debug --ssa-rewrite --eliminate-dead-code-aggressive --simplify-instructions \
+              --redundancy-elimination --merge-blocks --cfg-cleanup --eliminate-dead-const --unify-const --compact-ids \
+              ui.spv -o $out/ui.spv
+            spirv-val --target-env vulkan1.0 $out/ui.spv
+          '';
+        });
+
       devShells = forAllSystems (pkgs:
         let
           system = pkgs.stdenv.hostPlatform.system;
@@ -218,11 +247,10 @@
             doCheck = false;
             postInstall = "";
           });
-          # What SDL loads, and libglvnd's libEGL for wgpu's OpenGL fallback.
+          # What SDL loads.
           runtimeLibs =
             if pkgs.stdenv.hostPlatform.isLinux then with pkgs; [
               vulkan-loader
-              libglvnd
               wayland
               libxkbcommon
               libdecor
@@ -254,7 +282,7 @@
             # here also run from a plain terminal.
             shellHook = ''
               export ODIN_ROOT=${odinRoot}/
-              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1 SKALD_WGPU_GL_BINDINGS=1"}
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1 SKALD_WGPU_SPIRV=1"}
               export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
               export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
@@ -277,7 +305,6 @@
             packages = [ pkgs.chromium ];
             shellHook = default.shellHook + ''
               export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
-              export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
               export SKALD_REQUIRE_GPU=1
               export FUZZ_FONTS=${./assets/fonts/Inter-Regular.ttf}:${pkgs.source-code-pro}/share/fonts/opentype/SourceCodePro-Regular.otf:${pkgs.source-sans}/share/fonts/opentype/SourceSans3VF-Italic.otf:${pkgs.source-sans}/share/fonts/truetype/SourceSans3VF-Italic.ttf:${pkgs.noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf
             '';
