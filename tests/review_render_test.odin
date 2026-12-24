@@ -324,3 +324,16 @@ review_render_drop_shadow_at_the_window_edge :: proc(t: ^testing.T) {
 		if _, ok := gpu_matches_cpu(t, small, shadow); !ok do return
 	}
 }
+
+// A frame larger than 8192 px a side (a window across several screens),
+// and one of a fraction of a px, on the GPU as on the CPU.
+@(test)
+review_render_gpu_frames_of_odd_sizes :: proc(t: ^testing.T) {
+	for size in ([][2]f32{{9000, 12}, {12, 9000}, {0.4, 0.4}, {30.5, 20.25}}) {
+		ui := new_ui(`:root { background: #fff } #a { width: 100%; height: 100%; background: linear-gradient(to right, #f00, #00f) }`, {30, 20})
+		defer sk.destroy(ui)
+		sk.set_window_size(ui, size)
+		sk.mount(ui, sk.col(id = "a"))
+		if _, ok := gpu_matches_cpu(t, ui, fmt.tprint(size)); !ok do return
+	}
+}

@@ -3,6 +3,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import raster "raster"
 import "vendor:wgpu"
@@ -138,6 +139,16 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 			},
 			userdata1 = g,
 		},
+	}
+	// Frames are textures: as large as the GPU can make them, where WebGPU's
+	// default stops at 8192 px a side (a window across several screens is
+	// wider). Every other limit stays the default (undefined: all ones).
+	limits: wgpu.Limits
+	if has, status := wgpu.AdapterGetLimits(g.adapter); status == .Success && has.maxTextureDimension2D > 8192 {
+		mem.set(&limits, 0xff, size_of(limits))
+		limits.nextInChain = nil
+		limits.maxTextureDimension2D = has.maxTextureDimension2D
+		device_desc.requiredLimits = &limits
 	}
 	wgpu.AdapterRequestDevice(g.adapter, &device_desc, {
 		mode = .AllowSpontaneos,
@@ -282,7 +293,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 	g := &own
 	if session != nil do g = &session.gpu
 	defer if session == nil do gpu_destroy(g)
-	size := [2]u32{u32(ui.size.x), u32(ui.size.y)}
+	size := [2]u32{u32(math.ceil(ui.size.x)), u32(math.ceil(ui.size.y))} // (as render)
 	canvas: raster.Canvas
 	restarted := false
 	for frame := 0; frame < max(frames, 1); frame += 1 {
