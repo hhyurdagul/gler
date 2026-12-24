@@ -314,3 +314,18 @@ review_transition_ends_come_in_a_fixed_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(first), 40)
 	for _ in 0 ..< 4 do testing.expect(t, slice.equal(run(), first), "another order")
 }
+
+// `currentcolor` inherits as the keyword (CSS Color 4), so `inherit` of a
+// current-colored border takes the child's color, as the default does.
+@(test)
+review_inherited_currentcolor_is_the_childs :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { color: red; border: 1px solid; outline: 1px solid; text-decoration: underline } #b { color: blue; border: 1px solid; border-color: inherit; outline-color: inherit; caret-color: inherit; text-decoration-color: inherit }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b")}))
+	sk.update(ui)
+	b := style_of(ui, "b")
+	testing.expect_value(t, b.border_colors[0], [4]u8{0, 0, 255, 255})
+	testing.expect_value(t, b.outline_color, [4]u8{0, 0, 255, 255})
+	testing.expect_value(t, b.caret_color, [4]u8{0, 0, 255, 255})
+	testing.expect_value(t, b.decoration.color, [4]u8{0, 0, 255, 255})
+}

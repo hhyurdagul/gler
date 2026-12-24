@@ -103,16 +103,16 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 	// Which of them are currentcolor (unset, `currentcolor`, `initial`):
 	// they follow an animated `color` (current_colors_follow).
 	s.current_colors = {}
-	is_current :: proc(v: ^Value) -> bool {
+	is_current :: proc(v: ^Value, c: Current_Color, parent: ^Style) -> bool {
 		if v == nil do return true
 		if k, ok := v^.(Keyword); ok do return k == CURRENT_COLOR
-		if g, ok := v^.(Global); ok do return g == .Initial
+		if g, ok := v^.(Global); ok do return g == .Initial || parent == nil || c in parent.current_colors
 		return false
 	}
-	for p, k in BORDER_COLOR_PROPS do if is_current(specified[p]) do s.current_colors += {Current_Color(k)}
-	if is_current(specified[.Caret_Color]) do s.current_colors += {.Caret}
-	if is_current(specified[.Outline_Color]) do s.current_colors += {.Outline}
-	if is_current(specified[.Text_Decoration_Color]) do s.current_colors += {.Decoration}
+	for p, k in BORDER_COLOR_PROPS do if is_current(specified[p], Current_Color(k), parent) do s.current_colors += {Current_Color(k)}
+	if is_current(specified[.Caret_Color], .Caret, parent) do s.current_colors += {.Caret}
+	if is_current(specified[.Outline_Color], .Outline, parent) do s.current_colors += {.Outline}
+	if is_current(specified[.Text_Decoration_Color], .Decoration, parent) do s.current_colors += {.Decoration}
 	decorations_in_effect(ui, &s, parent)
 	// An inherited currentcolor shadow takes this element's color (CSS keeps
 	// currentcolor in the computed value).
@@ -179,17 +179,17 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		src := initial
 		if g == .Inherit && parent != nil do src = parent
 		copy_prop(ui, s, src, prop)
-		// The initial value of these colors is currentcolor, not transparent.
-		if src == initial {
-			#partial switch prop {
-			case .Border_Top_Color:        s.border_colors[0] = s.color
-			case .Border_Right_Color:      s.border_colors[1] = s.color
-			case .Border_Bottom_Color:     s.border_colors[2] = s.color
-			case .Border_Left_Color:       s.border_colors[3] = s.color
-			case .Caret_Color:             s.caret_color = s.color
-			case .Outline_Color:           s.outline_color = s.color
-			case .Text_Decoration_Color:   s.decoration.color = s.color
-			}
+		// The initial value of these colors is currentcolor, not transparent,
+		// and a parent's currentcolor inherits as the keyword: this element's.
+		current := Current_Colors{.Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Caret, .Outline, .Decoration} if src == initial else src.current_colors
+		#partial switch prop {
+		case .Border_Top_Color:      if .Border_Top in current do s.border_colors[0] = s.color
+		case .Border_Right_Color:    if .Border_Right in current do s.border_colors[1] = s.color
+		case .Border_Bottom_Color:   if .Border_Bottom in current do s.border_colors[2] = s.color
+		case .Border_Left_Color:     if .Border_Left in current do s.border_colors[3] = s.color
+		case .Caret_Color:           if .Caret in current do s.caret_color = s.color
+		case .Outline_Color:         if .Outline in current do s.outline_color = s.color
+		case .Text_Decoration_Color: if .Decoration in current do s.decoration.color = s.color
 		}
 		return
 	}
