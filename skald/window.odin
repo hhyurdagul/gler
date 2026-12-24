@@ -523,9 +523,10 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
 			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
 		case:
+			had := len(ui.events) // (posts and timers held back for this turn, next_events)
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
-			if len(ui.events) > 0 { // the app handles them before the next event acts
+			if len(ui.events) > had { // the app handles them before the next event acts
 				next: SDL.Event
 				if !ui.altgr || SDL.PeepEvents(&next, 1, .PEEKEVENT, .FIRST, .LAST) != 1 || next.type != .TEXT_INPUT do break drain
 			}
