@@ -97,7 +97,7 @@ Running_Transition :: struct {
 	node:     Node,
 	prop:     Prop,
 	kind:     Anim_Kind,
-	from, to: Anim_Vec,
+	vals:     []f32, // from, to and rasv, a third each: as many of an Anim_Vec's floats as hold something (at least 4), on ui.allocator
 	start:    i64, // clock ms when it starts moving (after the delay)
 	duration: i64,
 	timing:   Timing,
@@ -106,8 +106,15 @@ Running_Transition :: struct {
 	// reversing-adjusted start value (what a reversal compares the new end
 	// value with) and `rsf` its reversing shortening factor (the part of
 	// the full duration it runs).
-	rasv:     Anim_Vec,
 	rsf:      f32,
+}
+
+// The thirds of `Running_Transition.vals`.
+@(private)
+Transition_End_Value :: enum {
+	From,
+	To,
+	Rasv,
 }
 
 // An animated value: colors (premultiplied), numbers and lengths use the
@@ -245,6 +252,7 @@ anim_list_free :: proc(ui: ^UI, l: ^Anim_List) {
 anim_destroy :: proc(ui: ^UI) {
 	for &l in ui.anim_lists do anim_list_free(ui, &l)
 	delete(ui.anim_lists)
+	for r in ui.transitions do delete(r.vals, ui.allocator)
 	delete(ui.transitions)
 	delete(ui.transition_at)
 	delete(ui.animation_at)
@@ -502,11 +510,30 @@ ease :: proc(t: Timing, x: f32, before := false) -> f32 {
 
 // The value of a running transition at clock `now`.
 @(private)
-transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
-	if now < r.start do return r.from // (at the start an easing can be past 0: step-start)
-	if r.duration <= 0 || now >= r.start + r.duration do return r.to
+transition_value :: proc(r: ^Running_Transition, from, to: [$N]f32, now: i64) -> [N]f32 {
+	if now < r.start do return from // (at the start an easing can be past 0: step-start)
+	if r.duration <= 0 || now >= r.start + r.duration do return to
 	e := ease(r.timing, f32(now - r.start) / f32(r.duration))
-	return r.from + (r.to - r.from) * e
+	return from + (to - from) * e
+}
+
+// One of a transition's values, the first `N` floats of it.
+@(private)
+transition_end_value :: proc(r: ^Running_Transition, which: Transition_End_Value, $N: int) -> (v: [N]f32) {
+	n := len(r.vals) / 3
+	copy(v[:], r.vals[int(which) * n:][:n])
+	return
+}
+
+@(private)
+transition_vals :: proc(ui: ^UI, p: Prop, from, to, rasv: ^Anim_Vec) -> []f32 {
+	n := ANIM_FLOATS if anim_wide(p) else 4
+	for n > 4 && from[n - 1] == 0 && to[n - 1] == 0 && rasv[n - 1] == 0 do n -= 1
+	vals := make([]f32, 3 * n, ui.allocator)
+	copy(vals, from[:n])
+	copy(vals[n:], to[:n])
+	copy(vals[2 * n:], rasv[:n])
+	return vals
 }
 
 // A property's animatable value (one PROP_INFO marks .Animated). ok = false
@@ -927,6 +954,7 @@ drop_transition :: proc(ui: ^UI, k: int) {
 	// A removed node's slot, reused, can have one of its own under the key.
 	key := transition_key(r.node.index, r.prop)
 	if ui.transition_at[key] == k do delete_key(&ui.transition_at, key)
+	delete(r.vals, ui.allocator)
 	unordered_remove(&ui.transitions, k)
 	if k == len(ui.transitions) do return
 	moved := &ui.transitions[k]
@@ -972,12 +1000,22 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		}
 		k := find_transition(ui, i, p)
 		if k < 0 && holds_same(ui, p, old, s) do continue
+		if k >= 0 && !anim_wide(p) {
+			// The common case of the general one below, without its Anim_Vecs.
+			r := &ui.transitions[k]
+			to := transition_end_value(r, .To, 4)
+			if v, unit, ok := anim_get4(ui, s, p); ok && unit == r.kind.unit && v == to {
+				if now >= r.start + r.duration do end_transition(ui, k)
+				else do anim_set4(ui, s, p, transition_value(r, transition_end_value(r, .From, 4), to, now), unit)
+				continue
+			}
+		}
 		target, kind, ok := anim_get(ui, s, p)
 		prev: Anim_Vec
 		prev_kind: Anim_Kind
 		prev_ok: bool
 		if k >= 0 {
-			prev, prev_kind, prev_ok = ui.transitions[k].to, ui.transitions[k].kind, true
+			prev, prev_kind, prev_ok = transition_end_value(&ui.transitions[k], .To, ANIM_FLOATS), ui.transitions[k].kind, true
 		} else if color_moves && follows_color(ui, p, old, s) {
 			continue // what showed was the moving `color`, as what shows next will be
 		} else {
@@ -993,7 +1031,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 			if now >= r.start + r.duration {
 				end_transition(ui, k) // done: the target shows
 			} else {
-				anim_set(ui, s, p, transition_value(r, now), r.kind)
+				anim_set(ui, s, p, transition_value(r, transition_end_value(r, .From, ANIM_FLOATS), prev, now), r.kind)
 			}
 			continue
 		}
@@ -1007,7 +1045,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 				append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = p})
 				running = false
 			}
-			from = transition_value(r, now)
+			from = transition_value(r, transition_end_value(r, .From, ANIM_FLOATS), prev, now)
 		}
 		// Back to what shows already (a change undone within its delay):
 		// nothing to animate, nor a frame to wait for.
@@ -1022,10 +1060,10 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		rasv, rsf := from, f32(1)
 		if has && ok && prev_ok && running && from_kind == kind {
 			old := &ui.transitions[k]
-			if old.kind == kind && anim_same(p, old.rasv, old.kind, target, kind) {
+			if old.kind == kind && anim_same(p, transition_end_value(old, .Rasv, ANIM_FLOATS), old.kind, target, kind) {
 				done := f32(1)
 				if old.duration > 0 do done = clamp(f32(now - old.start) / f32(old.duration), 0, 1)
-				rasv = old.to
+				rasv = prev
 				rsf = clamp(abs(ease(old.timing, done) * old.rsf + (1 - old.rsf)), 0, 1)
 				duration = i64(math.round(f32(duration) * rsf))
 				if delay < 0 do delay = i64(math.round(f32(delay) * rsf))
@@ -1049,13 +1087,14 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 			if k >= 0 do drop_transition(ui, k)
 			continue
 		}
-		r := Running_Transition{node = handle(ui, i), prop = p, kind = kind, from = from, to = target, start = now + delay, duration = duration, timing = timing, rasv = rasv, rsf = rsf}
+		r := Running_Transition{node = handle(ui, i), prop = p, kind = kind, vals = transition_vals(ui, p, &from, &target, &rasv), start = now + delay, duration = duration, timing = timing, rsf = rsf}
 		if k >= 0 {
+			delete(ui.transitions[k].vals, ui.allocator)
 			ui.transitions[k] = r
 		} else {
 			add_transition(ui, r)
 		}
-		anim_set(ui, s, p, transition_value(&r, now), kind)
+		anim_set(ui, s, p, transition_value(&r, from, target, now), kind)
 	}
 	// A moving decoration color or thickness is in the decorations in effect.
 	if s.decoration.lines != {} && n.transitions > 0 {
@@ -1063,6 +1102,17 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if n.parent != 0 do parent = &ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
+}
+
+// Whether property `p`'s animatable value takes more than `anim_get4` gives.
+@(private)
+anim_wide :: proc(p: Prop) -> bool {
+	#partial switch p {
+	case .Transform, .Translate, .Transform_Origin, .Scale, .Rotate, .Filter, .Backdrop_Filter, .Box_Shadow, .Text_Shadow,
+	     .Font_Variation_Settings, .Object_Position, .Background_Position, .Background_Size, .Mask_Position, .Mask_Size,
+	     .Clip_Path, .Aspect_Ratio, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset: return true
+	}
+	return false
 }
 
 // Whether property `p` has nothing to interpolate between two styles, as
@@ -1267,14 +1317,9 @@ tick_restyles :: proc(ui: ^UI, i: u32, props, reach: Prop_Set) -> bool {
 @(private)
 tick_node :: proc(ui: ^UI, i: u32) {
 	for a := i; a != 0; a = ui.nodes[a].parent do if .Restyle in ui.nodes[a].marks do return
-	base := ui.anim_base[i]
-	parent_style: Style
 	ps: ^Style
-	if p := ui.nodes[i].parent; p != 0 {
-		parent_style = ui.nodes[p].style
-		ps = &parent_style
-	}
-	finish_style(ui, i, &base, ps, {}, tick = true)
+	if p := ui.nodes[i].parent; p != 0 do ps = &ui.nodes[p].style
+	finish_style(ui, i, &ui.anim_base[i], ps, {}, tick = true)
 	ui.dirty += {.Paint}
 }
 

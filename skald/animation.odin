@@ -576,7 +576,11 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: []Ac
 @(private)
 apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Active_Animation) {
 	interpolates := INTERPOLATES
-	base := s^
+	// Copies of the style each keyframe value is computed in, one for each
+	// end: what one property leaves there, no other reads but for `color`
+	// and `font-size`, put back below.
+	sa, sb := s^, s^
+	color, font_size := s.color, s.font_size
 	initial := initial_style(ui.nodes[i].kind)
 	// Keyframe values compute as the element's own: container units find
 	// their containers from its parent up.
@@ -591,9 +595,12 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Act
 		local: f32 = 1
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
 		eased := ease(a.timing if a.has_timing else active.timing, local, active.before)
-		sa, sb := base, base
 		if a.value != nil do apply_specified(ui, &sa, p, a.value, parent, &initial)
 		if b.value != nil do apply_specified(ui, &sb, p, b.value, parent, &initial)
+		defer {
+			sa.color, sb.color = color, color
+			sa.font_size, sb.font_size = font_size, font_size
+		}
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(ui, &sa, p)
 			vb, kb, okb := anim_get(ui, &sb, p)
