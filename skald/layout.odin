@@ -635,7 +635,21 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 	// (An orthogonal root is its parent's item in another frame's axes.)
 	if p := ui.nodes[i].parent; p != 0 && (i != ui.lay_frame || !is_ortho_root(ui, i)) && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
 		if v, ok := box_size(b, s.flex_basis, axis, -1); ok {
-			size = max(v, edges)
+			base := max(v, edges)
+			if axis == 1 {
+				size = base
+			} else {
+				// A row is as wide as its items' contents, whatever they flex
+				// from: the basis only bounds what cannot grow or cannot
+				// shrink (CSS Flexbox 9.9.3).
+				if s.flex_grow == 0 do size = min(size, base)
+				if s.flex_shrink == 0 do size = max(size, base)
+			}
+			if min_prop(b, axis).unit == .Auto && overflow_along(b, axis) == .Visible {
+				lo := ui.nodes[i].content_fit[axis] // its automatic minimum
+				if own, has := definite_size(b, axis, -1); has do lo = min(lo, max(own, edges))
+				size = max(size, lo)
+			}
 		} else if k := intrinsic(s.flex_basis); k != 0 {
 			// The content's size (fit-content's room is the line's: arrange_main).
 			size = min_content + edges if k == INTRINSIC_MIN && axis == 0 else content + edges

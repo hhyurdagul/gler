@@ -632,7 +632,10 @@ minimum content size: the longest word of wrapping text (so text in a tight
 row wraps instead of overflowing), all of text that does not wrap
 (`white-space: pre`). An item that is not stretched gets its fit-content size
 on the cross axis: its preferred size, but no more than the space there,
-down to its minimum.
+down to its minimum. A container sized by its content (`fit-content`, a
+dialog, a toast) is as wide as its row items' contents, also of those that
+flex from `0` (`flex: 1`): the flex basis counts there only as the most of an
+item that cannot grow and the least of one that cannot shrink.
 
 An `input` is one line tall and its value never widens it: the UA sheet gives
 it `width: 200px`; use `width` or `flex` to size it. Its text is clipped to
