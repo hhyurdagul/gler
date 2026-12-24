@@ -5,6 +5,7 @@ import "core:mem"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
+import woff2 "../skald/formats/woff2"
 
 // Damaged and hostile fonts a review of the text code found trouble with, on
 // the builders of fallback_test.odin (a square for one character).
@@ -289,4 +290,51 @@ review_text_color_glyph_work_is_bounded :: proc(t: ^testing.T) {
 	testing.expect_value(t, red, 50 * 70)
 	red, _ = red_pixels(layered_font(10_000, fills = true))
 	testing.expect_value(t, red, 0)
+}
+
+// Each meta-block of a Brotli stream gives back the codes and maps it read:
+// a WOFF2 file of 256 codes for every byte it holds took 600 times its size.
+@(test)
+review_text_brotli_gives_its_codes_back :: proc(t: ^testing.T) {
+	Bits :: struct {
+		out: [dynamic]u8,
+		n:   uint,
+	}
+	w := Bits{out = make([dynamic]u8, 0, 64 << 10, context.temp_allocator)}
+	bits :: proc(w: ^Bits, value, count: uint) {
+		for k in 0 ..< count {
+			if w.n % 8 == 0 do append(&w.out, 0)
+			w.out[w.n / 8] |= u8(value >> k & 1) << (w.n % 8)
+			w.n += 1
+		}
+	}
+	// A prefix code of one symbol, in an alphabet of `size` bits.
+	single :: proc(w: ^Bits, symbol, size: uint) {
+		bits(w, 1, 2)
+		bits(w, 0, 2)
+		bits(w, symbol, size)
+	}
+	BLOCKS :: 100
+	bits(&w, 0, 1) // the window
+	for k in 0 ..< uint(BLOCKS) {
+		bits(&w, 0, 1 + 2 + 16 + 1) // not the last, one byte long, compressed
+		bits(&w, 0, 3) // one block type of each kind
+		bits(&w, 0, 2 + 4 + 2) // distance parameters, the context mode
+		bits(&w, 1 | 7 << 1 | 127 << 4, 11) // 256 literal codes
+		bits(&w, 0, 1)
+		single(&w, 0, 8) // the context map: all of them the first code
+		bits(&w, 0, 1)
+		bits(&w, 0, 1) // one distance code
+		for j in 0 ..< 256 do single(&w, k if j == 0 else 0, 8)
+		single(&w, 8, 10) // insert 1
+		single(&w, 0, 6)
+	}
+	bits(&w, 3, 2) // the last one, empty
+	before := runtime.global_default_temp_allocator_data.arena.total_used
+	out, ok := woff2.brotli_decompress(w.out[:], BLOCKS, context.allocator)
+	defer delete(out)
+	used := runtime.global_default_temp_allocator_data.arena.total_used - before
+	testing.expect(t, ok)
+	for v, k in out do testing.expect_value(t, int(v), k)
+	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory for a stream of %d", used, len(w.out))
 }

@@ -338,6 +338,7 @@ read_category :: proc(b: ^Brotli, c: ^Block_Category) -> bool {
 // A compressed meta-block of `mlen` bytes (sections 9.2, 9.3).
 @(private)
 meta_block :: proc(b: ^Brotli, mlen: int) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // its codes and maps: a small stream can have many blocks
 	r := &b.r
 	lit, cmd, dist: Block_Category
 	if !read_category(b, &lit) || !read_category(b, &cmd) || !read_category(b, &dist) do return false
