@@ -103,6 +103,9 @@ socket_path_fits :: proc(path: string) -> bool {
 // Makes the socket file at `path` (which must not exist yet).
 socket_bind :: proc(s: Socket, path: string) -> bool {
 	addr, ok := socket_address(path)
+	// The mode of the file bind makes is the socket's on Linux: closed to
+	// others from the start, without touching the path after.
+	when ODIN_OS == .Linux do if posix.fchmod(s, {.IRUSR, .IWUSR}) != .OK do return false
 	return ok && posix.bind(s, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK
 }
 
@@ -276,13 +279,14 @@ private_dir :: proc(dir: string, create: bool) -> string {
 }
 
 // Closes the socket file `id` just bound at `path` to everyone but this
-// user: only you can drive the app. "" when done, else why not. chmod after
-// bind, not umask around it: umask is process-wide and would strip
-// permissions from files other threads create meanwhile. The default
-// directory is closed to others, so nobody gets in before it.
+// user: only you can drive the app. "" when done, else why not. After bind,
+// not umask around it: umask is process-wide and would strip permissions
+// from files other threads create meanwhile. The default directory is closed
+// to others, so nobody gets in before it. (Linux: socket_bind did it.) A link
+// put at the path meanwhile is not followed.
 @(private)
 close_socket_file_to_others :: proc(path: string, id: File_Id) -> string {
-	if posix.chmod(cstr(path), {.IRUSR, .IWUSR}) != .OK do return fmt.tprintf("chmod: %s", posix.strerror())
+	when ODIN_OS != .Linux do if posix.fchmodat(posix.AT_FDCWD, cstr(path), {.IRUSR, .IWUSR}, {.SYMLINK_NOFOLLOW}) != .OK do return fmt.tprintf("chmod: %s", posix.strerror())
 	st: posix.stat_t
 	if posix.lstat(cstr(path), &st) != .OK || (File_Id{u64(st.st_dev), u64(st.st_ino)}) != id do return "the socket was replaced while it was being set up"
 	if st.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} do return "the socket is not private to this user"
