@@ -128,7 +128,7 @@ Bg_List :: struct {
 	boxes:       []Bg_Box,
 	attachments: []Bg_Attachment,
 	modes:       []u8, // mask-mode, mask-composite
-	transient:   bool, // made by a transition or animation (position and size lists only), or with container units resolved (cq_bg_list): swept when no style holds it
+	transient:   bool, // made by a transition or animation (position and size lists only), or with relative units resolved (computed_bg_list): swept when no style holds it
 }
 
 // --- Lists ---
@@ -905,7 +905,14 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 			// From the far edge the offset counts back: right 10px = 100% - 10px.
 			v.pct += off.pct if a.pct == 0 else -off.pct
 			v.len = off.len
-			if a.pct == 100 do v.len.value = -v.len.value
+			if a.pct == 100 {
+				if v.len.unit == .Calc {
+					ok: bool
+					if v.len, ok = calc_negate(parsing_ui(), v.len); !ok do return {}, fmt.tprintf("the calc() in '%s' is too complex", name)
+				} else {
+					v.len.value = -v.len.value
+				}
+			}
 		}
 		entries[n] = {a.axis, v}
 		n += 1
@@ -947,7 +954,7 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 	case .Vmin:    return clamp_length(l.value * min(ui.size.x, ui.size.y) / 100)
 	case .Vmax:    return clamp_length(l.value * max(ui.size.x, ui.size.y) / 100)
 	case .Calc:    return calc_value(ui, l, {ref = ref, fs = fs, root = ui.units.root_font, viewport = ui.size})
-	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // px once computed (cq_bg_list)
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // px once computed (computed_bg_list)
 	}
 	return 0
 }

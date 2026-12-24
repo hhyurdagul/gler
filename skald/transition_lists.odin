@@ -106,21 +106,17 @@ repeat_lists :: proc(p: Prop, a: ^Anim_Vec, ak: ^Anim_Kind, b: ^Anim_Vec, bk: ^A
 
 // Two clip-path shapes of one structure that differ in the units of some
 // lengths: a zero in px takes the other's unit (`0` and `10%` interpolate as
-// `0%` and `10%` do); other mixes of px and % stay unlike.
+// `0%` and `10%` do); other mixes of px and % stay unlike. (A path()'s codes
+// are its segments' kinds: a line never becomes a curve.)
 @(private)
 unify_clip_units :: proc(ak: ^Anim_Kind, a: ^Anim_Vec, bk: ^Anim_Kind, b: ^Anim_Vec) {
-	if p_shape(ak) != p_shape(bk) || ak.ops == bk.ops do return
+	if ak.shape != bk.shape || ak.ops == bk.ops || Clip_Kind(ak.shape & 7) == .Path do return
 	for slot in 0 ..< 32 {
 		ca, cb := (ak.ops >> u64(2 * slot)) & 3, (bk.ops >> u64(2 * slot)) & 3
 		if ca == cb do continue
 		if ca == 0 && a[slot] == 0 do ak.ops |= cb << u64(2 * slot)
 		else if cb == 0 && b[slot] == 0 do bk.ops |= ca << u64(2 * slot)
 	}
-}
-
-@(private)
-p_shape :: #force_inline proc(k: ^Anim_Kind) -> u16 {
-	return k.shape
 }
 
 @(private)

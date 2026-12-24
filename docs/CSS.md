@@ -55,7 +55,7 @@ names are not.
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `sk.set_read_only`); every other node, read-only and disabled fields included |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
-| `:first-child`, `:last-child`, `:only-child` | Position among siblings |
+| `:first-child`, `:last-child`, `:only-child` | Position among siblings (the window is an only child) |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
 | `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |
 | `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)` | The n-th sibling of the same kind |
@@ -88,7 +88,9 @@ other pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
 Nesting depth is limited: `:not()`, `:is()`, `:where()`, `:has()` and
 `:nth-child(... of ...)` may be nested 128 levels deep, past that the
 selector is an error (this also holds for selectors sent to the app by
-commands). A rule with nothing before its `{` is an "empty selector" error.
+commands). So is one that stands for more than 16 384 compound selectors
+with every nested `&` written out (each level of `& & {` doubles them). A
+rule with nothing before its `{` is an "empty selector" error.
 
 ### Pseudo-elements
 
@@ -128,7 +130,8 @@ Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a
 fallback is reported once and the declaration is skipped. A custom property
 set to `initial` is unset (its `var()` takes the fallback, whatever an
-ancestor set); `inherit` and `unset` take the parent's value.
+ancestor set); `inherit` and `unset` take the parent's value. One set to
+nothing (`--name: ;`) is set: its `var()` stands for nothing.
 
 A custom property is computed on the element that declares it: `var()`
 references in its value are substituted there (against the properties the
@@ -184,7 +187,8 @@ that layer, under that condition). Rules cannot nest inside a
 pseudo-element rule (`input::placeholder { &:hover {} }`).
 
 Style rules and `@media` / `@supports` / `@container` / `@layer` blocks nest at most 128 levels deep
-(the limit browsers use); a block past it is an error and is skipped.
+(the limit browsers use); a block past it is an error and is skipped, and so
+is a layer name (`@layer a.b.c`) that nests deeper.
 Parenthesized `@media` / `@supports` / `@container` conditions are limited
 to 128 levels too.
 
@@ -466,8 +470,8 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   accent), and `alpha` as 0 to 1. A component is a keyword, a number, a
   percentage, an angle, `none` or a `calc()`, `min()`, `max()` or `clamp()`
   over the keywords; an omitted alpha is the origin's. The origin is any
-  color, also a variable. An out-of-gamut origin converts to `hsl()` and
-  `hwb()` keeping the values past their range (no clipping before the
+  color, also a variable. Color functions nest at most 32 deep. An
+  out-of-gamut origin converts to `hsl()` and `hwb()` keeping the values past their range (no clipping before the
   components are read, as in CSS Color 4's conversions and Chromium), so
   `hsl(from lch(40 50 250) h s l)` is the origin back, clipped only at the
   end. `currentcolor` may be the origin or inside `color-mix()` and
@@ -513,7 +517,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On an absolutely positioned box between both insets (`left` and `right`, or `top` and `bottom`) they share the space its size leaves: both center it, one takes it all (an overflowing box centers vertically but keeps to its containing block's start side horizontally, as CSS 2.1); otherwise `auto` is 0 |
 | `border` | width style color, any order | All four sides. Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
 | `border-top`, `border-right`, `border-bottom`, `border-left` | width style color, any order | One side |
-| `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | |
+| `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | Initial `0` (CSS: `medium`): a `border-style` alone draws nothing |
 | `border-style`, `border-*-style` | 1–4 of `none` `hidden` `solid` `dotted` `dashed` `double` `groove` `ridge` `inset` `outset` | `none`/`hidden` make the side's width 0. Sides meet on the line from the outer to the inner corner. Dashes are 2× the width with 1× gaps (3× and 2× under 3px), dots as wide as the line (round from 4px) with equal gaps, both stretched so a side starts and ends on one, as Chromium fits them; a dot's position can differ from a browser's by a pixel on thin borders, and dashes run straight along rounded corners. `double`: lines of a third of the width (rounded), solid under 3px. `groove`/`ridge`/`inset`/`outset` shade with Chromium's dark and lit faces (very dark colors lighten both, very light ones keep the lit face) |
 | `border-color`, `border-*-color` | 1–4 colors | Default `currentcolor` |
 | `border-radius`, `border-*-*-radius` | 1–4 lengths \| % [`/` 1–4 lengths \| %]; a corner: x [y] | Elliptical corners; % of the box's width (x) and height (y), so `50%` makes an ellipse. Overlapping radii scale down together (CSS). Content and clips inside the border use the radii less the border, per axis |
@@ -991,7 +995,10 @@ the `animation-*` properties, not inherited, comma-separated like
 | `animation-fill-mode` | `none` `forwards` `backwards` `both` | Whether the first keyframe holds during the delay, the last after the end |
 | `animation-play-state` | `running` `paused` | Paused time does not count |
 
-Keyframes without a 0% or 100% use the property's underlying value there;
+A `font-size` that transitions or animates does not move the `em` lengths of
+the node's other properties (they take the font size it computes to
+without); its children's follow it. Keyframes without a 0% or 100% use the
+property's underlying value there;
 the last keyframe at the same offset wins per property, and the last
 `@keyframes` with a name wins; when the last one with a name goes (its
 sheet is removed or reloaded without it), the animations naming it end, and

@@ -35,7 +35,7 @@ Clip_Shape :: struct {
 	evenodd: bool,
 	points:  [][2]Length, // polygon
 	path:    []raster.Path_Seg, // path (px in the reference box), flattened at the size it is drawn at
-	transient: bool, // made by a transition or animation, or with container units resolved (cq_clip_shape): swept when no style holds it
+	transient: bool, // made by a transition or animation, or with relative units resolved (computed_clip_shape): swept when no style holds it
 }
 
 @(private)

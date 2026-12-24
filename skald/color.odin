@@ -196,9 +196,23 @@ hue :: proc(c: Channel, fn: string) -> (f64, string) {
 	return 0, fmt.tprintf("a hue in '%s()' is a number or an angle", fn)
 }
 
+// How deep color functions nest: each level (a color-mix() in a
+// color-mix(), an origin color's) recurses, so a stylesheet could otherwise
+// run out of stack.
+@(private)
+COLOR_DEPTH_MAX :: 32
+
 // A color function as an 8-bit sRGB color.
 @(private)
 parse_color_function :: proc(c: Component) -> (Value, string) {
+	depth := 1
+	for t in c.args {
+		#partial switch t.kind {
+		case .Function, .Open_Paren: depth += 1
+		case .Close_Paren:           depth -= 1
+		}
+		if depth > COLOR_DEPTH_MAX do return nil, fmt.tprintf("'%s()' is nested too deeply (at most %d levels)", c.tok.text, COLOR_DEPTH_MAX)
+	}
 	col, err := color_function(c)
 	if err != "" do return nil, err
 	return to_color(exact_to_srgb(col), col.alpha), ""

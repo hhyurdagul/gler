@@ -160,6 +160,16 @@ pools_init :: proc(ui: ^UI) {
 	pool_init(&p.radii, [4]Length_Pair{}, ui.allocator)
 	pool_init(&p.positions, [2]Bg_Offset{{50, {}}, {50, {}}}, ui.allocator)
 	calc_init(ui)
+	// What grows by `append` later names its allocator now: an app may call
+	// `update` with another one in its context.
+	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations, &ui.container_queries.name_index}) {
+		x.free = make([dynamic]u32, ui.allocator)
+	}
+	ui.grid_name_free = make([dynamic]u16, ui.allocator)
+	ui.generated.contents = make([dynamic][]Content_Item, ui.allocator)
+	ui.generated.counters = make([dynamic][]Counter_Entry, ui.allocator)
+	ui.generated.quotes = make([dynamic][]string, ui.allocator)
+	ui.container_queries.names = make([dynamic][]string, ui.allocator)
 }
 
 @(private)
@@ -370,7 +380,7 @@ pools_collect :: proc(ui: ^UI) {
 	if pool_live(&p.filters) < p.filters.sweep_at && pool_live(&p.transforms) < p.transforms.sweep_at &&
 	   pool_live(&p.shadows) < p.shadows.sweep_at && pool_live(&p.border_images) < p.border_images.sweep_at &&
 	   pool_live(&p.decorations) < p.decorations.sweep_at && pool_live(&p.radii) < p.radii.sweep_at &&
-	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at {
+	   pool_live(&p.positions) < p.positions.sweep_at && calc_live(&p.calcs) < p.calcs.sweep_at {
 		return
 	}
 	pools_sweep(ui)
@@ -415,9 +425,7 @@ pools_sweep :: proc(ui: ^UI) {
 	// The expressions inside the records that stay.
 	for r, k in p.radii.items do if m.radii[k] do for pair in r do for l in pair do calc_mark(calcs, l)
 	for &t, k in p.transforms.items do if m.transforms[k] {
-		for op in t.list.ops[:t.list.count] do if op.kind == .Translate {
-			for a in 0 ..< 2 do if op.units[a] == .Calc do calcs[int(op.v[a])] = true
-		}
+		calc_mark_transform(calcs, &t.list)
 		for l in t.translate do calc_mark(calcs, l)
 		for l in t.origin do calc_mark(calcs, l)
 	}
@@ -427,6 +435,7 @@ pools_sweep :: proc(ui: ^UI) {
 		for l in b.outset.lengths do calc_mark(calcs, l)
 	}
 	for o, k in p.positions.items do if m.positions[k] do for off in o do calc_mark(calcs, off.len)
+	calc_mark_parsed(ui, calcs)
 	calc_sweep(ui, calcs)
 	pool_sweep(&p.filters, m.filters, ui.allocator)
 	pool_sweep(&p.transforms, m.transforms, ui.allocator)
@@ -442,7 +451,7 @@ pools_sweep :: proc(ui: ^UI) {
 pool_records :: proc(ui: ^UI) -> int {
 	p := &ui.pools
 	return pool_live(&p.filters) + pool_live(&p.transforms) + pool_live(&p.shadows) + pool_live(&p.border_images) +
-		pool_live(&p.decorations) + pool_live(&p.radii) + pool_live(&p.positions) + p.calcs.computed
+		pool_live(&p.decorations) + pool_live(&p.radii) + pool_live(&p.positions) + calc_live(&p.calcs)
 }
 
 // --- Reading and writing a style's records ---

@@ -86,7 +86,7 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	}
 	srcs := make([dynamic]string, context.temp_allocator)
 	for d in ff.decls {
-		comps, err := split_components(d.value)
+		comps, err := descriptor_components(ui, d.value)
 		if err != "" do return err
 		switch strings.to_lower(d.name, context.temp_allocator) {
 		case "font-family":

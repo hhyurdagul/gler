@@ -397,14 +397,14 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 	gap := gap_along(ui, s, axis, room)
 	fixed_size :: proc(ui: ^UI, s: ^Style, tr: Grid_Track, ref: f32) -> f32 {
 		if tr.max.kind == .Length {
-			if v, ok := track_px(ui, s, tr.max.len, ref); ok {
+			if v, ok := resolve(ui, tr.max.len, ref); ok {
 				if tr.min.kind == .Length {
-					if m, ok2 := track_px(ui, s, tr.min.len, ref); ok2 do return max(v, m)
+					if m, ok2 := resolve(ui, tr.min.len, ref); ok2 do return max(v, m)
 				}
 				return v
 			}
 		}
-		if v, ok := track_px(ui, s, tr.min.len, ref); ok do return v
+		if v, ok := resolve(ui, tr.min.len, ref); ok do return v
 		return 0
 	}
 	others: f32

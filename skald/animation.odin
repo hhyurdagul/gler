@@ -19,7 +19,8 @@ import css "css"
 // Missing 0% and 100% keyframes use the property's underlying value.
 // Properties that interpolate (see transition.odin) do so like transitions;
 // the others flip half way. Later animations in the list win; a property an
-// animation drives does not transition. No animation events reach the app.
+// animation drives does not transition. The app hears of iterations and ends
+// (Animation_Iteration, Animation_End).
 
 Anim_Direction :: enum u8 {
 	Normal,
@@ -205,11 +206,11 @@ parse_animation :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynami
 			have: bit_set[enum {Name, Duration, Delay, Timing, Count, Dir, Fill, State}]
 			for c in item {
 				if c.tok.kind == .Dimension {
-					ms, terr := parse_time(c, name, .Duration in have)
+					ms, terr := parse_time(c, name, true)
 					if terr != "" do return terr
-					if .Duration not_in have {
+					if .Duration not_in have && ms >= 0 {
 						duration, have = ms, have + {.Duration}
-					} else if .Delay not_in have {
+					} else if .Delay not_in have { // a negative time is no duration
 						delay, have = ms, have + {.Delay}
 					} else {
 						return "'animation' takes at most two times (duration, then delay)"
@@ -326,7 +327,7 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 				case contains_var(d.value):
 					fail(errors, sheet, &d, "var() is not supported in @keyframes", alloc)
 				case d.name == "animation-timing-function":
-					comps, cerr := split_components(d.value)
+					comps, cerr := descriptor_components(ui, d.value)
 					tf: Timing
 					ok := false
 					if cerr == "" && len(comps) == 1 do tf, ok, _ = parse_timing(comps[0])
@@ -403,13 +404,25 @@ drop_animation :: proc(ui: ^UI, k: int) {
 	unordered_remove(&ui.animations, k)
 }
 
+// An event's copy of animation name `name`: the list that holds it can be
+// swept before the app reads the event, which promises it while the UI is.
+@(private = "file")
+animation_event_name :: proc(ui: ^UI, name: string) -> string {
+	if ui.animation_names == nil do ui.animation_names = make(map[string]bool, ui.allocator)
+	kept, _, new, _ := map_entry(&ui.animation_names, name)
+	if new do kept^ = clone(name, ui.allocator)
+	return kept^
+}
+
 // Progress (0..1, direction applied) at `t` ms after the delay; active =
 // false when the animation has no effect (no fill outside its run); ended
-// once past its active duration. In f64: an endless animation that runs for
+// once past its active duration; `before` as `ease` takes it: held at its
+// first keyframe before it runs forwards, or at the last one of a reversed
+// iteration. In f64: an endless animation that runs for
 // weeks (2e9 ms) keeps its phase to the millisecond (f32 holds that many ms
 // to the next 256).
 @(private)
-animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Direction, fill: Fill_Mode) -> (progress: f32, active, ended: bool) {
+animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Direction, fill: Fill_Mode) -> (progress: f32, active, ended, before: bool) {
 	directed :: proc(local: f32, iter: f64, dir: Anim_Direction) -> f32 {
 		odd := math.mod(iter, 2) == 1
 		switch dir {
@@ -421,12 +434,12 @@ animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Directio
 		return local
 	}
 	if t < 0 {
-		if fill == .Backwards || fill == .Both do return directed(0, 0, dir), true, false
-		return 0, false, false
+		if fill == .Backwards || fill == .Both do return directed(0, 0, dir), true, false, directed(0, 0, dir) == 0
+		return 0, false, false, false
 	}
 	total := f64(INFINITE) if count == INFINITE else f64(duration) * f64(count)
 	if t >= total {
-		if fill != .Forwards && fill != .Both do return 0, false, true
+		if fill != .Forwards && fill != .Both do return 0, false, true, false
 		// Where the last iteration stopped.
 		iter := math.floor(count)
 		local := count - iter
@@ -434,12 +447,12 @@ animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Directio
 			iter -= 1
 			local = 1
 		}
-		return directed(local, f64(iter), dir), true, true
+		return directed(local, f64(iter), dir), true, true, directed(1, f64(iter), dir) == 0
 	}
 	d := f64(duration)
 	iter := math.floor(t / d)
 	local := f32((t - iter * d) / d)
-	return directed(local, iter, dir), true, false
+	return directed(local, iter, dir), true, false, false
 }
 
 // Notes the properties node `i`'s animations set (Node_Ext.animated): a
@@ -450,16 +463,22 @@ set_animated :: proc(ui: ^UI, i: u32, set: Prop_Set) {
 	make_ext(ui, i).animated = set
 }
 
-// Advances node `i`'s animations at the clock and writes their values into
-// `s` (its style with transitions applied); `parent` resolves `inherit`.
-// `hidden`: `display: none` hides the node (itself or an ancestor), which
-// ends every animation; they start over when it is shown.
+// An animation with an effect now.
 @(private)
-animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool) {
-	if s.animation_name == 0 && ui.nodes[i].animations == 0 {
-		set_animated(ui, i, {})
-		return
-	}
+Active_Animation :: struct {
+	kf:       ^Compiled_Keyframes,
+	progress: f32,
+	before:   bool, // as `ease` takes it
+	timing:   Timing,
+}
+
+// Advances node `i`'s animations (its cascaded style is `s`) at the clock:
+// the ones with an effect, on the temp allocator, and the properties they
+// set. `hidden`: `display: none` hides the node (itself or an ancestor),
+// which ends every animation; they start over when it is shown.
+@(private)
+animations_advance :: proc(ui: ^UI, i: u32, s: ^Style, hidden: bool) -> (active: []Active_Animation, animated: Prop_Set) {
+	if s.animation_name == 0 && ui.nodes[i].animations == 0 do return
 	names := anim_names(ui, s.animation_name)
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		a := &ui.animations[k]
@@ -467,12 +486,9 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		// A hidden node ends every animation; a renamed slot ends its own.
 		if hidden || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
 	}
-	if hidden {
-		set_animated(ui, i, {})
-		return
-	}
+	if hidden do return
 	now := clock_ms(ui)
-	animated: Prop_Set
+	list := make([dynamic]Active_Animation, 0, len(names), context.temp_allocator)
 	for name, slot in names {
 		if name == "" do continue
 		kf := find_keyframes(ui, name)
@@ -505,17 +521,17 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		delay := f32(list_at(anim_times(ui, s.animation_delay), slot))
 		count := list_at(anim_counts(ui, s.animation_count), slot)
 		if duration <= 0 && count == INFINITE do count = 1 // an endless zero-length animation is over at once, at its end state
-		progress, active, ended := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
+		progress, has_effect, ended, before := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
 		// The app hears of each iteration after the first, and of the end.
 		if !paused && !ended && elapsed >= i64(delay) && duration > 0 {
 			if iter := int((f64(elapsed) - f64(delay)) / f64(duration)); iter > a.iteration {
 				a.iteration = iter
-				append(&ui.events, Event{kind = .Animation_Iteration, node = a.node, text = a.name, index = iter})
+				append(&ui.events, Event{kind = .Animation_Iteration, node = a.node, text = animation_event_name(ui, a.name), index = iter})
 			}
 		}
 		if ended && !a.ended && !paused {
 			a.ended = true
-			append(&ui.events, Event{kind = .Animation_End, node = a.node, text = a.name})
+			append(&ui.events, Event{kind = .Animation_End, node = a.node, text = animation_event_name(ui, a.name)})
 		} else if !ended {
 			a.ended = false
 		}
@@ -525,18 +541,28 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 			if settled do ui.nodes[i].animating -= 1
 			else do ui.nodes[i].animating += 1
 		}
-		if active do apply_keyframes(ui, i, s, parent, kf, progress, list_at(anim_timings(ui, s.animation_timing), slot), &animated)
+		if !has_effect do continue
+		append(&list, Active_Animation{kf, progress, before, list_at(anim_timings(ui, s.animation_timing), slot)})
+		for bits, word in kf.props.bits do animated.bits[word] |= bits
 	}
+	return list[:], animated
+}
+
+// Writes the values of node `i`'s animations (`animations_advance`) into
+// `s`, its style with transitions applied; `parent` resolves `inherit`.
+@(private)
+animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: []Active_Animation, animated: Prop_Set) {
 	set_animated(ui, i, animated)
+	for &a in active do apply_keyframes(ui, i, s, parent, &a)
 	for p in ([]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}) do if prop_has(animated, p) {
 		decorations_in_effect(ui, s, parent)
 		break
 	}
 }
 
-// Each property `kf` names, at `progress` through it, into `s`.
+// Each property the keyframes of `active` name, at its progress, into `s`.
 @(private)
-apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compiled_Keyframes, progress: f32, timing: Timing, animated: ^Prop_Set) {
+apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Active_Animation) {
 	interpolates := INTERPOLATES
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
@@ -544,18 +570,18 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 	// their containers from its parent up.
 	cq_begin(ui, ui.nodes[i].parent)
 	ui.units.cq_vertical = is_vertical(s.writing_mode)
-	for &tr in kf.tracks {
+	progress := active.progress
+	for &tr in active.kf.tracks {
 		p, pts := tr.prop, tr.points
 		j := 0
 		for j < len(pts) - 2 && pts[j + 1].offset <= progress do j += 1
 		a, b := pts[j], pts[j + 1]
 		local: f32 = 1
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
-		eased := ease(a.timing if a.has_timing else timing, local)
+		eased := ease(a.timing if a.has_timing else active.timing, local, active.before)
 		sa, sb := base, base
 		if a.value != nil do apply_specified(ui, &sa, p, a.value, parent, &initial)
 		if b.value != nil do apply_specified(ui, &sb, p, b.value, parent, &initial)
-		prop_incl(animated, p)
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(ui, &sa, p)
 			vb, kb, okb := anim_get(ui, &sb, p)

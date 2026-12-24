@@ -239,8 +239,11 @@ anim_destroy :: proc(ui: ^UI) {
 	for &l in ui.anim_lists do anim_list_free(ui, &l)
 	delete(ui.anim_lists)
 	delete(ui.transitions)
+	delete(ui.transition_at)
 	delete(ui.smooth)
 	delete(ui.animations)
+	for name in ui.animation_names do delete(name, ui.allocator)
+	delete(ui.animation_names)
 	delete(ui.anim_base)
 }
 
@@ -297,11 +300,11 @@ parse_transition :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 			have_prop, have_duration, have_delay, have_timing, none: bool
 			for c in item {
 				if c.tok.kind == .Dimension || c.tok.kind == .Number {
-					ms, terr := parse_time(c, name, have_duration)
+					ms, terr := parse_time(c, name, true)
 					if terr != "" do return terr
-					if !have_duration {
+					if !have_duration && ms >= 0 {
 						duration, have_duration = ms, true
-					} else if !have_delay {
+					} else if !have_delay { // a negative time is no duration
 						delay, have_delay = ms, true
 					} else {
 						return "'transition' takes at most two times (duration, then delay)"
@@ -444,13 +447,17 @@ parse_timing :: proc(c: Component) -> (t: Timing, ok: bool, err: string) {
 
 // --- Running ---
 
-// Eased progress for linear progress `x` in 0..1.
+// Eased progress for linear progress `x` in 0..1. `before` (CSS Easing's
+// before flag): the time is short of `x` or going away from it, so a step
+// exactly there is not taken yet.
 @(private)
-ease :: proc(t: Timing, x: f32) -> f32 {
+ease :: proc(t: Timing, x: f32, before := false) -> f32 {
 	switch t.kind {
 	case .Steps:
 		n := t.steps
-		step := i32(math.floor(x * f32(n)))
+		at := x * f32(n)
+		step := i32(math.floor(at))
+		if before && f32(step) == at do step -= 1
 		if t.jump == .Start || t.jump == .Both do step += 1
 		jumps := n
 		switch t.jump {
@@ -488,7 +495,7 @@ ease :: proc(t: Timing, x: f32) -> f32 {
 // The value of a running transition at clock `now`.
 @(private)
 transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
-	if now <= r.start do return r.from
+	if now < r.start do return r.from // (at the start an easing can be past 0: step-start)
 	if r.duration <= 0 || now >= r.start + r.duration do return r.to
 	e := ease(r.timing, f32(now - r.start) / f32(r.duration))
 	return r.from + (r.to - r.from) * e
@@ -695,10 +702,10 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Padding_Right:     return {s.padding[1], s.padding_pct[1], 0, 0}, .Px, s.edge_calc[1] == 0
 	case .Padding_Bottom:    return {s.padding[2], s.padding_pct[2], 0, 0}, .Px, s.edge_calc[2] == 0
 	case .Padding_Left:      return {s.padding[3], s.padding_pct[3], 0, 0}, .Px, s.edge_calc[3] == 0
-	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, s.edge_calc[4] == 0
-	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0
-	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0
-	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0
+	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, s.edge_calc[4] == 0 && !s.margin_auto[0]
+	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0 && !s.margin_auto[1]
+	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0 && !s.margin_auto[2]
+	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0 && !s.margin_auto[3]
 	// A percentage gap (stored negated) interpolates only with another.
 	// (A calc() gap interpolates when it is one `px + %` term, with another.)
 	case .Row_Gap:           return gap_anim(ui, s, 0)
@@ -782,7 +789,7 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Opacity:           s.opacity = clamp(x, 0, 1)
 	case .Flex_Grow:         s.flex_grow = max(x, 0)
 	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
-	case .Font_Size:         s.font_size = max(x, 0)
+	case .Font_Size:         s.font_size = limit_font_size(x)
 	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
 	case .Width:             s.width = anim_length(v, nn, unit, true, ui)
 	case .Height:            s.height = anim_length(v, nn, unit, true, ui)
@@ -796,8 +803,8 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Word_Spacing:      s.word_spacing = x
 	case .Font_Stretch:      s.font_stretch = nn
 	case .Visibility:        s.visibility = .Visible if x > 0 else .Hidden
-	case .Order:             s.order = i32(math.round(clamp(x, -1e6, 1e6)))
-	case .Z_Index:           s.z_index, s.has_z = i32(math.round(clamp(x, -2147483520, 2147483520))), true
+	case .Order:             s.order = i32(math.floor(clamp(x, -1e6, 1e6) + 0.5)) // (a half rounds up, CSS Values)
+	case .Z_Index:           s.z_index, s.has_z = i32(math.floor(f64(clamp(x, -2147483520, 2147483520)) + 0.5)), true
 	case .Text_Decoration_Color:     s.decoration.color = color(v)
 	case .Text_Decoration_Thickness: s.decoration.thickness = {nn, unit}
 	case .Text_Indent:       s.text_indent = anim_length(v, x, unit, false, ui)
@@ -859,9 +866,26 @@ transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, ti
 }
 
 @(private)
+transition_key :: #force_inline proc(i: u32, p: Prop) -> u64 {
+	return u64(i) << 16 | u64(p)
+}
+
+@(private)
 find_transition :: proc(ui: ^UI, i: u32, p: Prop) -> int {
-	for &r, k in ui.transitions do if r.node.index == i && r.prop == p && valid(ui, r.node) do return k
-	return -1
+	if ui.nodes[i].transitions == 0 do return -1
+	k, ok := ui.transition_at[transition_key(i, p)]
+	return k if ok && ui.transitions[k].node.gen == ui.nodes[i].gen else -1
+}
+
+@(private)
+add_transition :: proc(ui: ^UI, r: Running_Transition) {
+	if ui.transitions == nil {
+		ui.transitions = make([dynamic]Running_Transition, ui.allocator)
+		ui.transition_at = make(map[u64]int, ui.allocator)
+	}
+	append(&ui.transitions, r)
+	ui.transition_at[transition_key(r.node.index, r.prop)] = len(ui.transitions) - 1
+	ui.nodes[r.node.index].transitions += 1
 }
 
 // Ends transition `k` having run to its end: the app hears of it.
@@ -874,16 +898,24 @@ end_transition :: proc(ui: ^UI, k: int) {
 
 @(private)
 drop_transition :: proc(ui: ^UI, k: int) {
-	i := ui.transitions[k].node.index
-	if valid(ui, ui.transitions[k].node) do ui.nodes[i].transitions -= 1
+	r := &ui.transitions[k]
+	if valid(ui, r.node) do ui.nodes[r.node.index].transitions -= 1
+	// A removed node's slot, reused, can have one of its own under the key.
+	key := transition_key(r.node.index, r.prop)
+	if ui.transition_at[key] == k do delete_key(&ui.transition_at, key)
 	unordered_remove(&ui.transitions, k)
+	if k == len(ui.transitions) do return
+	moved := &ui.transitions[k]
+	key = transition_key(moved.node.index, moved.prop)
+	if ui.transition_at[key] == len(ui.transitions) do ui.transition_at[key] = k
 }
 
 // Starts, retargets, advances and ends the transitions of node `i`, whose
 // freshly cascaded style is `s` (the target); `s` leaves with the values to
 // show now. `hidden`: `display: none` hides the node (itself or an ancestor).
+// `animating`: what its animations set in this pass.
 @(private)
-transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
+transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, animating: Prop_Set) {
 	n := &ui.nodes[i]
 	first := .Styled not_in n.marks
 	n.marks += {.Styled}
@@ -891,15 +923,17 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	if first || hidden.now || hidden.was {
 		// No before-change style to start from (a node inside a display: none
 		// subtree has no style, on the side that is hidden): nothing animates.
-		for k := len(ui.transitions) - 1; k >= 0; k -= 1 do if ui.transitions[k].node.index == i do drop_transition(ui, k)
+		if n.transitions > 0 do for p in ANIMATABLE do if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 		return
 	}
 	old := n.style
 	now := clock_ms(ui)
-	animated := node_ext(ui, i).animated
+	was_animated := node_ext(ui, i).animated
 	for p in ANIMATABLE {
-		// An animation drives it: no transition (it would fight the animation).
-		if prop_has(animated, p) {
+		// An animation drives it (or did until this pass: what showed was the
+		// animation's), or the size the user dragged the box to
+		// (finish_style): no transition (it would fight them).
+		if prop_has(animating, p) || prop_has(was_animated, p) || (n.resized != {} && resize_sets(ui, i, p)) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
@@ -983,9 +1017,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		if k >= 0 {
 			ui.transitions[k] = r
 		} else {
-			if ui.transitions == nil do ui.transitions = make([dynamic]Running_Transition, ui.allocator)
-			append(&ui.transitions, r)
-			n.transitions += 1
+			add_transition(ui, r)
 		}
 		anim_set(ui, s, p, transition_value(&r, now), kind)
 	}
@@ -995,6 +1027,22 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		if n.parent != 0 do parent = &ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
+}
+
+// Whether the size the user resized node `i` to sets property `p`.
+@(private)
+resize_sets :: proc(ui: ^UI, i: u32, p: Prop) -> bool {
+	r := ui.nodes[i].resized
+	#partial switch p {
+	case .Width:  return r.x > 0
+	case .Height: return r.y > 0
+	case .Flex_Basis, .Flex_Grow:
+		parent := ui.nodes[i].parent
+		if parent == 0 do return false
+		ps := &ui.nodes[parent].style
+		return ps.display != .Grid && r[main_axis(ps)] > 0
+	}
+	return false
 }
 
 // Lists of different lengths interpolate (CSS): the shorter one is padded
@@ -1059,7 +1107,7 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
 	for k := len(ui.transitions) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.transitions[k].node) do unordered_remove(&ui.transitions, k)
+		if !valid(ui, ui.transitions[k].node) do drop_transition(ui, k)
 	}
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)
@@ -1075,20 +1123,24 @@ transition_tick :: proc(ui: ^UI) {
 		moves: bool,
 	}
 	nodes := make(map[u32]Ticking, context.temp_allocator)
+	order := make([dynamic]u32, context.temp_allocator) // as met: a map's order changes from run to run, and events follow it
 	for &r in ui.transitions {
-		_, t, _, _ := map_entry(&nodes, r.node.index)
+		_, t, new, _ := map_entry(&nodes, r.node.index)
+		if new do append(&order, r.node.index)
 		prop_incl(&t.props, r.prop)
 		t.moves ||= r.start <= now
 	}
 	for &a in ui.animations {
-		_, t, _, _ := map_entry(&nodes, a.node.index)
+		_, t, new, _ := map_entry(&nodes, a.node.index)
+		if new do append(&order, a.node.index)
 		if kf := find_keyframes(ui, a.name); kf != nil do for w in 0 ..< len(t.props.bits) do t.props.bits[w] |= kf.props.bits[w]
 		t.moves ||= !a.settled && animation_wait_ms(ui, &a, now) == 0
 	}
 	// Every restyle is marked before any node takes the short way: one
 	// inside a marked subtree is left to the restyle.
 	fast := make([dynamic]u32, context.temp_allocator)
-	for i, t in nodes {
+	for i in order {
+		t := nodes[i]
 		if !t.moves do continue
 		if tick_restyles(ui, i, t.props, TICK_REACH) {
 			mark_restyle(ui, i)

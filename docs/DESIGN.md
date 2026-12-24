@@ -1361,12 +1361,9 @@ property: `docs/CSS.md`.
   new interned `.Calc` expression of px and % that layout resolves with
   `resolve` (`calc_px`, against the percentage's basis). Paddings and
   margins keep a linear expression as their px and % parts, anything else in
-  `Style.edge_calc`. The computed expressions are swept with the other
-  style records (`pools_sweep` marks the `.Calc` lengths of styles and
-  records); the parsed ones live as long as the UI. The lists stages
-  evaluate at paint (background positions and sizes, gradient stops,
-  clip-path shapes) keep the parsed expression and evaluate it with the
-  node's font size (`bg_px`). Transitions interpolate a `px + %` term's
+  `Style.edge_calc`. The expressions, parsed and computed, are swept with
+  the other style records (`pools_sweep` marks the `.Calc` lengths of
+  styles, records, sheets' values, `var()` parses and lists). Transitions interpolate a `px + %` term's
   parts apart (`anim_get4`, `Length_Unit.Calc` as the kind) and change other
   expressions at once.
 - Generated content (`generated.odin`): after styling, `generate_content`
@@ -1461,11 +1458,13 @@ property: `docs/CSS.md`.
   says where their containers are searched from (`cq_begin`), the cascade
   measures them as for queries and notes that units read them
   (`Container_Size.units`), and `container_sync` restyles a container's
-  subtree when its size changes along an axis it contains. Values kept
-  with their units until layout or paint (background and mask lists, grid
-  tracks, clip-path shapes, object-position) get a copy with their
-  container units resolved (`cq_bg_list` and kin), only in a UI whose
-  sheets hold some (`Container_Queries.units`).
+  subtree when its size changes along an axis it contains.
+- The lists styles share (backgrounds and masks, grid tracks, clip-path
+  shapes) are parsed with their units. One with lengths relative to the
+  element (`em`, `rem`, viewport and container units) computes to a copy
+  that has them in px (`computed_bg_list` and kin, container.odin), so what
+  changes them changes the style: it lays out, transitions and inherits as
+  px.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
   An element substitutes the `var()` references of its own custom properties
   (`resolve_var`, `cascade.odin`) and children inherit the result. A

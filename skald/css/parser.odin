@@ -203,16 +203,21 @@ Selector :: struct {
 	pseudo_element: Pseudo_Element,
 	specificity:    u32, // ids << 16 | classes+pseudos << 8 | types (+ pseudo-element)
 	reach:          Selector_Reaches,
+	expanded:       u32,    // its compounds, those of its arguments and of each `&` included
 	text:           string,
 }
 
 // Deepest nesting the parser accepts; past it the block or selector is
 // reported as an error instead of recursing further. Rules: style rules and
-// @media / @supports blocks inside each other (browsers allow the same 128).
+// @media / @supports blocks inside each other (browsers allow the same 128),
+// and layers (`@layer a.b.c` is three deep).
 // Selectors and conditions: `:not(`/`:is(`/`:where(`/`:has(`/`:nth-child(... of`
 // inside each other, and parenthesized @media / @supports conditions.
 MAX_RULE_DEPTH :: 128
 MAX_NESTING_DEPTH :: 128
+// The most compounds a selector stands for with every `&` written out: each
+// level of `& &` doubles them, and with them the time to match it.
+MAX_SELECTOR_EXPANDED :: 16384
 
 // Parses `source` into rules. Everything, including a copy of the source, is
 // owned by the returned stylesheet; free it with `destroy`.
@@ -572,6 +577,12 @@ layer_name_valid :: proc(p: ^Parser, toks: []Token, at: Token) -> bool {
 		error_at(p, toks[len(toks) - 1], "a layer name cannot end with '.'")
 		return false
 	}
+	depth := len(toks) / 2 + 1
+	for l := p.layer; l >= 0; l = p.layers[l].parent do depth += 1
+	if depth > MAX_RULE_DEPTH {
+		error_at(p, toks[0], "layers are nested too deeply (at most %d levels)", MAX_RULE_DEPTH)
+		return false
+	}
 	return true
 }
 
@@ -915,14 +926,15 @@ parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
 			value = trim_ws(bang[:m - 1])
 		}
 	}
-	if len(value) == 0 {
+	custom := strings.has_prefix(name_tok.text, "--")
+	if len(value) == 0 && !custom { // (`--x:;` is a value: var(--x) is nothing)
 		error_at(p, name_tok, "empty value for '%s'", name_tok.text)
 		return {}, false
 	}
 	return Declaration {
-		name       = name_tok.text if strings.has_prefix(name_tok.text, "--") else ascii_lower(name_tok.text, context.allocator),
+		name       = name_tok.text if custom else ascii_lower(name_tok.text, context.allocator),
 		value      = value,
-		value_text = p.src[value[0].pos:value[len(value) - 1].end],
+		value_text = p.src[value[0].pos:value[len(value) - 1].end] if len(value) > 0 else "",
 		important  = important,
 		line       = name_tok.line,
 		col        = name_tok.col,
@@ -1289,6 +1301,14 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 		inject_at(&compounds, 0, Compound{combinator = .None, fns = amp, line = toks[0].line, col = toks[0].col})
 		add_max(p.nest, &ids, &cls, &types)
 		for a in p.nest do sel.reach += a.reach
+	}
+	sel.expanded = u32(len(compounds))
+	for c in compounds do for f in c.fns do for a in f.args {
+		sel.expanded += a.expanded
+		if sel.expanded > MAX_SELECTOR_EXPANDED {
+			error_at(p, toks[0], "selector stands for too many (at most %d compound selectors with every '&' written out)", MAX_SELECTOR_EXPANDED)
+			return {}, false
+		}
 	}
 	sel.compounds = slice.clone(compounds[:])
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)

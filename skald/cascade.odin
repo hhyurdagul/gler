@@ -217,7 +217,6 @@ Compiled_Rule :: struct {
 	elements:  css.Pseudo_Elements, // its selectors' pseudo-elements (.None: the node itself)
 	media:     []^css.Condition,    // the @media blocks around it
 	active:    bool,                // they all match now (media_sync)
-	order:     u32,                 // its first declaration's position among its sheet's declarations (cascade order)
 	containers: []^css.Condition,   // the @container blocks around it: each node tests them (container_rule_holds)
 	layer:     i32,                 // its cascade layer, an index into its sheet's `parsed.layers`; -1: none
 }
@@ -320,7 +319,6 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 
 	// Lists grow on the temp allocator; the sheet keeps them at their length.
 	rules := make([dynamic]Compiled_Rule, context.temp_allocator)
-	decl_order: u32
 	rule_loop: for &r in parsed.rules {
 		media := make([dynamic]^css.Condition, context.temp_allocator)
 		containers := make([dynamic]^css.Condition, context.temp_allocator)
@@ -379,10 +377,18 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		}
 		append(&rules, Compiled_Rule{
 			selectors = slice.clone(sels[:], alloc), decls = slice.clone(decls[:], alloc), elements = elements,
-			media = slice.clone(media[:], alloc), active = len(media) == 0, order = decl_order,
+			media = slice.clone(media[:], alloc), active = len(media) == 0,
 			containers = slice.clone(containers[:], alloc), layer = r.layer,
 		})
-		decl_order += u32(len(decls))
+	}
+	// An @media block may hold no rule but name a layer, which it orders
+	// while it holds (layer_order).
+	layer_loop: for u in parsed.layer_uses {
+		for c in u.conditions do if c.kind == .Supports && !c.holds do continue layer_loop
+		for c in u.conditions do if c.kind == .Media && c not_in checked {
+			checked[c] = true
+			if err := media_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@media %s: %s", c.text, err, allocator = alloc)})
+		}
 	}
 	// Conditions no rule kept are still read after layouts (container_sync):
 	// checked too, their errors unreported, as nothing they hold applies.
@@ -492,15 +498,14 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != ""
 		case .Checked:           ok = .Checked in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
-			if ui.nodes[i].parent == 0 do return false
 			if note do note_siblings_read(ui, i, positions = true)
 			#partial switch p {
 			case .First_Child:   ok = sibling(ui, i, false) == 0
 			case .Last_Child:    ok = sibling(ui, i, true) == 0
 			case .Only_Child:    ok = sibling(ui, i, false) == 0 && sibling(ui, i, true) == 0
-			case .First_Of_Type: ok = type_position(ui, i, false) == 1
-			case .Last_Of_Type:  ok = type_position(ui, i, true) == 1
-			case .Only_Of_Type:  ok = type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
+			case .First_Of_Type: ok = child_position(ui, i, false, of_type = true) == 1
+			case .Last_Of_Type:  ok = child_position(ui, i, true, of_type = true) == 1
+			case .Only_Of_Type:  ok = child_position(ui, i, false, of_type = true) == 1 && child_position(ui, i, true, of_type = true) == 1
 			}
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
@@ -517,18 +522,17 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Is, .Where: ok = any_selector(ui, i, fn.args, note)
 		case .Has:       ok = has_relative(ui, i, fn.args, note)
 		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
-			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args, note)) do return false
+			if len(fn.args) > 0 && !any_selector(ui, i, fn.args, note) do return false
 			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
 			n: i32 = 1
-			if (fn.kind == .Nth_Child || fn.kind == .Nth_Last_Child) && len(fn.args) == 0 {
-				n = child_position(ui, i, from_end) // counted once for all the siblings
+			// Counted once for all the siblings, but for `of S`.
+			if fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type {
+				n = child_position(ui, i, from_end, of_type = true)
+			} else if len(fn.args) == 0 {
+				n = child_position(ui, i, from_end)
 			} else {
-				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) {
-					if (fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type) && ui.nodes[s].kind != kind do continue
-					if len(fn.args) > 0 && !any_selector(ui, s, fn.args, note) do continue
-					n += 1
-				}
+				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if any_selector(ui, s, fn.args, note) do n += 1
 			}
 			// n = a*k + b for some k >= 0.
 			ok = n == fn.b if fn.a == 0 else (n - fn.b) % fn.a == 0 && (n - fn.b) / fn.a >= 0
@@ -552,34 +556,42 @@ note_siblings_read :: #force_inline proc(ui: ^UI, i: u32, positions := false, st
 }
 
 // Where children stand among their siblings (generated boxes left out),
-// 1-based from the start and from the end, numbered a parent's children at a
-// time and kept while the tree's links stay (`tree_gen`): :nth-child over a
-// long list counts each child once, not its earlier siblings again for each.
+// 1-based from the start and from the end, then the same among those of
+// their kind, numbered a parent's children at a time and kept while the
+// tree's links stay (`tree_gen`): :nth-child over a long list counts each
+// child once, not its earlier siblings again for each.
 @(private)
 Child_Positions :: struct {
 	gen: u64,
-	at:  map[u32][2]i32,
+	at:  map[u32][4]i32,
 }
 
 @(private)
-child_position :: proc(ui: ^UI, i: u32, from_end: bool) -> i32 {
+child_position :: proc(ui: ^UI, i: u32, from_end: bool, of_type := false) -> i32 {
+	if ui.nodes[i].parent == 0 do return 1 // the root has no siblings
 	m := &ui.positions
-	if m.at.allocator.procedure == nil do m.at = make(map[u32][2]i32, ui.allocator)
+	if m.at.allocator.procedure == nil do m.at = make(map[u32][4]i32, ui.allocator)
 	if m.gen != ui.tree_gen {
 		clear(&m.at)
 		m.gen = ui.tree_gen
 	}
-	if p, ok := m.at[i]; ok do return p[1] if from_end else p[0]
-	count: i32
-	for c := ui.nodes[ui.nodes[i].parent].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do count += 1
-	k: i32
-	for c := ui.nodes[ui.nodes[i].parent].first_child; c != 0; c = ui.nodes[c].next_sibling {
+	which := int(from_end) + 2 * int(of_type)
+	if p, ok := m.at[i]; ok do return p[which]
+	count, k: i32
+	kinds, seen: [Kind]i32
+	first := ui.nodes[ui.nodes[i].parent].first_child
+	for c := first; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) {
+		count += 1
+		kinds[ui.nodes[c].kind] += 1
+	}
+	for c := first; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue
 		k += 1
-		m.at[c] = {k, count - k + 1}
+		kind := ui.nodes[c].kind
+		seen[kind] += 1
+		m.at[c] = {k, count - k + 1, seen[kind], kinds[kind] - seen[kind] + 1}
 	}
-	p := m.at[i]
-	return p[1] if from_end else p[0]
+	return m.at[i][which]
 }
 
 // The previous sibling, or the next one when `next` (generated ::before and
@@ -597,15 +609,6 @@ first_element_child :: proc(ui: ^UI, i: u32) -> u32 {
 	c := ui.nodes[i].first_child
 	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].next_sibling
 	return c
-}
-
-// Node `i`'s 1-based position among its siblings of its kind, counted from
-// the end when `from_end`.
-@(private)
-type_position :: proc(ui: ^UI, i: u32, from_end: bool) -> int {
-	n := 1
-	for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if ui.nodes[s].kind == ui.nodes[i].kind do n += 1
-	return n
 }
 
 @(private)
@@ -661,33 +664,51 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector, note: bool) -> 
 // (`note_siblings_read`); `select` only asks and leaves the tree as it is.
 @(private)
 match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32 = 0) -> bool {
+	return match_compounds(ui, i, compounds, note, anchor) == .Matches
+}
+
+// How a selector fails on a node, so the loops around it stop trying nodes
+// that fail alike: `.z a a a a` would try every choice of ancestors for the
+// `a`s when there is no `.z`.
+@(private)
+Match_Result :: enum u8 {
+	Matches,
+	Fails_Here,
+	Fails_Siblings, // on the node's earlier siblings too
+	Fails_Above,    // on those and on its ancestors too
+}
+
+@(private)
+match_compounds :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32) -> Match_Result {
 	last := len(compounds) - 1
-	if !match_compound(ui, i, &compounds[last], note) do return false
-	if last == 0 do return anchor == 0 || relates(ui, i, anchor, compounds[0].combinator)
+	if !match_compound(ui, i, &compounds[last], note) do return .Fails_Here
+	if last == 0 do return .Matches if anchor == 0 || relates(ui, i, anchor, compounds[0].combinator) else .Fails_Here
 	rest := compounds[:last]
 	switch compounds[last].combinator {
 	case .Child:
 		p := ui.nodes[i].parent
-		return p != 0 && match_selector(ui, p, rest, note, anchor)
+		if p == 0 do return .Fails_Above
+		r := match_compounds(ui, p, rest, note, anchor)
+		return .Fails_Siblings if r == .Fails_Here else r // (siblings have the same parent)
 	case .Descendant:
 		for p := ui.nodes[i].parent; p != 0; p = ui.nodes[p].parent {
-			if match_selector(ui, p, rest, note, anchor) do return true
+			if r := match_compounds(ui, p, rest, note, anchor); r == .Matches || r == .Fails_Above do return r
 		}
-		return false
+		return .Fails_Above
 	case .Next_Sibling:
 		if note do note_siblings_read(ui, i, positions = true, states = true)
 		s := sibling(ui, i, false)
-		return s != 0 && match_selector(ui, s, rest, note, anchor)
+		return match_compounds(ui, s, rest, note, anchor) if s != 0 else .Fails_Siblings
 	case .Subsequent_Sibling:
 		if note do note_siblings_read(ui, i, positions = true, states = true)
 		for s := sibling(ui, i, false); s != 0; s = sibling(ui, s, false) {
-			if match_selector(ui, s, rest, note, anchor) do return true
+			if r := match_compounds(ui, s, rest, note, anchor); r != .Fails_Here do return r
 		}
-		return false
+		return .Fails_Siblings
 	case .None:
-		return true
+		return .Matches
 	}
-	return false
+	return .Fails_Here
 }
 
 // Whether `x` stands in relation `comb` to `anchor` (x is its child,
@@ -711,7 +732,7 @@ relates :: proc(ui: ^UI, x, anchor: u32, comb: css.Combinator) -> bool {
 
 @(private)
 Match :: struct {
-	key:      u64, // important | layer (layer_key) | specificity | sheet | order; ascending = increasing priority
+	key:      u64, // important | layer (layer_key) | specificity | order of appearance; ascending = increasing priority
 	decl:     ^Compiled_Decl,
 	sheet:    ^Sheet,
 	selector: ^css.Selector,
@@ -786,7 +807,10 @@ var_lookup :: proc(ui: ^UI, env: ^Var_Env, name: string) -> ([]css.Token, Var_St
 			case .Unset:    return nil, .Missing // and not the inherited one
 			case .Pending:
 				resolve_var(ui, e, k)
-				if e.vars[k].state == .Resolved do return e.vars[k].value, .Found
+				#partial switch e.vars[k].state {
+				case .Resolved: return e.vars[k].value, .Found
+				case .Unset:    return nil, .Missing
+				}
 				return nil, .Invalid
 			case .Resolving:
 				// A cycle: every entry from this one up the stack is part of it.
@@ -826,6 +850,23 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 	}
 	v.value = buf[:]
 	v.state = .Resolved
+	var_wide_keyword(ui, env.parent, v)
+}
+
+// A custom property whose value (substituted) is just a CSS-wide keyword
+// takes what the keyword means; `parent_env` holds the inherited ones.
+@(private)
+var_wide_keyword :: proc(ui: ^UI, parent_env: ^Var_Env, v: ^Var_Entry) {
+	keyword, wide := css_wide_keyword(v.value)
+	if !wide do return
+	v.value, v.state = nil, .Unset // `initial`: not set, so var(--x, fallback) takes the fallback
+	if keyword == "initial" do return
+	// `inherit`, `unset`: custom properties inherit, the parent's value.
+	if inherited, status := var_lookup(ui, parent_env, v.name); status == .Found {
+		v.value, v.state = inherited, .Resolved
+	} else if status == .Invalid {
+		v.state = .Invalid
+	}
 }
 
 // The declarations that apply to node `i` (or to its pseudo-element
@@ -862,9 +903,10 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, e
 			k += 1
 		}
 		sheet := &ui.sheets[best.sheet]
-		for &d, n in best.rule.decls {
-			order := u64(best.rule.order) + u64(n)
-			key := u64(d.decl.important) << 63 | layer_key(sheet, best.rule, d.decl.important) | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(best.sheet & 0xFF) << 24 | (order & 0xFFFFFF)
+		// The hits come in document order: a declaration's position among
+		// them is its order of appearance.
+		for &d in best.rule.decls {
+			key := u64(d.decl.important) << 63 | layer_key(sheet, best.rule, d.decl.important) | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(len(out))
 			append(out, Match{key = key, decl = &d, sheet = sheet, selector = best.sel})
 		}
 	}
@@ -998,19 +1040,7 @@ custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^V
 	names: map[string]int // past VAR_SCAN_MAX entries: where each name's entry is
 	put :: proc(ui: ^UI, env, parent_env: ^Var_Env, names: ^map[string]int, entry: Var_Entry) {
 		entry := entry
-		if entry.state == .Resolved do if keyword, wide := css_wide_keyword(entry.value); wide {
-			switch keyword {
-			case "initial": // not set: guaranteed-invalid, so var(--x, fallback) takes the fallback
-				entry.value, entry.state = nil, .Unset
-			case "inherit", "unset": // custom properties inherit: the parent's value
-				entry.value, entry.state = nil, .Unset
-				if inherited, status := var_lookup(ui, parent_env, entry.name); status == .Found {
-					entry.value, entry.state = inherited, .Resolved
-				} else if status == .Invalid {
-					entry.state = .Invalid
-				}
-			}
-		}
+		if entry.state == .Resolved do var_wide_keyword(ui, parent_env, &entry)
 		at := -1
 		if names^ != nil {
 			at = names^[entry.name] or_else -1
@@ -1286,8 +1316,12 @@ current_colors_follow :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 @(private)
 finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden: Hidden_Above) -> Style {
 	style := base^
-	transition_apply(ui, i, &style, hidden)
-	animation_apply(ui, i, &style, parent_style, hidden.now)
+	// The style it replaces is one without them: they would transition from
+	// their initial values at every restyle.
+	if is_span(ui.nodes[i].kind) do span_style(&style)
+	active, animated := animations_advance(ui, i, &style, hidden.now)
+	transition_apply(ui, i, &style, hidden, animated)
+	animation_apply(ui, i, &style, parent_style, active, animated)
 	current_colors_follow(ui, i, &style, parent_style)
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animations > 0 {
 		if ui.anim_base == nil do ui.anim_base = make(map[u32]Style, ui.allocator)
