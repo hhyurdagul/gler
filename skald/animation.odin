@@ -206,11 +206,11 @@ parse_animation :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynami
 			have: bit_set[enum {Name, Duration, Delay, Timing, Count, Dir, Fill, State}]
 			for c in item {
 				if c.tok.kind == .Dimension {
-					ms, terr := parse_time(c, name, .Duration in have)
+					ms, terr := parse_time(c, name, true)
 					if terr != "" do return terr
-					if .Duration not_in have {
+					if .Duration not_in have && ms >= 0 {
 						duration, have = ms, have + {.Duration}
-					} else if .Delay not_in have {
+					} else if .Delay not_in have { // a negative time is no duration
 						delay, have = ms, have + {.Delay}
 					} else {
 						return "'animation' takes at most two times (duration, then delay)"

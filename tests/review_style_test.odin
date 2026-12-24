@@ -475,3 +475,32 @@ review_the_root_is_an_only_child :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(found), 0)
 }
+
+// Values Chromium takes that were errors, or computed otherwise (found by
+// comparing computed values of random declarations).
+@(test)
+review_shorthand_and_integer_values_match_chromium :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { transition: margin-top -1s; animation: -300ms spin 2s }
+#b { transition: -200ms 1s opacity; flex: content; order: calc(0.5 - 1); z-index: calc(0.5 - 3) }
+#c { flex: min-content; order: calc(1 / 0); line-clamp: calc(0 / 1) }
+#d { flex: auto }
+`)
+	defer sk.destroy(ui)
+	for id in ([]string{"a", "b", "c", "d"}) do sk.mount(ui, sk.col(id = id))
+	sk.update(ui)
+	for e in sk.style_errors(ui) do testing.expect(t, false, e.message)
+	times :: proc(ui: ^sk.UI, r: sk.Anim_Ref) -> i64 {return ui.anim_lists[r - 1].times[0] if r != 0 else 0}
+	a, b, c, d := style_of(ui, "a"), style_of(ui, "b"), style_of(ui, "c"), style_of(ui, "d")
+	testing.expect_value(t, [2]i64{times(ui, a.transition_duration), times(ui, a.transition_delay)}, [2]i64{0, -1000})
+	testing.expect_value(t, [2]i64{times(ui, a.animation_duration), times(ui, a.animation_delay)}, [2]i64{2000, -300})
+	testing.expect_value(t, [2]i64{times(ui, b.transition_duration), times(ui, b.transition_delay)}, [2]i64{1000, -200})
+	testing.expect_value(t, [2]f32{b.flex_grow, b.flex_shrink}, [2]f32{1, 1})
+	testing.expect_value(t, b.flex_basis, sk.Length{2, .Auto}) // the item's content size
+	testing.expect_value(t, c.flex_basis, sk.Length{1, .Auto})
+	testing.expect_value(t, d.flex_basis, sk.Length{})
+	testing.expect_value(t, b.order, 0)
+	testing.expect_value(t, b.z_index, -2)
+	testing.expect_value(t, c.order, 1000000)
+	testing.expect_value(t, c.line_clamp, 1)
+}

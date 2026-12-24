@@ -362,7 +362,7 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	err: string
 	#partial switch p {
 	case .Order:
-		n := calc_integer(c.tok)
+		n := calc_integer(c.tok, -1e6, 1e6)
 		if c.tok.kind != .Number || !is_integer(n, -1e6, 1e6) do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
 		v = f32(n)
 	case .Font_Stretch:
@@ -385,7 +385,7 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	case .Line_Clamp:
 		if c.tok.kind == .Ident && c.tok.text == "none" {
 			v = f32(0)
-		} else if n := calc_integer(c.tok); c.tok.kind != .Number || !is_integer(n, 1, 1e6) {
+		} else if n := calc_integer(c.tok, 1, 1e6); c.tok.kind != .Number || !is_integer(n, 1, 1e6) {
 			return fmt.tprintf("invalid value %s for 'line-clamp' (none or a positive integer)", css.token_string(c.tok))
 		} else {
 			v = f32(n)
@@ -395,7 +395,7 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	case .Z_Index:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = Keyword(0) // auto: anything but a number
-		} else if n := calc_integer(c.tok); c.tok.kind == .Number && is_integer(n, f64(min(i32)), f64(max(i32))) {
+		} else if n := calc_integer(c.tok, f64(min(i32)), f64(max(i32))); c.tok.kind == .Number && is_integer(n, f64(min(i32)), f64(max(i32))) {
 			v = f32(n)
 		} else {
 			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
@@ -548,12 +548,8 @@ parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, prop
 parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 	grow, shrink: f32 = 1, 1
 	basis := Length{0, .Px}
-	if len(comps) == 1 && comps[0].tok.kind == .Ident {
-		switch comps[0].tok.text {
-		case "none": grow, shrink, basis = 0, 0, {}
-		case "auto": basis = {}
-		case:        return fmt.tprintf("invalid value '%s' for 'flex'", comps[0].tok.text)
-		}
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
+		grow, shrink, basis = 0, 0, {}
 	} else {
 		if len(comps) > 3 do return "'flex' takes at most three values"
 		numbers := 0
@@ -859,11 +855,12 @@ clamp_length :: #force_inline proc(x: f32) -> f32 {
 	return clamp(x, -MAX_LENGTH, MAX_LENGTH)
 }
 
-// The number of token `t` for a property that takes an integer: a calc()
-// result is rounded to one (CSS Values 4), a written number is as it is.
+// The number of token `t` for a property that takes an integer in [lo, hi]:
+// a calc() result is rounded to one (a half up) and clamped to the range
+// (CSS Values 4), a written number is as it is.
 @(private)
-calc_integer :: #force_inline proc(t: css.Token) -> f64 {
-	return math.round(t.num) if t.text == "calc" else t.num
+calc_integer :: #force_inline proc(t: css.Token, lo, hi: f64) -> f64 {
+	return clamp(math.floor(t.num + 0.5), lo, hi) if t.text == "calc" else t.num
 }
 
 // Whether `n` is a whole number in [lo, hi]: checked before any integer cast,

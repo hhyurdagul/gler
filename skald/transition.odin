@@ -300,11 +300,11 @@ parse_transition :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 			have_prop, have_duration, have_delay, have_timing, none: bool
 			for c in item {
 				if c.tok.kind == .Dimension || c.tok.kind == .Number {
-					ms, terr := parse_time(c, name, have_duration)
+					ms, terr := parse_time(c, name, true)
 					if terr != "" do return terr
-					if !have_duration {
+					if !have_duration && ms >= 0 {
 						duration, have_duration = ms, true
-					} else if !have_delay {
+					} else if !have_delay { // a negative time is no duration
 						delay, have_delay = ms, true
 					} else {
 						return "'transition' takes at most two times (duration, then delay)"
