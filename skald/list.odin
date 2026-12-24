@@ -477,17 +477,9 @@ recycle_row :: proc(ui: ^UI, st: ^List_State, row: u32, k: int) {
 	if forget(ui, row, ui.selected) do clear_text_selection(ui)
 	if forget(ui, row, ui.open_dropdown) do close_dropdown(ui)
 	if forget(ui, row, ui.tip_owner) do hide_tooltip(ui)
-	if len(ui.events) > 0 do drop_subtree_events(ui, row)
+	drop_stale_events(ui, row)
 	ui.nodes[row].row_index = i32(k)
 	if st.action.type != nil do ui.nodes[row].action.data = k
-}
-
-// Drops the events not handed to the app yet that report on node `i` or
-// anything below it.
-@(private)
-drop_subtree_events :: proc(ui: ^UI, i: u32) {
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do drop_subtree_events(ui, c)
-	drop_node_events(ui, i)
 }
 
 // Layout of a list's block axis (measure's size for it): its length. A

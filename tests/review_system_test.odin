@@ -345,3 +345,28 @@ review_system_wait_of_a_broken_client_is_dropped :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.control.clients), 0)
 	testing.expect_value(t, len(ui.waiting), 0)
 }
+
+// Removing many nodes looks at the events queued once, not once a node, and
+// keeps the ones about others in order.
+@(test)
+review_system_clearing_nodes_with_events_queued :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	N :: 12_000
+	rows := make([]sk.Desc, N, context.temp_allocator)
+	for &r in rows do r = sk.button("x", Rs_Msg.Go)
+	list := sk.mount(ui, sk.col(children = rows))
+	keep := sk.mount(ui, sk.button("keep", Rs_Msg.Tick))
+	kids := sk.children(ui, list)
+	for k in kids do append(&ui.events, sk.Event{kind = .Change, node = k})
+	append(&ui.events, sk.Event{kind = .Key, node = kids[3]}, sk.Event{kind = .Change, node = keep}, sk.Event{kind = .Close_Request})
+	start := time.tick_now()
+	sk.clear_children(ui, list)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 300 * time.Millisecond, "took %v", took)
+	if testing.expect_value(t, len(ui.events), 3) {
+		testing.expect_value(t, ui.events[0].kind, sk.Event_Kind.Key)
+		testing.expect_value(t, ui.events[1].node, keep)
+		testing.expect_value(t, ui.events[2].kind, sk.Event_Kind.Close_Request)
+	}
+}
