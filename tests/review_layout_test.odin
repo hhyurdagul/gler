@@ -921,6 +921,26 @@ fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).y, 100)
 }
 
+// What a :has() can style is marked once an update: a node that comes to be
+// one of them after that, before the update, is styled all the same.
+@(test)
+has_reaches_nodes_changed_after_it_marked :: proc(t: ^testing.T) {
+	ui := new_ui(".tag { width: 10px } #s:has(.on) .tag { width: 50px }", {300, 300})
+	defer sk.destroy(ui)
+	a, b: sk.Node
+	sk.mount(ui, sk.col(id = "s", children = {sk.col(class = "tag", ref = &a), sk.col(ref = &b)}))
+	sk.update(ui)
+	s := sk.find(ui, "s")
+	on := sk.add(ui, s, sk.col(class = "on"))
+	c := sk.add(ui, s, sk.col(class = "tag"))
+	sk.set_class(ui, b, "tag", true)
+	sk.update(ui)
+	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 50)
+	sk.remove(ui, on)
+	sk.update(ui)
+	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 10)
+}
+
 // A dropdown an app put into another's open popup goes with that popup when a
 // click opens it (its slot then became its own ancestor, and the walk up from
 // it never ended).

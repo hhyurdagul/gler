@@ -183,6 +183,7 @@ UI :: struct {
 	lay_marked:     [dynamic]u32,       // the nodes marked for the next layout (lay_set); past LAY_NOTED_MAX not all
 	lay_moved:      [dynamic]Lay_Moved, // the boxes the layout running moved or resized (lay_note); likewise
 	extents:        map[u32]Scroll_Extent, // per clipping box, what its content reaches (scroll_limit)
+	has_marked:     bool,               // what the sheets' :has()s can style is marked for this update (restyle_has)
 	scroll_whole:   bool,               // something changed what clips or holds what: the next scroll pass is whole
 	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)

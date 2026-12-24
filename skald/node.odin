@@ -601,8 +601,12 @@ restyle_has :: proc(ui: ^UI, i: u32) {
 	has := ui.style_index.has
 	here := Invalidation{self = has.self, siblings = has.siblings}
 	for a := i; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
+	// The descendants of any of them: once an update, a node that changes
+	// after it is marked itself.
+	if ui.has_marked do return
+	ui.has_marked = true
 	has.self, has.siblings = false, false
-	restyle_by(ui, ui.root, &has) // the descendants of any of them
+	restyle_by(ui, ui.root, &has)
 }
 
 // Node `i`'s children were added, removed or reordered: restyles them all

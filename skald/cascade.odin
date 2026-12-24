@@ -1389,6 +1389,7 @@ style_tree :: proc(ui: ^UI) {
 	defer matching_end(ui)
 	root_env: Var_Env
 	style_subtree(ui, ui.root, nil, &root_env)
+	ui.has_marked = false
 }
 
 // Whether `display: none` hides a node's ancestors, in the style the pass
@@ -1542,6 +1543,7 @@ restyle_nodes :: proc(ui: ^UI) {
 	defer matching_end(ui)
 	root_env: Var_Env
 	restyle_walk(ui, ui.root, nil, &root_env, {}, {})
+	ui.has_marked = false
 }
 
 // How a node's style changed, for its children (`restyle_walk`).
