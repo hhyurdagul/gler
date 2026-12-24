@@ -706,3 +706,25 @@ review_a_starting_animation_takes_its_properties :: proc(t: ^testing.T) {
 	testing.expect_value(t, style_of(ui, "a").opacity, 1)
 	testing.expect_value(t, sk.transitions_running(ui, a), 0)
 }
+
+// Borders and shadows that are `currentcolor` under an animated `color`
+// follow it: they started transitions of their own from the color last shown
+// to the one without the animation, at every tick.
+@(test)
+review_animated_color_starts_no_transitions :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes k { from { color: #000000 } to { color: #ffffff } }
+#a { color: #ff0000; border: 1px solid; text-shadow: 1px 1px; transition: all 100ms linear; animation: k 100ms linear infinite }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	for _ in 0 ..< 3 {
+		sk.step_clock(ui, 20)
+		sk.update(ui)
+	}
+	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	s := style_of(ui, "a")
+	testing.expect_value(t, s.color, sk.Color{153, 153, 153, 255})
+	testing.expect_value(t, s.border_colors[0], s.color)
+}

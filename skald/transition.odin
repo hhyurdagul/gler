@@ -929,6 +929,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 	old := n.style
 	now := clock_ms(ui)
 	was_animated := node_ext(ui, i).animated
+	color_moves := prop_has(animating, .Color) || prop_has(was_animated, .Color) || find_transition(ui, i, .Color) >= 0
 	for p in ANIMATABLE {
 		// An animation drives it (or did until this pass: what showed was the
 		// animation's), or the size the user dragged the box to
@@ -944,6 +945,8 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		prev_ok: bool
 		if k >= 0 {
 			prev, prev_kind, prev_ok = ui.transitions[k].to, ui.transitions[k].kind, true
+		} else if color_moves && follows_color(ui, p, &old, s) {
+			continue // what showed was the moving `color`, as what shows next will be
 		} else {
 			prev, prev_kind, prev_ok = anim_get(ui, &old, p)
 		}
@@ -1027,6 +1030,27 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if n.parent != 0 do parent = &ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
+}
+
+// Whether color property `p` is `currentcolor` in both styles, and so shows
+// `color` alone.
+@(private)
+follows_color :: proc(ui: ^UI, p: Prop, a, b: ^Style) -> bool {
+	both := a.current_colors & b.current_colors
+	#partial switch p {
+	case .Border_Top_Color:      return .Border_Top in both
+	case .Border_Right_Color:    return .Border_Right in both
+	case .Border_Bottom_Color:   return .Border_Bottom in both
+	case .Border_Left_Color:     return .Border_Left in both
+	case .Caret_Color:           return .Caret in both
+	case .Outline_Color:         return .Outline in both
+	case .Text_Decoration_Color: return .Decoration in both
+	case .Text_Shadow:
+		la, lb := ui.pools.shadows.items[a.text_shadows], ui.pools.shadows.items[b.text_shadows]
+		for &sh, k in la.items do if sh.current && lb.items[k].current do sh.color = lb.items[k].color
+		return la == lb
+	}
+	return false
 }
 
 // Whether the size the user resized node `i` to sets property `p`.
