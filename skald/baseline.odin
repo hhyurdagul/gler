@@ -101,13 +101,32 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 		// % heights: the box's own height is all that is known before it is arranged.
 		ref: f32 = -1
 		if _, ok := definite_size(lay_box(ui, i), 1, -1); ok do ref = content
-		if wraps(s) {
-			sizes, _ := line_sizes(ui, i, 1)
-			line = sizes[0]
-		}
 		// Its baseline-aligned items' shared baseline.
 		shared, has := f32(0), false
-		for c in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+		if wraps(s) {
+			// Its first line's size too, from the same baselines (asked for
+			// twice at each level, nested rows would take exponential time).
+			line = 0
+			group := NO_GROUP
+			aboves := make([]f32, len(kids), context.temp_allocator)
+			for c, k in kids {
+				size := ui.nodes[c].fit[1]
+				if aligns_baseline(&ui.nodes[c].style, s) {
+					above, below := item_baseline(ui, c, size)
+					aboves[k] = above
+					group = {max(group[0], above), max(group[1], below)}
+				} else {
+					mb, ma := margins(lay_box(ui, c), 1)
+					line = max(line, size + mb + ma)
+				}
+			}
+			line = max(line, group[0] + group[1])
+			for c, k in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+				above := aboves[k]
+				if size := cross_size(ui, c, line, ref); size != ui.nodes[c].fit[1] do above, _ = item_baseline(ui, c, size)
+				shared, has = max(shared, above), true
+			}
+		} else do for c in kids do if aligns_baseline(&ui.nodes[c].style, s) {
 			above, _ := item_baseline(ui, c, cross_size(ui, c, line, ref))
 			shared, has = max(shared, above), true
 		}

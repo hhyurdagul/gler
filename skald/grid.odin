@@ -572,7 +572,11 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		axes = grid_axes(ui, i)
 	}
 	a := &axes[axis]
-	sizes, collapsed := size_tracks(ui, i, a, axis, avail, false)
+	// Rows of a height of its content are what the content asks for, though
+	// a maximum cuts the grid short of them (fr rows share what it leaves).
+	cut := axis == 1 && .Height_Definite not_in ui.nodes[i].bits && ui.nodes[i].loose_fit[1] > ui.nodes[i].rect.h + 0.01
+	for k := 0; cut && k < a.count; k += 1 do cut = axis_track(a, k).max.kind != .Fr
+	sizes, collapsed := size_tracks(ui, i, a, axis, -1 if cut else avail, false)
 	gap := gap_along(ui, s, axis, avail)
 	n := len(sizes)
 	used := sum_tracks(ui, s, axis, sizes, collapsed, avail)

@@ -38,7 +38,7 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 		used += need if k == start else gap + need
 	}
 	if len(items) > 0 do append(&out, [2]int{start, len(items)})
-	for r, line in out do for k in r[0] ..< r[1] do ui.nodes[items[k].node].flex_line = u16(line)
+	for r, line in out do for k in r[0] ..< r[1] do ui.nodes[items[k].node].flex_line = u32(line)
 	return out[:]
 }
 
@@ -56,7 +56,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	has_width := width_from == SIZE_OWN || width_from == SIZE_MAX
 	widths := make([dynamic]f32, context.temp_allocator)
 	gap := gap_along(ui, s, 1, avail if definite else -1)
-	line: u16 = 0
+	line: u32 = 0
 	used: f32 = 0
 	first := true
 	for c in ordered_children(ui, i) {

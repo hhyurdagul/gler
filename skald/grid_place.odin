@@ -286,7 +286,7 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 		a0, a1 := idx(&axes, along, it.sp[along].start), idx(&axes, along, it.sp[along].end)
 		span := it.sp[cross].span
 		c := 0 if dense else row_cursor[a0]
-		for c + span <= cells.width {
+		for {
 			end, _, hit := blocked(&cells, a0, a1, c, c + span)
 			if !hit do break
 			c = end

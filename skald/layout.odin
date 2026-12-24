@@ -234,7 +234,7 @@ layout_check :: proc(ui: ^UI) {
 		text_faces:                                         [MAX_FONT_LIST - 1]u16,
 		wrap_width:                                         f32,
 		line_count:                                         u32,
-		flex_line:                                          u16,
+		flex_line:                                          u32,
 		bits:                                               Node_Bits, // Clamped, Out_Below, Height_Definite
 	}
 	snap :: proc(ui: ^UI, k: int) -> Kept {
@@ -734,7 +734,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	switch height.unit {
 	case .Auto:
 	case .Percent, .Calc:
-		return .Height_Definite in ui.nodes[p].bits
+		return .Height_Definite in ui.nodes[p].bits || is_grid(ui, p) // a grid area is definite
 	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
 		return true
 	}

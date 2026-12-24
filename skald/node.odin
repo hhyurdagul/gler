@@ -86,7 +86,7 @@ Node_Data :: struct {
 	scroll_max:   [2]f32,
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
 	row_index:    i32,      // list rows: the row's index in its list
-	flex_line:    u16,      // its line in a wrapping flex container (flexwrap.odin)
+	flex_line:    u32,      // its line in a wrapping flex container (flexwrap.odin)
 	grid_area:    [2][2]i32, // its grid tracks [columns, rows][start, end) (grid_place.odin)
 	image:        ^raster.Image, // images: owned by the UI's image table
 	transitions:  u16,  // transitions running on it

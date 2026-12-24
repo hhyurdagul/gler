@@ -3,6 +3,7 @@ package skald_tests
 import "core:fmt"
 import "core:math"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 
 // The layout part of the review before v1: each test failed before the fix
@@ -355,4 +356,41 @@ lists_fill_in_node_order :: proc(t: ^testing.T) {
 		testing.expect(t, l.index >= last)
 		last = l.index
 	}
+}
+
+// A grid item locked to its row that spans past the free cells left takes
+// implicit columns after them, not cells taken further on.
+@(test)
+grid_row_locked_span_skips_every_taken_cell :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"span", "#g{display:grid;width:400px;grid-template-columns:repeat(5,40px);grid-auto-columns:40px;grid-auto-rows:10px} #a{grid-row:1;grid-column:4} #b{grid-row:1;grid-column:5} #c{grid-row:1;grid-column-end:span 4}", "g(a b c)", {{"a", {120, 0, 40, 10}}, {"b", {160, 0, 40, 10}}, {"c", {200, 0, 160, 10}}}},
+	})
+}
+
+// Rows that wrap and align by their baselines, nested: laying out each one
+// asked for its items' baselines twice, so every level doubled the work.
+@(test)
+nested_wrapping_baselines_stay_linear :: proc(t: ^testing.T) {
+	ui := new_ui("row { flex-wrap: wrap; align-items: baseline }", {300, 300})
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.row())
+	for _ in 0 ..< 40 do n = sk.add(ui, n, sk.row())
+	sk.add(ui, n, sk.text("deep"))
+	testing.set_fail_timeout(t, 20 * time.Second)
+	start := time.tick_now()
+	sk.update(ui)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 2 * time.Second, "took %v", took)
+}
+
+// A wrapping row with more lines than fit 16 bits keeps them apart.
+@(test)
+flex_wrap_beyond_65536_lines :: proc(t: ^testing.T) {
+	ui := new_ui("#w { flex-direction: row; flex-wrap: wrap; width: 100px; align-content: flex-start } #w > * { width: 100px; height: 1px }", {300, 300})
+	defer sk.destroy(ui)
+	w := sk.mount(ui, sk.col(id = "w"))
+	last: sk.Node
+	for _ in 0 ..< 65600 do last = sk.add(ui, w, sk.col())
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, last).y, 65599)
 }
