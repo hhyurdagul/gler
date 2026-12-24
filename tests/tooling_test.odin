@@ -291,7 +291,8 @@ running_apps_are_found_while_other_files_go :: proc(t: ^testing.T) {
 	c := Churn{dir = dir}
 	th := thread.create_and_start_with_poly_data(&c, churn)
 	missed := 0
-	for _ in 0 ..< 400 do if len(sk.scan_instances(dir, "app", 0, 1)) != 1 do missed += 1
+	// (Fewer than the backlog, as nobody accepts: macOS refuses more.)
+	for _ in 0 ..< 100 do if len(sk.scan_instances(dir, "app", 0, 200)) != 1 do missed += 1
 	intrinsics.atomic_store(&c.done, true)
 	thread.join(th)
 	thread.destroy(th)
