@@ -203,7 +203,7 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 		case Draw_Group:
 			r: [4]f32
 			if d.filters != nil do r = raster.filter_reach(d.filters)
-			append(&open, Open_Group_Box{at = k, mask = -1, reach = r, clip = clip, filtered = d.filters != nil})
+			append(&open, Open_Group_Box{at = k, mask = -1, reach = r, outer = reach, clip = clip, filtered = d.filters != nil})
 			reach += r
 			continue
 		case Draw_Mask:
@@ -211,10 +211,9 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 			continue
 		case Draw_Group_End:
 			g := pop(&open)
-			reach -= g.reach
+			reach = g.outer // (taking its reach off again would round the others' away when it is huge)
 			b := g.box
-			if b.w > 0 do b = Rect{b.x - g.reach[0], b.y - g.reach[1], b.w + g.reach[0] + g.reach[2], b.h + g.reach[1] + g.reach[3]}
-			if g.filtered do b = intersect(b, g.clip) // its result is cut by the clip it began in
+			if g.filtered && b.w > 0 do b = reached(b, g.reach, g.clip) // its result is cut by the clip it began in
 			if raster.is_mask_op(draw[g.at].(Draw_Group).blend) && len(open) > 0 {
 				// It changes what is under it wherever its parent drew.
 				parent := open[len(open) - 1].box
@@ -254,6 +253,7 @@ Open_Group_Box :: struct {
 	mask:  int, // its Draw_Mask, -1 for none
 	box:      Rect, // what is drawn in it, window px
 	reach:    [4]f32, // its filters'
+	outer:    [4]f32, // the filters' of the groups around it, together
 	clip:     Rect, // the clip it began in, within the window
 	filtered: bool,
 }

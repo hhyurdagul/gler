@@ -969,11 +969,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			under := surfaces[len(surfaces) - 1]
 			b := g.bounds
 			if g.group.filters != nil && b.w > 0 {
-				r := raster.filter_reach(g.group.filters)
-				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
 				// What the filters spread past the clip the group was drawn
 				// in is cut by it (raster.clip_region).
-				b = intersect(b, Rect{g.clip.x, g.clip.y, g.clip.z - g.clip.x, g.clip.w - g.clip.y})
+				cut := intersect(frame, Rect{g.clip.x, g.clip.y, g.clip.z - g.clip.x, g.clip.w - g.clip.y})
+				b = reached(b, raster.filter_reach(g.group.filters), cut)
 			}
 			if raster.is_mask_op(g.group.blend) && len(groups) > 0 {
 				// It changes what is under it everywhere it was drawn.

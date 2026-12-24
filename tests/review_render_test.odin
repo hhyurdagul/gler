@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -100,4 +101,65 @@ review_render_gpu_gradients_with_fractional_edges_match_cpu :: proc(t: ^testing.
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
 	gpu_matches_cpu(t, ui)
+}
+
+// A drop shadow thrown far off the left (or top) leaves the box itself
+// whole: its reach on that side does not round the right edge away.
+@(test)
+review_render_far_drop_shadow_keeps_its_box :: proc(t: ^testing.T) {
+	for shadow in ([]string{"-99999999px 0px", "0px -99999999px", "-30000001px -30000001px", "99999999px 99999999px"}) {
+		ui := new_ui(`:root { background: #fff } #a { margin: 10px; width: 50px; height: 50px; background: #f00 }`, {80, 80})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "a"))
+		plain := sk.render(ui, context.temp_allocator)
+		sk.add_stylesheet(ui, "shadow.css", fmt.tprintf("#a {{ filter: drop-shadow(%s 0px #00f) }}", shadow))
+		c := sk.render(ui, context.temp_allocator)
+		worst, at := max_diff(&plain, &c)
+		testing.expectf(t, worst == 0, "%s: (%d,%d) is %v, not %v", shadow, at % c.w, at / c.w, c.pixels[at], plain.pixels[at])
+		if _, ok := gpu_matches_cpu(t, ui, shadow); !ok do return
+	}
+}
+
+// ...and what is drawn after it in a blurred group is still drawn again as
+// far as the blur spreads it.
+@(test)
+review_render_partial_frame_after_a_far_drop_shadow :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#g { filter: blur(2.5px); width: 100px; height: 100px }
+#far { width: 10px; height: 10px; background: #0a0 }
+#b { width: 20px; height: 20px; margin: 20px; background: #f00; position: relative; z-index: 1 }
+#b.on { background: #00f }
+`, {400, 400})
+	defer sk.destroy(ui)
+	FAR :: "drop-shadow(-33554400px -33554400px 0px #00f) "
+	sk.add_stylesheet(ui, "far.css", "#far { filter: " + FAR + FAR + FAR + FAR + FAR + FAR + FAR + FAR + " }")
+	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "far"), sk.col(id = "b")}))
+	partial_equals_whole(t, ui, "far shadow", {proc(ui: ^sk.UI) {
+		n := sk.find(ui, "b")
+		sk.set_class(ui, n, "on", !sk.has_class(ui, n, "on"))
+	}})
+}
+
+// Draws `ui` after each of `steps` over the frame before (partly) on one
+// GPU and whole on another, and expects the same px (a blur's to 2 levels:
+// it works in a box of what the frame draws, which moves its samples).
+@(private = "file")
+partial_equals_whole :: proc(t: ^testing.T, ui: ^sk.UI, what: string, steps: []proc(ui: ^sk.UI), loc := #caller_location) {
+	part_s, whole_s: sk.Gpu_Session
+	defer sk.end_gpu_session(&part_s)
+	defer sk.end_gpu_session(&whole_s)
+	whole_s.full = true
+	for k in 0 ..= len(steps) {
+		if k > 0 do steps[k - 1](ui)
+		part, ok := sk.render_gpu(ui, context.temp_allocator, session = &part_s)
+		if !ok {
+			no_gpu(t, loc.procedure)
+			return
+		}
+		whole, whole_ok := sk.render_gpu(ui, context.temp_allocator, session = &whole_s)
+		if !testing.expect(t, whole_ok && len(part.pixels) == len(whole.pixels), what, loc = loc) do return
+		worst, at := max_diff(&whole, &part)
+		testing.expectf(t, worst <= 2, "%s, step %d: (%d,%d) is %v drawn in part, %v whole", what, k, at % part.w, at / part.w, part.pixels[at], whole.pixels[at], loc = loc)
+	}
 }
