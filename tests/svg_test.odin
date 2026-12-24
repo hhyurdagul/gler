@@ -299,13 +299,13 @@ svg_rasters_per_size :: proc(t: ^testing.T) {
 	testing.expect(t, raster.vector_raster(&img, {15.6, 16}, BLACK, 2, 2048) == a)
 	red := raster.vector_raster(&img, {8, 8}, {255, 0, 0, 255}, 2, 2048)
 	testing.expect(t, red != &img && red.pixels[0] == {255, 0, 0, 255})
-	// Buckets past 64 px: 16 steps per doubling.
+	// Buckets past 64 px: 16 steps per doubling, the shape kept.
 	b := raster.vector_raster(&img, {100, 130}, BLACK, 2, 2048)
-	testing.expect_value(t, [2]int{b.w, b.h}, [2]int{100, 136})
+	testing.expect_value(t, [2]int{b.w, b.h}, [2]int{105, 136})
 	raster.vector_raster(&img, {32, 32}, BLACK, 2, 2048)
 	// All four in use in paints 1 and 2: a fifth size is one more.
 	c := raster.vector_raster(&img, {40, 40}, BLACK, 3, 2048)
-	testing.expect(t, c != &img && c.w == 40 && a.w == 16 && b.w == 100)
+	testing.expect(t, c != &img && c.w == 40 && a.w == 16 && b.w == 105)
 	testing.expect_value(t, len(img.vector.rasters), 5)
 	// In paint 4, those last drawn in paint 2 may go: the oldest for the new
 	// one, and what is past VECTOR_RASTERS.

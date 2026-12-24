@@ -555,8 +555,9 @@ been run.
   `raster.vector_raster`: the SVG drawn again at that size, its viewBox
   mapped by preserveAspectRatio, with the node's CSS `color` as
   `currentColor` (Chromium's `<img>` paints it black; the natural raster
-  is drawn black too). Sizes go in buckets, exact up to 64 px and past
-  that rounded up to 16 steps per doubling (drawn at most 1/16 smaller,
+  is drawn black too). The longer side goes in buckets, exact up to 64 px
+  and past that rounded up to 16 steps per doubling, the other keeping
+  the shape (drawn at most 1/16 smaller,
   bilinearly, below the mip bias: no mip chain), so a size that animates
   draws the SVG again every 1/16. Each image keeps a raster per size (and,
   for an SVG that paints with `currentColor`, color) it shows at, each a

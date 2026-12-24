@@ -605,3 +605,35 @@ review_render_ridges_of_odd_widths :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// An SVG of another shape than its two sides' steps (past 64 px each side
+// was rounded up by itself: 120 × 90 drew 120 × 92) is drawn in its own
+// shape: preserveAspectRatio centered a smaller one in it, all edges soft.
+@(test)
+review_render_svg_keeps_its_shape_at_any_size :: proc(t: ^testing.T) {
+	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="red"/></svg>`
+	for size in ([][2]int{{120, 90}, {90, 120}, {200, 150}, {1000, 750}}) {
+		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: %dpx; height: %dpx }}", size.x, size.y), size)
+		defer sk.destroy(ui)
+		svg := SVG if size.x > size.y else `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 4"><rect width="3" height="4" fill="red"/></svg>`
+		testing.expect_value(t, sk.add_image(ui, "pic", transmute([]u8)svg), "")
+		sk.mount(ui, sk.image("pic", id = "a"))
+		c := sk.render(ui, context.temp_allocator)
+		other := 0
+		for p in c.pixels do if p != {255, 0, 0, 255} do other += 1
+		testing.expectf(t, other == 0, "%v: %d px not fully red", size, other)
+	}
+}
+
+// A closed subpath of one point is a dot under a round or square cap.
+@(test)
+review_render_svg_closed_point_is_a_dot :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #a { width: 40px; height: 40px }`, {40, 40})
+	defer sk.destroy(ui)
+	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" stroke="red" stroke-width="10" stroke-linecap="round"><path d="M10 10z"/><path d="M30 30"/></svg>`
+	testing.expect_value(t, sk.add_image(ui, "dot", transmute([]u8)string(SVG)), "")
+	sk.mount(ui, sk.image("dot", id = "a"))
+	c := sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, raster.pixel(&c, 10, 10), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 30, 30), [4]u8{255, 255, 255, 255})
+}

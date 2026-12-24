@@ -313,8 +313,8 @@ VECTOR_RASTERS :: 4
 // (counting up), with `color` its currentColor: itself for an image of
 // pixels, else a raster of its vector image at that size (made the first
 // time, kept while paints draw it), so a vector image stays sharp at any
-// size. Sizes are taken in buckets: exact up to 64 px, past that rounded
-// up to 16 steps per doubling (at most 1/16 larger, sampled down to the
+// size. The longer side is taken in buckets: exact up to 64 px, past that
+// rounded up to 16 steps per doubling, the other in proportion (at most 1/16 larger, sampled down to the
 // size; a size that animates draws again every 1/16), at most `max_side`
 // (an image drawn larger is scaled up from that). Every raster this paint
 // or the one before drew stays (a draw list holds it until the next one is
@@ -330,7 +330,11 @@ vector_raster :: proc(img: ^Image, size: [2]f32, color: [4]u8, paint: u64, max_s
 		for m := n; m >= 32; m >>= 1 do step <<= 1
 		return (n + step - 1) / step * step
 	}
-	w, h := bucket(size.x), bucket(size.y)
+	// The longer side's; the other keeps the shape, which preserveAspectRatio
+	// would fit a smaller drawing into.
+	long := max(size.x, size.y)
+	scale := f64(bucket(long)) / f64(long)
+	w, h := max(int(math.round(f64(size.x) * scale)), 1), max(int(math.round(f64(size.y) * scale)), 1)
 	if w > max_side || h > max_side do w, h = vector_fit(w, h, max_side)
 	key := color if vec.uses_color else BLACK
 	if w == img.w && h == img.h && key == BLACK do return img
