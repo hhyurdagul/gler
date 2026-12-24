@@ -355,7 +355,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			overflows := !last && cut && l.width > room + 0.5
 			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width
 			lrun := run
-			lrun.opts = line_opts(ui, face, s, l.justify)
+			if l.justify != 0 do lrun.opts = line_opts(ui, face, s, l.justify)
 			if last {
 				// Cut unjustified: a justified line is justified with its
 				// "…" (text_lines).
