@@ -61,9 +61,11 @@
           # 8 MiB blocks with a 4 MiB first block for mappable memory, which
           # this replaced, took 4 MiB less than Performance for a window.)
           # A device lost when the queue is submitted, polled or a surface
-          # texture asked for panics (aborting the app) in wgpu-native: those
+          # texture asked for panics (aborting the app) in wgpu-native, and so
+          # do configuring the surface and releasing the texture or the
+          # device afterwards: those
           # report instead (nothing submitted: index 0; a poll: false; the
-          # texture: Lost), and Skald starts the GPU again as it does for
+          # texture: Lost) or do what is left to do, and Skald starts the GPU again as it does for
           # every other loss (SKALD_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
           # Skald gives its shader as SPIR-V, compiled ahead (`make shaders`):
           # parsing and compiling the WGSL took wgpu 10-25 ms of every
@@ -102,7 +104,12 @@
               --replace-fail 'let enable_indirect_validation = instance_flags' 'let enable_indirect_validation = false && instance_flags'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs \
               --replace-fail '.contains(wgt::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION)' '.contains(wgt::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION) || true'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/present.rs \
+              --replace-fail $'device.check_is_valid()?;\n\n        let texture = present' $'let _ = device;\n\n        let texture = present'
             substituteInPlace src/lib.rs \
+              --replace-fail 'Err(err) => handle_error_fatal(err, "WGPUDeviceImpl::drop"),' 'Err(_) => (),' \
+              --replace-fail 'Err(cause) => handle_error_fatal(cause, "wgpuTextureRelease"),' 'Err(_) => (),' \
+              --replace-fail 'Some(cause) => handle_error_fatal(cause, "wgpuSurfaceConfigure"),' 'Some(cause) => handle_error(&device.error_sink, cause, None, "wgpuSurfaceConfigure"),' \
               --replace-fail 'handle_error_fatal(cause.1, "wgpuQueueSubmit");' 'let _ = cause;' \
               --replace-fail 'Err(cause) => handle_error_fatal(cause.1, "wgpuQueueSubmitForIndex"),' 'Err(_) => 0,' \
               --replace-fail 'handle_error_fatal(cause, "wgpuDevicePoll");' 'let _ = cause; return false;' \

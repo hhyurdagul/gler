@@ -1,6 +1,7 @@
 #+build !js
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -34,6 +35,7 @@ Image_Cursor :: struct {
 // What the desktop keeps of its window (`Window.os`).
 Platform_Window :: struct {
 	handle:        ^SDL.Window,
+	gone:          bool, // the compositor went away (window_server_gone): the app ends, whatever it answers
 	shown:         bool,
 	wake_event:    u32,
 	text_input:    Text_Input, // what SDL's text input was started for (Off: stopped)
@@ -178,6 +180,11 @@ window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
 @(private)
 window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 	w := &ui.window
+	if w.backend == .Gpu && intrinsics.atomic_load(&gpu_broken) { // found out while it drew (gpu_use)
+		fmt.eprintln("skald: the GPU cannot build Skald's pipelines; drawing on the CPU")
+		window_use_cpu(ui)
+		return ""
+	}
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 	}
@@ -503,6 +510,7 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // text it types, if that comes next (take_back_altgr).
 @(private)
 window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
+	if ui.window.os.gone do ui.quit = true // (the app heard of it, and may have refused)
 	e: SDL.Event
 	switch {
 	case timeout_ms == 0:
@@ -549,6 +557,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED: // QUIT: the menu's Quit on macOS, SIGINT, SIGTERM
 		close_request(ui)
+		if e.type == .QUIT do w.os.gone = window_server_gone(ui)
 	case .FINGER_DOWN:
 		// One finger of a touch screen scrolls or taps (touch_down).
 		if w.os.finger == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {

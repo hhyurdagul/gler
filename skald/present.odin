@@ -3,6 +3,7 @@ package skald
 import "core:fmt"
 import "core:time"
 import raster "raster"
+@(require) import "vendor:wgpu"
 
 // Draws the current frame on the window's GPU surface when it changed since
 // the one on screen, drawing again only where it changed (damage.odin); with
@@ -17,7 +18,7 @@ present_frame :: proc(ui: ^UI) {
 	if w.backend == .Gpu && (w.gpu.lost || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
 		window_gpu_recover(ui)
 	}
-	if w.gpu.too_large do window_use_cpu(ui)
+	if w.gpu.unfit do window_use_cpu(ui)
 	if w.backend == .Pending || (w.backend == .Gpu && !w.gpu.ready) do return
 	if caret_tick(ui) do w.needs_redraw = true
 	if gpu_sync_atlas(&w.gpu, &ui.fonts) do w.needs_redraw = true
@@ -56,6 +57,11 @@ window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
 	return gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf)
 }
 
+// A GPU lost more often than this, each time within a minute of the last,
+// will not stay: the window draws on the CPU.
+@(private)
+GPU_LOSSES_MAX :: 3
+
 // The window's GPU device or surface was lost (`Gpu.lost`), or the GPU is
 // not running (a start that failed, a resume): what there was goes and the
 // platform starts it again (`window_gpu_start`, which may answer later:
@@ -68,6 +74,13 @@ window_gpu_recover :: proc(ui: ^UI) {
 	w := &ui.window
 	if w.gpu.lost {
 		w.gpu_losses += 1
+		w.gpu_recent = w.gpu_recent + 1 if time.tick_since(w.gpu_lost_at) < time.Minute else 1
+		w.gpu_lost_at = time.tick_now()
+		if w.gpu_recent > GPU_LOSSES_MAX {
+			fmt.eprintfln("skald: the GPU was lost %d times in a row; drawing on the CPU", w.gpu_recent)
+			window_use_cpu(ui)
+			return
+		}
 		fmt.eprintln("skald: the GPU device or the window's surface was lost; starting the GPU again")
 		gpu_destroy(&w.gpu)
 	}
@@ -87,6 +100,11 @@ window_gpu_recover :: proc(ui: ^UI) {
 @(private)
 window_use_cpu :: proc(ui: ^UI) {
 	w := &ui.window
+	when ODIN_OS == .JS {
+		// The canvas's context and the device go too (window_close).
+		if w.gpu.ready do wgpu.SurfaceUnconfigure(w.gpu.surface)
+		if w.gpu.device != nil do wgpu.DeviceDestroy(w.gpu.device)
+	}
 	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
 	w.backend = .Cpu
 	draw_history_init(&w.gpu.history, ui.allocator)

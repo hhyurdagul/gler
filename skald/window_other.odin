@@ -19,6 +19,11 @@ window_decor_begin :: proc(borderless: bool) -> Decor_Setup {
 window_decor_end :: proc(d: Decor_Setup) {}
 
 @(private)
+window_server_gone :: proc(ui: ^UI) -> bool {
+	return false
+}
+
+@(private)
 Shm_Window :: struct {}
 
 @(private)

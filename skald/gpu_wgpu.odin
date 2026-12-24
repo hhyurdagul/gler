@@ -124,7 +124,7 @@ Gpu :: struct {
 	// uncaptured-error callback, synchronous): gpu_init fails the backend.
 	setup_failed:  bool,
 	max_side:      u32, // the largest texture side the device makes (0: not asked)
-	too_large:     bool, // the window is larger: it draws on the CPU from the next frame on (present_frame)
+	unfit:         bool, // it cannot draw this window (larger than max_side, or on the web an error): from the next frame on the CPU does (present_frame)
 	probing:       bool, // an error now only answers a question (gpu_shader)
 	making:        bool, // a pipeline is made after the start (gpu_use): an error sets setup_failed too
 }
@@ -299,10 +299,14 @@ gpu_use :: proc(g: ^Gpu, pass: wgpu.RenderPassEncoder, shader: Gpu_Shader) {
 		g.pipelines[shader] = gpu_pipeline(g, shader)
 		g.making = false
 		when ODIN_OS != .JS {
-			// It cannot be built: as if the device was lost, but it is not
-			// started again (gpu_start), and the window draws on the CPU.
+			// The device was lost, found out by making an encoder (the error
+			// does not say it): it starts again. Else the pipeline cannot be
+			// built: as if lost too, but not started again (gpu_start), and
+			// the window draws on the CPU.
 			if g.setup_failed {
-				intrinsics.atomic_store(&gpu_broken, true)
+				g.setup_failed = false
+				if !g.lost do wgpu.CommandEncoderRelease(wgpu.DeviceCreateCommandEncoder(g.device, nil))
+				if !g.lost do intrinsics.atomic_store(&gpu_broken, true)
 				g.lost = true
 			}
 		}
@@ -706,7 +710,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	if g.surface == nil || size.x == 0 || size.y == 0 do return
 	if g.max_side != 0 && max(size.x, size.y) > g.max_side {
-		g.too_large = true
+		g.unfit = true
 		return
 	}
 	g.history.valid = false
@@ -1082,7 +1086,10 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	} else {
 		wgpu.QueueSubmit(g.queue, {cmd})
 	}
-	wgpu.SurfacePresent(g.surface)
+	if shown := wgpu.SurfacePresent(g.surface); ODIN_OS != .JS && shown != .Success {
+		g.lost = true
+		return false
+	}
 	perf_add(perf, .Submit, t)
 	perf_drawn(perf, &g.frame, {g.config.width, g.config.height})
 	return true

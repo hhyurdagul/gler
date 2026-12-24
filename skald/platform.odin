@@ -58,6 +58,8 @@ Window :: struct {
 	ime_area:         [5]i32, // ...and the area last sent to it
 	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
 	gpu_losses:       u32,    // GPU devices (or surfaces) lost since the window opened
+	gpu_recent:       u32,       // ...in a row, each within a minute of the last (GPU_LOSSES_MAX)
+	gpu_lost_at:      time.Tick, // ...the last
 	gpu_frames:       u32,    // frames that reached the screen through the GPU (tests: web_smoke.py)
 	gpu_error:        bool,      // starting the GPU again failed and was reported
 	gpu_failed:       time.Tick, // ...last when (it is tried again after present_retry_ms)

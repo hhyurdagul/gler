@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/linux"
 import "core:sys/posix"
+import SDL "vendor:sdl3"
 
 // On a Wayland compositor without server-side decorations (niri, GNOME,
 // weston) SDL manages every window through libdecor, a borderless one too,
@@ -90,4 +91,18 @@ window_decor_end :: proc(d: Decor_Setup) {
 		if n <= 0 do break
 		out = out[n:]
 	}
+}
+
+// Whether the Wayland compositor is gone: SDL says so by QUIT, once, and then
+// finds an event in every wait, so an app that refused to close would spin
+// without a window.
+@(private)
+window_server_gone :: proc(ui: ^UI) -> bool {
+	display := SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)
+	if display == nil do return false
+	lib := SDL.LoadObject("libwayland-client.so.0")
+	if lib == nil do return false
+	defer SDL.UnloadObject(lib)
+	get_error := (proc "c" (display: rawptr) -> i32)(SDL.LoadFunction(lib, "wl_display_get_error"))
+	return get_error != nil && get_error(display) != 0
 }

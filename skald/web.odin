@@ -271,10 +271,20 @@ web_on_adapter :: proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Ada
 	ui.window.gpu.adapter = adapter
 	wgpu.AdapterRequestDevice(adapter, &{
 		uncapturedErrorCallbackInfo = {
+			// A pipeline the browser refuses, or no memory: frames would not
+			// show, so the CPU draws from here on (Gpu.unfit).
 			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
 				context = runtime.default_context()
 				fmt.eprintfln("skald: WebGPU %v error: %s", type, message)
+				if uintptr(userdata2) != web_window_gen do return
+				w := &(^UI)(userdata1).window
+				if w.backend != .Gpu || w.gpu.device == nil do return
+				w.gpu.unfit = true
+				w.needs_redraw = true
+				skald_wake()
 			},
+			userdata1 = ui,
+			userdata2 = userdata2,
 		},
 		deviceLostCallbackInfo = {callback = web_on_device_lost, userdata1 = ui, userdata2 = userdata2},
 	}, {callback = web_on_device, userdata1 = ui, userdata2 = userdata2})
@@ -295,6 +305,7 @@ web_on_device :: proc "c" (status: wgpu.RequestDeviceStatus, device: wgpu.Device
 	}
 	w := &ui.window
 	w.gpu.device = device
+	w.gpu.max_side = 8192 // the limit a device asked for without any has
 	if err := gpu_setup(&w.gpu); err != "" {
 		web_use_cpu(ui, err)
 		return
