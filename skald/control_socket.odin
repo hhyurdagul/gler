@@ -261,8 +261,9 @@ client_pollfd :: proc(cl: Client) -> Poll_Fd {
 // Closes clients that have nothing left to do: connections that failed, and
 // ones whose peer is done sending once every command it sent has run and its
 // replies (also deferred ones, see `finish_pending`) were written. Replies
-// find their client by id, so one retired early just loses them. The window's
-// watcher is held out of poll() while their sockets close.
+// find their client by id, so one retired early just loses them; what it
+// waited for (`wait`) is dropped with it. The window's watcher is held out of
+// poll() while their sockets close.
 @(private)
 control_reap :: proc(ui: ^UI) {
 	s := &ui.control
@@ -282,6 +283,10 @@ control_reap :: proc(ui: ^UI) {
 		if !held {
 			watcher_hold(ui)
 			held = true
+		}
+		for j := len(ui.waiting) - 1; j >= 0; j -= 1 do if ui.waiting[j].origin == cl.id {
+			free_waiting(ui, &ui.waiting[j])
+			ordered_remove(&ui.waiting, j)
 		}
 		close_client(cl)
 		ordered_remove(&s.clients, k)

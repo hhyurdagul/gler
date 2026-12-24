@@ -246,3 +246,25 @@ review_system_quit_delivers_the_replies_before_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.got, 3)
 	testing.expect(t, a.whole, "the last reply was cut")
 }
+
+// A client whose connection broke is not waited for: what its `wait` held
+// (a copy of the tree) goes with it, not when the wait would have ended.
+@(test)
+review_system_wait_of_a_broken_client_is_dropped :: proc(t: ^testing.T) {
+	path := tmp_path("skald-review-wait-%d.sock", os.get_pid())
+	ui := rs_ui(control = path)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.text("x"))
+	for _ in 0 ..< 5 {
+		fd := connect_socket(path)
+		send_all(fd, "tree\nwait --timeout 3600 #nothing\n")
+		sk.run_clock(ui)
+		sk.after(ui, 30, Rs_Msg.Tick)
+		sk.wait(ui)
+		sk.socket_close(fd) // its reply to `tree` unread: the connection is reset
+		sk.after(ui, 30, Rs_Msg.Tick)
+		sk.wait(ui)
+	}
+	testing.expect_value(t, len(ui.control.clients), 0)
+	testing.expect_value(t, len(ui.waiting), 0)
+}
