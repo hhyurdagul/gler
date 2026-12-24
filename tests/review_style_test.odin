@@ -266,3 +266,27 @@ review_transition_ticks_scale_with_the_nodes :: proc(t: ^testing.T) {
 	ratio := f64(many) / f64(few)
 	testing.expectf(t, ratio < 12, "6 times the nodes took %.1f times as long (%v, %v)", ratio, few, many)
 }
+
+// :nth-of-type() and its kin number a list's children once, as :nth-child()
+// does, instead of counting each one's siblings again.
+@(test)
+review_of_type_costs_what_nth_child_does :: proc(t: ^testing.T) {
+	fastest_style :: proc(selector: string) -> time.Duration {
+		best := max(time.Duration)
+		for _ in 0 ..< 3 {
+			ui := new_ui(fmt.tprintf("%s {{ color: #ff0000 }}", selector))
+			defer sk.destroy(ui)
+			list := sk.mount(ui, sk.col())
+			for k in 0 ..< 4000 do sk.add(ui, list, sk.row(class = "r") if k % 3 > 0 else sk.col(class = "r"))
+			start := time.tick_now()
+			sk.update(ui)
+			best = min(best, time.tick_since(start))
+		}
+		return best
+	}
+	plain := fastest_style(".r:nth-child(2n)")
+	for selector in ([]string{".r:nth-of-type(2n)", ".r:last-of-type", ".r:only-of-type"}) {
+		took := fastest_style(selector)
+		testing.expectf(t, took < 3 * plain, "%s took %v, :nth-child() %v", selector, took, plain)
+	}
+}

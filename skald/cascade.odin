@@ -495,9 +495,9 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 			case .First_Child:   ok = sibling(ui, i, false) == 0
 			case .Last_Child:    ok = sibling(ui, i, true) == 0
 			case .Only_Child:    ok = sibling(ui, i, false) == 0 && sibling(ui, i, true) == 0
-			case .First_Of_Type: ok = type_position(ui, i, false) == 1
-			case .Last_Of_Type:  ok = type_position(ui, i, true) == 1
-			case .Only_Of_Type:  ok = type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
+			case .First_Of_Type: ok = child_position(ui, i, false, of_type = true) == 1
+			case .Last_Of_Type:  ok = child_position(ui, i, true, of_type = true) == 1
+			case .Only_Of_Type:  ok = child_position(ui, i, false, of_type = true) == 1 && child_position(ui, i, true, of_type = true) == 1
 			}
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
@@ -518,14 +518,13 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
 			n: i32 = 1
-			if (fn.kind == .Nth_Child || fn.kind == .Nth_Last_Child) && len(fn.args) == 0 {
-				n = child_position(ui, i, from_end) // counted once for all the siblings
+			// Counted once for all the siblings, but for `of S`.
+			if fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type {
+				n = child_position(ui, i, from_end, of_type = true)
+			} else if len(fn.args) == 0 {
+				n = child_position(ui, i, from_end)
 			} else {
-				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) {
-					if (fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type) && ui.nodes[s].kind != kind do continue
-					if len(fn.args) > 0 && !any_selector(ui, s, fn.args, note) do continue
-					n += 1
-				}
+				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if any_selector(ui, s, fn.args, note) do n += 1
 			}
 			// n = a*k + b for some k >= 0.
 			ok = n == fn.b if fn.a == 0 else (n - fn.b) % fn.a == 0 && (n - fn.b) / fn.a >= 0
@@ -549,34 +548,41 @@ note_siblings_read :: #force_inline proc(ui: ^UI, i: u32, positions := false, st
 }
 
 // Where children stand among their siblings (generated boxes left out),
-// 1-based from the start and from the end, numbered a parent's children at a
-// time and kept while the tree's links stay (`tree_gen`): :nth-child over a
-// long list counts each child once, not its earlier siblings again for each.
+// 1-based from the start and from the end, then the same among those of
+// their kind, numbered a parent's children at a time and kept while the
+// tree's links stay (`tree_gen`): :nth-child over a long list counts each
+// child once, not its earlier siblings again for each.
 @(private)
 Child_Positions :: struct {
 	gen: u64,
-	at:  map[u32][2]i32,
+	at:  map[u32][4]i32,
 }
 
 @(private)
-child_position :: proc(ui: ^UI, i: u32, from_end: bool) -> i32 {
+child_position :: proc(ui: ^UI, i: u32, from_end: bool, of_type := false) -> i32 {
 	m := &ui.positions
-	if m.at.allocator.procedure == nil do m.at = make(map[u32][2]i32, ui.allocator)
+	if m.at.allocator.procedure == nil do m.at = make(map[u32][4]i32, ui.allocator)
 	if m.gen != ui.tree_gen {
 		clear(&m.at)
 		m.gen = ui.tree_gen
 	}
-	if p, ok := m.at[i]; ok do return p[1] if from_end else p[0]
-	count: i32
-	for c := ui.nodes[ui.nodes[i].parent].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do count += 1
-	k: i32
-	for c := ui.nodes[ui.nodes[i].parent].first_child; c != 0; c = ui.nodes[c].next_sibling {
+	which := int(from_end) + 2 * int(of_type)
+	if p, ok := m.at[i]; ok do return p[which]
+	count, k: i32
+	kinds, seen: [Kind]i32
+	first := ui.nodes[ui.nodes[i].parent].first_child
+	for c := first; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) {
+		count += 1
+		kinds[ui.nodes[c].kind] += 1
+	}
+	for c := first; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue
 		k += 1
-		m.at[c] = {k, count - k + 1}
+		kind := ui.nodes[c].kind
+		seen[kind] += 1
+		m.at[c] = {k, count - k + 1, seen[kind], kinds[kind] - seen[kind] + 1}
 	}
-	p := m.at[i]
-	return p[1] if from_end else p[0]
+	return m.at[i][which]
 }
 
 // The previous sibling, or the next one when `next` (generated ::before and
@@ -594,15 +600,6 @@ first_element_child :: proc(ui: ^UI, i: u32) -> u32 {
 	c := ui.nodes[i].first_child
 	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].next_sibling
 	return c
-}
-
-// Node `i`'s 1-based position among its siblings of its kind, counted from
-// the end when `from_end`.
-@(private)
-type_position :: proc(ui: ^UI, i: u32, from_end: bool) -> int {
-	n := 1
-	for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if ui.nodes[s].kind == ui.nodes[i].kind do n += 1
-	return n
 }
 
 @(private)
