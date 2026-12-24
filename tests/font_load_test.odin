@@ -743,17 +743,21 @@ font_face_rule_reports_damaged_file :: proc(t: ^testing.T) {
 	path := tmp_path("skald-damaged-font-%d.ttf", os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, INTER[:300]), nil)
 	defer os.remove(path)
+	empty := tmp_path("skald-empty-font-%d.ttf", os.get_pid())
+	testing.expect_value(t, os.write_entire_file(empty, ""), nil)
+	defer os.remove(empty)
 
 	ui := sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	css := fmt.tprintf(
 		`
 @font-face {{ font-family: Cut; src: url(%s) }}
-@font-face {{ font-family: Nul; src: url(/dev/null) }}
+@font-face {{ font-family: Nul; src: url(%s) }}
 #root {{ background: #ffffff }}
 #a, #b {{ font-family: Cut, Nul, Inter; font-size: 24px; color: #000000 }}
 `,
 		path,
+		empty,
 	)
 	sk.add_stylesheet(ui, "t.css", css)
 	errs := sk.style_errors(ui)

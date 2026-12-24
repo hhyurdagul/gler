@@ -166,6 +166,7 @@ socket_connect_result :: proc(s: Socket, path: string) -> (Connect_Result, Socke
 connect_result :: proc(e: Socket_Error, path: string) -> Connect_Result {
 	switch e {
 	case win.WSAEWOULDBLOCK, win.WSAEINPROGRESS: return .Pending
+	case win.WSAENOBUFS: return .Busy // the backlog is full
 	case win.WSAECONNREFUSED:
 		_, kind := socket_file(path)
 		return .Gone if kind == .None else .Refused
