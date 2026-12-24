@@ -71,7 +71,7 @@ border_sides :: proc(b: Box, g: Box_Geometry) -> Border_Sides {
 		w := b.border[k]
 		thirds[k] = math.round(w / 3)
 		rest[k] = w - thirds[k]
-		halves[k] = w / 2
+		halves[k] = math.ceil(w / 2)
 		if s.styles[k] == .Double && w < 3 do s.styles[k] = .Solid
 		length := b.rect.w if k % 2 == 0 else b.rect.h
 		s.pattern[k] = dash_pattern(s.styles[k], w, length)

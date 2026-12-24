@@ -587,7 +587,21 @@ review_render_outline_offset_past_the_middle :: proc(t: ^testing.T) {
 // A fixed background under a transform is the box's own, as in browsers.
 @(test)
 review_render_fixed_background_under_a_transform :: proc(t: ^testing.T) {
-	c := render_of(t, "background: linear-gradient(red 50%, blue 50%) fixed; transform: translate(0, 20px)")
-	testing.expect_value(t, raster.pixel(&c, 70, 68), [4]u8{255, 0, 0, 255})
-	testing.expect_value(t, raster.pixel(&c, 70, 72), [4]u8{0, 0, 255, 255})
+	c := render_of(t, "background: linear-gradient(red 20%, blue 20%) fixed; transform: translate(0, 20px)")
+	testing.expect_value(t, raster.pixel(&c, 70, 53), [4]u8{255, 0, 0, 255}) // the window's: blue from 40
+	testing.expect_value(t, raster.pixel(&c, 70, 57), [4]u8{0, 0, 255, 255})
+}
+
+// A groove or ridge of an odd width gives its outer line the odd pixel, as
+// Chromium does, rather than mixing both shades in the middle one.
+@(test)
+review_render_ridges_of_odd_widths :: proc(t: ^testing.T) {
+	for w in ([]int{1, 3, 5}) {
+		c := render_of(t, fmt.tprintf("border-top: %dpx groove #00aa00", w))
+		for d in 0 ..< w {
+			p := raster.pixel(&c, 70, 25 + d)
+			testing.expectf(t, (p.g < 128) == (d < w - w / 2), "%dpx, line %d: %v", w, d, p)
+			testing.expectf(t, p == raster.pixel(&c, 70, 25 if d < w - w / 2 else 25 + w - 1), "%dpx, line %d: %v, a mix", w, d, p)
+		}
+	}
 }
