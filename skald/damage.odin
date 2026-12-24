@@ -319,9 +319,11 @@ same_cmd :: proc(a, b: ^Draw_Cmd) -> bool {
 	// Most are glyphs: their bytes are all values but for a little padding.
 	if x, is_glyph := &a.(Draw_Glyph); is_glyph {
 		y := (&b.(Draw_Glyph)) or_return
-		#assert(offset_of(Draw_Glyph, blurred) == 5 * size_of(u64))
-		p, q := (^[5]u64)(x), (^[5]u64)(y)
-		return p[0] == q[0] && p[1] == q[1] && p[2] == q[2] && p[3] == q[3] && p[4] == q[4] && x.blurred == y.blurred && x.device == y.device
+		WORDS :: offset_of(Draw_Glyph, blurred) / size_of(u64)
+		#assert(offset_of(Draw_Glyph, blurred) % size_of(u64) == 0)
+		p, q := (^[WORDS]u64)(x), (^[WORDS]u64)(y)
+		#unroll for k in 0 ..< WORDS do if p[k] != q[k] do return false
+		return x.blurred == y.blurred && x.device == y.device
 	}
 	// The same bytes are the same values; other bytes may still be (the
 	// paint arena's addresses move when an earlier command takes more or
