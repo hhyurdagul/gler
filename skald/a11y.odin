@@ -11,8 +11,10 @@ import raster "raster"
 // tree on demand (`accessibility_tree`), the actions it can take
 // (`a11y_do` and friends, which act as user input would, so the app gets
 // its usual events), and, inside the package, the changes between two trees
-// (`a11y_diff`), from which the platform backends (AT-SPI on Linux: a11y_atspi.odin; UI Automation on Windows: a11y_uia.odin; the
-// browser's mirror DOM: a11y_web.odin) raise their events.
+// (`a11y_diff`), from which the platform backends (AT-SPI on Linux:
+// a11y_atspi.odin; UI Automation on Windows: a11y_uia.odin; NSAccessibility
+// on macOS: a11y_ns.odin; the browser's mirror DOM: a11y_web.odin) raise
+// their events.
 //
 // Boxes that do not show (display: none, visibility: hidden) are left out;
 // their visible descendants hang from the nearest box that shows. Generated

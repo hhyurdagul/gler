@@ -45,11 +45,11 @@ OS calls outside `sys_*`. What runs where, as of today:
 | Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | yes (CI, `make release smoke test` on macOS 15, arm64) | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make |
 | Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal), or the CPU | SDL3 + wgpu-native (Vulkan), or the CPU |
 | Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) |
-| Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | UI Automation (`a11y_uia*.odin`), driven by a client in CI |
+| Accessibility | AT-SPI2 | mirror DOM | NSAccessibility (`a11y_ns*.odin`), driven by a client in CI | UI Automation (`a11y_uia*.odin`), driven by a client in CI |
 | System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
 
-All of it is built and tested in CI. v1 still needs accessibility on macOS. Pixel output of the CPU rasterizer (screenshots) does not
+All of it is built and tested in CI. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
 `render_gpu_matches_cpu` allows.
 
@@ -69,7 +69,7 @@ changes. The pieces:
 | Window | `window.odin`, `web.odin` (+ `window_linux.odin`/`window_other.odin` for SDL's start on Wayland) | `Platform_Window` and the `window_*` procedures below |
 | GPU device request | `gpu_native.odin` (synchronous), `web.odin` (asynchronous) | `gpu_start`/`gpu_init`: instance, adapter, device with its device-lost callback, then the shared `gpu_setup` |
 | GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
-| Accessibility | `a11y_atspi*.odin`, `a11y_uia*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
+| Accessibility | `a11y_atspi*.odin`, `a11y_uia*.odin`, `a11y_ns*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
 | Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
 | Control socket | `socket_posix.odin`, `socket_windows.odin` under the shared `control_socket.odin`, `control_path.odin`, `control_dial.odin` and `fd_watch.odin`; `control_web.odin`, `fd_watch_web.odin` (none) | sockets, polling, the wake pair, the socket's file, its directory and lock; `CONTROL_SUPPORTED` (tooling) |
 
@@ -2787,7 +2787,61 @@ events. What backends share beside the tree is in `a11y_text.odin`:
 the copy of it they published (`A11y_Published`) and a node's text by
 character, word, line and place. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
 `a11y_backend_poll` in the wait loop): `a11y_atspi*.odin` (Linux),
-`a11y_uia*.odin` (Windows), `a11y_web.odin` (the browser), `a11y_other.odin` (none).
+`a11y_uia*.odin` (Windows), `a11y_ns*.odin` (macOS), `a11y_web.odin` (the
+browser), `a11y_other.odin` (none).
+
+On macOS `a11y_ns.odin` answers NSAccessibility, through which VoiceOver and
+every other client read an app. SDL made the window, so the backend adds the
+three methods AppKit starts from (`accessibilityChildren`,
+`accessibilityHitTest:`, `accessibilityFocusedUIElement`) to the class of
+its content view, and the last to the window's class, once a window is
+open (`SKALD_A11Y=0` keeps it off). Nothing else happens until AppKit
+calls one of them, which it does when assistive technology looks at the
+window: until then no tree is built and nothing is posted. An element is
+an object of a class registered at run time (`SkaldAccessibilityElement`, a
+subclass of NSAccessibilityElement) that holds a node's handle and computes
+each answer from the published tree. It answers by attribute name
+(`a11y_ns_element.odin`; names, roles, actions and notifications in
+`a11y_ns_defs.odin`), the older of AppKit's two protocols, as WebKit and
+Chrome do: the newer has no attribute for an invalid field, a live region
+or a busy node and no action that scrolls into view. The backend holds one
+reference to each element it made; when the node leaves the tree, or the UI
+is destroyed, the element lets go of both, posts that it was destroyed and
+answers as gone for as long as a client keeps it. Everything runs on the
+main thread, where AppKit asks while SDL waits for events; a request that
+does something updates the UI, posts what changed, and wakes the loop
+(`window_wake`) for the app's events and the frame. What macOS sees differs
+from the tree in three ways: a group that says nothing is left out and its
+children hang from the element around it; the texts and pictures in a button
+(or another control named by its text) are left out, as in native apps; and
+while a modal dialog is open the rest of the window is left out, as WebKit
+does for `aria-modal`. Roles: a dropdown is a popup button whose open popup
+is a menu, a tab a radio button of the subrole AXTabButton in a tab group, a
+switch a checkbox of the subrole AXSwitch, tree items and table rows are
+rows (of an outline, with their levels and which row discloses which; of a
+table, with row and column counts, cells by column and row, and the column
+headers; it has no AXColumns), a splitter an AXSplitter with its value;
+headings are AXHeading with the level as the value, and landmarks, alerts,
+statuses, tab panels and dialogs groups with the subroles WebKit gives them.
+A name is AXTitle where it is on the control, AXDescription where it is a
+label for it, and for a control `set_labelled_by` names, the element that
+does (AXTitleUIElement). Text ranges count UTF-16 units, as NSString does:
+fields and labels answer the string, box, line and character for a range,
+index or point, a field's selection, selected text and value can be set.
+Settable too: the focus, a slider's value, selected (which presses the
+item), expanded. Actions: press, increment and decrement, confirm (Enter in
+a one-line field), cancel (Escape for a dialog, menu or open popup), show
+menu (a dropdown's popup, else the context menu of what can have the focus)
+and scroll to visible. The focused element is the active row
+(`set_active_row`) while its field has the focus. After each update the
+diff becomes notifications (`a11y_ns_events.odin`): the focus, value, title,
+selected text, selected rows or children, row count, expanded and
+collapsed, invalid, busy, and one layout change for the window naming what
+gained or lost children; a value change where the user is goes last, since
+VoiceOver says the last one. macOS has no live regions outside web pages: a
+changed text in one, an alert that comes, and what `announce` says are
+announcement requests (medium priority when polite, high when assertive).
+Moves are not posted: clients ask for positions when they need them.
 
 On Linux `a11y_atspi.odin` speaks AT-SPI2 through a small D-Bus client of
 its own (`dbus.odin`: Unix transports, EXTERNAL authentication, the wire

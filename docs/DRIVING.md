@@ -165,6 +165,16 @@ id is its node's id. Nothing is built or loaded before a client asks.
 no client finds them. What each role gives is in `docs/DESIGN.md`,
 "Accessibility".
 
+## Assistive technology (macOS)
+
+Apps with a window answer NSAccessibility by themselves (VoiceOver,
+Accessibility Inspector, any client of the AXUIElement API); an element's
+AXIdentifier is its node's id. Nothing is built before a client looks at the
+window. `SKALD_A11Y=0` keeps an app off it. Headless apps and `run` have no
+window, so no client finds them. A client needs the user's permission (System
+Settings, Privacy & Security, Accessibility). What each role gives is in
+`docs/DESIGN.md`, "Accessibility".
+
 ## In the browser: `skald.run`
 
 An app built for the web (`make web`) has no socket. The page it runs in

@@ -86,8 +86,12 @@ tests on Lavapipe), `make release smoke test` on macOS and Windows (without
 Nix: `tools/setup_odin.sh` prepares Odin; on Windows Git's shell runs the
 Makefile; its accessibility test needs a desktop session, which CI's runner
 has). `make check` type-checks the core for `windows_amd64`, and the
-core, the examples and `tests` for `darwin_arm64`. macOS has no
-accessibility backend yet. `docs/DESIGN.md` ("Platforms") has the
+core, the examples and `tests` for `darwin_arm64`. On macOS,
+`tests/a11y_macos_test.odin` reads and drives an app with a window through
+the AXUIElement API, as VoiceOver does; the terminal it runs in needs the
+Accessibility permission (System Settings, Privacy & Security), else it is
+skipped with a warning (and fails in CI, whose runners have it).
+`docs/DESIGN.md` ("Platforms") has the
 table; keep it true when a platform gains or loses something.
 
 ### Building without Nix
@@ -195,8 +199,12 @@ the music example's scenarios.
   - the UI Automation backend (Windows): `a11y_uia.odin` (the window's
     message, COM objects, publishing, events), `a11y_uia_iface.odin`
     (elements and patterns), `a11y_uia_text.odin` (text ranges),
-    `a11y_uia_defs.odin` (ids, roles, the DLL's procedures); both backends
+    `a11y_uia_defs.odin` (ids, roles, the DLL's procedures); the backends
     share `a11y_text.odin`;
+  - the macOS accessibility backend: `a11y_ns.odin` (the hooks in SDL's view,
+    elements, publishing), `a11y_ns_element.odin` (what an element answers
+    and does), `a11y_ns_events.odin` (notifications), `a11y_ns_defs.odin`
+    (roles and names);
   - commands: `commands.odin` (`execute`), `command_args.odin` (words,
     numbers, selectors, paths), `command_reply.odin` (pending replies,
     JSON), `expect.odin` (`expect`, `wait`), `target.odin` (`:text()` and
