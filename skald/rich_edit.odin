@@ -503,7 +503,7 @@ rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, 
 	if history_of(ui, i) != nil { // it has had focus: what the app builds before that is no edit to take back
 		focused := i == live(ui, ui.focused)
 		if !focused || kind != ui.last_edit || kind == .Other {
-			history_push(ui, i, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, rich_segs(ui, i)[:])})
+			history_push(ui, i, Undo_Step{caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor, spans = rich_snapshot(ui, rich_segs(ui, i)[:])})
 		}
 		if focused do ui.last_edit, ui.caret_goal = kind, -1
 	}

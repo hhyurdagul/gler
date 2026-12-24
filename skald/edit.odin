@@ -23,6 +23,11 @@ Undo_Step :: struct {
 	text:          string,
 	caret, anchor: i32,
 	spans:         []Rich_Seg, // an editable paragraph's spans (its text is theirs), owned
+	// `partial`: `text` goes in place of value[at:at + cut], the value being
+	// the one the field has when the step's turn comes (step_shrink). Else
+	// it is the whole one: the last step's, while the edit it began goes on.
+	partial:       bool,
+	at, cut:       i32,
 }
 
 // What a field is beyond its value, for the fields that have any (UI.fields;
@@ -452,6 +457,12 @@ history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
 	}
 	h := &ui.histories[len(ui.histories) - 1]
 	steps_clear(ui, h, &h.redo)
+	if n := len(h.undo); n > 0 && step.spans == nil && !h.undo[n - 1].partial {
+		// What its edits came to is known now.
+		h.bytes -= step_bytes(h.undo[n - 1])
+		step_shrink(ui, &h.undo[n - 1], step.text)
+		h.bytes += step_bytes(h.undo[n - 1])
+	}
 	append(&h.undo, step)
 	h.bytes += step_bytes(step)
 
@@ -471,6 +482,20 @@ history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
 		drop += 1
 	}
 	if drop > 0 do remove_range(&h.undo, 0, drop)
+}
+
+// Makes `s`, which holds a field's whole value, hold the part of it that
+// `value`, the one the field has when `s` is next, does not have.
+@(private = "file")
+step_shrink :: proc(ui: ^UI, s: ^Undo_Step, value: string) {
+	shared := min(len(s.text), len(value))
+	p, q := 0, 0
+	for p < shared && s.text[p] == value[p] do p += 1
+	for q < shared - p && s.text[len(s.text) - 1 - q] == value[len(value) - 1 - q] do q += 1
+	whole := s.text
+	s.text = clone(whole[p:len(whole) - q], ui.allocator)
+	s.partial, s.at, s.cut = true, i32(p), i32(len(value) - p - q)
+	delete(whole, ui.allocator)
 }
 
 @(private = "file")
@@ -786,7 +811,7 @@ splice_text :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_K
 	if focused do ui.last_edit, ui.caret_goal = kind, -1
 
 	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
-	value_changed(ui, i, old)
+	value_changed(ui, i, old == "")
 	delete(old, ui.allocator)
 }
 
@@ -840,30 +865,39 @@ undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
 	h.bytes -= step_bytes(step)
 	now := Undo_Step{caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor}
 	rich := ui.nodes[i].kind == .Text // an editable paragraph: its spans
-	if rich do now.spans = rich_snapshot(ui, rich_segs(ui, i)[:])
-	else do now.text = ui.nodes[i].text // the field's own: `step`'s takes its place
+	was_empty := ui.nodes[i].text == ""
+	if rich {
+		now.spans = rich_snapshot(ui, rich_segs(ui, i)[:])
+	} else {
+		now.text = ui.nodes[i].text // the field's own: `step`'s takes its place
+		if step.partial {
+			ui.nodes[i].text = strings.concatenate({now.text[:step.at], step.text, now.text[step.at + step.cut:]}, ui.allocator)
+			free_undo_step(ui, step)
+		} else {
+			ui.nodes[i].text = step.text
+		}
+		step_shrink(ui, &now, ui.nodes[i].text)
+	}
 	append(to, now)
 	h.bytes += step_bytes(now)
 	if rich {
 		rich_restore(ui, i, step.spans)
 		free_undo_step(ui, step)
-	} else {
-		ui.nodes[i].text = step.text
 	}
 	ui.nodes[i].caret = step.caret
 	ui.nodes[i].anchor = step.anchor
 	ui.last_edit = .None
 	ui.caret_goal = -1
 	if rich do ui.dirty += {.Paint}
-	else do value_changed(ui, i, now.text)
+	else do value_changed(ui, i, was_empty)
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 @(private)
-value_changed :: proc(ui: ^UI, i: u32, old: string) {
+value_changed :: proc(ui: ^UI, i: u32, was_empty: bool) {
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
-	if (old == "") != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
+	if was_empty != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
 }
 
 // --- mouse selection (inputs and text nodes) ------------------------------------

@@ -289,11 +289,11 @@ review_text_typing_after_its_history_was_dropped_can_be_undone :: proc(t: ^testi
 	sk.update(ui)
 	sk.focus(ui, a)
 	sk.text_input(ui, "one")
-	big := strings.repeat("x", 5 << 20)
-	defer delete(big)
-	sk.replace_text(ui, b, 0, 0, big)
-	sk.replace_text(ui, b, 0, 0, "y") // the step before it holds the 5 MB
-	sk.replace_text(ui, b, 0, 0, "z")
+	for c in ([?]string{"x", "y", "z"}) { // the last two steps hold the 5 MB they replace
+		big := strings.repeat(c, 5 << 20)
+		defer delete(big)
+		sk.replace_text(ui, b, 0, len(big), big)
+	}
 	sk.text_input(ui, " two")
 	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
 	testing.expect_value(t, sk.get_text(ui, a), "one")
@@ -499,6 +499,47 @@ review_text_prose_wraps_as_other_text :: proc(t: ^testing.T) {
 				for l in ui.lines[node.line_first:][:node.line_count] do append(&list, l.start)
 			}
 			testing.expectf(t, slice.equal(starts[0][:], starts[1][:len(starts[1]) - 1]), "%q at %d px: %v, %v", text, width, starts[0], starts[1])
+		}
+	}
+}
+
+// An undo step holds what its edit changed, not the whole text: hundreds of
+// edits of a long text can be undone within the bytes kept (8 MB; 256
+// steps of 200 KB would be 50), and each step gives its text back exactly.
+@(test)
+review_text_undo_steps_of_a_long_text :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 200px; height: 40px }`)
+	defer sk.destroy(ui)
+	n: sk.Node
+	sk.mount(ui, sk.col(children = {sk.textarea(strings.repeat("some words\n", 20000, context.temp_allocator), id = "a", ref = &n)}))
+	texts := make([dynamic]string)
+	defer {
+		for s in texts do delete(s)
+		delete(texts)
+	}
+	append(&texts, strings.clone(sk.get_text(ui, n)))
+	for k in 0 ..< 100 {
+		at := k * 7919 % len(sk.get_text(ui, n))
+		switch k % 4 {
+		case 0: sk.replace_text(ui, n, at, at, "aé")
+		case 1: sk.replace_text(ui, n, at, at + 30, "")
+		case 2: sk.replace_text(ui, n, at, at + 5, "other")
+		case 3: // one step of several edits
+			sk.focus(ui, n)
+			sk.set_selection(ui, n, at, at)
+			for _ in 0 ..< 3 do sk.text_input(ui, "q")
+		}
+		append(&texts, strings.clone(sk.get_text(ui, n)))
+	}
+	sk.focus(ui, n)
+	for round in 0 ..< 2 {
+		#reverse for s, k in texts[:len(texts) - 1] {
+			sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+			if !testing.expectf(t, sk.get_text(ui, n) == s, "undo to step %d, round %d", k, round) do return
+		}
+		for s, k in texts[1:] {
+			sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
+			if !testing.expectf(t, sk.get_text(ui, n) == s, "redo of step %d, round %d", k, round) do return
 		}
 	}
 }

@@ -1033,7 +1033,7 @@ been run.
   moves, select all, double/triple click, drag selection, undo/redo
   (consecutive typing or deleting is one step; each field has its own
   history, `UI.histories`, kept while others have the focus and freed with
-  it; `set_text` empties it, so undo never brings back the text of another
+  it; a step holds the part of the text its edit replaced; `set_text` empties it, so undo never brings back the text of another
   record the field showed; it holds the latest 256 steps, all fields'
   together 8 MiB, the fields edited longest ago losing theirs first; the
   app's `replace_text` is a step too, focused or not), copy,
