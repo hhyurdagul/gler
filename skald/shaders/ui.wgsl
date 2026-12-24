@@ -457,10 +457,12 @@ fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, m: mat2x2f, cov_out: f32, co
 		let c2 = min(inset_coverage(f.rect, f.radii, ws - thirds, p, m), cov_out);
 		return premul(c, op) * (cov_out - c1 + max(c2 - cov_in, 0.0));
 	}
-	if (style == STYLE_GROOVE || style == STYLE_RIDGE) {
+	if ((style == STYLE_GROOVE || style == STYLE_RIDGE) && w >= 2.0) {
 		let b = bevel(c);
 		let outer_dark = top_left == (style == STYLE_GROOVE);
-		let mid = clamp(inset_coverage(f.rect, f.radii, ceil(ws * 0.5), p, m), cov_in, cov_out);
+		let lower = floor(ws * 0.5);
+		let halves = select(vec4f(ceil(ws.x * 0.5), lower.yz, ceil(ws.w * 0.5)), lower, any(f.radii != vec4u(0u)));
+		let mid = clamp(inset_coverage(f.rect, f.radii, halves, p, m), cov_in, cov_out);
 		return premul(select(b[1], b[0], outer_dark), op) * (cov_out - mid) + premul(select(b[0], b[1], outer_dark), op) * (mid - cov_in);
 	}
 	if (style == STYLE_DOTTED || style == STYLE_DASHED) {

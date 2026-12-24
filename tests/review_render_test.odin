@@ -593,16 +593,21 @@ review_render_fixed_background_under_a_transform :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&c, 70, 57), [4]u8{0, 0, 255, 255})
 }
 
-// A groove or ridge of an odd width gives its outer line the odd pixel, as
-// Chromium does, rather than mixing both shades in the middle one.
+// A groove or ridge of an odd width splits on a whole pixel, as Chromium
+// does (the middle pixel is the outer line's at the top and left, the inner
+// one's at the bottom and right and all around a rounded box), rather than
+// mixing both shades in the middle one; one of 1px is solid.
 @(test)
 review_render_ridges_of_odd_widths :: proc(t: ^testing.T) {
-	for w in ([]int{1, 3, 5}) {
-		c := render_of(t, fmt.tprintf("border-top: %dpx groove #00aa00", w))
+	for rounded in ([]bool{false, true}) do for w in ([]int{1, 3, 5}) {
+		lit := [4]u8{0, 170 if w == 1 else 255, 0, 255}
+		c := render_of(t, fmt.tprintf("border: %dpx groove #00aa00; border-radius: %dpx", w, 8 if rounded else 0))
 		for d in 0 ..< w {
-			p := raster.pixel(&c, 70, 25 + d)
-			testing.expectf(t, (p.g < 128) == (d < w - w / 2), "%dpx, line %d: %v", w, d, p)
-			testing.expectf(t, p == raster.pixel(&c, 70, 25 if d < w - w / 2 else 25 + w - 1), "%dpx, line %d: %v, a mix", w, d, p)
+			top, bottom := raster.pixel(&c, 70, 25 + d), raster.pixel(&c, 70, 74 - d)
+			dark_top := w > 1 && (d < w / 2 || (d == w / 2 && !rounded))
+			dark_bottom := w > 1 && d >= w / 2
+			testing.expectf(t, top == ([4]u8{0, 86, 0, 255} if dark_top else lit), "%dpx, top line %d: %v", w, d, top)
+			testing.expectf(t, bottom == ([4]u8{0, 86, 0, 255} if dark_bottom else lit), "%dpx, bottom line %d: %v", w, d, bottom)
 		}
 	}
 }

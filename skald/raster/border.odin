@@ -67,12 +67,17 @@ Border_Sides :: struct {
 border_sides :: proc(b: Box, g: Box_Geometry) -> Border_Sides {
 	s := Border_Sides{rect = b.rect, w = b.border, styles = b.border_styles}
 	thirds, rest, halves: [4]f32
+	rounded := g.outer_radii != {}
 	for k in 0 ..< 4 {
 		w := b.border[k]
 		thirds[k] = math.round(w / 3)
 		rest[k] = w - thirds[k]
-		halves[k] = math.ceil(w / 2)
+		// (An odd width's middle pixel is on the lower right: the inner line's
+		// there, the outer's at the top and left; the inner's all around a
+		// rounded box. As Chromium.)
+		halves[k] = math.floor(w / 2) if rounded || k == 1 || k == 2 else math.ceil(w / 2)
 		if s.styles[k] == .Double && w < 3 do s.styles[k] = .Solid
+		if (s.styles[k] == .Groove || s.styles[k] == .Ridge) && w < 2 do s.styles[k] = .Solid
 		length := b.rect.w if k % 2 == 0 else b.rect.h
 		s.pattern[k] = dash_pattern(s.styles[k], w, length)
 		c := b.border_colors[k]
