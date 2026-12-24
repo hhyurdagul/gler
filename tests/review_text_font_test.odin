@@ -358,3 +358,60 @@ review_text_name_table_of_repeated_long_names :: proc(t: ^testing.T) {
 	used := runtime.global_default_temp_allocator_data.arena.total_used - before
 	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory", used)
 }
+
+// A variable font of one glyph of 1980 points, varied by `tuples` tuples for
+// every point, the last one moving its advance by 100 units at weight 900.
+@(private = "file")
+many_tuples_font :: proc(tuples: int) -> []byte {
+	POINTS :: 1980 // and 4 phantom points: 31 runs of 64 deltas
+	g := synthetic_buf(64)
+	put(&g, 1, 0, 0, 0, 0, POINTS - 1, 0)
+	for left := POINTS; left > 0; left -= 256 do append(&g, 0x39, u8(min(left, 256) - 1)) // on curve, all at the origin
+	for len(g) % 4 != 0 do append(&g, 0)
+	loca := synthetic_buf(8)
+	put(&loca, 0, 0, len(g) / 2)
+	data := synthetic_buf(80 * tuples)
+	put(&data, tuples, 4 + 6 * tuples)
+	SIZE :: 1 + 31 + 31
+	for k in 0 ..< tuples do put(&data, SIZE + (7 if k == tuples - 1 else 0), 0xA000, 0x4000)
+	for k in 0 ..< tuples {
+		append(&data, 0) // every point
+		for _ in 0 ..< 30 do append(&data, 0xBF)
+		if k < tuples - 1 {
+			append(&data, 0xBF)
+		} else {
+			append(&data, 0xBC, 0x42) // 61 zeros, then 3 words: the advance's phantom point
+			put(&data, 100, 0, 0)
+		}
+		for _ in 0 ..< 31 do append(&data, 0xBF)
+	}
+	if len(data) % 2 != 0 do append(&data, 0)
+	gvar := synthetic_buf(64)
+	put(&gvar, 1, 0, 1, 0)
+	synthetic_put32(&gvar, 32)
+	put(&gvar, 2, 1) // two glyphs, long offsets
+	synthetic_put32(&gvar, 32)
+	for at in ([3]int{0, 0, len(data)}) do synthetic_put32(&gvar, at)
+	append(&gvar, ..data[:])
+	return synthetic_glyf_font_with(0x41, {"glyf", "loca", "fvar", "gvar"}, {g[:], loca[:], fvar_of(1), gvar[:]})
+}
+
+// What a glyph's variations may cost is bounded: 2200 tuples over 1984 points
+// each (a font of 150 KB; it could ask for 100 times that, for every glyph
+// of a text) leave its advance as it is.
+@(test)
+review_text_gvar_work_is_bounded :: proc(t: ^testing.T) {
+	for c in ([?]struct {
+		tuples: int,
+		width:  f32,
+	}{{100, 70}, {2200, 60}}) {
+		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px; font-weight: 900 }`)
+		defer sk.destroy(ui)
+		testing.expect(t, sk.add_font(ui, "Fnt", many_tuples_font(c.tuples), 900))
+		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
+		sk.update(ui)
+		got := sk.rect(ui, sk.find(ui, "t")).w
+		testing.expectf(t, abs(got - c.width) < 0.1, "%d tuples: %v px wide", c.tuples, got)
+	}
+}

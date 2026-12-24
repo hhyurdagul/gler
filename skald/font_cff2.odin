@@ -15,6 +15,8 @@ CFF2_MAX_OPS :: 65536 // per glyph, against looping or exploding subroutines
 @(private)
 CFF2_MAX_VERTS :: 65536 // per glyph: one hlineto draws up to 513, so ops alone do not bound the outline
 @(private)
+FONT_MAX_AXES :: 64 // variation axes (fonts have a dozen or two at most): every delta multiplies by one factor each
+@(private)
 CFF2_TRANSIENT :: 32 // Type 2's transient array (put, get)
 
 @(private)
@@ -131,7 +133,7 @@ cff2_scalars :: proc(c: ^Cff2, vsindex: int, coords: []f32, out: []f32) -> (ok: 
 	list := sfnt_offset(vs, 2) or_return
 	axes := sfnt_u16(vs, list) or_return
 	regions := sfnt_u16(vs, list + 2) or_return
-	if axes > 0 && regions > len(vs) / (axes * 6) {
+	if axes > FONT_MAX_AXES || axes > 0 && regions > len(vs) / (axes * 6) {
 		return
 	}
 	for &scalar, r in out {
@@ -170,7 +172,7 @@ cff2_fvar_axes :: proc(font: []byte, fontstart: int) -> (axes: []byte, count, si
 	at := sfnt_u16(fvar, 4) or_return
 	count = sfnt_u16(fvar, 8) or_return
 	size = sfnt_u16(fvar, 10) or_return
-	if size < 20 {
+	if size < 20 || count > FONT_MAX_AXES {
 		return
 	}
 	axes = sfnt_slice(fvar, at, count * size) or_return
@@ -880,6 +882,7 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 						return .Fail
 					}
 					r.scalars_for = r.vsindex + 1
+					r.ops += k // a glyph that goes back and forth between two sets pays for each
 				}
 				for j in 0 ..< count {
 					deltas := s[base + count + j * k:][:k]
