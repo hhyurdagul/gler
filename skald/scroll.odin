@@ -954,7 +954,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			scroll_moved(ui, m.node.index)
 		}
 		if t >= 1 {
-			if m.row > 0 && is_list {
+			if m.row > 0 && is_list && .Variable in st.options { // (its options may have changed on the way)
 				st.goto_row, st.goto_edge, st.goto_at = m.row, m.edge, f64(n.scroll[list_axis(ui, m.node.index)])
 				mark_layout(ui, m.node.index) // the rows around it settle it
 			}

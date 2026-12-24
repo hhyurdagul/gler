@@ -543,6 +543,7 @@ list_seeking :: proc(ui: ^UI, i: u32, st: ^List_State) -> bool {
 @(private)
 list_seek :: proc(ui: ^UI, i: u32) {
 	st := &ui.lists[i]
+	if len(st.measured) != st.count do return // not laid out since its count or options changed (it does not show)
 	if !list_seeking(ui, i, st) do return
 	want := list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge)
 	st.goto_at = f64(want)

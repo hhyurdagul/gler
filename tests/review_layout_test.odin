@@ -717,3 +717,27 @@ smooth_row_seek_follows_the_measured_rows :: proc(t: ^testing.T) {
 	testing.expect(t, abs(f64(last) - (top + height - 200)) < 1)
 	testing.expectf(t, jump < 20, "jumped %v px at the end", jump)
 }
+
+// A list's options change on the way of a smooth scroll_to_row, and while it
+// does not show.
+@(test)
+list_options_change_while_a_row_is_sought :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1; scroll-behavior: smooth } .gone { display: none }", {300, 200})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable}))
+	sk.update(ui)
+	sk.scroll_to_row(ui, log, 40)
+	sk.step_clock(ui, 100)
+	sk.update(ui)
+	sk.set_list_options(ui, log, {})
+	sk.step_clock(ui, 400)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, log).y, 41 * 20 - 200)
+	sk.set_class(ui, log, "gone", true)
+	sk.set_list_options(ui, log, {.Variable})
+	sk.scroll_to_row(ui, log, 20)
+	sk.step_clock(ui, 400)
+	sk.set_class(ui, log, "gone", false)
+	sk.update(ui)
+	testing.expect(t, sk.child_count(ui, log) > 0)
+}
