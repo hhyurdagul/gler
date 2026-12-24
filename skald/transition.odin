@@ -50,7 +50,7 @@ prop_excl :: #force_inline proc "contextless" (s: ^Prop_Set, p: Prop) {
 
 // Every property.
 @(private)
-prop_all :: proc() -> (s: Prop_Set) {
+prop_all :: proc "contextless" () -> (s: Prop_Set) {
 	for p in Prop do prop_incl(&s, p)
 	return
 }
@@ -157,9 +157,7 @@ transitions_running :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int
 // The value list `ref` holds for a longhand, or its initial value.
 @(private)
 anim_props :: proc(ui: ^UI, ref: Anim_Ref) -> []Prop_Set {
-	@(static) all: [1]Prop_Set
-	if all[0] == {} do all[0] = prop_all()
-	return ui.anim_lists[ref - 1].props if ref != 0 else all[:]
+	return ui.anim_lists[ref - 1].props if ref != 0 else TRANSITION_ALL[:]
 }
 
 @(private)

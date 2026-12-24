@@ -109,6 +109,7 @@ Fonts :: struct {
 	// resets them, gpu_sync_atlas).
 	atlas_epoch:   u64,
 	shaped:        map[Shape_Key]Shaped, // shape.odin
+	no_text:       Shaped, // the shape of ""
 	shape_bytes:   int, // what `shaped` holds (shaped_cost), trimmed at SHAPE_CACHE_BYTES
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds

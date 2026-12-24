@@ -753,6 +753,8 @@ TICK_REACH: Prop_Set
 LOGICAL: Prop_Set
 @(private)
 animatable_props: [len(Prop)]Prop
+@(private)
+TRANSITION_ALL: [1]Prop_Set // `transition-property: all`
 
 @(private, init)
 prop_tables_init :: proc "contextless" () {
@@ -771,6 +773,7 @@ prop_tables_init :: proc "contextless" () {
 		if info.flags & {.Inherited, .Reaching} != {} do prop_incl(&TICK_REACH, p)
 	}
 	ANIMATABLE = animatable_props[:n]
+	TRANSITION_ALL = prop_all()
 	for info, sh in SHORTHAND_INFO do name_entry(info.name)^ = u16(sh) + 1 + SHORTHAND_ENTRY
 	for info, p in PROP_INFO do if e := name_entry(info.name); e^ == 0 do e^ = u16(p) + 1
 }

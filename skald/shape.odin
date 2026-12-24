@@ -382,17 +382,15 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 	return shaped_entry(ui, face, text, opts)^
 }
 
-// shape's cache entry, valid until the next line is shaped (a static empty
-// one for "", which is never changed). With `painted`, a lean entry
-// (shape_drop_glyphs) is shaped again for its glyphs; without, its
-// `glyphs` may be nil.
+// shape's cache entry, valid until the next line is shaped (an empty one for
+// ""). With `painted`, a lean entry (shape_drop_glyphs) is shaped again for
+// its glyphs; without, its `glyphs` may be nil.
 @(private)
 shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}, painted := false) -> ^Shaped {
 	@(static) empty_edges := [1]f32{0}
-	@(static) empty: Shaped
 	if text == "" {
-		empty = Shaped{edges = empty_edges[:], carets = empty_edges[:]}
-		return &empty
+		ui.fonts.no_text = Shaped{edges = empty_edges[:], carets = empty_edges[:]}
+		return &ui.fonts.no_text
 	}
 	key := Shape_Key{face.index, text, opts}
 	if s, ok := &ui.fonts.shaped[key]; ok {
