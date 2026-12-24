@@ -361,7 +361,7 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 	if key.shaped {
 		cinv = invert(key.cxf)
 		shape = {key.shape.x, key.shape.y, key.shape.w, key.shape.h}
-		radii = pack_radii(raster.clamp_radii(key.radii, key.shape.w, key.shape.h))
+		radii = pack_radii(key.radii)
 		outer = key.outer
 	}
 	link := at + GPU_STATE_TEXELS if len(outer) > 0 else 0
@@ -382,7 +382,7 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 		next := u32(len(data)) + GPU_OUTER_TEXELS if n + 1 < len(outer) else 0
 		ob := float_bits({oinv.e, oinv.f, 0, 0})
 		ob.w = next
-		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(raster.clamp_radii(o.radii, o.rect.w, o.rect.h)))
+		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(o.radii))
 	}
 	return at
 }
@@ -1219,7 +1219,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			for s, k in d.stops do fr.data[at + n + k / 4][k % 4] = transmute(u32)s.pos
 			append(out, Gpu_Instance {
 				rect = {d.area.x, d.area.y, d.area.w, d.area.h},
-				radii = pack_radii(raster.clamp_radii(d.radii, d.area.w, d.area.h)),
+				radii = pack_radii(d.radii),
 				inner = d.geom,
 				inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 				fill = {d.opacity, 0, 0, 0},
@@ -1241,14 +1241,14 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			// params), stroke.x = sigma.
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = pack_radii(raster.clamp_radii(d.radii, max(d.shape.w, 0), max(d.shape.h, 0))),
+				radii = pack_radii(d.radii),
 				inner = {d.shape.x, d.shape.y, d.shape.w, d.shape.h},
 				inner_radii = float_bits({d.box.x, d.box.y, d.box.w, d.box.h}),
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {d.sigma, 0, 0, 0},
 				kind = GPU_KIND_SHADOW,
 				has_border = GPU_SHADOW_INSET if d.inset else 0,
-				params = pack_radii(raster.clamp_radii(d.box_radii, d.box.w, d.box.h)),
+				params = pack_radii(d.box_radii),
 			})
 		}
 	}

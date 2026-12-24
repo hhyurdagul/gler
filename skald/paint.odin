@@ -601,7 +601,9 @@ hides_fill :: proc(border: [4]f32, colors: [4]Color, styles: [4]raster.Line_Styl
 }
 
 // The border radii of a box w × h (logical px) styled `s`: % of the width
-// for x, of the height for y.
+// for x, of the height for y, scaled down where corners would overlap. (Here
+// only: the radii of a box inside it can be longer than its sides, their
+// ellipses cut by the side across.)
 @(private)
 box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
 	if s.radius == 0 do return {}
@@ -610,7 +612,7 @@ box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
 		out[k].x, _ = resolve(ui, c[0], w)
 		out[k].y, _ = resolve(ui, c[1], h)
 	}
-	return out
+	return raster.clamp_radii(out, w, h)
 }
 
 // The outer (`inset` false: under the background) or inset (over it, inside

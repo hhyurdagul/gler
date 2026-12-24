@@ -482,3 +482,55 @@ review_render_svg_without_a_viewbox_stretches :: proc(t: ^testing.T) {
 		testing.expect_value(t, raster.pixel(&c, 40, 10), [4]u8{255, 0, 0, 255})
 	}
 }
+
+// The first element of `css`, on the CPU and (compared) the GPU.
+@(private = "file")
+render_of :: proc(t: ^testing.T, css: string) -> raster.Canvas {
+	ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	c := sk.render(ui, context.temp_allocator)
+	gpu_matches_cpu(t, ui, css, 4)
+	return c
+}
+
+// A corner's radius can pass the middle of its box where its neighbors' are
+// smaller: a quarter of an ellipse, a leaf. Only the part in the corner's own
+// quarter was cut, and a border's inner edge took a rounder curve.
+@(test)
+review_render_corners_past_the_middle :: proc(t: ^testing.T) {
+	WHITE, RED, BLUE :: [4]u8{255, 255, 255, 255}, [4]u8{255, 0, 0, 255}, [4]u8{0, 0, 255, 255}
+	// The ellipse around (110, 75) by 80 × 50: at x = 80, down to y = 28.6.
+	c := render_of(t, "background: red; border-radius: 100% 0 0 0")
+	testing.expect_value(t, raster.pixel(&c, 78, 26), WHITE)
+	testing.expect_value(t, raster.pixel(&c, 32, 55), WHITE)
+	testing.expect_value(t, raster.pixel(&c, 80, 30), RED)
+	c = render_of(t, "background: linear-gradient(red, red); transform: scaleX(-1); border-radius: 100% 0 0 0")
+	testing.expect_value(t, raster.pixel(&c, 61, 26), WHITE)
+	testing.expect_value(t, raster.pixel(&c, 59, 30), RED)
+	// A leaf with a border as wide along its curves as along its sides.
+	c = render_of(t, "background: red; border-radius: 50px 0; border: 5px solid blue")
+	d: f32 = 47.5 * 0.70710678
+	testing.expect_value(t, raster.pixel(&c, int(80 - d), int(75 - d)), BLUE)
+	testing.expect_value(t, raster.pixel(&c, int(80 - d + 4), int(75 - d + 4)), RED)
+	d = 46 * 0.70710678 // near the inner edge
+	testing.expect_value(t, raster.pixel(&c, int(80 - d), int(75 - d)), BLUE)
+	// Its overflow is cut there too.
+	testing.expect_value(t, raster.pixel(&c, 32, 28), WHITE)
+}
+
+// A blurred shadow follows each corner: a leaf's was that of its middle's
+// quarters, an ellipse's that of a rounder box (values from Chromium, within
+// what 4 rows of samples give).
+@(test)
+review_render_blurred_shadow_corners :: proc(t: ^testing.T) {
+	near :: proc(t: ^testing.T, c: ^raster.Canvas, x, y, want: int, loc := #caller_location) {
+		p := raster.pixel(c, x, y)
+		testing.expectf(t, abs(int(p.g) - want) <= 32, "(%d, %d): %d, not %d", x, y, p.g, want, loc = loc)
+	}
+	c := render_of(t, "box-shadow: 5px 5px 8px red; border-radius: 0 100% 0 100%")
+	near(t, &c, 96, 38, 249)
+	near(t, &c, 86, 72, 241)
+	c = render_of(t, "box-shadow: 0 0 10px red; border-radius: 50%")
+	near(t, &c, 40, 32, 165)
+}

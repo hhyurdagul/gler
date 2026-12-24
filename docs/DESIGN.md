@@ -2207,8 +2207,8 @@ size. Outlines are border-only rects painted after the node's children.
   dots, double lines and the 3D styles with Chromium's geometry and colors;
   uniform solid borders keep the plain path.
 - Shadows: a rounded box blurred by a Gaussian, computed per pixel in
-  closed form (erf across, 4 samples down within 3 sigma, the quadrant's
-  corner radius: Evan Wallace's approximation), the same code in
+  closed form (erf across between the box's edges, 4 samples down within
+  3 sigma, after Evan Wallace), the same code in
   `raster.blurred_box` and the shader. Outer shadows multiply by one minus
   the border box's coverage, inset ones by the padding box's; the ink rect
   grows by a shadow's reach so culling keeps it.

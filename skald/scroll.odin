@@ -45,17 +45,16 @@ padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> raster.Radii {
 	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = box_radii(ui, s, lr.w, lr.h) * scale, border = s.border_width * scale}).inner_radii
 }
 
-// Whether `p` is inside the rounded rect `r` (corner radii clamped as CSS).
+// Whether `p` is inside the rounded rect `r`.
 @(private)
 inside_rounded :: proc(r: Rect, radii: raster.Radii, p: [2]f32) -> bool {
 	if p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h do return false
-	rad := raster.clamp_radii(radii, r.w, r.h)
-	corners := [4][2]f32{{r.x + rad[0].x, r.y + rad[0].y}, {r.x + r.w - rad[1].x, r.y + rad[1].y}, {r.x + r.w - rad[2].x, r.y + r.h - rad[2].y}, {r.x + rad[3].x, r.y + r.h - rad[3].y}}
+	corners := [4][2]f32{{r.x + radii[0].x, r.y + radii[0].y}, {r.x + r.w - radii[1].x, r.y + radii[1].y}, {r.x + r.w - radii[2].x, r.y + r.h - radii[2].y}, {r.x + radii[3].x, r.y + r.h - radii[3].y}}
 	for c, k in corners {
 		dx := p.x - c.x if (k == 1 || k == 2) else c.x - p.x
 		dy := p.y - c.y if (k == 2 || k == 3) else c.y - p.y
-		if dx > 0 && dy > 0 && rad[k].x > 0 && rad[k].y > 0 {
-			u, v := dx / rad[k].x, dy / rad[k].y
+		if dx > 0 && dy > 0 && radii[k].x > 0 && radii[k].y > 0 {
+			u, v := dx / radii[k].x, dy / radii[k].y
 			if u * u + v * v > 1 do return false
 		}
 	}

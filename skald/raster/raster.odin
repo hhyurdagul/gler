@@ -138,7 +138,7 @@ clear_clip_shape :: proc(c: ^Canvas) {
 clip_ready :: proc(r: Round_Clip) -> Clip_Ready {
 	inv, ok := affine_invert(r.xf)
 	if !ok do inv = SINGULAR_INVERSE
-	return {r.rect, clamp_radii(r.radii, r.rect.w, r.rect.h), inv}
+	return {r.rect, r.radii, inv}
 }
 
 // What a singular transform's inverse is taken as (gpu.odin's too).
@@ -274,7 +274,6 @@ box_geometry :: proc(b: Box) -> Box_Geometry {
 	g.outer_radii = clamp_radii(b.radii, b.rect.w, b.rect.h)
 	g.inner = inset_rect(b.rect, b.border)
 	g.inner_radii = inset_radii(g.outer_radii, b.border)
-	if g.inner.w > 0 && g.inner.h > 0 do g.inner_radii = clamp_radii(g.inner_radii, g.inner.w, g.inner.h)
 	return g
 }
 
@@ -510,7 +509,6 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 // (image_lod) and those mixed. The GPU shader samples the same way.
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}, src := Rect{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
-	rad := clamp_radii(radii, mask.w, mask.h)
 	m := ramp_of(c.inv)
 	db := pattern_box(dest, mask, repeat, m)
 	lx, ly := max(db.x, mask.x), max(db.y, mask.y)
@@ -527,7 +525,7 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov := coverage_m(mask, rad, p.x, p.y, m) * coverage_m(db, {}, p.x, p.y, m)
+			cov := coverage_m(mask, radii, p.x, p.y, m) * coverage_m(db, {}, p.x, p.y, m)
 			if cov <= 0 do continue
 			q := tile_point(p, dest, mask, repeat)
 			col := sample_level(&m0, level, {q.x * sx, q.y * sy}, sub)
@@ -709,21 +707,49 @@ rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f3
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
-	rad: [2]f32
-	if qx < 0 {
-		rad = radii[0] if qy < 0 else radii[3]
-	} else {
-		rad = radii[1] if qy < 0 else radii[2]
-	}
+	k := corner_at(qx, qy)
+	rad := radii[k]
 	dx, dy := abs(qx) - hw, abs(qy) - hh
 	ex, ey := dx + rad.x, dy + rad.y
+	d: f32
 	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
-		ux, uy := ex / rad.x, ey / rad.y
-		l := math.sqrt(ux * ux + uy * uy)
-		gx, gy := ux / rad.x, uy / rad.y
-		return max((l - 1) * l / math.sqrt(gx * gx + gy * gy), dx, dy)
+		d = max(ellipse_distance({ex, ey}, rad), dx, dy)
+	} else {
+		d = math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
 	}
-	return math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
+	if e := beside_x(radii[k ~ 1], hw, qx, dy); e.x > 0 && e.y > 0 do d = max(d, ellipse_distance(e, radii[k ~ 1]))
+	if e := beside_y(radii[3 - k], hh, qy, dx); e.x > 0 && e.y > 0 do d = max(d, ellipse_distance(e, radii[3 - k]))
+	return d
+}
+
+// The corner whose quarter of the box the offset from its center is in. The
+// one across x is it ~ 1, the one across y 3 less it.
+@(private)
+corner_at :: #force_inline proc(qx, qy: f32) -> int {
+	if qx < 0 do return 0 if qy < 0 else 3
+	return 1 if qy < 0 else 2
+}
+
+// Where a point stands in the corner across x (y) of its own, from that
+// ellipse's center outward: inside it (both > 0) only where its radius
+// reaches past the box's middle, as one next to smaller ones can.
+@(private)
+beside_x :: #force_inline proc(rad: [2]f32, hw, qx, dy: f32) -> [2]f32 {
+	return {rad.x - hw - abs(qx), dy + rad.y if rad.y > 0 else 0}
+}
+@(private)
+beside_y :: #force_inline proc(rad: [2]f32, hh, qy, dx: f32) -> [2]f32 {
+	return {dx + rad.x if rad.x > 0 else 0, rad.y - hh - abs(qy)}
+}
+
+// The distance, to first order, from the ellipse of radii `rad` around the
+// origin to `e`.
+@(private)
+ellipse_distance :: #force_inline proc(e, rad: [2]f32) -> f32 {
+	u := e / rad
+	l := math.sqrt(u.x * u.x + u.y * u.y)
+	g := u / rad
+	return (l - 1) * l / math.sqrt(g.x * g.x + g.y * g.y)
 }
 
 // The signed distance in canvas px (negative inside) from local point
@@ -735,31 +761,27 @@ rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f3
 // to first order (by the gradient of the ellipse's equation, exact for
 // circles in px), but never nearer than the sides' lines, which the box
 // lies within (a first-order distance can be far off where the corner is
-// squeezed flat). A singular transform puts everything far outside.
+// squeezed flat); a corner beside the point's own quarter counts where its
+// radius reaches past the middle. A singular transform puts everything far
+// outside.
 @(private)
 rounded_px :: proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
-	rad: [2]f32
-	if qx < 0 {
-		rad = radii[0] if qy < 0 else radii[3]
-	} else {
-		rad = radii[1] if qy < 0 else radii[2]
-	}
+	k := corner_at(qx, qy)
+	rad := radii[k]
 	sx: f32 = -1 if qx < 0 else 1
 	sy: f32 = -1 if qy < 0 else 1
 	dx, dy := abs(qx) - hw, abs(qy) - hh
 	nx, ny := across(m, {1, 0}), across(m, {0, 1})
 	if !(nx > 0 && ny > 0) do return max(f32)
 	hx, hy := dx / nx, dy / ny // to the sides' lines, px
+	d := max(hx, hy)
+	if e := beside_x(radii[k ~ 1], hw, qx, dy); e.x > 0 && e.y > 0 do d = max(d, ellipse_px(e, radii[k ~ 1], {-sx, sy}, m))
+	if e := beside_y(radii[3 - k], hh, qy, dx); e.x > 0 && e.y > 0 do d = max(d, ellipse_px(e, radii[3 - k], {sx, -sy}, m))
 	ex, ey := dx + rad.x, dy + rad.y
-	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
-		ux, uy := ex / rad.x, ey / rad.y
-		l := math.sqrt(ux * ux + uy * uy)
-		g := across(m, {sx * ux / rad.x, sy * uy / rad.y})
-		return max((l - 1) * l / g, hx, hy)
-	}
+	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 do return max(d, ellipse_px({ex, ey}, rad, {sx, sy}, m))
 	if dx > 0 && dy > 0 {
 		// v: from the corner to the point, the sides from the corner along
 		// -x and -y: all in px (times det m, which keeps the signs of their
@@ -771,7 +793,15 @@ rounded_px :: proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
 		if v.x * (sy * m[2]) + v.y * (-sy * m[0]) > 0 do return hx
 		return math.sqrt(v.x * v.x + v.y * v.y) / abs(det)
 	}
-	return max(hx, hy)
+	return d
+}
+
+// ellipse_distance in canvas px, the quarter of the ellipse towards `sign`.
+@(private)
+ellipse_px :: proc(e, rad, sign: [2]f32, m: Ramp) -> f32 {
+	u := e / rad
+	l := math.sqrt(u.x * u.x + u.y * u.y)
+	return (l - 1) * l / across(m, sign * u / rad)
 }
 
 // A box-shadow (see fill_shadow).
@@ -797,8 +827,6 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 		g := 3 * s.sigma + 1
 		area = Rect{s.shape.x - g, s.shape.y - g, s.shape.w + 2 * g, s.shape.h + 2 * g}
 	}
-	shape_r := clamp_radii(s.radii, max(s.shape.w, 0), max(s.shape.h, 0))
-	box_r := clamp_radii(s.box_radii, s.box.w, s.box.h)
 	x0, y0, x1, y1 := span(c, area)
 	m := ramp_of(c.inv)
 	for y in y0 ..< y1 {
@@ -806,11 +834,11 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			a := blurred_box(s.shape, shape_r, s.sigma, p.x, p.y, m)
+			a := blurred_box(s.shape, s.radii, s.sigma, p.x, p.y, m)
 			if s.inset {
-				a = (1 - a) * coverage_m(s.box, box_r, p.x, p.y, m)
+				a = (1 - a) * coverage_m(s.box, s.box_radii, p.x, p.y, m)
 			} else {
-				a *= 1 - coverage_m(s.box, box_r, p.x, p.y, m)
+				a *= 1 - coverage_m(s.box, s.box_radii, p.x, p.y, m)
 			}
 			if a > 0 do blend(&c.pixels[y * c.w + x], col, a * clip_mask(c, px, py))
 		}
@@ -818,41 +846,34 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 }
 
 // Coverage of rounded box `r` blurred by a Gaussian of `sigma` at (px, py):
-// exact along x (erf), 4 samples within 3 sigma along y, the corner radius
-// of the quadrant the point is in (Evan Wallace's rounded-box shadow; an
-// elliptical corner as the circle of its mean radius). A sharp one has a
+// exact along x (erf) between the box's edges, 4 samples within 3 sigma
+// along y (after Evan Wallace's rounded-box shadow). A sharp one has a
 // box's edge ramp under `m`.
 blurred_box :: proc(r: Rect, radii: Radii, sigma, px, py: f32, m := RAMP_NONE) -> f32 {
 	if r.w <= 0 || r.h <= 0 do return 0
 	if sigma < 0.01 do return coverage_m(r, radii, px, py, m)
-	hw, hh := r.w / 2, r.h / 2
-	qx := px - (r.x + hw)
-	qy := py - (r.y + hh)
-	rad: [2]f32
-	if qx < 0 {
-		rad = radii[0] if qy < 0 else radii[3]
-	} else {
-		rad = radii[1] if qy < 0 else radii[2]
-	}
-	corner := min(math.sqrt(rad.x * rad.y), min(hw, hh))
-	lo := clamp(-3 * sigma, qy - hh, qy + hh)
-	hi := clamp(3 * sigma, qy - hh, qy + hh)
+	x, y := px - r.x, py - r.y
+	lo := clamp(y - 3 * sigma, 0, r.h)
+	hi := clamp(y + 3 * sigma, 0, r.h)
 	step := (hi - lo) / 4
-	y := lo + step / 2
+	at := lo + step / 2
+	k := math.sqrt(f32(0.5)) / sigma
 	value: f32
 	for _ in 0 ..< 4 {
-		value += shadow_x(qx, qy - y, sigma, corner, hw, hh) * gaussian(y, sigma) * step
-		y += step
+		left := max(corner_cut(radii[0], at), corner_cut(radii[3], r.h - at))
+		right := r.w - max(corner_cut(radii[1], at), corner_cut(radii[2], r.h - at))
+		if left < right do value += 0.5 * (erf((x - left) * k) - erf((x - right) * k)) * gaussian(y - at, sigma) * step
+		at += step
 	}
 	return clamp(value, 0, 1)
 }
 
+// How much a corner of radii `rad` takes off the row `y` in from its side.
 @(private)
-shadow_x :: #force_inline proc(x, y, sigma, corner, hw, hh: f32) -> f32 {
-	delta := min(hh - corner - abs(y), 0)
-	curved := hw - corner + math.sqrt(max(0, corner * corner - delta * delta))
-	k := math.sqrt(f32(0.5)) / sigma
-	return 0.5 * (erf((x + curved) * k) - erf((x - curved) * k))
+corner_cut :: #force_inline proc(rad: [2]f32, y: f32) -> f32 {
+	if y >= rad.y do return 0
+	v := 1 - y / rad.y
+	return rad.x * (1 - math.sqrt(max(0, 1 - v * v)))
 }
 
 @(private)

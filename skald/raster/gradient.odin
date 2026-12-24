@@ -193,7 +193,6 @@ LAB_EPSILON :: 216.0 / 24389.0
 
 fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	if len(g.stops) < 2 || g.opacity <= 0 || c.singular || g.tile.w <= 0 || g.tile.h <= 0 do return
-	radii := clamp_radii(g.radii, g.area.w, g.area.h)
 	m := ramp_of(c.inv)
 	tb := pattern_box(g.tile, g.area, g.repeat, m)
 	x0, y0, x1, y1 := span(c, g.area)
@@ -202,7 +201,7 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov := coverage_m(g.area, radii, p.x, p.y, m) * coverage_m(tb, {}, p.x, p.y, m)
+			cov := coverage_m(g.area, g.radii, p.x, p.y, m) * coverage_m(tb, {}, p.x, p.y, m)
 			if cov <= 0 do continue
 			q := tile_point(p, g.tile, g.area, g.repeat)
 			col := gradient_srgb(g.space, gradient_color(g.stops, gradient_t(g.kind, g.geom, q), g.repeating)) * g.opacity

@@ -205,13 +205,14 @@ fn ramp(d: f32, n: vec2f, m: mat2x2f) -> f32 {
 	return clamp(0.5 - d / l, 0.0, 1.0);
 }
 
-// Coverage of a rounded box at sample point p with corner radii `rad` (x,
-// y) for p's quadrant: the signed distance in window px (raster.rounded_px:
+// Coverage of a rounded box at sample point p with the corner radii `rad`
+// (x, y) of `corners`: the signed distance in window px (raster.rounded_px:
 // across a side, the local distance over the px its normal spans under m,
 // the window → local linear map; past a square corner, to the corner or the
 // line of the side it faces in px; on an elliptical corner, to first order
-// but no nearer than the sides' lines) mapped to a 1px anti-aliasing ramp.
-fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
+// but no nearer than the sides' lines; a corner beside p's quadrant counts
+// where it reaches past the middle) mapped to a 1px anti-aliasing ramp.
+fn coverage_at(r: vec4f, rad: mat3x2f, p: vec2f, m: mat2x2f) -> f32 {
 	let half = r.zw * 0.5;
 	let q = p - (r.xy + half);
 	let sg = select(vec2f(1.0), vec2f(-1.0), q < vec2f(0.0));
@@ -222,12 +223,10 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 		return 0.0;
 	}
 	let h = dd / nn;
-	let e = dd + rad;
-	var d: f32;
-	if (e.x > 0.0 && e.y > 0.0 && rad.x > 0.0 && rad.y > 0.0) {
-		let u = e / rad;
-		let l = length(u);
-		d = max((l - 1.0) * l / length(t * (sg * u / rad)), max(h.x, h.y));
+	let e = dd + rad[0];
+	var d = max(h.x, h.y);
+	if (e.x > 0.0 && e.y > 0.0 && rad[0].x > 0.0 && rad[0].y > 0.0) {
+		d = max(ellipse_px(e / rad[0], rad[0], sg, t), d);
 	} else if (dd.x > 0.0 && dd.y > 0.0) {
 		// From the corner to p and along its sides, in px (times det m).
 		let mv = vec4f(m[0], m[1]); // a, b, c, d
@@ -240,10 +239,23 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 		} else {
 			d = length(v) / abs(mv.x * mv.w - mv.y * mv.z);
 		}
-	} else {
-		d = max(h.x, h.y);
+	}
+	let ex = vec2f(rad[1].x - half.x - abs(q.x), dd.y + rad[1].y);
+	if (ex.x > 0.0 && ex.y > 0.0 && rad[1].y > 0.0) {
+		d = max(ellipse_px(ex / rad[1], rad[1], vec2f(-sg.x, sg.y), t), d);
+	}
+	let ey = vec2f(dd.x + rad[2].x, rad[2].y - half.y - abs(q.y));
+	if (ey.x > 0.0 && ey.y > 0.0 && rad[2].x > 0.0) {
+		d = max(ellipse_px(ey / rad[2], rad[2], vec2f(sg.x, -sg.y), t), d);
 	}
 	return clamp(0.5 - d, 0.0, 1.0);
+}
+
+// The distance in px, to first order, from the ellipse of radii rad to the
+// point u (over the radii) of the quarter towards sg.
+fn ellipse_px(u: vec2f, rad: vec2f, sg: vec2f, t: mat2x2f) -> f32 {
+	let l = length(u);
+	return (l - 1.0) * l / length(t * (sg * u / rad));
 }
 
 // Half float h (the low 16 bits), exactly: unpack2x16float by hand, which
@@ -266,16 +278,17 @@ fn half_pair(v: u32) -> vec2f {
 }
 
 // The packed radii (top-left, top-right, bottom-right, bottom-left) of the
-// corner whose quadrant offset q falls in.
-fn corner(radii: vec4u, q: vec2f) -> vec2f {
-	if (q.x < 0.0) {
-		return half_pair(select(radii.w, radii.x, q.y < 0.0));
-	}
-	return half_pair(select(radii.z, radii.y, q.y < 0.0));
+// corner whose quadrant offset q falls in, of the one beside it across x and
+// of the one across y.
+fn corners(radii: vec4u, q: vec2f) -> mat3x2f {
+	let left = select(radii.yz, radii.xw, q.x < 0.0); // (top, bottom) on q's side
+	let right = select(radii.xw, radii.yz, q.x < 0.0);
+	let own = select(left.yx, left.xy, q.y < 0.0);
+	return mat3x2f(half_pair(own.x), half_pair(select(right.y, right.x, q.y < 0.0)), half_pair(own.y));
 }
 
 fn coverage(r: vec4f, radii: vec4u, p: vec2f, m: mat2x2f) -> f32 {
-	return coverage_at(r, corner(radii, p - (r.xy + r.zw * 0.5)), p, m);
+	return coverage_at(r, corners(radii, p - (r.xy + r.zw * 0.5)), p, m);
 }
 
 // erf to about 5e-4 (the CPU rasterizer uses the same approximation).
@@ -291,16 +304,18 @@ fn gaussian(x: f32, sigma: f32) -> f32 {
 	return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
 }
 
-fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: vec2f) -> f32 {
-	let delta = min(half.y - corner - abs(y), 0.0);
-	let curved = half.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
-	let k = sqrt(0.5) / sigma;
-	return 0.5 * (erf((x + curved) * k) - erf((x - curved) * k));
+// How much a corner of radii rad takes off the row y in from its side.
+fn corner_cut(rad: vec2f, y: f32) -> f32 {
+	if (y >= rad.y) {
+		return 0.0;
+	}
+	let v = 1.0 - y / rad.y;
+	return rad.x * (1.0 - sqrt(max(0.0, 1.0 - v * v)));
 }
 
-// Coverage of rounded box r blurred by a Gaussian of sigma: exact along x,
-// 4 samples within 3 sigma along y, the corner radius of the point's
-// quadrant (as raster.blurred_box).
+// Coverage of rounded box r blurred by a Gaussian of sigma: exact along x
+// between the box's edges, 4 samples within 3 sigma along y (as
+// raster.blurred_box).
 fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 {
 	if (r.z <= 0.0 || r.w <= 0.0) {
 		return 0.0;
@@ -308,18 +323,24 @@ fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 
 	if (sigma < 0.01) {
 		return coverage(r, radii, p, m);
 	}
-	let half = r.zw * 0.5;
-	let q = p - (r.xy + half);
-	let rad = corner(radii, q);
-	let corner_r = min(sqrt(rad.x * rad.y), min(half.x, half.y));
-	let lo = clamp(-3.0 * sigma, q.y - half.y, q.y + half.y);
-	let hi = clamp(3.0 * sigma, q.y - half.y, q.y + half.y);
+	let tl = half_pair(radii.x);
+	let tr = half_pair(radii.y);
+	let br = half_pair(radii.z);
+	let bl = half_pair(radii.w);
+	let q = p - r.xy;
+	let lo = clamp(q.y - 3.0 * sigma, 0.0, r.w);
+	let hi = clamp(q.y + 3.0 * sigma, 0.0, r.w);
 	let step = (hi - lo) / 4.0;
-	var y = lo + step * 0.5;
+	let k = sqrt(0.5) / sigma;
+	var at = lo + step * 0.5;
 	var value = 0.0;
 	for (var i = 0; i < 4; i++) {
-		value += shadow_x(q.x, q.y - y, sigma, corner_r, half) * gaussian(y, sigma) * step;
-		y += step;
+		let left = max(corner_cut(tl, at), corner_cut(bl, r.w - at));
+		let right = r.z - max(corner_cut(tr, at), corner_cut(br, r.w - at));
+		if (left < right) {
+			value += 0.5 * (erf((q.x - left) * k) - erf((q.x - right) * k)) * gaussian(q.y - at, sigma) * step;
+		}
+		at += step;
 	}
 	return clamp(value, 0.0, 1.0);
 }
@@ -331,13 +352,11 @@ fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 
 fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, m: mat2x2f) -> f32 {
 	let s = vec4f(r.x + d.w, r.y + d.x, r.z - d.y - d.w, r.w - d.x - d.z);
 	let q = p - (s.xy + s.zw * 0.5);
-	var rad: vec2f;
-	if (q.x < 0.0) {
-		rad = select(half_pair(outer.w) - vec2f(d.w, d.z), half_pair(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
-	} else {
-		rad = select(half_pair(outer.z) - vec2f(d.y, d.z), half_pair(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
-	}
-	return coverage_at(s, max(rad, vec2f(0.0)), p, m);
+	let x = select(d.yw, d.wy, q.x < 0.0); // the insets on q's side, on the other
+	let y = select(d.zx, d.xz, q.y < 0.0);
+	let rad = corners(outer, q) - mat3x2f(x.x, y.x, x.y, y.x, x.x, y.y);
+	let none = vec2f(0.0);
+	return coverage_at(s, mat3x2f(max(rad[0], none), max(rad[1], none), max(rad[2], none)), p, m);
 }
 
 fn luminance(c: vec3f) -> f32 {
