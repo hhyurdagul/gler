@@ -161,14 +161,15 @@ fn vs_main(v: In) -> Out {
 	// A transformed quad grows by a pixel across each edge for its
 	// anti-aliasing ramp (the local units a px spans across an edge of
 	// normal x, and of normal y: raster.ramp_reach); so does a box's (a
-	// fill or border, KIND_BOX and KIND_BORDER) whose edges fall between
-	// pixel centers: the half-covered pixel past a fractional edge (a
-	// decoration starting mid-pixel) is drawn, as on the CPU.
+	// fill or border, KIND_BOX and KIND_BORDER) or gradient's whose edges
+	// fall between pixel centers: the half-covered pixel past a fractional
+	// edge (a decoration starting mid-pixel, a content box after a
+	// fractional padding) is drawn, as on the CPU.
 	var margin = vec2f(0.0);
 	if (moved) {
 		let inv = bitcast<vec4f>(data_at(s + 3u));
 		margin = vec2f(length(inv.xz), length(inv.yw));
-	} else if (v.kind == KIND_BOX || v.kind == KIND_BORDER) {
+	} else if (v.kind == KIND_BOX || (v.kind >= KIND_LINEAR && v.kind <= KIND_BORDER)) {
 		margin = vec2f(1.0);
 	}
 	let local = v.rect.xy - margin + corners[v.vi] * (v.rect.zw + 2.0 * margin);

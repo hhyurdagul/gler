@@ -85,3 +85,19 @@ review_render_gpu_large_blur_in_a_small_window_matches_cpu :: proc(t: ^testing.T
 		if _, ok := gpu_matches_cpu(t, ui, css, s = &s); !ok do return
 	}
 }
+
+// A gradient whose area starts or ends mid-pixel (a content box after a
+// fractional padding, a border image's fractional widths) covers the pixels
+// at its edges in part on the GPU too.
+@(test)
+review_render_gpu_gradients_with_fractional_edges_match_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#a { width: 60px; height: 40px; padding: 5.3px 7.4px 3.6px 4.7px; background: linear-gradient(#000, #00f) content-box }
+#b { width: 61px; height: 37px; border: 10px solid red; border-image: linear-gradient(red, blue) 13.4% / 7.3px 5.6px 6.7px 4.4px round }
+#c { width: 60px; height: 30px; padding: 2.7px; background: radial-gradient(#f00, #0f0) content-box, conic-gradient(#00f, #ff0) }
+`, {120, 130})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
+	gpu_matches_cpu(t, ui)
+}
