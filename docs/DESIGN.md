@@ -226,7 +226,7 @@ Each stage runs only when it is dirty (`UI.dirty`):
   (`ui.anim_base`) and a frame applies its transitions and animations to
   that again (`transition_tick`), as browsers do. Only where the moving
   values reach other nodes' styles is the node's subtree restyled
-  (`tick_restyles`): an inherited property (`INHERITED`, the list
+  (`tick_restyles`): an inherited property (`INHERITED_WORDS`, what
   `compute_style` copies), `display`, `position`, text decorations,
   counters and `content` (`PROP_INFO`'s `.Inherited` and `.Reaching`
   flags, prop.odin); a child or pseudo-element that takes a property

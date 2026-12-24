@@ -73,6 +73,8 @@ Style_Index :: struct {
 	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
 	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
 	node_vars:  map[u32]Node_Vars,  // by node index, on ui.allocator (`node_vars_store`)
+	hits:       [dynamic]^Indexed_Selector, // collect_matches' own, kept between calls
+	matches:    [dynamic]Match,             // matches_buffer
 	layer_error: Style_Error,       // more layers than ranks (layer_order), on ui.allocator; message "" for none
 }
 
@@ -315,6 +317,8 @@ style_index_destroy :: proc(ui: ^UI) {
 	delete(x.node_vars)
 	delete(x.var_parses)
 	delete(x.var_retired)
+	delete(x.hits)
+	delete(x.matches)
 	layer_error_clear(ui)
 	if x.arena != nil {
 		mem.dynamic_arena_destroy(x.arena)

@@ -930,6 +930,15 @@ var_wide_keyword :: proc(ui: ^UI, parent_env: ^Var_Env, v: ^Var_Entry) {
 	}
 }
 
+// One cascade's matches: a buffer kept for the next one (nothing refers to
+// them once it is done), so a pass over the tree does not pile them up.
+@(private)
+matches_buffer :: proc(ui: ^UI) -> ^[dynamic]Match {
+	m := &ui.style_index.matches
+	clear(m)
+	return m
+}
+
 // The declarations that apply to node `i` (or to its pseudo-element
 // `element`), in cascade order. Only the selectors whose rightmost compound
 // the node can match are tested (`Style_Index`); a rule several of whose
@@ -939,21 +948,22 @@ var_wide_keyword :: proc(ui: ^UI, parent_env: ^Var_Env, v: ^Var_Entry) {
 @(private)
 collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, element := css.Pseudo_Element.None) {
 	ri := &ui.style_index.rules[element]
-	hits := make([dynamic]^Indexed_Selector, context.temp_allocator)
+	hits := &ui.style_index.hits
+	clear(hits)
 	pseudo := element != .None
 	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector, pseudo: bool, vars: ^Var_Env) {
 		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo, vars)) do append(hits, &e)
 	}
 	if id := ui.nodes[i].id; id != "" {
-		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits, pseudo, vars)
+		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], hits, pseudo, vars)
 	}
 	classes := ui.nodes[i].classes
 	class_loop: for c, k in classes {
 		for d in classes[:k] do if d == c do continue class_loop
-		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits, pseudo, vars)
+		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], hits, pseudo, vars)
 	}
-	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits, pseudo, vars)
-	test(ui, i, ri.any[:], &hits, pseudo, vars)
+	test(ui, i, ri.kinds[ui.nodes[i].kind][:], hits, pseudo, vars)
+	test(ui, i, ri.any[:], hits, pseudo, vars)
 	if len(hits) == 0 do return
 	sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
 	for k := 0; k < len(hits); {
@@ -993,8 +1003,8 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	inherits := false
 	defer n.marks = n.marks + {.Pseudo_Inherits} if inherits else n.marks - {.Pseudo_Inherits}
 	for e in can {
-		matches := make([dynamic]Match, context.temp_allocator)
-		collect_matches(ui, i, &matches, env, e)
+		matches := matches_buffer(ui)
+		collect_matches(ui, i, matches, env, e)
 		if len(matches) == 0 do continue // no rule styles it on this node
 		pe_env: Var_Env
 		set: Prop_Set
@@ -1080,8 +1090,8 @@ pseudo_entry :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, add := false) -> ^P
 // then follows the parent's).
 @(private)
 cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
-	matches := make([dynamic]Match, context.temp_allocator)
-	collect_matches(ui, i, &matches, parent_env, element)
+	matches := matches_buffer(ui)
+	collect_matches(ui, i, matches, parent_env, element)
 	return cascade_matches(ui, i, matches[:], parent_style, parent_env, env, track, element, set, inherits)
 }
 
@@ -1480,8 +1490,8 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 		// The custom properties it passes down: as its cascade resolved
 		// them, kept from the last walk past it while they stay.
 		if !node_vars_env(ui, i, parent_env, &own) {
-			matches := make([dynamic]Match, context.temp_allocator)
-			collect_matches(ui, i, &matches, parent_env)
+			matches := matches_buffer(ui)
+			collect_matches(ui, i, matches, parent_env)
 			ui.cascades += 1
 			custom_properties(ui, i, matches[:], parent_env, &own)
 			node_vars_store(ui, i, &own)
