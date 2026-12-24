@@ -1,0 +1,747 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -4957,7 +4957,13 @@
+ #  elif defined(__clang__) || defined(__GNUC__)
+ #    define kbts__ByteSwap16(X) __builtin_bswap16(X)
+ #    define kbts__ByteSwap32(X) __builtin_bswap32(X)
+-#    define kbts__PopCount32(X) (kbts_un)__builtin_popcount(X)
++// Skald: a value format's bits. __builtin_popcount calls libgcc without -mpopcnt.
++static inline unsigned kbts__PopCount32(unsigned X)
++{
++  X = X - ((X >> 1) & 0x55555555);
++  X = (X & 0x33333333) + ((X >> 2) & 0x33333333);
++  return (((X + (X >> 4)) & 0x0F0F0F0F) * 0x01010101) >> 24;
++}
+ #  else
+ #    error Unsupported compiler!
+ #  endif
+@@ -13794,6 +13800,16 @@
+ #define KBTS_MAX_SIMULTANEOUS_FEATURES 256
+ #define KBTS_MAX_OUTPUT_GLYPHS_PER_INPUT_GLYPH 256
+ typedef struct kbts__item_variation_store kbts__item_variation_store;
++// Skald: what a glyph came to in a class definition or coverage table last,
++// by a hash of the two.
++enum {KBTS__LOOKUP_MEMO_COUNT = 1024};
++typedef struct kbts__lookup_memo
++{
++  kbts_u64 Key; // The table's address, the glyph, and which kind of table it was read as.
++  kbts_u32 Value;
++  kbts_b32 Found;
++} kbts__lookup_memo;
++
+ struct kbts_shape_scratchpad
+ {
+   kbts_allocator_function *Allocator;
+@@ -13821,6 +13837,13 @@
+   kbts__bucketed_glyph_block_header *LookupGlyphBuckets;
+   kbts__bucketed_glyph_block_header FreeBucketedBlockSentinel;
+ 
++  // Skald: twice SortCapacity entries, for kbts__SortGlyphBucket.
++  kbts__bucketed_glyph *SortMemory;
++  kbts_un SortCapacity;
++
++  // Skald: the context's LookupMemo, or 0.
++  kbts__lookup_memo *LookupMemo;
++
+   kbts__feature_set LookupFeatures;
+ 
+   kbts__glyph_list Cluster;
+@@ -14006,6 +14029,22 @@
+   KBTS__HUGE_SHAPE_CONFIG_CAPACITY = 6,
+ };
+ 
++enum {KBTS__GLYPH_MEMO_COUNT = 128};
++typedef struct kbts__glyph_memo
++{
++  void *Blob; // The font's, 0 for a free entry.
++  kbts_u32 Codepoint;
++  kbts_u32 ParentInfo;
++  kbts_glyph_classes Classes;
++  kbts_u16 Id;
++  kbts_unicode_joining_type JoiningType;
++  kbts_u8 UnicodeFlags;
++  kbts_u8 SyllabicClass;
++  kbts_u8 SyllabicPosition;
++  kbts_u8 UseClass;
++  kbts_u8 CombiningClass;
++} kbts__glyph_memo;
++
+ struct kbts_shape_context
+ {
+   kbts_arena PermanentArena;
+@@ -14058,12 +14097,18 @@
+ 
+   // Skald: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
+   // whole config placement to get one), with what it was computed for.
+-  kbts__interned_context_font_info *UidMemoFontInfo;
++  kbts_font *UidMemoFont;
+   kbts_u32 UidMemoHash;
+   kbts_script UidMemoScript;
+   kbts_language UidMemoLanguage;
+   kbts_b32 UidMemoValid;
+   kbts_uid UidMemo;
++
++  // Skald: what kbts_CodepointToGlyph last found for each codepoint, by its
++  // low bits.
++  kbts__glyph_memo GlyphMemo[KBTS__GLYPH_MEMO_COUNT];
++  kbts__lookup_memo LookupMemo[KBTS__LOOKUP_MEMO_COUNT];
++
+   kbts__existing_shape_config_block_header ExistingShapeConfigBlockSentinel;
+   kbts__existing_glyph_config_block_header ExistingGlyphConfigBlockSentinel;
+ 
+@@ -15977,6 +16022,8 @@
+   kbts_u16 Type;
+   kbts_u16 Flags;
+   kbts_u16 SubtableCount;
++
++  kbts__lookup_memo *Memo; // Skald: Scratchpad->LookupMemo.
+ } kbts__unpacked_lookup;
+ 
+ static kbts__unpacked_lookup kbts__UnpackLookup(kbts__gdef *Gdef, kbts__lookup *Lookup)
+@@ -17417,6 +17464,59 @@
+   return Result;
+ }
+ 
++static kbts__lookup_memo *kbts__LookupMemo(kbts__lookup_memo *Memo, void *Table, kbts_un Id, kbts_u64 IsClass, kbts_u64 *Key)
++{
++  kbts_u64 Address = (kbts_u64)(kbts_un)Table;
++  *Key = (Address << 17) | (IsClass << 16) | Id;
++  return &Memo[(Id ^ (Address >> 1) ^ (Address >> 9)) % KBTS__LOOKUP_MEMO_COUNT];
++}
++
++static kbts__glyph_class_from_table_result kbts__MemoGlyphClass(kbts__unpacked_lookup *Lookup, kbts_u16 *ClassDefinitionBase, kbts_un Id)
++{
++  if(!Lookup->Memo)
++  {
++    return kbts__GlyphClassFromTable(ClassDefinitionBase, Id);
++  }
++
++  kbts_u64 Key;
++  kbts__lookup_memo *Memo = kbts__LookupMemo(Lookup->Memo, ClassDefinitionBase, Id, 1, &Key);
++  if(Memo->Key != Key)
++  {
++    kbts__glyph_class_from_table_result Class = kbts__GlyphClassFromTable(ClassDefinitionBase, Id);
++    Memo->Value = Class.Class;
++    Memo->Found = Class.Found;
++    Memo->Key = Key;
++  }
++
++  kbts__glyph_class_from_table_result Result = KBTS__ZERO;
++  Result.Found = Memo->Found;
++  Result.Class = (kbts_u16)Memo->Value;
++  return Result;
++}
++
++static kbts__cover_glyph_result kbts__MemoCoverGlyph(kbts__unpacked_lookup *Lookup, kbts__coverage *Coverage, kbts_u16 GlyphId)
++{
++  if(!Lookup->Memo)
++  {
++    return kbts__CoverGlyph(Coverage, GlyphId);
++  }
++
++  kbts_u64 Key;
++  kbts__lookup_memo *Memo = kbts__LookupMemo(Lookup->Memo, Coverage, GlyphId, 0, &Key);
++  if(Memo->Key != Key)
++  {
++    kbts__cover_glyph_result Cover = kbts__CoverGlyph(Coverage, GlyphId);
++    Memo->Value = Cover.Index;
++    Memo->Found = Cover.Valid;
++    Memo->Key = Key;
++  }
++
++  kbts__cover_glyph_result Result = KBTS__ZERO;
++  Result.Valid = Memo->Found;
++  Result.Index = Memo->Value;
++  return Result;
++}
++
+ static void kbts__ByteSwapSequenceContextSubtable(kbts__byteswap_context *Context, kbts_u16 *Base)
+ {
+   kbts_u16 Format = kbts__ReadU16Unaligned(Base);
+@@ -17688,7 +17788,7 @@
+   return Result;
+ }
+ 
+-static kbts_b32 kbts__SkipGlyph(kbts_glyph *Glyph, kbts__unpacked_lookup *Lookup, kbts__skip_flags SkipFlags, kbts_u32 SkipUnicodeFlags)
++static kbts_b32 kbts__SkipFilteredGlyph(kbts_glyph *Glyph, kbts__unpacked_lookup *Lookup, kbts__skip_flags SkipFlags, kbts_u32 SkipUnicodeFlags)
+ {
+   kbts_b32 Result = 0;
+   if(!kbts__GlyphPassesLookupFilter(Glyph, Lookup))
+@@ -17729,6 +17829,13 @@
+   return Result;
+ }
+ 
++// Skald: a lookup without flags filters nothing, and few characters are
++// ignorable.
++KBTS_INLINE kbts_b32 kbts__SkipGlyph(kbts_glyph *Glyph, kbts__unpacked_lookup *Lookup, kbts__skip_flags SkipFlags, kbts_u32 SkipUnicodeFlags)
++{
++  return (Lookup->Flags || (Glyph->UnicodeFlags & SkipUnicodeFlags)) && kbts__SkipFilteredGlyph(Glyph, Lookup, SkipFlags, SkipUnicodeFlags);
++}
++
+ static kbts_b32 kbts__GlyphIsValid(kbts_glyph_storage *Storage, kbts_glyph *Glyph)
+ {
+   kbts_b32 Result = Glyph != &Storage->GlyphSentinel;
+@@ -19714,114 +19821,113 @@
+   KBTS__DLLIST_INSERT_BEFORE(&Block->Header, &Scratchpad->FreeBucketedBlockSentinel);
+ }
+ 
++// Skald: a stable merge of the runs the entries come in (each lookup hands
++// its glyphs on in order), where kb_text_shape had an insertion sort. Deleted
++// entries are dropped.
+ static void kbts__SortGlyphBucket(kbts_shape_scratchpad *Scratchpad, kbts_un SequentialLookupIndex)
+ {
+   kbts__bucketed_glyph_block_header *Sentinel = &Scratchpad->LookupGlyphBuckets[SequentialLookupIndex];
+ 
+-  // @Speed: Use merge sort?
+-  kbts__bucketed_glyph_block *ForwardBlock = (kbts__bucketed_glyph_block *)Sentinel->Next;
+-
++  kbts_un Count = 0;
+   kbts_un DeletedCount = 0;
+-  if(&ForwardBlock->Header != Sentinel)
++  kbts_u32 LastSortKey = 0;
++  kbts_b32 Sorted = 1;
++  for(kbts__bucketed_glyph_block_header *Header = Sentinel->Next; Header != Sentinel; Header = Header->Next)
+   {
+-    DeletedCount += (ForwardBlock->Glyphs[0].SortKey == KBTS__DELETED_SORT_KEY);
++    kbts__bucketed_glyph_block *Block = (kbts__bucketed_glyph_block *)Header;
++    KBTS__FOR(GlyphIndex, 0, Block->Count)
++    {
++      kbts_u32 SortKey = Block->Glyphs[GlyphIndex].SortKey;
++      Sorted &= (SortKey >= LastSortKey);
++      DeletedCount += (SortKey == KBTS__DELETED_SORT_KEY);
++      LastSortKey = SortKey;
++    }
++    Count += Block->Count;
+   }
+ 
+-  kbts_un ForwardIndex = 1;
+-  if(ForwardIndex == ForwardBlock->Count)
++  if(Sorted && !DeletedCount)
+   {
+-    ForwardBlock = (kbts__bucketed_glyph_block *)ForwardBlock->Header.Next;
+-    ForwardIndex = 0;
++    return;
+   }
+ 
+-  while(&ForwardBlock->Header != Sentinel)
++  if(Scratchpad->SortCapacity < Count)
+   {
+-    kbts__bucketed_glyph Bucketed = ForwardBlock->Glyphs[ForwardIndex];
+-    kbts_u32 SortKey = Bucketed.SortKey;
++    kbts_un Capacity = KBTS__MAX(Count, 2 * Scratchpad->SortCapacity);
++    void *Memory = kbts__AllocatorAllocate(Scratchpad->Allocator, Scratchpad->AllocatorData, 2 * Capacity * sizeof(kbts__bucketed_glyph));
++    if(!Memory)
++    {
++      Scratchpad->Error = KBTS_SHAPE_ERROR_OUT_OF_MEMORY;
++      return;
++    }
++    if(Scratchpad->SortMemory)
++    {
++      kbts__AllocatorFree(Scratchpad->Allocator, Scratchpad->AllocatorData, Scratchpad->SortMemory);
++    }
++    Scratchpad->SortMemory = (kbts__bucketed_glyph *)Memory;
++    Scratchpad->SortCapacity = Capacity;
++  }
+ 
+-    kbts__bucketed_glyph_block *BackwardBlock = ForwardBlock;
+-    kbts_un BackwardIndex = ForwardIndex;
+-    for(;;)
++  kbts__bucketed_glyph *From = Scratchpad->SortMemory;
++  kbts__bucketed_glyph *To = From + Scratchpad->SortCapacity;
++  Count = 0;
++  for(kbts__bucketed_glyph_block_header *Header = Sentinel->Next; Header != Sentinel; Header = Header->Next)
++  {
++    kbts__bucketed_glyph_block *Block = (kbts__bucketed_glyph_block *)Header;
++    KBTS__FOR(GlyphIndex, 0, Block->Count)
+     {
+-      kbts__bucketed_glyph_block *NextBackwardBlock = BackwardBlock;
+-      kbts_un NextBackwardIndex = BackwardIndex;
+-      if(NextBackwardIndex)
+-      {
+-        NextBackwardIndex -= 1;
+-      }
+-      else
+-      {
+-        NextBackwardBlock = (kbts__bucketed_glyph_block *)BackwardBlock->Header.Prev;
++      From[Count] = Block->Glyphs[GlyphIndex];
++      Count += (From[Count].SortKey != KBTS__DELETED_SORT_KEY);
++    }
++  }
+ 
+-        if(&NextBackwardBlock->Header == Sentinel)
+-        {
+-          break;
+-        }
++  // Each pass merges the runs two by two.
++  for(kbts_un RunCount = 2; RunCount > 1;)
++  {
++    RunCount = 0;
++    kbts_un At = 0;
++    while(At < Count)
++    {
++      kbts_un First = At;
++      kbts_un FirstEnd = First + 1;
++      while((FirstEnd < Count) && (From[FirstEnd].SortKey >= From[FirstEnd - 1].SortKey)) FirstEnd += 1;
++      kbts_un Second = FirstEnd;
++      kbts_un SecondEnd = Second + (Second < Count);
++      while((SecondEnd < Count) && (From[SecondEnd].SortKey >= From[SecondEnd - 1].SortKey)) SecondEnd += 1;
+ 
+-        NextBackwardIndex = NextBackwardBlock->Count - 1;
+-      }
+-
+-      kbts_u32 ScanSortKey = NextBackwardBlock->Glyphs[NextBackwardIndex].SortKey;
+-
+-      if(ScanSortKey > SortKey)
++      while((First < FirstEnd) && (Second < SecondEnd))
+       {
+-        kbts__bucketed_glyph *From = &NextBackwardBlock->Glyphs[NextBackwardIndex];
+-        kbts__bucketed_glyph *To = &BackwardBlock->Glyphs[BackwardIndex];
+-
+-        BackwardBlock->Glyphs[BackwardIndex] = NextBackwardBlock->Glyphs[NextBackwardIndex];
+-
+-        if(From->SortKey != KBTS__DELETED_SORT_KEY)
+-        {
+-          To->Glyph->Bucketed = To;
+-        }
++        To[At++] = (From[Second].SortKey < From[First].SortKey) ? From[Second++] : From[First++];
+       }
+-      else
+-      {
+-        break;
+-      }
++      while(First < FirstEnd) To[At++] = From[First++];
++      while(Second < SecondEnd) To[At++] = From[Second++];
+ 
+-      BackwardBlock = NextBackwardBlock;
+-      BackwardIndex = NextBackwardIndex;
++      RunCount += 1;
+     }
+ 
+-    kbts__bucketed_glyph *To = &BackwardBlock->Glyphs[BackwardIndex];
+-    *To = Bucketed;
+-    if(SortKey != KBTS__DELETED_SORT_KEY)
+-    {
+-      To->Glyph->Bucketed = To;
+-    }
+-
+-    DeletedCount += (SortKey == KBTS__DELETED_SORT_KEY);
+-
+-    ForwardIndex += 1;
+-    if(ForwardIndex == ForwardBlock->Count)
+-    {
+-      ForwardBlock = (kbts__bucketed_glyph_block *)ForwardBlock->Header.Next;
+-      ForwardIndex = 0;
+-    }
++    kbts__bucketed_glyph *Swap = From;
++    From = To;
++    To = Swap;
+   }
+ 
+-  for(kbts__bucketed_glyph_block_header *Header = Sentinel->Prev;
+-      Header != Sentinel;
+-      )
++  kbts_un At = 0;
++  for(kbts__bucketed_glyph_block_header *Header = Sentinel->Next; Header != Sentinel;)
+   {
+-    kbts__bucketed_glyph_block_header *Prev = Header->Prev;
++    kbts__bucketed_glyph_block_header *Next = Header->Next;
+     kbts__bucketed_glyph_block *Block = (kbts__bucketed_glyph_block *)Header;
+ 
+-    if(DeletedCount >= Block->Count)
++    Block->Count = (kbts_u32)KBTS__MIN(Count - At, KBTS__BUCKETED_GLYPHS_PER_BLOCK);
++    KBTS__FOR(GlyphIndex, 0, Block->Count)
+     {
+-      DeletedCount -= Block->Count;
++      Block->Glyphs[GlyphIndex] = From[At++];
++      Block->Glyphs[GlyphIndex].Glyph->Bucketed = &Block->Glyphs[GlyphIndex];
++    }
+ 
++    if(!Block->Count)
++    {
+       kbts__FreeBucketedGlyphBlock(Scratchpad, Block);
+     }
+-    else
+-    {
+-      Block->Count -= (kbts_u32)DeletedCount;
+ 
+-      break;
+-    }
+-
+-    Header = Prev;
++    Header = Next;
+   }
+ }
+ 
+@@ -19953,7 +20059,7 @@
+ 
+     if(!kbts__SkipGlyph(AtGlyph, Lookup, SkipFlags, SkipUnicodeFlags))
+     {
+-      kbts__cover_glyph_result Cover = kbts__CoverGlyph(Coverage, AtGlyph->Id);
++      kbts__cover_glyph_result Cover = kbts__MemoCoverGlyph(Lookup, Coverage, AtGlyph->Id);
+ 
+       if(Cover.Valid)
+       {
+@@ -19976,16 +20082,17 @@
+   return Result;
+ }
+ 
+-static kbts_b32 kbts__BranchlessCompareArray16(kbts_u16 *A, kbts_u16 *B, kbts_un Count)
++// Skald: stops at the first difference; most rules of a set fail there.
++static kbts_b32 kbts__CompareArray16(kbts_u16 *A, kbts_u16 *B, kbts_un Count)
+ {
+-  kbts_u16 DifferenceMask = 0;
+   KBTS__FOR(Index, 0, Count)
+   {
+-    // It turns out we always read aligned data from 'A' so far.
+-    // This is a bit subtle and error-prone, but it's useful to distinguish the two for validation purposes.
+-    DifferenceMask |= A[Index] ^ kbts__ReadU16Unaligned(&B[Index]);
++    if(A[Index] != kbts__ReadU16Unaligned(&B[Index]))
++    {
++      return 1;
++    }
+   }
+-  return (kbts_b32)DifferenceMask;
++  return 0;
+ }
+ 
+ static kbts__sequence_lookup_result kbts__DoSequenceLookup(kbts_glyph_storage *Storage, kbts__unpacked_lookup *Lookup, kbts_u16 *Base, kbts__cover_glyph_result Cover,
+@@ -20051,7 +20158,7 @@
+           }
+ 
+           if(((IdCount + 1) >= Rule_GlyphCount) &&
+-             !kbts__BranchlessCompareArray16(Ids, InputSequence, Rule_GlyphCount - 1))
++             !kbts__CompareArray16(Ids, InputSequence, Rule_GlyphCount - 1))
+           {
+             Result.Records = (kbts__sequence_lookup_record *)(InputSequence + Rule_GlyphCount - 1);
+             Result.RecordCount = kbts__ReadU16Unaligned(&Rule->SequenceLookupCount);
+@@ -20087,7 +20194,7 @@
+     // Instead, we know which set to use based on the current glyph's class.
+     // From the Microsoft docs:
+     //   The class value is used as the index into an array of offsets to ClassSequenceRuleSet tables.
+-    kbts__glyph_class_from_table_result CurrentGlyphClass = kbts__GlyphClassFromTable(ClassDefinitionBase, CurrentGlyph->Id);
++    kbts__glyph_class_from_table_result CurrentGlyphClass = kbts__MemoGlyphClass(Lookup, ClassDefinitionBase, CurrentGlyph->Id);
+     kbts__class_sequence_rule_set *Set = kbts__GetClassSequenceRuleSet(Subst, CurrentGlyphClass.Class);
+ 
+     if((CurrentGlyphClass.Class < kbts__ReadU16Unaligned(&Subst->ClassSequenceRuleSetCount)) &&
+@@ -20111,7 +20218,7 @@
+             {
+               InputOffsets[InputCount] = (kbts_u16)InputGlyphsTraversed;
+               InputGlyphs[InputCount] = InputGlyph;
+-              InputClasses[InputCount++] = kbts__GlyphClassFromTable(ClassDefinitionBase, InputGlyph->Id).Class;
++              InputClasses[InputCount++] = kbts__MemoGlyphClass(Lookup, ClassDefinitionBase, InputGlyph->Id).Class;
+             }
+ 
+             InputGlyph = InputGlyph->Next;
+@@ -20119,7 +20226,7 @@
+           }
+ 
+           if(((InputCount + 1) >= Rule_GlyphCount) &&
+-             !kbts__BranchlessCompareArray16(InputClasses, InputSequence, Rule_GlyphCount - 1))
++             !kbts__CompareArray16(InputClasses, InputSequence, Rule_GlyphCount - 1))
+           {
+             Result.Records = (kbts__sequence_lookup_record *)(InputSequence + Rule_GlyphCount - 1);
+             Result.RecordCount = kbts__ReadU16Unaligned(&Rule->SequenceLookupCount);
+@@ -20211,9 +20318,9 @@
+           }
+ 
+           if((BacktrackCount >= Unpacked.BacktrackCount) && (InputCount >= TotalInputGlyphsRequired) &&
+-             !kbts__BranchlessCompareArray16(BacktrackIds, Unpacked.Backtrack, Unpacked.BacktrackCount) &&
+-             !kbts__BranchlessCompareArray16(InputIds, Unpacked.Input, Unpacked.InputCount - 1) &&
+-             !kbts__BranchlessCompareArray16(InputIds + Unpacked.InputCount - 1, Unpacked.Lookahead, Unpacked.LookaheadCount))
++             !kbts__CompareArray16(BacktrackIds, Unpacked.Backtrack, Unpacked.BacktrackCount) &&
++             !kbts__CompareArray16(InputIds, Unpacked.Input, Unpacked.InputCount - 1) &&
++             !kbts__CompareArray16(InputIds + Unpacked.InputCount - 1, Unpacked.Lookahead, Unpacked.LookaheadCount))
+           {
+             Result.Records = Unpacked.Records;
+             Result.RecordCount = Unpacked.RecordCount;
+@@ -20265,7 +20372,7 @@
+     // current glyph. The class value is used as the index into an array of offsets to ChainedClassSequenceRuleSet
+     // tables.
+     //
+-    kbts_u16 CurrentGlyphClass = kbts__GlyphClassFromTable(InputClassDefinition, CurrentGlyph->Id).Class;
++    kbts_u16 CurrentGlyphClass = kbts__MemoGlyphClass(Lookup, InputClassDefinition, CurrentGlyph->Id).Class;
+     kbts__chained_sequence_rule_set *Set = kbts__GetChainedClassSequenceRuleSet(Subst, CurrentGlyphClass);
+     // If the glyph was contained in the coverage table, then it should have a valid class.
+     // Nevertheless, one Harfbuzz test font did not remove out-of-bounds glyph classes from the class definition
+@@ -20292,7 +20399,7 @@
+             if(!kbts__SkipGlyph(BacktrackGlyph, Lookup, SkipFlags, SkipUnicodeFlags))
+             {
+               // @Robustness: Do we want to break if we don't find a class?
+-              kbts__glyph_class_from_table_result Class = kbts__GlyphClassFromTable(BacktrackClassDefinition, BacktrackGlyph->Id);
++              kbts__glyph_class_from_table_result Class = kbts__MemoGlyphClass(Lookup, BacktrackClassDefinition, BacktrackGlyph->Id);
+               BacktrackClasses[BacktrackClassCount++] = Class.Class;
+             }
+ 
+@@ -20305,7 +20412,7 @@
+           {
+             if(!kbts__SkipGlyph(InputGlyph, Lookup, SkipFlags, SkipUnicodeFlags))
+             {
+-              kbts__glyph_class_from_table_result InputClass = kbts__GlyphClassFromTable(InputClassDefinition, InputGlyph->Id);
++              kbts__glyph_class_from_table_result InputClass = kbts__MemoGlyphClass(Lookup, InputClassDefinition, InputGlyph->Id);
+               // In many cases, the font designer just wants to match "a set of glyphs" forward,
+               // and it doesn't matter whether those glyphs are in the input sequence or part of the lookahead.
+               // This happens often enough that we care to special-case it.
+@@ -20313,7 +20420,7 @@
+               if(LookaheadClassDefinition &&
+                  (LookaheadClassDefinition != InputClassDefinition))
+               {
+-                LookaheadClass = kbts__GlyphClassFromTable(LookaheadClassDefinition, InputGlyph->Id);
++                LookaheadClass = kbts__MemoGlyphClass(Lookup, LookaheadClassDefinition, InputGlyph->Id);
+               }
+ 
+               // @Robustness: Do we want to break if we don't find a class?
+@@ -20331,9 +20438,9 @@
+ 
+           if((BacktrackClassCount >= Unpacked.BacktrackCount) &&
+              (InputClassCount >= InputClassCountRequired) &&
+-             !kbts__BranchlessCompareArray16(BacktrackClasses, Unpacked.Backtrack, Unpacked.BacktrackCount) &&
+-             !kbts__BranchlessCompareArray16(InputClasses, Unpacked.Input, Unpacked.InputCount - 1) &&
+-             !kbts__BranchlessCompareArray16(LookaheadClasses + Unpacked.InputCount - 1, Unpacked.Lookahead, Unpacked.LookaheadCount))
++             !kbts__CompareArray16(BacktrackClasses, Unpacked.Backtrack, Unpacked.BacktrackCount) &&
++             !kbts__CompareArray16(InputClasses, Unpacked.Input, Unpacked.InputCount - 1) &&
++             !kbts__CompareArray16(LookaheadClasses + Unpacked.InputCount - 1, Unpacked.Lookahead, Unpacked.LookaheadCount))
+           {
+             Result.Records = Unpacked.Records;
+             Result.RecordCount = Unpacked.RecordCount;
+@@ -20369,7 +20476,7 @@
+     if(Unpacked.InputCount)
+     {
+       kbts__coverage *CurrentCoverage = KBTS__POINTER_OFFSET(kbts__coverage, Subst, kbts__ReadU16Unaligned(&Unpacked.InputCoverageOffsets[0]));
+-      CurrentCover = kbts__CoverGlyph(CurrentCoverage, CurrentGlyph->Id);
++      CurrentCover = kbts__MemoCoverGlyph(Lookup, CurrentCoverage, CurrentGlyph->Id);
+     }
+ 
+     if(CurrentCover.Valid)
+@@ -20527,7 +20634,7 @@
+     {
+       kbts_un CoverageOffset = kbts__ReadU16Unaligned(&Base[1]);
+       Coverage = KBTS__POINTER_OFFSET(kbts__coverage, Base, CoverageOffset);
+-      Cover = kbts__CoverGlyph(Coverage, CurrentGlyph->Id);
++      Cover = kbts__MemoCoverGlyph(&Lookup, Coverage, CurrentGlyph->Id);
+     }
+ 
+     if(Cover.Valid)
+@@ -20687,8 +20794,8 @@
+             // However, this seems wrong in practice. Undefined classes seem to just default to 0, and then
+             // the bounds check takes care of deciding whether the lookup is okay to apply or not.
+             // @Speed: Interleave these lookups.
+-            kbts__glyph_class_from_table_result Class1 = kbts__GlyphClassFromTable(ClassDef1, CurrentGlyph->Id);
+-            kbts__glyph_class_from_table_result Class2 = kbts__GlyphClassFromTable(ClassDef2, NextGlyphId);
++            kbts__glyph_class_from_table_result Class1 = kbts__MemoGlyphClass(&Lookup, ClassDef1, CurrentGlyph->Id);
++            kbts__glyph_class_from_table_result Class2 = kbts__MemoGlyphClass(&Lookup, ClassDef2, NextGlyphId);
+ 
+             kbts_un Adjust_Class1Count = kbts__ReadU16Unaligned(&Adjust->Class1Count);
+             kbts_un Adjust_Class2Count = kbts__ReadU16Unaligned(&Adjust->Class2Count);
+@@ -20748,7 +20855,7 @@
+         if(kbts__NextGlyph(Storage, &Lookup, CurrentGlyph->Prev, RegularSkipFlags, SkipUnicodeFlags, &Prev, 1))
+         {
+           // For two cursive glyphs to be aligned, they both need to be defined by the same cursive attachment table.
+-          kbts__cover_glyph_result PrevCover = kbts__CoverGlyph(Coverage, Prev->Id);
++          kbts__cover_glyph_result PrevCover = kbts__MemoCoverGlyph(&Lookup, Coverage, Prev->Id);
+ 
+           if(PrevCover.Valid)
+           {
+@@ -20966,7 +21073,7 @@
+                 // Otherwise, we allow skipping uncovered glyphs.
+                 kbts_b32 ValidBase = 0;
+ 
+-                kbts__cover_glyph_result BaseCover = kbts__CoverGlyph(BaseCoverage, PrevGlyph->Id);
++                kbts__cover_glyph_result BaseCover = kbts__MemoCoverGlyph(&Lookup, BaseCoverage, PrevGlyph->Id);
+                 ValidBase = BaseCover.Valid;
+ 
+                 if(ValidBase)
+@@ -20997,7 +21104,7 @@
+           if(Ok)
+           {
+             // @Speed: This is duplicating work in the :MultipleSubstSadness case.
+-            kbts__cover_glyph_result BaseCover = kbts__CoverGlyph(BaseCoverage, BaseGlyph->Id);
++            kbts__cover_glyph_result BaseCover = kbts__MemoCoverGlyph(&Lookup, BaseCoverage, BaseGlyph->Id);
+             kbts_un BaseIndex = BaseCover.Index;
+             kbts_b32 ValidBase = BaseCover.Valid;
+ 
+@@ -21061,7 +21168,7 @@
+         {
+           kbts__ligature_array *LigatureArray = KBTS__POINTER_OFFSET(kbts__ligature_array, Adjust, kbts__ReadU16Unaligned(&Adjust->LigatureArrayOffset));
+ 
+-          kbts__cover_glyph_result LigatureCover = kbts__CoverGlyph(KBTS__POINTER_OFFSET(kbts__coverage, Adjust, kbts__ReadU16Unaligned(&Adjust->LigatureCoverageOffset)),
++          kbts__cover_glyph_result LigatureCover = kbts__MemoCoverGlyph(&Lookup, KBTS__POINTER_OFFSET(kbts__coverage, Adjust, kbts__ReadU16Unaligned(&Adjust->LigatureCoverageOffset)),
+                                                                     LigatureGlyph->Id);
+ 
+           kbts_un LigatureIndex = LigatureCover.Index;
+@@ -21143,6 +21250,7 @@
+             if(PackedRecordLookup)
+             {
+               kbts__unpacked_lookup RecordLookup = kbts__UnpackLookup(Gdef, PackedRecordLookup);
++              RecordLookup.Memo = Lookup.Memo;
+ 
+               kbts_glyph *NestedCurrentGlyph = CurrentGlyph;
+               kbts_un NestedCurrentGlyphIndex = 0;
+@@ -21350,6 +21458,7 @@
+   if(PackedLookup)
+   {
+     kbts__unpacked_lookup Lookup = kbts__UnpackLookup(kbts__BlobTableDataType(Font->Blob, KBTS_BLOB_TABLE_ID_GDEF, kbts__gdef), PackedLookup);
++    Lookup.Memo = Scratchpad->LookupMemo;
+     kbts_u16 BaseLookupType = Lookup.Type;
+ 
+     kbts_glyph *CurrentGlyph = Frame->InputGlyph;
+@@ -21377,7 +21486,7 @@
+            kbts__GsubLookupBeginsWithCoverage(Lookup.Type, kbts__ReadU16Unaligned(&Subtable[0])))
+         {
+           kbts__coverage *Coverage = KBTS__POINTER_OFFSET(kbts__coverage, Subtable, kbts__ReadU16Unaligned(&Subtable[1]));
+-          Cover = kbts__CoverGlyph(Coverage, CurrentGlyph->Id);
++          Cover = kbts__MemoCoverGlyph(&Lookup, Coverage, CurrentGlyph->Id);
+         }
+ 
+         if(Cover.Valid)
+@@ -23204,6 +23313,7 @@
+           if(PackedLookup)
+           {
+             Lookup = kbts__UnpackLookup(Gdef, PackedLookup);
++            Lookup.Memo = Scratchpad->LookupMemo;
+           }
+ 
+           KBTS_INSTRUMENT_BLOCK_BEGIN(GposSortBucket);
+@@ -26472,6 +26582,10 @@
+ 
+     kbts__EndLifetime(&Font->Lifetime);
+     Context->FontCount -= 1;
++
++    // Another font's blob may come to the same address.
++    KBTS_MEMSET(Context->GlyphMemo, 0, sizeof(Context->GlyphMemo));
++    KBTS_MEMSET(Context->LookupMemo, 0, sizeof(Context->LookupMemo));
+   }
+ 
+   return Result;
+@@ -26692,6 +26806,60 @@
+   return Result;
+ }
+ 
++// kbts_PushGlyph, remembering what it looks up about each codepoint.
++static void kbts__PushContextGlyph(kbts_shape_context *Context, kbts_font *Font, int Codepoint, kbts_glyph_config *Config, int UserId)
++{
++  if(!Font->Blob)
++  {
++    kbts_PushGlyph(&Context->GlyphStorage, Font, Codepoint, Config, UserId);
++  }
++  else if(!Context->GlyphStorage.Error)
++  {
++    kbts__EnsureGlyphStorageInitialized(&Context->GlyphStorage);
++
++    kbts__glyph_memo *Memo = &Context->GlyphMemo[(kbts_u32)Codepoint % KBTS__GLYPH_MEMO_COUNT];
++
++    if((Memo->Blob != Font->Blob) || (Memo->Codepoint != (kbts_u32)Codepoint))
++    {
++      kbts_glyph Glyph = kbts_CodepointToGlyph(Font, Codepoint, 0, 0);
++
++      Memo->Blob = Font->Blob;
++      Memo->Codepoint = Glyph.Codepoint;
++      Memo->ParentInfo = Glyph.ParentInfo;
++      Memo->Classes = Glyph.Classes;
++      Memo->Id = Glyph.Id;
++      Memo->JoiningType = Glyph.JoiningType;
++      Memo->UnicodeFlags = Glyph.UnicodeFlags;
++      Memo->SyllabicClass = Glyph.SyllabicClass;
++      Memo->SyllabicPosition = Glyph.SyllabicPosition;
++      Memo->UseClass = Glyph.UseClass;
++      Memo->CombiningClass = Glyph.CombiningClass;
++    }
++
++    kbts_glyph *Glyph = kbts__InsertGlyphBefore(&Context->GlyphStorage, &Context->GlyphStorage.GlyphSentinel, 0);
++    if(Glyph)
++    {
++      kbts_glyph *Prev = Glyph->Prev;
++      kbts_glyph *Next = Glyph->Next;
++      KBTS_MEMSET(Glyph, 0, sizeof(*Glyph));
++      Glyph->Prev = Prev;
++      Glyph->Next = Next;
++      Glyph->Codepoint = Memo->Codepoint;
++      Glyph->Id = Memo->Id;
++      Glyph->UserIdOrCodepointIndex = UserId;
++      Glyph->Config = Config;
++      Glyph->Classes = Memo->Classes;
++      Glyph->ParentInfo = Memo->ParentInfo;
++      Glyph->JoiningType = Memo->JoiningType;
++      Glyph->UnicodeFlags = Memo->UnicodeFlags;
++      Glyph->SyllabicClass = Memo->SyllabicClass;
++      Glyph->SyllabicPosition = Memo->SyllabicPosition;
++      Glyph->UseClass = Memo->UseClass;
++      Glyph->CombiningClass = Memo->CombiningClass;
++    }
++  }
++}
++
+ static kbts_u32 kbts__GlyphConfigHash(kbts_shape_config *ShapeConfig, kbts_feature_override *Overrides, kbts_un OverrideCount)
+ {
+   kbts__murmur_state Murmur;
+@@ -27342,8 +27510,14 @@
+           FontIndexInc = 1;
+         }
+ 
+-        KBTS__FOR(Iter, 0, Context->FontCount)
++        // The only font matches, whatever it covers.
++        if(Context->FontCount == 1)
+         {
++          MatchFontInfo = &((kbts__context_font_block *)Context->FontBlockSentinel.Next)->Fonts[0].Info;
++        }
++
++        KBTS__FOR(Iter, 0, MatchFontInfo ? 0 : Context->FontCount)
++        {
+           kbts__context_font_block *Block = (kbts__context_font_block *)Header;
+           kbts__context_font_info *FontInfo = &Block->Fonts[FontIndex & (KBTS__CONTEXT_FONTS_PER_BLOCK - 1)].Info;
+ 
+@@ -27974,6 +28148,11 @@
+       Header = Next;
+     }
+ 
++    if(Scratchpad->SortMemory)
++    {
++      kbts__AllocatorFree(Allocator, AllocatorData, Scratchpad->SortMemory);
++    }
++
+     if(Scratchpad->SelfAllocated)
+     {
+       kbts__AllocatorFree(Allocator, AllocatorData, Scratchpad);
+@@ -28234,7 +28413,7 @@
+     kbts_u32 CurrentTimestamp = Context->FindOrCreateShapeConfigTimestamp;
+ 
+     kbts_uid Uid;
+-    if(Context->UidMemoValid && (Context->UidMemoFontInfo == FontInfo) && (Context->UidMemoHash == FontInfo->Hash) &&
++    if(Context->UidMemoValid && (Context->UidMemoFont == FontInfo->Font) && (Context->UidMemoHash == FontInfo->Hash) &&
+        (Context->UidMemoScript == Script) && (Context->UidMemoLanguage == Language))
+     {
+       Uid = Context->UidMemo;
+@@ -28242,7 +28421,7 @@
+     else
+     {
+       kbts_PlaceShapeConfig2(FontInfo->Font, Script, Language, FontInfo->VariationVector, 0, &Uid);
+-      Context->UidMemoFontInfo = FontInfo;
++      Context->UidMemoFont = FontInfo->Font;
+       Context->UidMemoHash = FontInfo->Hash;
+       Context->UidMemoScript = Script;
+       Context->UidMemoLanguage = Language;
+@@ -28711,7 +28890,7 @@
+             ShapeConfig = kbts__FindOrCreateShapeConfig(Context, RunFontInfo, RunScript, Language);
+ 
+             kbts_glyph_config *GlyphConfig = kbts__FindOrCreateGlyphConfig(Context, ShapeConfig, InputCodepoint->FeatureOverrides, InputCodepoint->FeatureOverrideCount);
+-            kbts_PushGlyph(&Context->GlyphStorage, RunFontInfo->Font, InputCodepoint->Codepoint, GlyphConfig, InputCodepointIndex);
++            kbts__PushContextGlyph(Context, RunFontInfo->Font, InputCodepoint->Codepoint, GlyphConfig, InputCodepointIndex);
+ 
+             Initialized = 1;
+           }
+@@ -28727,7 +28906,7 @@
+           }
+ 
+           kbts_glyph_config *GlyphConfig = kbts__FindOrCreateGlyphConfig(Context, ShapeConfig, InputCodepoint->FeatureOverrides, InputCodepoint->FeatureOverrideCount);
+-          kbts_PushGlyph(&Context->GlyphStorage, RunFontInfo->Font, InputCodepoint->Codepoint, GlyphConfig, InputCodepointIndex);
++          kbts__PushContextGlyph(Context, RunFontInfo->Font, InputCodepoint->Codepoint, GlyphConfig, InputCodepointIndex);
+         }
+       }
+ 
+@@ -28750,6 +28929,7 @@
+         // @Memory: Store this alongside the shape_config!
+         kbts_un ScratchpadSize = kbts_SizeOfShapeScratchpad(ShapeConfig);
+         kbts_shape_scratchpad *Scratchpad = kbts_PlaceShapeScratchpad(ShapeConfig, kbts__PushSize(&Context->ScratchArena, ScratchpadSize, 8), kbts__ArenaAllocator, &Context->ScratchArena);
++        Scratchpad->LookupMemo = Context->LookupMemo;
+ 
+         if(!RunFontInfo->VariationVectorNormalized)
+         {
