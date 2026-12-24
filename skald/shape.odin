@@ -41,7 +41,7 @@ Shaped :: struct {
 	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
 	used:   u64, // the frame that last asked for it (cache eviction)
-	masks:  [2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint_text.odin)
+	masks:  ^[2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint_text.odin); nil until drawn, as most of a long document's
 	// The faces its glyphs come from other than the shaped one (face index
 	// + 1; 0 ends), in the order the glyphs first show them, as many as fit
 	// (add_faces): what a node's line height takes from its text.
@@ -77,12 +77,17 @@ shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
 	before := shaped_cost(s)
 	delete(s.glyphs, ui.allocator)
 	s.glyphs = nil
-	for &m in s.masks {
-		delete(m.glyphs, ui.allocator)
-		m = {}
-	}
+	shape_masks_free(ui, s)
 	s.lean = true
 	ui.fonts.shape_bytes += shaped_cost(s) - before
+}
+
+@(private)
+shape_masks_free :: proc(ui: ^UI, s: ^Shaped) {
+	if s.masks == nil do return
+	for m in s.masks do delete(m.glyphs, ui.allocator)
+	free(s.masks, ui.allocator)
+	s.masks = nil
 }
 
 @(private)
@@ -286,7 +291,10 @@ shaper_of :: proc(face: ^Font_Face) -> ^kbts.shape_context {
 shaped_cost :: proc(s: ^Shaped) -> int {
 	n := len(s.glyphs) * size_of(Shaped_Glyph) + len(s.edges) * (size_of(f32) + 1) + len(s.rtl)
 	if raw_data(s.carets) != raw_data(s.edges) do n += len(s.carets) * size_of(f32)
-	for m in s.masks do n += len(m.glyphs) * size_of(Line_Mask)
+	if s.masks != nil {
+		n += size_of(s.masks^)
+		for m in s.masks do n += len(m.glyphs) * size_of(Line_Mask)
+	}
 	return n
 }
 
@@ -296,7 +304,7 @@ shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
 	ui.fonts.shape_bytes -= shaped_cost(&s)
 	delete(key.text, ui.allocator)
 	delete(s.glyphs, ui.allocator)
-	for m in s.masks do delete(m.glyphs, ui.allocator)
+	shape_masks_free(ui, &s)
 	if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
 	delete(s.edges, ui.allocator)
 	delete(s.rtl, ui.allocator)
@@ -395,6 +403,8 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		old_key, old := delete_key(&ui.fonts.shaped, key)
 		shaped_free(ui, old_key, old)
 	}
+
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	// Pieces: runs of graphemes of one face and bidi level, each shaped in
 	// its direction (glyph x from the piece's left edge).

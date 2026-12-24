@@ -61,7 +61,7 @@ Font_Face :: struct {
 	composite: bool, // its family has other faces of the same weights, stretches and style (unicode-range pieces: face_for_cluster)
 	base:      int, // the face this is an instance of (face_instance); -1: a face of its own
 	cmap:      []byte, // codepoint subtable to the end of 'cmap' (sfnt.odin)
-	latin:     [256]u16, // the glyphs of the first 256 codepoints, looked up once (face_glyph)
+	latin:     [256]u16, // the glyphs of the first 256 codepoints, each looked up once (face_glyph), GLYPH_UNKNOWN before
 	hmtx:      []byte,
 	h_metrics: int, // hhea.numberOfHMetrics
 	space:     int, // the space's advance, font units (tab stops, shape_opts)
@@ -647,10 +647,7 @@ load_face :: proc(ui: ^UI, data: []byte, weight: u16, italic, owned: bool, stret
 		line_gap  = f32(s.line_gap),
 		em_scale  = 1 / f32(s.upem),
 	}
-	for cp in 0 ..< len(face.latin) {
-		g := cmap_glyph(face.cmap, rune(cp))
-		face.latin[cp] = u16(g) if g >= 0 && g < face.glyphs else 0
-	}
+	for &g in face.latin do g = GLYPH_UNKNOWN
 	req := Variation_Request{wght = f32(weight), wdth = stretch, slnt = slant, ital = italic}
 	switch {
 	case .Glyf in s.has:

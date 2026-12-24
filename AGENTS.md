@@ -60,11 +60,16 @@ a small app's startup instructions, now a quarter of that, to the same
 bytes) and `nix/kbts-shape-faster.patch` (shaping remembers what it looked
 up about characters, classes and coverages, and merges the glyphs a lookup
 visits instead of inserting them in order: a quarter fewer instructions for
-a long document, the same glyphs); `make web` compiles the same patched header. It builds stb_truetype again too, native and
+a long document, the same glyphs; it also loads a font and sets up its first
+shaping in half the instructions); `make web` compiles the same patched header. It builds stb_truetype again too, native and
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
-(`make release`) is about 6.6 MB. macOS uses the prebuilt release.
+(`make release`) is about 6.6 MB. On macOS the flake takes Odin's and
+wgpu-native's prebuilt libraries, without any of these patches;
+`tools/setup_odin.sh` (macOS and Windows without Nix, their CI) takes
+wgpu-native's too, but builds kb_text_shape and stb_truetype with every
+patch of theirs in `nix/`.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps

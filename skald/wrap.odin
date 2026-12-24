@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -64,18 +65,20 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 // The widest line without wrapping (max-content, the first one indented)
 // and the widest part wrapping cannot break (min-content: a word, or a
 // character with overflow-wrap: anywhere or word-break: break-word); with
-// `runs`, each run in its style.
+// `all_runs`, each run in its style.
 @(private)
-text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil, lang: i32 = HYPH_EN_US) -> (max_w, min_w: f32) {
+text_widths :: proc(ui: ^UI, text: string, s: ^Style, all_runs: []Text_Run = nil, lang: i32 = HYPH_EN_US) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
 	opts := shape_opts(ui, face, s)
 	wraps := s.white_space == .Pre_Wrap
 	indent := s.text_indent.value if s.text_indent.unit == .Px else 0 // a % has no width to resolve against
 	p0 := 0
 	for {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		nl := strings.index_byte(text[p0:], '\n')
 		p1 := len(text) if nl < 0 else p0 + nl
 		para := text[p0:p1]
+		runs := para_runs(all_runs, p0, p1)
 		ex, sh := para_edges(ui, face, scale, opts, text, p0, p1, runs)
 		// Wrapping, a paragraph wider than the window shows on several
 		// lines (a box wider than the window or a dropdown's value aside:
@@ -291,6 +294,7 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, from := 0, to := -1, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
 	start := from
 	for start != to {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // a paragraph at a time: a long text's edges are many times its size
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {
@@ -314,28 +318,32 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, in
 // fallback faces are added to `faces` (add_faces) and, when it wraps, its
 // shape's glyphs are dropped (shape_drop_glyphs: its lines paint).
 @(private)
-wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, all_runs: []Text_Run = nil, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0, false})
 		return
 	}
 	para := text[p0:p1]
+	runs := para_runs(all_runs, p0, p1)
 	n := len(para)
 	// Tab stops count from a line's start, as it paints (run_pieces). The
 	// paragraph shapes once without them (each run in its style) and each
 	// line adds its stops over its own span: cost linear in the text.
 	line_tabs := strings.index_byte(para, '\t') >= 0
-	tab_px := make([]f32, max(len(runs), 1), context.temp_allocator) // each run's tab-size, px (0: none)
-	if runs != nil {
-		for r, k in runs {
-			rface := ui.fonts.faces[r.face]
-			s := run_style(ui, r)
-			tab_px[k] = shape_opts(ui, rface, s).tab * rface.em_scale * s.font_size
+	tab_px: []f32 // each run's tab-size, px (0: none)
+	if line_tabs {
+		tab_px = make([]f32, max(len(runs), 1), context.temp_allocator)
+		if runs != nil {
+			for r, k in runs {
+				rface := ui.fonts.faces[r.face]
+				s := run_style(ui, r)
+				tab_px[k] = shape_opts(ui, rface, s).tab * rface.em_scale * s.font_size
+			}
+		} else {
+			tab_px[0] = opts.tab * scale
 		}
-	} else {
-		tab_px[0] = opts.tab * scale
+		line_tabs = slice.any_of_proc(tab_px, proc(t: f32) -> bool {return t > 0})
 	}
-	line_tabs &&= slice.any_of_proc(tab_px, proc(t: f32) -> bool {return t > 0})
 	tab_opts := opts
 	if line_tabs do tab_opts.tab = 0
 	// The hyphen first: `sh` stays valid while nothing else is shaped.
