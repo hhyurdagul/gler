@@ -25,7 +25,7 @@ Pending :: struct {
 	keys:   []Key_Press, // a `key` command's keys (in `arena`)...
 	next:   int,         // ...and the first not pressed yet (press_pending_keys)
 	events: [dynamic]string, // the events it made, as the reply lists them (log_event; in `arena`)...
-	raised: int,             // ...and how many there were
+	raised: [Event_Kind]int, // ...and how many there were
 	close:  bool,        // `window close`: whether the app refused is the result
 	app:    bool,        // a command of the app's (add_command)...
 	reply:  string,      // ...what it answered (reply_command, in `arena`)
@@ -54,18 +54,20 @@ arena_of :: proc(p: ^Pending) -> mem.Allocator {
 	return mem.dynamic_arena_allocator(p.arena)
 }
 
-// The most events a reply lists (a `drag` makes one a step).
+// The most events of a kind a reply lists (a `drag` makes one a step, a list
+// that shows one a row).
 @(private)
-MAX_LOGGED_EVENTS :: 40
+MAX_LOGGED_EVENTS :: 4
 
 // Notes an event handed to the app or its widgets while a command's reply
 // waits for them: with nothing changed, the reply still tells an event
 // nobody acted on from no event at all.
 @(private)
-log_event :: proc(ui: ^UI, text: string) {
+log_event :: proc(ui: ^UI, text: string, kind := Event_Kind.Action) {
+	if kind == .Focus || kind == .Blur do return // the diff has them: +focus, -focus
 	p := &ui.pending[0]
-	p.raised += 1
-	if len(p.events) < MAX_LOGGED_EVENTS do append(&p.events, clone(text, arena_of(p)))
+	p.raised[kind] += 1
+	if p.raised[kind] <= MAX_LOGGED_EVENTS do append(&p.events, clone(text, arena_of(p)))
 }
 
 // `#save Action Save`, `#entry Key ctrl+k`: the node, the event and what it
@@ -148,14 +150,10 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			strings.write_string(&b, `,"reply":`)
 			write_json_string(&b, p.reply)
 		}
-		write_diff(&b, p.before, after)
-		strings.write_string(&b, `,"events":[`)
-		for e, k in p.events {
-			if k > 0 do strings.write_byte(&b, ',')
-			write_json_string(&b, e)
-		}
-		if p.raised > len(p.events) do fmt.sbprintf(&b, `,"… %d more"`, p.raised - len(p.events))
-		strings.write_byte(&b, ']')
+		write_diff(ui, &b, p.before, after)
+		for n, kind in p.raised do if n > MAX_LOGGED_EVENTS do append(&p.events, fmt.tprintf("… %d more %v", n - MAX_LOGGED_EVENTS, kind))
+		strings.write_string(&b, `,"events":`)
+		write_json_strings(&b, p.events[:])
 		text := strings.to_string(b)
 		deliver(ui, p.origin, Reply{error = p.error, extra = text} if p.error != "" else Reply{ok = true, body = text})
 		free_pending(ui, &p)
@@ -164,13 +162,31 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	return false
 }
 
-// `,"diff":[...]`: what changed from `before` to `after`.
+// `,"diff":[...]`: what changed from `before` to `after`, compact; every
+// change stays for the `diff` command.
 @(private)
-write_diff :: proc(b: ^strings.Builder, before, after: []Snap_Node) {
-	strings.write_string(b, `,"diff":[`)
-	for d, k in diff_snapshots(before, after, context.temp_allocator) {
+write_diff :: proc(ui: ^UI, b: ^strings.Builder, before, after: []Snap_Node) {
+	lines, whole := diff_compact(before, after)
+	strings.write_string(b, `,"diff":`)
+	from := strings.builder_len(b^)
+	write_json_strings(b, lines)
+	delete(ui.last_diff, ui.allocator)
+	if whole {
+		ui.last_diff = strings.clone(strings.to_string(b^)[from:], ui.allocator)
+		return
+	}
+	every := strings.builder_make(ui.allocator)
+	write_json_strings(&every, diff_snapshots(before, after, context.temp_allocator))
+	ui.last_diff = strings.clone(strings.to_string(every), ui.allocator)
+	strings.builder_destroy(&every)
+}
+
+@(private)
+write_json_strings :: proc(b: ^strings.Builder, list: []string) {
+	strings.write_byte(b, '[')
+	for s, k in list {
 		if k > 0 do strings.write_byte(b, ',')
-		write_json_string(b, d)
+		write_json_string(b, s)
 	}
 	strings.write_byte(b, ']')
 }

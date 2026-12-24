@@ -183,7 +183,7 @@ finish_waiting :: proc(ui: ^UI) {
 				reply.error = fmt.tprintf("%s (waited %v s%s)", unmet, time.duration_seconds(w.expect.timeout), hint)
 			}
 		}
-		write_diff(&b, w.before, take_snapshot(ui, context.temp_allocator))
+		write_diff(ui, &b, w.before, take_snapshot(ui, context.temp_allocator))
 		if reply.ok do reply.body = strings.to_string(b)
 		else do reply.extra = strings.to_string(b)
 		ordered_remove(&ui.waiting, k)

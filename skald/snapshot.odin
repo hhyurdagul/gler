@@ -25,6 +25,7 @@ Snap_Node :: struct {
 	layout_rect: [4]i32, // the rect without ancestors' scrolling: what diffs compare
 	scroll:      [2]i32, // scroll containers: offset and how far it can go
 	scroll_max:  [2]i32,
+	node:        Node, // which node it is: its key can change as its siblings do
 }
 
 Snap_State :: enum u8 {
@@ -167,6 +168,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 		layout_rect = round_rect(lr),
 		scroll = {i32(math.round(ui.nodes[i].scroll.x)), i32(math.round(ui.nodes[i].scroll.y))},
 		scroll_max = {i32(math.round(ui.nodes[i].scroll_max.x)), i32(math.round(ui.nodes[i].scroll_max.y))},
+		node = handle(ui, i),
 	}
 }
 

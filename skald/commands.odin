@@ -17,6 +17,8 @@ when it has spaces):
   tree [--controls] [--depth N] [SEL]
                            the UI as indented text, or the subtrees of SEL's matches; --depth N: N levels
                            of them; --controls: only what can be operated now, a short line each
+  diff                     every change the last reply told of, one a line: replies name what changed or
+                           appeared, and count what only moved, what a long list or a hidden page holds, ...
   dump [SEL]               JSON: every node (or SEL's matches) with its box
   pick X Y                 the node at a window point
   explain [--json] SEL     rules, declarations and box behind SEL's first match (--json: as an object)
@@ -170,6 +172,10 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		fmt.sbprintf(&b, `,"frame":%d,"tree":`, ui.frame)
 		write_json_string(&b, controls_text(ui, nodes) if controls else tree_text(ui, nodes, depth))
+
+	case "diff":
+		if len(args) != 0 do return failed("usage: diff"), false
+		fmt.sbprintf(&b, `,"frame":%d,"diff":%s`, ui.frame, ui.last_diff if ui.last_diff != "" else "[]")
 
 	case "dump":
 		nodes, err := matches_or_all(ui, rest)

@@ -276,6 +276,7 @@ Loop_State :: struct {
 Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
+	last_diff:       string, // every change the last reply told of, as a JSON array (`diff`)
 	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
 	commands:        [dynamic]App_Command, // the app's own (add_command)
 	run:             Run,
@@ -470,6 +471,7 @@ destroy :: proc(ui: ^UI) {
 		for &w in ui.waiting do free_waiting(ui, &w)
 	}
 	delete(ui.pending)
+	delete(ui.last_diff, ui.allocator)
 	delete(ui.waiting)
 	for c in ui.commands do free_app_command(ui, c)
 	delete(ui.commands)
