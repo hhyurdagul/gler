@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -73,6 +74,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, all_runs: []Text_Run = nil
 	indent := s.text_indent.value if s.text_indent.unit == .Px else 0 // a % has no width to resolve against
 	p0 := 0
 	for {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		nl := strings.index_byte(text[p0:], '\n')
 		p1 := len(text) if nl < 0 else p0 + nl
 		para := text[p0:p1]
@@ -292,6 +294,7 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, from := 0, to := -1, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
 	start := from
 	for start != to {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // a paragraph at a time: a long text's edges are many times its size
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {

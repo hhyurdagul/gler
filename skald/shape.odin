@@ -404,6 +404,8 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		shaped_free(ui, old_key, old)
 	}
 
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
 	// Pieces: runs of graphemes of one face and bidi level, each shaped in
 	// its direction (glyph x from the piece's left edge).
 	Piece :: struct {
