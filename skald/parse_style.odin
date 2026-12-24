@@ -856,6 +856,12 @@ MAX_LENGTH :: 33554431
 
 // The largest font size, in px (Blink's limit): bigger sizes compute to it.
 MAX_FONT_SIZE :: 10000
+MIN_FONT_SIZE :: 1.0 / 1024 // smaller is 0: text measures in font units, and spacing over such a unit is infinite
+
+@(private)
+limit_font_size :: proc(px: f32) -> f32 {
+	return min(px, MAX_FONT_SIZE) if px >= MIN_FONT_SIZE else 0
+}
 
 // `x` limited to ±MAX_LENGTH (NaN becomes 0).
 @(private)

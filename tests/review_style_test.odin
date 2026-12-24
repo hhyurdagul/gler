@@ -653,3 +653,28 @@ review_calc_outside_declarations_is_an_error :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect_value(t, len(sk.style_errors(ui)), 4)
 }
+
+// Spacing in units of a font of 1e-30px is infinite: lines came out NaN wide
+// (and an incremental layout, unequal to itself, stopped the program).
+@(test)
+review_tiny_fonts_keep_widths_finite :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { font-size: 1e-30px; word-spacing: 33554431px }
+#b { font-size: 10px; transition: font-size 1000ms linear; letter-spacing: 33554431px }
+#b.x { font-size: 0 }
+`)
+	defer sk.destroy(ui)
+	for id in ([]string{"a", "b"}) do sk.mount(ui, sk.col(id = id, children = {sk.text("hello world foo")}))
+	sk.update(ui)
+	sk.set_class(ui, sk.find(ui, "b"), "x", true)
+	sk.update(ui)
+	sk.step_clock(ui, 1000 - 1)
+	sk.update(ui)
+	sk.set_window_size(ui, {100, 90})
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "a").font_size, 0)
+	for id in ([]string{"a", "b"}) {
+		w := sk.rect(ui, sk.children(ui, sk.find(ui, id))[0]).w
+		testing.expectf(t, w >= 0, "#%s's text is %v wide", id, w)
+	}
+}

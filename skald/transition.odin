@@ -789,7 +789,7 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Opacity:           s.opacity = clamp(x, 0, 1)
 	case .Flex_Grow:         s.flex_grow = max(x, 0)
 	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
-	case .Font_Size:         s.font_size = max(x, 0)
+	case .Font_Size:         s.font_size = limit_font_size(x)
 	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
 	case .Width:             s.width = anim_length(v, nn, unit, true, ui)
 	case .Height:            s.height = anim_length(v, nn, unit, true, ui)

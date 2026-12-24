@@ -491,7 +491,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		case .Calc:    s.font_size = calc_px(ui, l, parent_fs)
 		case .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // resolved to px by compute_style
 		}
-		s.font_size = min(s.font_size, MAX_FONT_SIZE)
+		s.font_size = limit_font_size(s.font_size)
 	case .Line_Height:
 		// Numbers stay factors (unit Em) so children scale them with their own
 		// font size; lengths resolve to px here, as in CSS.
