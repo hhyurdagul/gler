@@ -1323,10 +1323,15 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 drop_node_events :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.events) - 1; k >= 0; k -= 1 {
 		ev := ui.events[k]
-		if ev.kind == .Key || ev.kind == .Pointer_Cancel || ev.source == .Widget || ev.node.index != i do continue
+		if ev.node.index != i || !event_goes_with_node(ev) do continue
 		free_event(ui, ev)
 		ordered_remove(&ui.events, k)
 	}
+}
+
+@(private)
+event_goes_with_node :: proc(ev: Event) -> bool {
+	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.source != .Widget
 }
 
 @(private)

@@ -68,3 +68,21 @@ review_system_nested_mounts_tell_parts_first :: proc(t: ^testing.T) {
 	sk.mount(ui, mounts({name = "outer", log = &log}, children = {mounts({name = "inner", log = &log, adds = true})}))
 	testing.expect_value(t, strings.to_string(log), "inner late /inner outer ")
 }
+
+// A widget removes a part and does not consume the part's event: nobody
+// after it gets an event about a node that is gone.
+@(test)
+review_system_widget_event_of_a_removed_part_goes_with_it :: proc(t: ^testing.T) {
+	Part :: struct {part: sk.Node}
+	ui := new_ui()
+	defer sk.destroy(ui)
+	s := new_clone(Part{}, context.temp_allocator)
+	sk.mount(ui, sk.widget(sk.col(children = {sk.button("x", Rs_Msg.Part, id = "x", ref = &s.part)}), s, proc(ui: ^sk.UI, node: sk.Node, s: ^Part, ev: sk.Event) -> bool {
+		if ev.kind == .Action do sk.remove(ui, s.part)
+		return false
+	}))
+	sk.click(ui, sk.find(ui, "x"))
+	stale := 0
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind != .Key && !sk.valid(ui, ev.node) do stale += 1
+	testing.expect_value(t, stale, 0)
+}

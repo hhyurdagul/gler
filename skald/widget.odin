@@ -174,7 +174,7 @@ widget_for :: proc(ui: ^UI, ev: Event) -> u32 {
 }
 
 // Hands `ev` to the widget at `first` and the ones around it until one
-// consumes it, or is gone after handling it.
+// consumes it, or it is gone after handling it, or the event's node is.
 @(private)
 widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 	for n := first; n != 0; n = ui.nodes[n].parent {
@@ -187,7 +187,7 @@ widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 			widget_free(ui, w)
 			return true
 		}
-		if consumed do return
+		if consumed || (event_goes_with_node(ev) && !valid(ui, ev.node)) do return true
 	}
 	return false
 }
