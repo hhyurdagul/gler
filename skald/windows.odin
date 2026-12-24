@@ -10,8 +10,9 @@ import "core:fmt"
 // clipboard and, on the desktop, one GPU device.
 
 // Opens another window of the app. `ui` is the window that asks for it (any
-// of the app's); the new one is empty: give it its stylesheets and fonts, and
-// `mount` what it shows. Its events come to the app's handler with its `ui`.
+// of the app's); the new one is empty: give it its own stylesheets, fonts and
+// images, as the first, and `mount` what it shows. Its events come to the app's
+// handler with its `ui`.
 //
 // When the user closes it, its Close_Request event arrives; if the app does
 // not refuse it, the window goes once that batch was handled, and `win` with
@@ -20,14 +21,12 @@ import "core:fmt"
 // the main one, which ends the app: each gets a Close_Request first (`source`
 // .Opener, .Quit), and one that is refused keeps them all open.
 //
-// Stylesheets, fonts and images are a window's own: add what it uses to each,
-// as to the first.
-//
 // `config` is as for `create`, but for what belongs to the app, which is as
 // the main window has it whatever `config` says: `headless`, `no_window`,
 // `control`, `no_control`, `commands`, `out_dir`, `quiet`, `gpu`, `titlebar`,
-// `no_system_fonts`, `ignore_args`, `a11y_bus`, `app_id`. An app without a window (tests,
-// `run FILE`, `--headless`) gets another without one, driven the same way.
+// `no_system_fonts`, `ignore_args`, `a11y_bus`, `app_id`. An app without a
+// window (tests, `run FILE`, `--headless`) gets another without one, driven the
+// same way.
 //
 // `err` says why there is none (`win` is nil then): the name is taken, the
 // system refused, or the app runs in a browser, whose page is one window (a
