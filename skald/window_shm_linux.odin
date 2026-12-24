@@ -37,18 +37,19 @@ Shm_Buffer :: struct {
 	stale:  [4]int, // what differs from the last frame (x0, y0, x1, y1)
 }
 
-@(private = "file")
+@(private)
 Wl_Interface :: struct {
 	name: cstring,
 	rest: [4]rawptr, // version, methods and events: opaque here
 }
 
 // What is used of libwayland-client; each field is loaded by its name.
-@(private = "file")
+@(private)
 Wl_Api :: struct {
 	display_create_queue:           proc "c" (display: rawptr) -> rawptr,
 	event_queue_destroy:            proc "c" (queue: rawptr),
 	display_roundtrip_queue:        proc "c" (display, queue: rawptr) -> c.int,
+	display_dispatch_queue:         proc "c" (display, queue: rawptr) -> c.int,
 	display_dispatch_queue_pending: proc "c" (display, queue: rawptr) -> c.int,
 	display_flush:                  proc "c" (display: rawptr) -> c.int,
 	proxy_create_wrapper:           proc "c" (proxy: rawptr) -> rawptr,
@@ -62,9 +63,17 @@ Wl_Api :: struct {
 	shm_interface:                  ^Wl_Interface,
 	shm_pool_interface:             ^Wl_Interface,
 	buffer_interface:               ^Wl_Interface,
+	compositor_interface:           ^Wl_Interface,
+	surface_interface:              ^Wl_Interface,
+	seat_interface:                 ^Wl_Interface,
+	pointer_interface:              ^Wl_Interface,
+	callback_interface:             ^Wl_Interface,
+	data_device_manager_interface:  ^Wl_Interface,
+	data_device_interface:          ^Wl_Interface,
+	data_source_interface:          ^Wl_Interface,
 }
 
-@(private = "file")
+@(private)
 Wl_Arg :: struct #raw_union {
 	i: i32,
 	u: u32,
@@ -80,23 +89,32 @@ request :: proc "contextless" (s: ^Shm_Window, proxy: rawptr, opcode: u32, args:
 	return s.wl.proxy_marshal_array_flags(proxy, opcode, makes, version if version != 0 else s.wl.proxy_get_version(proxy), flags, raw_data(args))
 }
 
+// False before libwayland 1.20 (2021).
+@(private)
+wl_load :: proc(lib: ^SDL.SharedObject, wl: ^Wl_Api) -> bool {
+	names := [?]cstring {
+		"wl_display_create_queue", "wl_event_queue_destroy", "wl_display_roundtrip_queue", "wl_display_dispatch_queue", "wl_display_dispatch_queue_pending", "wl_display_flush",
+		"wl_proxy_create_wrapper", "wl_proxy_wrapper_destroy", "wl_proxy_set_queue", "wl_proxy_add_listener", "wl_proxy_marshal_array_flags",
+		"wl_proxy_get_version", "wl_proxy_destroy", "wl_registry_interface", "wl_shm_interface", "wl_shm_pool_interface", "wl_buffer_interface",
+		"wl_compositor_interface", "wl_surface_interface", "wl_seat_interface", "wl_pointer_interface", "wl_callback_interface",
+		"wl_data_device_manager_interface", "wl_data_device_interface", "wl_data_source_interface",
+	}
+	#assert(size_of(Wl_Api) == len(names) * size_of(rawptr))
+	api := ([^]rawptr)(wl)
+	for name, k in names {
+		api[k] = rawptr(SDL.LoadFunction(lib, name))
+		if api[k] == nil do return false
+	}
+	return true
+}
+
 @(private = "file")
 shm_start :: proc(ui: ^UI, s: ^Shm_Window) {
 	s.tried = true
 	s.lib = SDL.LoadObject("libwayland-client.so.0")
 	s.display = SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)
 	if s.lib == nil || s.display == nil do return
-	names := [?]cstring {
-		"wl_display_create_queue", "wl_event_queue_destroy", "wl_display_roundtrip_queue", "wl_display_dispatch_queue_pending", "wl_display_flush",
-		"wl_proxy_create_wrapper", "wl_proxy_wrapper_destroy", "wl_proxy_set_queue", "wl_proxy_add_listener", "wl_proxy_marshal_array_flags",
-		"wl_proxy_get_version", "wl_proxy_destroy", "wl_registry_interface", "wl_shm_interface", "wl_shm_pool_interface", "wl_buffer_interface",
-	}
-	#assert(size_of(Wl_Api) == len(names) * size_of(rawptr))
-	api := ([^]rawptr)(&s.wl)
-	for name, k in names {
-		api[k] = rawptr(SDL.LoadFunction(s.lib, name))
-		if api[k] == nil do return // before 1.20 (2021)
-	}
+	if !wl_load(s.lib, &s.wl) do return
 
 	s.queue = s.wl.display_create_queue(s.display)
 	if s.queue == nil do return

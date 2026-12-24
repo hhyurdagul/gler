@@ -265,7 +265,7 @@ def main():
                 failed += bool(problem)
         finally:
             os.remove(os.path.join(web, probe))
-        for name, test, query in (('lifecycle', run_lifecycle, ''), ('pair', run_pair, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
+        for name, test, query in (('lifecycle', run_lifecycle, ''), ('pair', run_pair, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('drag', run_drag, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
             probe = f'probe-{name}.html'
             with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
                 f.write(manual_page(index, TWO_CANVASES if name == 'pair' else '') if name in ('lifecycle', 'pair') else index.replace('</body>', READY))
@@ -684,6 +684,46 @@ def run_clipboard(chromium, profile, url):
         if 'image' in got or page.value('#name') != 'Cy':
             return f'text pasted after an image: {got}, {page.line("#name")}'
         errors = evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_drag(chromium, profile, url):
+    """The widgets' meter dragged out of the page: the browser's own drag,
+    which carries the picture; a press that does not move starts none."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        page.evaluate('window.skald.run("choose #tabs About")')
+        page.evaluate('''(() => { window.__drags = []; document.addEventListener("dragend", () => window.__ended = true);
+            document.addEventListener("dragstart", (e) => window.__drags.push({
+            prevented: e.defaultPrevented, types: [...e.dataTransfer.types],
+            files: [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => i.type) })); })()''')
+        x, y, w, h = page.rect('#meter')
+        x, y = x + w / 2, y + h / 2
+        page.click(x, y)
+        if page.evaluate('window.__drags.length') != 0:
+            return 'a click began a drag'
+        page.send('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        for k in range(1, 6):
+            page.send('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x + 10 * k, 'y': y, 'button': 'left', 'buttons': 1})
+        time.sleep(0.3)
+        drags = page.evaluate('window.__drags')
+        if drags != [{'prevented': False, 'types': ['Files'], 'files': ['image/png']}]:
+            return f'the meter\'s drag: {drags}, not a PNG'
+        page.send('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        time.sleep(0.2)
+        # A press elsewhere selects or clicks as ever.
+        page.click(*[v + 5 for v in page.rect('#tabs')[:2]])
+        time.sleep(0.2)
+        if not page.evaluate('window.__ended') or page.evaluate('window.__drags.length') != 1 or page.evaluate('document.querySelector("canvas").draggable'):
+            return 'the drag did not end'
+        errors = page.evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'

@@ -161,13 +161,19 @@ Draw_Cmd :: union {
 // The pixels are allocated with `allocator` (`context.allocator` by default:
 // the caller frees them).
 render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> raster.Canvas {
+	return render_at(ui, 1, allocator, labels)
+}
+
+// The same at `scale` physical px per logical px.
+@(private)
+render_at :: proc(ui: ^UI, scale: f32, allocator: runtime.Allocator, labels := false) -> raster.Canvas {
 	update(ui)
 	caret_tick(ui)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
-	paint_tree(ui, 1, &draw)
+	paint_tree(ui, scale, &draw)
 	if labels do paint_labels(ui, &draw)
 	gpu_canvases_read(ui)
-	canvas := raster.make_canvas(int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y)), {255, 255, 255, 255}, allocator)
+	canvas := raster.make_canvas(int(math.ceil(ui.size.x * scale)), int(math.ceil(ui.size.y * scale)), {255, 255, 255, 255}, allocator)
 	if canvas.w > 0 {
 		info := make([dynamic]Draw_Info, context.temp_allocator)
 		backdrops := make([dynamic]int, context.temp_allocator)

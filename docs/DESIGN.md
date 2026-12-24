@@ -99,6 +99,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_set_icon(ui, img)`, `window_normal(ui) -> (size, position, positioned)` | `set_window_icon`, `window_placement` | the icon; the size and place the window has when neither maximized nor fullscreen |
 | `window_set_title(ui, title)` | `set_window_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
+| `window_drag_start(ui, out) -> string` | `start_drag` while a window is open | the system's drag with `out`'s data, begun by the press that still holds the button; `window_drag_poll(ui)` (each `update` while it goes on) says how it ended (`drag_out_ended`), `window_drag_watch(ui)` keeps what Wayland needs to begin one, `window_drag_close(ui)` ends it with the window. Web: the page calls `skald_drag_start` and `skald_drag_end` |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
 | `window_clipboard_has_image() -> bool`, `window_clipboard_image(allocator) -> (png, err)`, `window_clipboard_set_image(png, img) -> err` | pasting, `clipboard_image`, `set_clipboard_image` while a window is open | the image on it, as PNG; on Windows, whose clipboard has bitmaps, made from one and into one (`decode_bmp`, `encode_bmp`) |
@@ -1015,7 +1016,8 @@ been run.
   (keyboard focus moved: the node that lost it first), `Double_Click` (the
   second click of a run, after its own Action), `Context_Menu` (the right
   button, the Menu key or Shift+F10: `pos` is where to show a menu),
-  `Aux_Click` (`button`: middle, back, forward), `Drop` (`files`, `text`
+  `Aux_Click` (`button`: middle, back, forward), `Drag_Start` and `Drag_End`
+  (something dragged out of the app), `Drop` (`files`, `text`
   dropped at `pos`; text dropped on an editable input or textarea goes in
   where it fell instead, focused and selected, with a Change event:
   `drop_text`) and `Transition_End` (`prop`: a transition of the node
@@ -1067,6 +1069,22 @@ been run.
   with Ctrl held; a touch screen's from its two fingers
   (`touch_second_down`: over something zoomable the second one calls off what
   the first began). In a browser a pinch over anything else zooms the page.
+- **Dragging out** (`drag_out.odin`, `set_draggable`): a left press on a
+  draggable node that moves 3 px is a `Drag_Start` event instead of a click or a
+  selection; the app answers in its handler with `start_drag(ui, text, files,
+  image)`, and the system has the mouse from there until `Drag_End` (`dropped`:
+  something took it). Always a copy. SDL has no drags, so each system has a file:
+  Wayland (`drag_wayland_linux.odin`: a data source, started with the press's
+  serial from a `wl_pointer` of our own; files go without the text beside them,
+  which SDL's receiving end mixes up), X11 (`drag_x11_linux.odin`: XDND on a
+  connection of its own, without a picture; data up to the server's largest
+  request, 16 MB), Windows (`drag_windows.odin`: `SHDoDragDrop`, a loop of OLE's
+  during which the window draws nothing new), macOS (`drag_darwin.odin`:
+  `NSDraggingSession`) and browsers (the page's `dragstart` asks the core at
+  once; no files, an image as a file). On Linux a thread hands the data over: the
+  place dropped on may be the window itself, waiting for it. Without a window,
+  and for the `drag` command, the release drops it on the node there. A finger
+  scrolls as before.
 - **Focus**: enabled, visible buttons, clickable boxes, inputs and
   editable paragraphs.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses
@@ -2064,7 +2082,13 @@ hit testing and selections agree with its glyphs. `text-indent` narrows
 and shifts a node's first line; `line-clamp` drops the lines past it
 (`Clamped` in its bits; the last one ellipsized when painted); `text-transform`
 maps a text node's string rune for rune (`field_text`), keeping byte
-offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
+offsets. Thai, Lao, Khmer and Myanmar are written without spaces between words:
+where theirs end takes a word list (`word_list.odin`, `add_word_list`), cut by
+ICU's algorithm, so lines break where browsers break them (compared on real
+articles: the same but inside a grapheme); word moves and double clicks stop
+there too. The lists are data the app opts into (`skald/words`, ICU's, 0.5 to
+2 MB), sorted and used in place: a prefix's words are a range of the list, which
+each further letter narrows. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
 and with `hyphens: auto` Liang's algorithm over the TeX patterns of the
 text's language (`hyph_lang`: the text node's `lang`, else its nearest
 ancestor's, the root's being the document's; `set_lang`, `Desc.lang`; a
@@ -3216,8 +3240,8 @@ scrolled (`rescroll`). The walks over the tree recurse (up to about 3.5 KB of
 stack a level, painting nested stacking contexts), so it nests 200 boxes deep
 at most: what an app nests deeper goes beside its parent (`nest_in`), as
 browsers do parsing HTML, and `check` reports it. Unicode line breaking
-without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
-hyphenation patterns bundled for US English, German, French, Spanish and
+with word lists an app adds (`skald/words`: Thai, Lao, Khmer, Myanmar;
+without one they break only at spaces; hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling
 (`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`
 command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notches; focus reveals

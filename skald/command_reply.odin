@@ -145,6 +145,7 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 		if ev.source == .Opener do strings.write_string(&b, " (its opener closes)")
 	case .Change, .Submit: if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
 	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
+	case .Drag_End:       strings.write_string(&b, " (dropped)" if ev.dropped else " (not taken)")
 	case .Zoom:           fmt.sbprintf(&b, " %.3f", ev.zoom)
 	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)
 	case .Transition_End: fmt.sbprintf(&b, " %s", PROP_INFO[ev.prop].name)

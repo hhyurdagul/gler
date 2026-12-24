@@ -227,7 +227,9 @@ the music example's scenarios.
   `ci` shell).
 - `assets/fonts/` bundled fonts, `assets/hyphen/` hyphenation patterns
   (embedded with `#load`: US English in the core, German, French, Spanish
-  and Turkish by `skald/hyphen`, only into apps that add them).
+  and Turkish by `skald/hyphen`, only into apps that add them),
+  `assets/words/` ICU's word lists of Thai, Lao, Khmer and Myanmar
+  (`skald/words`, the same).
 
 ## Conventions
 

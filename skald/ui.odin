@@ -124,6 +124,7 @@ UI :: struct {
 	var_reported: map[rawptr]struct{},
 
 	fonts:        Fonts,
+	word_lists:   [dynamic]Word_List, // words of scripts without spaces (add_word_list)
 	hyph_langs:   [dynamic]Hyph_Lang, // hyphenation patterns the app added (add_hyphenation)
 	lay_frame:    u32,        // the frame root laying out its subtree, 0 for the window's frame (vertical.odin)
 	vertical_inner: u32,      // the same when its frame is vertical, else 0 (vertical.odin)
@@ -232,6 +233,8 @@ Input_State :: struct {
 	pressed:      Node,         // node under the pointer when the button went down
 	pressed_last: Node,         // ...the same, until the focus moves: the keys scroll what holds it (key_scroll)
 	left_field:   Node,         // the field the focus went from to the control that has it now (selected_text)
+	drag_out:     Drag_Out,     // something dragged out of the window (drag_out.odin)
+	drags_out:    bool,         // some node was made draggable
 	press_unit:   [2]i32,       // what a press on text selected at once (select_at): a drag keeps it in (drag_range)
 	press_clicks: int,          // ...and its count of clicks in a row (its release is a double click at 2)
 	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
@@ -592,6 +595,8 @@ free_ui :: proc(ui: ^UI) {
 	generated_destroy(ui)
 	container_destroy(ui)
 	images_destroy(ui)
+	drag_out_free(ui)
+	word_lists_free(ui)
 	if g := ui.gpu_offscreen; g != nil {
 		gpu_destroy(g)
 		free(g)
@@ -674,6 +679,7 @@ update :: proc(ui: ^UI) -> bool {
 	timers_tick(ui)
 	posts_take(ui)
 	if ui.file_request.shown do window_file_poll(ui)
+	if ui.drag_out.phase == .Going && !ui.drag_out.simulated do window_drag_poll(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	// (.Paint alone, on a tree that was up to date, is what animations do.)

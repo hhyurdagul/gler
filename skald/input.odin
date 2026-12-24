@@ -16,6 +16,8 @@ Event_Kind :: enum u8 {
 	Double_Click, // the left button pressed twice in a row at one place and released on `node` (after the second click's own events); `pos`, `mods`
 	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
+	Drag_Start, // the user began to drag `node` (set_draggable) from `pos`: answer with `start_drag`
+	Drag_End,   // what `start_drag` began is over: `dropped` says whether something took it
 	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
 	Paste_Image, // the user pasted (Primary+V) an image, and no text: `clipboard_image` has it; `node` is the focused node or the root. (Pasted text goes into the focused field; with none it is a Key event)
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
@@ -92,15 +94,16 @@ MAX_DROP_BYTES :: 64 << 20
 Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
-	action: Action, // Action events; Change and Submit: its `data` is what the control was built with
+	action: Action, // Action events; Change, Submit and Drag_Start: its `data` is what the node was built with
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
 	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click, Pointer_Down, Pointer_Up: the modifiers held
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
 	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's, a file dialog's answer; Close_Request: why
-	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*, Zoom: the window point (logical px)
-	local:  [2]f32,       // Pointer_*, Zoom: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
+	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drag_Start, Drop, Pointer_*, Zoom: the window point (logical px)
+	local:  [2]f32,       // Pointer_*, Zoom, Drag_Start: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
+	dropped: bool,        // Drag_End: something took what was dragged
 	zoom:   f32,          // Zoom: how much larger, since the last one (0.5: half the size)
 	moved:  [2]f32,       // Zoom: how far the middle between two fingers on a screen came since the last one, to `pos`
 	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
@@ -193,6 +196,7 @@ track_cancel :: proc(ui: ^UI) {
 pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	record_motion(ui, pos)
 	update(ui)
+	drag_out_move(ui, pos)
 	moved := pos != ui.pointer
 	ui.pointer = pos
 	over := hit_test(ui, pos)
@@ -287,6 +291,11 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 		track_event(ui, .Pointer_Down, t, pos, mods, clicks)
 		return
 	}
+	dragged := draggable_of(ui, target)
+	if dragged != 0 {
+		clear_text_selection(ui)
+		drag_out_press(ui, dragged, pos)
+	}
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	extend := .Shift in mods && clicks == 1
 	// With Shift a press on text takes the selection there, whichever it began in.
@@ -317,7 +326,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 		} else {
 			blur(ui)
 		}
-	case owner != 0 && selectable(ui, owner):
+	case owner != 0 && dragged == 0 && selectable(ui, owner):
 		blur(ui)
 		if extend_text {
 			drag_text_selection(ui, from, pos)
@@ -391,6 +400,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 		return
 	}
 	record_release(ui, pos)
+	defer drag_out_release(ui, pos)
 	ui.scroll_input.hold.on = false // the track's repeat
 	ui.scroll_input.auto_live, ui.scroll_input.auto_ms = false, 0
 	if live(ui, ui.resizing.node) != 0 {
@@ -460,6 +470,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 pointer_cancel :: proc(ui: ^UI) {
 	record_cancel(ui)
 	track_cancel(ui)
+	if ui.drag_out.phase != .Going do ui.drag_out.phase = .None
 	ui.scroll_input.hold.on = false
 	ui.scroll_input.auto_live, ui.scroll_input.auto_ms = false, 0
 	ui.resizing = {}

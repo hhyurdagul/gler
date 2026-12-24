@@ -13,7 +13,8 @@ import _ "../../skald/formats/svg"
 // style its selection, and the text under it follows its edits. The About
 // tab shows a canvas the app draws the volume into whenever it changes, and
 // an SVG icon (skald/formats/svg, imported for it) at two sizes, drawn
-// sharp at each in its node's CSS color.
+// sharp at each in its node's CSS color; the meter can be dragged into another
+// program as a picture.
 
 STYLE :: #load("widgets.css", string)
 
@@ -138,6 +139,7 @@ main :: proc() {
 			sk.button("Reset", Msg.Reset, id = "confirm-reset", class = "primary"),
 		}),
 	}))
+	sk.set_draggable(ui, sk.find(ui, "meter"), true)
 	// The actions menu: opened under "…", or as a context menu where the app
 	// is asked for one (a right click, the Menu key, Shift+F10).
 	sk.mount(ui, sk.menu(id = "actions", label = "Actions", ref = &app.actions, items = {
@@ -184,6 +186,8 @@ main :: proc() {
 					case .I: toggle_class(ui, app.doc, "i")
 					}
 				}
+			case .Drag_Start:
+				if err := sk.start_drag(ui, image = "meter"); err != "" do fmt.eprintln("widgets: dragging:", err)
 			case .Submit:
 				if ev.node == app.preset do save_preset(ui, app)
 			case .Context_Menu:

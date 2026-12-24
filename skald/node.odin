@@ -117,6 +117,7 @@ Node_Bit :: enum u8 {
 	Gen_Inline_After,
 	Frame_Final, // an orthogonal root laying out its subtree at its box (vertical.odin: layout_ortho)
 	Zoomable,       // a pinch over it is a Zoom event (set_zoomable)
+	Draggable,      // dragging it with the left button is a Drag_Start event (set_draggable)
 	Tracks_Pointer, // its left presses are Pointer_* events and capture the pointer (set_track_pointer)
 	Text_Over,      // its text may run past its box (extent_text)
 	Moved,          // the layout running noted its box (lay_note)

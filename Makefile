@@ -50,6 +50,7 @@ check: check-darwin
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64
 	$(ODIN) check skald/hyphen -no-entry-point $(VET) -target:js_wasm32
+	$(ODIN) check skald/words -no-entry-point $(VET) -target:js_wasm32
 	for f in $(notdir $(wildcard skald/formats/*)); do for t in "" -target:js_wasm32 -target:windows_amd64; do $(ODIN) check skald/formats/$$f -no-entry-point $(VET) $$t || exit 1; done; done
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/counter $(VET) -define:SKALD_TOOLING=false

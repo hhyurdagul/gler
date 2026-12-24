@@ -53,6 +53,7 @@ Platform_Window :: struct {
 	file_call:     ^File_Call, // the file dialog that shows (file_dialog_sdl.odin)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
+	drag:          Drag_Window, // what is dragged out of it (drag_out.odin)
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
 	asked_fullscreen, asked_maximized: Asked_State,
@@ -278,6 +279,7 @@ window_close :: proc(ui: ^UI) {
 	w := &ui.window
 	if !w.open do return
 	window_backend_destroy(ui)
+	window_drag_close(ui)
 	shm_close(ui)
 	for c in w.os.cursors do if c != nil do SDL.DestroyCursor(c)
 	for _, c in w.os.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
@@ -661,6 +663,7 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 		main.quit = true
 		return any_events(main) // (SDL's wait would never end)
 	}
+	for w in main.windows do if w.drags_out && is_window_open(w) do window_drag_watch(w)
 	e: SDL.Event
 	if !window_next(main, &e, timeout_ms) do return any_events(main) // time to blink, animate or check
 	ui := main // the window `batch` is of

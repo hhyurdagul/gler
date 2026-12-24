@@ -46,6 +46,10 @@ foreign odin_dom {
 
 @(default_calling_convention = "contextless")
 foreign skald_js {
+	// What a drag that begins now (the page's dragstart) carries: text, a PNG,
+	// and the picture under the pointer (w x h px RGBA; the
+	// pointer at x, y in it, `scale` px to a CSS px).
+	skald_drag_data :: proc(text: string, png: []byte, picture: rawptr, w, h, x, y: i32, scale: f64) ---
 	// navigator.clipboard.writeText
 	skald_clipboard_write :: proc(text: string) ---
 	// matchMedia results as bits (see web_sync_media), read when one of the
@@ -734,6 +738,48 @@ window_file_dialog :: proc(ui: ^UI) -> string {
 	}
 	return ""
 }
+
+// Whether the press just made is on something draggable: the canvas is then, for
+// the page to begin a drag.
+@(export)
+skald_draggable :: proc "c" () -> bool {
+	return web_ui != nil && web_ui.drag_out.phase == .Pressed
+}
+
+// The page begins a drag: whether the app has something to give it.
+@(export)
+skald_drag_start :: proc "c" () -> bool {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	if ui == nil || ui.drag_out.phase != .Pressed do return false
+	drag_out_begin(ui)
+	web_handle_events(ui) // the app answers with `start_drag`, here and now
+	return ui.drag_out.phase == .Going
+}
+
+@(export)
+skald_drag_end :: proc "c" (dropped: bool) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if web_ui == nil do return
+	drag_out_ended(web_ui, dropped)
+	web_handle_events(web_ui)
+}
+
+@(private)
+window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
+	if out.text == "" && out.png == nil do return "a browser gives no files to other programs"
+	scale := ui.window.scale
+	pic, at := drag_picture(ui, scale)
+	for &p in pic.pixels do p = raster.unpremultiply(p)
+	skald_drag_data(out.text, out.png, raw_data(pic.pixels), i32(pic.w), i32(pic.h), i32(at.x), i32(at.y), f64(scale))
+	return ""
+}
+
+// (The page calls skald_drag_end.)
+@(private)
+window_drag_poll :: proc(ui: ^UI) {}
 
 // (The page calls skald_files_end: nothing to ask for, or to forget.)
 @(private)

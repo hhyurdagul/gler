@@ -942,10 +942,10 @@ select_unit :: proc(ui: ^UI, i: u32, text: string, at, clicks: int) -> [2]i32 {
 	lo, hi := at, at
 	for lo > 0 {
 		p := grapheme_before(bounds, lo)
-		if !word_grapheme(text, p) do break
+		if !word_grapheme(text, p) || word_list_edge(ui, text, lo) do break
 		lo = p
 	}
-	for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
+	for hi < len(text) && word_grapheme(text, hi) && (hi == at || !word_list_edge(ui, text, hi)) do hi = grapheme_after(bounds, hi)
 	if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
 	return {i32(lo), i32(hi)}
 }
@@ -1499,11 +1499,13 @@ word_boundary :: proc(ui: ^UI, text: string, at: int, dir: int) -> int {
 	p := clamp(at, 0, len(text))
 	if dir < 0 {
 		for p > 0 && !word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
-		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
+		from := p
+		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) && (p == from || !word_list_edge(ui, text, p)) do p = grapheme_before(bounds, p)
 		return p
 	}
 	for p < len(text) && !word_grapheme(text, p) do p = grapheme_after(bounds, p)
-	for p < len(text) && word_grapheme(text, p) do p = grapheme_after(bounds, p)
+	from := p
+	for p < len(text) && word_grapheme(text, p) && (p == from || !word_list_edge(ui, text, p)) do p = grapheme_after(bounds, p)
 	return p
 }
 

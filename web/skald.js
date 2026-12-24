@@ -310,6 +310,7 @@ async function runSkald(wasm, options = {}) {
 	// they are.
 	let touchId = null; // the pointerId of the finger the core follows
 	let secondId = null; // ...and of the one beside it
+	let dragTransfer = null; // the DataTransfer of the drag that begins (skald_drag_data)
 	// Modifier bits (web_mods) and MouseEvent.button values, with the
 	// `buttons` bit of each. A Mac's Ctrl+click is its right click.
 	const mods = (e) => (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -342,6 +343,7 @@ async function runSkald(wasm, options = {}) {
 		}
 		if (button === 0) canvas.setPointerCapture(e.pointerId);
 		exports.skald_pointer_down(e.clientX, e.clientY, e.timeStamp, button, bits);
+		canvas.draggable = button === 0 && !!exports.skald_draggable();
 	}
 	function pointerMove(e) {
 		if (e.pointerType !== "touch") {
@@ -441,7 +443,22 @@ async function runSkald(wasm, options = {}) {
 		// listener above), no middle-button autoscroll, no context menu (the
 		// app's Context_Menu event comes from the press), and the back and
 		// forward buttons do not leave the page.
-		canvas.addEventListener("mousedown", (e) => e.preventDefault(), { signal });
+		// A press on something draggable keeps the browser's own way: it begins a
+		// drag, whose contents the core gives as it starts (skald_drag_data).
+		canvas.addEventListener("mousedown", (e) => { if (!canvas.draggable) e.preventDefault(); }, { signal });
+		on("dragstart", (e) => {
+			flush();
+			dragTransfer = e.dataTransfer;
+			const goes = exports.skald_drag_start();
+			dragTransfer = null;
+			if (goes) return;
+			e.preventDefault();
+			canvas.draggable = false;
+		});
+		on("dragend", (e) => {
+			canvas.draggable = false;
+			exports.skald_drag_end(e.dataTransfer.dropEffect !== "none");
+		});
 		canvas.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, { signal });
 		canvas.addEventListener("contextmenu", (e) => e.preventDefault(), { signal });
 		// Files (or text) dragged in from elsewhere: what they are over shows
@@ -920,6 +937,23 @@ async function runSkald(wasm, options = {}) {
 		...odin.setupDefaultImports(mem, null, memory),
 		wgpu: gpuImports,
 		skald: {
+			skald_drag_data: (text, textLen, png, pngLen, picture, w, h, x, y, scale) => {
+				const t = dragTransfer;
+				if (!t) return;
+				t.effectAllowed = "copy";
+				if (textLen) t.setData("text/plain", mem.loadString(text, textLen));
+				if (pngLen) t.items.add(new File([mem.loadBytes(png, pngLen).slice()], "image.png", { type: "image/png" }));
+				if (!w || !h) return;
+				const c = document.createElement("canvas");
+				c.width = w;
+				c.height = h;
+				c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(memory.buffer, picture, w * h * 4), w, h), 0, 0);
+				// (Drawn at its CSS size only while in the page.)
+				c.style.cssText = `position: fixed; left: -10000px; top: 0; width: ${w / scale}px; height: ${h / scale}px;`;
+				document.body.append(c);
+				t.setDragImage(c, x / scale, y / scale);
+				setTimeout(() => c.remove());
+			},
 			skald_clipboard_write: (ptr, len) => {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
 			},

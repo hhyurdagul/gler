@@ -860,6 +860,7 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 			if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
 			tb.line[p] = true
 		}
+		if len(ui.word_lists) > 0 do word_list_breaks(ui, text, &tb)
 	}
 	ui.fonts.break_bytes += len(text)
 	return map_insert(&ui.fonts.breaks, clone(text, ui.allocator), tb)
@@ -915,7 +916,8 @@ grapheme_bounds :: proc(ui: ^UI, text: string) -> []bool {
 // len(text); read-only: word-break normal's are the cached
 // Text_Breaks.line, the other modes' temp-allocated). As Chromium (ICU),
 // a slash does not break before a letter or digit (paths and URLs stay
-// whole). word-break break-all adds every grapheme boundary between two
+// whole). Thai, Lao, Khmer and Myanmar break between the words of the lists
+// the app added (word_list.odin). word-break break-all adds every grapheme boundary between two
 // letters or digits (they break as ideographs do; no-break spaces,
 // punctuation and soft hyphens keep their rules); keep-all drops the ones
 // between two letters or digits (CJK words stay whole). `bounds`:
