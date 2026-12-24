@@ -27,7 +27,9 @@ import "core:fmt"
 // A box the width pass resized (`.Width`) is measured again for its height;
 // a text whose width, text and style stand keeps its lines. So a change
 // that leaves a box's size alone stops at that box: a keystroke in a field
-// lays out the field, a new label in a fixed-width card the card. Under
+// lays out the field, a new label in a fixed-width card the card. A container
+// that is marked only for what is below it goes over its marked children
+// alone while they ask for the same sizes (measure_marked). Under
 // CHECKED every such layout is compared with a whole one (layout_check).
 // Layouts are whole when asked (`.Layout`: stylesheets, fonts, an image),
 // for generated content, and while the tree holds boxes laying out their
@@ -41,6 +43,10 @@ Lay_Flag :: enum u8 {
 	Below, // a descendant is marked
 	Width, // the width pass gave it another width: its height is measured again
 	Ink,   // a style moved how far it (or a child) paints (ink_moved)
+	// Of a container measured by its marked children alone (measure_marked):
+	Loud_X, // the size one asks for along x changed: the others' places may
+	Loud_Y, // ...along y
+	Measured, // (a child) measured just now: its container's own measuring takes that
 }
 
 @(private)
@@ -540,12 +546,23 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if axis == 0 do lay_reset_edges(ui, i)
-	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
+	if !ui.lay_all {
+		if .Measured in lay_flags(ui, i) {
+			ui.nodes[i].lay -= {.Measured}
+			return ui.nodes[i].fit[axis]
+		}
+		if !lay_measures(ui, i, axis) {
+			// (Its percentage edges, just reset, are resolved again.)
+			if axis == 0 && has_pct_edges(ui.nodes[i].style) do lay_add(ui, i, {.Width})
+			return ui.nodes[i].fit[axis]
+		}
+	}
 	if axis == 1 && i != ui.lay_overlay && placed_last(ui, i) && !is_vertical(ui.nodes[i].style.writing_mode) do return ui.nodes[i].fit[1] // once it has its width (place_overlay)
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true
 		return measure_ortho(ui, i, axis) if is_ortho_root(ui, i) else measure_parallel(ui, i, axis)
 	}
+	if !ui.lay_all && measure_marked(ui, i, axis) do return ui.nodes[i].fit[axis]
 	s := ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {
@@ -602,6 +619,102 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		set_bit(ui, i, .Out_Below, out)
 	}
 	return size
+}
+
+// Whether only what is in container `i` is marked, not itself: what it asks
+// for and how it places its children then follow from the marked ones.
+@(private)
+lay_only_below :: proc(ui: ^UI, i: u32) -> bool {
+	kind := ui.nodes[i].kind
+	if lay_flags(ui, i) & {.Self, .Style, .Width} != {} || !is_container(kind) || kind == .List do return false
+	p := ui.nodes[i].parent
+	s := ui.nodes[i].style
+	// (Wrapping columns and rows repeated to fill a height read heights in
+	// the width pass, and widths in the height pass.)
+	return p != 0 && .Style not_in lay_flags(ui, p) && !(is_grid(ui, i) ? has_auto_repeat(ui, s, 1) : wraps(s) && main_axis(s) == 1)
+}
+
+// Goes over the marked children of a node: off the notes while
+// they are few (one entry per mark, at most twice the same), else off its
+// children.
+@(private)
+Marked_Children :: struct {
+	of:    u32,
+	notes: int, // how many notes to look at, -1: its children
+	at:    u32,
+}
+
+@(private)
+marked_children :: proc(ui: ^UI, i: u32) -> Marked_Children {
+	n := len(ui.lay_marked)
+	return {of = i, notes = n if n <= 32 else -1}
+}
+
+@(private)
+next_marked :: proc(ui: ^UI, it: ^Marked_Children) -> (u32, bool) {
+	for int(it.at) < it.notes {
+		c := ui.lay_marked[it.at]
+		it.at += 1
+		if ui.nodes[c].parent == it.of && lay_flags(ui, c) != {} do return c, true
+	}
+	if it.notes >= 0 do return 0, false
+	for c := ui.nodes[it.of].first_child if it.at == 0 else ui.nodes[it.at].next_sibling; c != 0; c = ui.nodes[c].next_sibling {
+		if lay_flags(ui, c) == {} do continue
+		it.at = c
+		return c, true
+	}
+	return 0, false
+}
+
+// Measures the marked children of container `i` along `axis`, when nothing
+// else of it is marked: true when what they ask for stands, and with it all
+// that measuring `i` gives. Else notes it (.Loud_X, .Loud_Y).
+@(private)
+measure_marked :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	if !lay_only_below(ui, i) do return false
+	s := ui.nodes[i].style
+	// (Other widths break lines, and size tracks, otherwise.)
+	loud := axis == 1 && .Loud_X in lay_flags(ui, i) && (wraps(s) || is_grid(ui, i))
+	it := marked_children(ui, i)
+	for c in next_marked(ui, &it) {
+		cs := ui.nodes[c].style
+		n := &ui.nodes[c]
+		if cs.display == .None {
+			loud ||= .Style in lay_flags(ui, c) // it may have shown
+			continue
+		}
+		was := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
+		below := .Out_Below in n.bits
+		measure(ui, c, axis)
+		lay_set(ui, c, {.Measured})
+		now := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
+		if .Style in lay_flags(ui, c) || out_of_flow(cs) || .Popup in n.flags || below != (.Out_Below in n.bits) || has_pct_edges(cs) || aligns_baseline(cs, s) {
+			loud = true
+		} else if transmute([3]u32)was != transmute([3]u32)now {
+			loud ||= was.xy != now.xy || !minimum_unread(ui, i, c, axis)
+		}
+	}
+	if loud {
+		lay_set(ui, i, {.Loud_X if axis == 0 else .Loud_Y})
+		return false
+	}
+	it = marked_children(ui, i)
+	for c in next_marked(ui, &it) do ui.nodes[c].lay -= {.Measured}
+	return true
+}
+
+// Whether nothing reads the minimum content size of `c`, an item of
+// container `i`, along `axis`: a wrapping row's item with a width of its own
+// that a line holds is never shrunk to it.
+@(private)
+minimum_unread :: proc(ui: ^UI, i, c: u32, axis: int) -> bool {
+	s, cs := ui.nodes[i].style, ui.nodes[c].style
+	if is_grid(ui, i) || !wraps(s) || main_axis(s) != axis || cs.flex_basis != {} do return false
+	b := lay_box(ui, c)
+	if _, ok := definite_size(b, axis, -1); !ok do return false
+	before, after := margins(b, axis)
+	_, size := axis_span(ui.nodes[i].box, axis)
+	return ui.nodes[c].fit[axis] + before + after <= size - edge_along(lay_box(ui, i), axis)
 }
 
 // Measures flex container `i`'s items along `axis` and sums them: along

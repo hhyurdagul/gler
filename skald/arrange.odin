@@ -19,9 +19,10 @@ Flex_Item :: struct {
 // Top-down along `axis`: places the children of `i` inside its (already set)
 // span, then theirs. In an incremental layout it goes down only into the
 // children that need it; `force` says a box above moved or changed, so boxes
-// placed against a containing block are placed again.
+// placed against a containing block are placed again; `stands`, that `i` is
+// here for its marks alone: its box and all above it stay.
 @(private)
-arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
+arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
 	// Its spans are placed once its lines and box are (layout_passes).
 	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
 	if starts_frame(ui, i) {
@@ -47,6 +48,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		turned = d != (.Height_Definite in ui.nodes[i].bits)
 		set_bit(ui, i, .Height_Definite, d)
 	}
+	if stands && !turned && !ui.lay_all && arrange_marked(ui, i, axis, origin, avail) do return
 	// The children's spans as the last layout left them, to tell which
 	// this one moves.
 	base := len(ui.lay_spans)
@@ -137,29 +139,66 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	restyled := .Style in lay_flags(ui, i)
 	k := base
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		was := ui.lay_spans[k]
+		arrange_child(ui, c, axis, ui.lay_spans[k], force, restyled || turned)
 		k += 1
-		p, z := axis_span(ui.nodes[c].box, axis)
-		moved := p != was[0] || z != was[1]
-		if moved {
-			// (Its other axis is as the last layout left it, or noted.)
-			old := ui.nodes[c].box
-			set_span(&old, axis, was[0], was[1])
-			lay_note(ui, c, old)
-		}
-		if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(ui.nodes[c].style) do place_tooltip(ui, c, axis)
-		// A new width rewraps its text: its height is measured again (also
-		// when percentage paddings, resolved again, may change its content
-		// box).
-		if axis == 0 && (z != was[1] || has_pct_edges(ui.nodes[c].style)) do lay_add(ui, c, {.Width})
-		f := lay_flags(ui, c)
-		cforce := force || moved || f & {.Self, .Style} != {}
-		if moved || f != {} || restyled || turned || (cforce && .Out_Below in ui.nodes[c].bits) || has_pct_edges(ui.nodes[c].style) {
-			arrange(ui, c, axis, cforce)
-		}
 	}
 	resize(&ui.lay_spans, base)
+}
+
+// Goes down into child `c`, placed, in an incremental layout, when it needs
+// it. `was`: its span before; `reread`: what it reads of its parent changed.
+@(private)
+arrange_child :: proc(ui: ^UI, c: u32, axis: int, was: [2]f32, force, reread: bool) {
+	p, z := axis_span(ui.nodes[c].box, axis)
+	moved := p != was[0] || z != was[1]
+	if moved {
+		// (Its other axis is as the last layout left it, or noted.)
+		old := ui.nodes[c].box
+		set_span(&old, axis, was[0], was[1])
+		lay_note(ui, c, old)
+	}
+	cs := ui.nodes[c].style
+	if cs.display == .None || placed_last(ui, c) do return
+	if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do place_tooltip(ui, c, axis)
+	pct := has_pct_edges(cs)
+	// A new width rewraps its text: its height is measured again (also
+	// when percentage paddings, resolved again, may change its content
+	// box).
+	if axis == 0 && (z != was[1] || pct) do lay_add(ui, c, {.Width})
+	f := lay_flags(ui, c)
+	cforce := force || moved || f & {.Self, .Style} != {}
+	again := moved || reread || pct
+	if again || f != {} || (cforce && .Out_Below in ui.nodes[c].bits) do arrange(ui, c, axis, cforce, !cforce && !again)
+}
+
+// Arranges only the marked children of container `i` (origin and `avail`:
+// its content box, which stays) when nothing else of it is marked and the
+// others keep their places: false when they may not. Across a line of its
+// own each child is placed alone; along it, and among lines or tracks, all
+// stay while what the marked ones ask for does (measure_marked).
+@(private)
+arrange_marked :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) -> bool {
+	if !lay_only_below(ui, i) do return false
+	s := ui.nodes[i].style
+	alone := !is_grid(ui, i) && !wraps(s) && main_axis(s) != axis
+	loud := lay_flags(ui, i) & {.Loud_X, .Loud_Y}
+	if alone ? mirrors(ui, i, axis) : (is_grid(ui, i) || wraps(s)) ? loud != {} : (.Loud_X if axis == 0 else .Loud_Y) in loud do return false
+	it := marked_children(ui, i)
+	for c in next_marked(ui, &it) {
+		cs := ui.nodes[c].style
+		if cs.display == .None || out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Style in lay_flags(ui, c) || has_pct_edges(cs) || (alone && aligns_baseline(cs, s)) do return false
+	}
+	ref := percent_basis(ui, i, axis, avail)
+	it = marked_children(ui, i)
+	for c in next_marked(ui, &it) {
+		p, z := axis_span(ui.nodes[c].box, axis)
+		if alone {
+			place_cross(ui, c, s, axis, origin, avail, ref)
+			if ui.nodes[c].style.position == .Relative do offset_relative(ui, c, axis, avail)
+		}
+		arrange_child(ui, c, axis, {p, z}, false, false)
+	}
+	return true
 }
 
 // Whether a style has percentage paddings or margins (resolved when its

@@ -1601,6 +1601,12 @@ these shortcuts:
   percentage paddings or margins follow its parent, or a box above it
   moved while boxes placed out of the flow (against a containing block,
   an anchor or the window) are below it (`Out_Below`, set by measure).
+- A container marked only for something below it measures its marked
+  children alone (`measure_marked`): while they ask for the same sizes, its
+  own stand and its children keep their places, so neither it nor its
+  siblings are gone over (`arrange_marked`). Across a line of its own (a
+  column's widths, a row's heights) a child whose size changed is placed
+  alone.
 - A box the width pass resized is measured again for its height; a text
   whose text, style and width stand keeps its lines.
 
@@ -1633,7 +1639,8 @@ On the long document (`tools/doc`, 1,500 blocks, 1280x900) a keystroke in
 the title went from 23 ms of layout to 0.1 ms, one at the end of the long
 draft from 23 ms to 0.1 ms, and a resize step from 92 ms to 4.6 ms; on the
 large tree (`tools/scale`, 10,006 nodes) a click that changes one label
-from 7.4 ms to 0.9 ms.
+from 7.4 ms to 0.9 ms, then, once nothing went over the whole tree any more,
+to about 20 µs.
 
 ## Text
 

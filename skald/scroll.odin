@@ -223,7 +223,7 @@ extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
 	start := r.x + b[3] + p[3] + label_shift(ui, i)
 	bottom := r.y + b[0] + p[0] + n.text_size.y + (p[2] if s == i else 0)
 	content_w := r.w - b[1] - b[3] - p[1] - p[3] - label_offset(ui, i)
-	near, far := o.near.x, o.far.x
+	near, far := r.x, r.x + r.w
 	if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
 		// Wider than its box: its lines go where they are placed
 		// (right-to-left ones to the left, centered ones both ways), as
@@ -236,7 +236,7 @@ extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
 	} else {
 		far = max(far, start + n.text_size.x)
 	}
-	o.near.x, o.far = near, {far, max(o.far.y, bottom)}
+	o.near.x, o.far = min(o.near.x, near), {max(o.far.x, far), max(o.far.y, bottom)}
 	set_bit(ui, i, .Text_Over, s == i || bottom > r.y + r.h || far > r.x + r.w || near < r.x)
 }
 
