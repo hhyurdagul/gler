@@ -55,16 +55,16 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 
 | | |
 |---|---|
-| App binary | 6.6 MB (the music player 7.2 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
-| Web example | 3.5 MB of wasm, 1.04 MB with brotli |
-| Start | about 70 ms from `main` to the first frame on screen |
-| Memory | about 40 MB resident with the window open |
+| App binary | 6.7 MB (the music player 7.3 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
+| Web example | 3.7 MB of wasm, 1.08 MB with brotli |
+| Start | about 60 ms from `main` to the first frame on screen |
+| Memory | about 30 MB resident with the window open (`counter`: 25 MB) |
 | Idle | no wakeups |
-| A frame while the pointer moves over list rows | 0.09 ms |
-| A frame of a running animation | 0.08 ms |
+| A frame while the pointer moves over list rows | 0.07 ms |
+| A frame of a running animation | 0.07 ms |
 | A frame of a page change | 0.17 ms |
-| A frame while a list of 2,000 rows scrolls | 0.29 ms |
-| A frame while typing in the search field | 0.41 ms |
+| A frame while a list of 2,000 rows scrolls | 0.21 ms |
+| A frame while typing in the search field | 0.40 ms |
 
 The frame times are the CPU time of Skald's stages for one changed frame
 (update, paint, damage, encode) with about 530 nodes in a 931×1002 window
@@ -79,7 +79,7 @@ Two build flags leave out what an app may not need (sizes of `counter`):
 | `-define:SKALD_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
 | `-define:SKALD_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
 
-With both, `counter` is 6.3 MB. The image and font formats beyond PNG and
+With both, `counter` is 5.6 MB. The image and font formats beyond PNG and
 TrueType/OpenType cost nothing until imported (`skald/formats/`).
 
 ## Make targets
@@ -90,7 +90,7 @@ TrueType/OpenType cost nothing until imported (`skald/formats/`).
 | `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
 | `make counter`, `todo`, `widgets`, `music` | Debug builds of the examples in `build/` |
-| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (7.4–8.0 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
+| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.7–7.3 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
 | `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
 | `make budget` | The gate: release and web sizes, the three benches' counters and peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |
