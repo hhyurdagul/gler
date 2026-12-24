@@ -1339,6 +1339,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	frame := frame_interval(ui)
 	next: i64 = frame if len(ui.smooth) > 0 else -1
 	if s := scroll_next_ms(ui, frame); s >= 0 do next = soonest(next, s)
+	for c in ui.gpu_canvases do if gpu_canvas_runs(c) do next = soonest(next, frame)
 	for &r in ui.transitions do if is_valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
 	for &a in ui.animations {
 		if a.settled || !is_valid(ui, a.node) do continue

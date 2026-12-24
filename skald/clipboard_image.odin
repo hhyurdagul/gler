@@ -37,6 +37,7 @@ set_clipboard_image :: proc(ui: ^UI, image: string) -> string {
 		if file, err = raster.decode_image(data, MAX_IMAGE_SIDE, context.temp_allocator); err != "" do return err
 		p = &file
 	}
+	if len(p.pixels) < p.w * p.h do return "a GPU canvas has no pixels to copy"
 	c := raster.Canvas{w = p.w, h = p.h, pixels = p.pixels[:p.w * p.h]}
 	png, ok := raster.encode_png(&c, ui.main.allocator)
 	if !ok do return "the image cannot be written as PNG"

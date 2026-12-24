@@ -99,7 +99,7 @@ cursor_image :: proc(ui: ^UI, ref: Cursor_Ref) -> (img: ^raster.Image, src: stri
 	if ref == 0 do return
 	for im in ui.cursor_lists[ref - 1] {
 		p := lookup_image(ui, im.src)
-		if p.w == 0 do continue
+		if p.w == 0 || p.drawn != nil do continue
 		hot = {clamp(i32(im.hotspot.x), 0, i32(p.w - 1)), clamp(i32(im.hotspot.y), 0, i32(p.h - 1))}
 		return p, im.src, hot, true
 	}

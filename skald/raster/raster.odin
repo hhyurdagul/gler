@@ -533,7 +533,7 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 // image drawn smaller is sampled from the two mip levels around its level
 // (image_lod) and those mixed. The GPU shader samples the same way.
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}, src := Rect{}) {
-	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
+	if img.w == 0 || img.h == 0 || len(img.pixels) < img.w * img.h || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	m := ramp_of(c.inv)
 	db := pattern_box(dest, mask, repeat, m)
 	lx, ly := max(db.x, mask.x), max(db.y, mask.y)

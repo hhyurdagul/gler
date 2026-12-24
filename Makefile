@@ -38,9 +38,9 @@ else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
-.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
+.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
 
-APPS := counter todo widgets music
+APPS := counter todo widgets music cube
 
 all: check test
 
@@ -59,6 +59,8 @@ check: check-darwin
 	$(ODIN) check examples/widgets $(VET)
 	$(ODIN) check examples/music $(VET)
 	$(ODIN) check examples/music $(VET) -target:js_wasm32
+	$(ODIN) check examples/cube $(VET)
+	$(ODIN) check examples/cube $(VET) -target:js_wasm32
 	$(ODIN) check examples/counter $(VET) -target:js_wasm32
 	$(ODIN) check examples/todo $(VET) -target:js_wasm32
 	$(ODIN) check examples/widgets $(VET) -target:js_wasm32
@@ -90,6 +92,7 @@ check-darwin:
 	$(DARWIN_CHECK) examples/todo $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/widgets $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) examples/cube $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) tests -no-entry-point $(VET) -target:darwin_arm64
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
@@ -137,11 +140,12 @@ $(BUILD)/release/%: FORCE $(SDL_DLL:%=$(BUILD)/release/%)
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
-smoke: counter todo widgets music
+smoke: counter todo widgets music cube
 	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter >/dev/null
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
+	$(BUILD)/cube run examples/cube/smoke.txt --out screenshots/cube >/dev/null
 
 # Compiles skald/shaders/ui.wgsl to the SPIR-V apps on Linux carry; run it
 # after a change to the shader (a build fails until then).

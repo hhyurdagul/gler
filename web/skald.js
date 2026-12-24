@@ -859,9 +859,26 @@ async function runSkald(wasm, options = {}) {
 		audio.ctx.close().catch(() => {});
 		audio = null;
 	}
+	const gpuImports = wgpu.getInterface();
+	// Odin's own (dev-2026-12) throws in both: it lists no error filters, and
+	// hands the callback the message itself for its address. GPU canvases use
+	// them (gpu_canvas.odin).
+	gpuImports.wgpuDevicePushErrorScope = (device, filter) => {
+		wgpu.devices.get(device).pushErrorScope(["", "validation", "out-of-memory", "internal"][filter]);
+	};
+	gpuImports.wgpuDevicePopErrorScope = (device, info) => {
+		const callback = wgpu.CallbackInfo(info);
+		wgpu.devices.get(device).popErrorScope().then((error) => {
+			if (!error || destroyed) return; // (Success: nothing to say)
+			const message = wgpu.makeMessageArg(error.message);
+			wgpu.callCallback(callback, [1, 2, message]);
+			mem.exports.wgpu_free(message);
+		}, () => {}); // (the device was lost)
+		return 0n;
+	};
 	const imports = {
 		...odin.setupDefaultImports(mem, null, memory),
-		wgpu: wgpu.getInterface(),
+		wgpu: gpuImports,
 		skald: {
 			skald_clipboard_write: (ptr, len) => {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});

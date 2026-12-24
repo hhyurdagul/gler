@@ -16,7 +16,7 @@
 	// ?app=todo loads todo.wasm; counter by default. Only the built examples
 	// load: the name becomes a URL, and a module from anywhere else would run
 	// in this page's origin. ?gpu=off draws on the CPU even with WebGPU.
-	const APPS = ["counter", "todo", "widgets", "music"];
+	const APPS = ["counter", "todo", "widgets", "music", "cube"];
 	const params = new URLSearchParams(location.search);
 	const app = params.get("app") || "counter";
 	// The module starts downloading now, while the scripts below load.

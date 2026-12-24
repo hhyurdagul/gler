@@ -228,7 +228,7 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	px := scale // image px per slice number
 	if im.kind == .Url {
 		img = lookup_image(ui, im.url)
-		if img.w == 0 do return false
+		if img.w == 0 || img.drawn != nil do return false
 		size, px = {f32(img.w), f32(img.h)}, 1
 	}
 	slice: [4]f32

@@ -150,6 +150,10 @@ UI :: struct {
 	using tooling:  Tooling_State,
 
 	images:         map[string]^raster.Image, // image.odin: by name or path
+	gpu_canvases:   [dynamic]^Gpu_Canvas, // the images among them the app draws on the GPU (gpu_canvas.odin)
+	gpu_offscreen:  ^Gpu, // the main window's: draws them for what draws on the CPU; nil until needed
+	gpu_offscreen_tried: bool,
+	paint_scale:    f32, // physical px per logical px of the frame being painted
 	paints:         u64, // draw lists built (paint_tree): when a vector image's raster was last drawn (raster.vector_raster)
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
@@ -588,6 +592,10 @@ free_ui :: proc(ui: ^UI) {
 	generated_destroy(ui)
 	container_destroy(ui)
 	images_destroy(ui)
+	if g := ui.gpu_offscreen; g != nil {
+		gpu_destroy(g)
+		free(g)
+	}
 	anim_destroy(ui)
 	bg_destroy(ui)
 	clip_destroy(ui)
@@ -658,6 +666,7 @@ update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
 	calm := ui.dirty == {}
 	transition_tick(ui)
+	gpu_canvas_tick(ui)
 	smooth_scroll_tick(ui)
 	scroll_tick(ui)
 	tooltip_tick(ui)

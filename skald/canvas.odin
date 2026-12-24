@@ -42,10 +42,10 @@ add_canvas :: proc(ui: ^UI, name: string, w, h: int) -> (Canvas, string) {
 }
 
 // The canvas named `name`: any image registered under it (add_canvas,
-// add_rgba_image, add_image). False when there is none.
+// add_rgba_image, add_image) but a GPU canvas. False when there is none.
 find_canvas :: proc(ui: ^UI, name: string) -> (Canvas, bool) {
 	p, ok := ui.images[name]
-	if !ok || p.w == 0 do return {}, false
+	if !ok || p.w == 0 || p.drawn != nil do return {}, false
 	return {ui, p}, true
 }
 
@@ -119,6 +119,7 @@ canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> st
 	img := lookup_image(c.ui, src)
 	if img.w == 0 do return "no image to draw"
 	if img == c.image do return "a canvas cannot draw itself"
+	if img.drawn != nil do return "a GPU canvas has no pixels to draw"
 	raster.draw_image(&t, img, raster.Rect(dest), raster.Rect(dest), {}, opacity)
 	canvas_touched(c, raster.Rect(dest))
 	return ""

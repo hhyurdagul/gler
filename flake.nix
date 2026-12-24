@@ -70,12 +70,14 @@
           # Skald gives its shader as SPIR-V, compiled ahead (`make shaders`):
           # parsing and compiling the WGSL took wgpu 10-25 ms of every
           # start. The device takes it as it is with a feature the C API has
-          # no name for (PASSTHROUGH_SHADERS), and the paths from other
-          # shaders to naga, the compiler, are cut (wgpu-hal's, and
-          # wgpu-core's own compute shaders for indirect draws and
-          # timestamps, which Skald has none of), so the linker leaves it
-          # out: 0.9 MB. The shell exports SKALD_WGPU_SPIRV=1 for it
-          # (gpu_shader, gpu_wgpu.odin).
+          # no name for (PASSTHROUGH_SHADERS). An app that compiles WGSL of
+          # its own (a GPU canvas's) calls wgpuDeviceCreateShaderModule:
+          # that alone leads to naga, the compiler. wgpu-hal gets at it
+          # through pointers which that call sets
+          # (nix/wgpu-hal-shader-compiler.rs), and wgpu-core's own compute
+          # shaders (indirect draws, timestamps) are cut, so the linker
+          # leaves it out of every other app: 0.9 MB. The shell exports
+          # SKALD_WGPU_SPIRV=1 for it (gpu_shader, gpu_wgpu.odin).
           postPatch = (old.postPatch or "") + ''
             cp -rn ${pkgs.rustPlatform.rustLibSrc}/vendor/* "$cargoDepsCopy"/source-registry-0/
             chmod -R u+w "$cargoDepsCopy"/source-registry-0
@@ -98,8 +100,11 @@
               --replace-fail 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks);' 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks).max(desc.requirements.size.next_power_of_two()).min(if is_host { allocation_sizes.max_host_memblock_size } else { allocation_sizes.max_device_memblock_size });' \
               --replace-fail '|| self.active_general_blocks > 1;' '|| (self.active_general_blocks > 1 && mem_block.size > 2 * 1024 * 1024);'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/vulkan/device.rs \
-              --replace-fail 'let pipeline_options = naga::back::spv::PipelineOptions {' 'if true { unreachable!() } let pipeline_options = naga::back::spv::PipelineOptions {' \
-              --replace-fail 'let mut naga_options = self.naga_options.clone();' 'if true { unreachable!() } let mut naga_options = self.naga_options.clone();'
+              --replace-fail 'naga::back::spv::write_vec(' '(crate::shader_compiler().write)(' \
+              --replace-fail 'naga::back::pipeline_constants::process_overrides(' '(crate::shader_compiler().overrides)('
+            cat ${./nix/wgpu-hal-shader-compiler.rs} >> "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/lib.rs
+            substituteInPlace src/lib.rs \
+              --replace-fail $'let desc = wgc::pipeline::ShaderModuleDescriptor {\n' $'hal::use_shader_compiler();\n    let desc = wgc::pipeline::ShaderModuleDescriptor {\n'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/device/resource.rs \
               --replace-fail 'let enable_indirect_validation = instance_flags' 'let enable_indirect_validation = false && instance_flags'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/timestamp_normalization/mod.rs \
@@ -120,7 +125,7 @@
           # prints backtraces (Skald's apps carry no symbols for it).
           cargoBuildFlags = [ "-Zbuild-std=std,panic_abort" "-Zbuild-std-features=optimize_for_size" ];
           auditable = false;
-          cargoBuildFeatures = [ "vulkan" ];
+          cargoBuildFeatures = [ "vulkan" "wgsl" ];
           env = old.env // {
             CARGO_PROFILE_RELEASE_LTO = "fat";
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";

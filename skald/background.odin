@@ -1046,7 +1046,8 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	if im.kind == .Url {
 		img = lookup_image(ui, im.url)
 		if img.w == 0 do return
-		natural = {f32(img.w), f32(img.h)}
+		size := image_natural(img)
+		natural = {f32(size.x), f32(size.y)}
 	}
 	tile := bg_tile_size(ui, s, list_at(bg_sizes(ui, s.bg_size), k), area, natural)
 	if tile.x <= 0 || tile.y <= 0 do return

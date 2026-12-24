@@ -26,6 +26,7 @@ Image :: struct {
 	mips:          [][4]u8,
 	mip_allocator: runtime.Allocator,
 	changes:       ^Image_Changes, // what changed in place (image_changed), made with `mip_allocator`; nil until something did
+	drawn:         rawptr, // not nil: drawn by the renderer (skald's Gpu_Canvas, gpu_canvas.odin); `pixels` is nil then, or a copy read back
 	vector:        ^Vector_Image, // a vector format's image: its file, to draw it again at the size it shows at (vector_raster); nil for pixels
 }
 

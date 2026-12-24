@@ -166,6 +166,7 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
 	if labels do paint_labels(ui, &draw)
+	gpu_canvases_read(ui)
 	canvas := raster.make_canvas(int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y)), {255, 255, 255, 255}, allocator)
 	if canvas.w > 0 {
 		info := make([dynamic]Draw_Info, context.temp_allocator)

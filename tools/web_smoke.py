@@ -66,6 +66,7 @@ APPS = {
     'todo': ['tree'],
     'widgets': ['tree'],
     'music': ['tree'],
+    'cube': ['clock step 500', 'click #spin', 'tree'], # (it spins no more: no frames while idle)
 }
 
 # Apps whose field has the focus once they start: its caret blinks (a frame

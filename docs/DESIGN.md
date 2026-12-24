@@ -627,6 +627,25 @@ been run.
   draw commands replayed each frame: they keep what was drawn (a sketch, a
   plot drawn point by point), cost nothing to show again, and both
   renderers draw the same image by construction.
+- **GPU canvases** (`gpu_canvas.odin`): images the app draws itself with
+  `vendor:wgpu` (a 3D view, a map, a video, a shader): `add_gpu_canvas(ui,
+  name, draw, &state)`, shown by `canvas(name)` and CSS as any image. Skald
+  makes the texture, as large as the largest box it shows at
+  (`gpu_canvas_shows`; or the size given), and calls `draw` with a
+  `Gpu_Draw` (device, queue, a command encoder, the view) while it encodes a
+  frame whose canvas has another version than its texture: when it first
+  shows, at a new size, after `redraw_gpu_canvas`, or at the next frame when
+  `draw` set `again` (it stops with the clock and while nothing shows it). It
+  then is one of the images with a texture of its own (`Gpu_Big_Texture`), so
+  corners, filters and what lies over it cost and look as an image's. The
+  app's commands are a submission of their own inside an error scope: a
+  mistake in them is said on stderr and leaves that canvas empty, not the
+  window. A lost device means a new one: `new_device` says to make buffers
+  and pipelines again. The CPU rasterizer (`screenshot`, a window without a
+  GPU) has the app draw on the window's device, or on one of the app's for
+  this (`gpu_offscreen`, about 100 ms once), and reads the pixels back; not in a
+  browser, which gives them only later: there a screenshot leaves the canvas
+  out. `examples/cube` is one.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `is_checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label (in its reading order: at the

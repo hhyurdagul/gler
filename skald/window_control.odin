@@ -100,7 +100,7 @@ focus_window :: proc(ui: ^UI) {
 @(require_results)
 set_window_icon :: proc(ui: ^UI, image: string) -> string {
 	p := lookup_image(ui, image)
-	if p.w == 0 do return fmt.tprintf("no image %q", image)
+	if p.w == 0 || p.drawn != nil do return fmt.tprintf("no image %q", image)
 	ui.window.icon = p
 	if is_window_open(ui) do window_set_icon(ui, p)
 	return ""

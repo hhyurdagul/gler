@@ -576,6 +576,7 @@ atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
 // with its mip column (IMAGE_MIPPED) has bit 1 set.
 @(private)
 image_key :: proc(img: ^raster.Image) -> u64 {
+	if img.drawn != nil do return gpu_canvas_key(img)
 	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.serial)}
 	return hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 3
 }
@@ -1208,7 +1209,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 					images.versions[key] = img.version
 				}
 			} else {
-				fits := max(size.x, size.y) <= ATLAS_IMAGE_SIDE
+				fits := max(size.x, size.y) <= ATLAS_IMAGE_SIDE && img.drawn == nil
 				if fits {
 					pos: [2]i32
 					pos, fits = atlas_place(images, i32(size.x), i32(size.y))

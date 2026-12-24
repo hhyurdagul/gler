@@ -64,6 +64,7 @@ Gpu :: struct {
 	instance:      wgpu.Instance,
 	adapter:       wgpu.Adapter,
 	device:        wgpu.Device,
+	device_no:     u64, // the device's, no two alike in a process
 	status:        ^Gpu_Status, // the device's, shared by the windows that draw with it (desktop; gpu_share)
 	queue:         wgpu.Queue,
 	surface:       wgpu.Surface,
@@ -204,6 +205,8 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 // What every window drawing with the device has in common (gpu_share).
 @(private)
 gpu_setup_device :: proc(g: ^Gpu) {
+	@(static) devices: u64
+	g.device_no = intrinsics.atomic_add(&devices, 1) + 1
 	g.queue = wgpu.DeviceGetQueue(g.device)
 
 	g.module = gpu_shader(g)
@@ -638,6 +641,10 @@ gpu_release_atlas :: proc(t: ^Gpu_Atlas_Texture) {
 @(private)
 gpu_big_texture :: proc(g: ^Gpu, b: Gpu_Big_Image) {
 	img := b.image
+	if img.drawn != nil {
+		gpu_canvas_texture(g, b.key, img)
+		return
+	}
 	t, found := g.big_textures[b.key]
 	size := image_texels(img, b.mipped)
 	stale := [4]int{0, 0, img.w, img.h}

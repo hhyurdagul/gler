@@ -57,6 +57,7 @@ add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string
 update_rgba_image :: proc(ui: ^UI, name: string, x, y, w, h: int, pixels: []u8) -> string {
 	p, ok := ui.images[name]
 	if !ok || p.w == 0 do return fmt.tprintf("no image %q", name)
+	if p.drawn != nil do return fmt.tprintf("the image %q is a GPU canvas: the app draws it (redraw_gpu_canvas)", name)
 	if p.vector != nil do return fmt.tprintf("the image %q is a vector image (SVG), drawn from its file at each size: its pixels cannot be changed in place (add_rgba_image replaces it with pixels)", name)
 	if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > p.w || y + h > p.h do return fmt.tprintf("the rect %dx%d at %d,%d is not within the %dx%d image %q", w, h, x, y, p.w, p.h, name)
 	if len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d rect (%d expected)", len(pixels), w, h, w * h * 4)
@@ -79,6 +80,7 @@ premultiply_rgba :: proc(dst: [][4]u8, src: []u8) {
 // what was there: the nodes showing the slot show it.
 @(private)
 image_set :: proc(ui: ^UI, slot: ^raster.Image, img: raster.Image) {
+	if slot.drawn != nil do gpu_canvas_drop(ui, slot)
 	raster.delete_image(slot, ui.allocator)
 	slot^ = img
 	slot.mip_allocator = ui.allocator
@@ -94,7 +96,7 @@ image_touched :: proc(ui: ^UI, p: ^raster.Image, r: [4]int) {
 // Natural size of node's image in px ({0, 0} when broken).
 image_size :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]int {
 	p := ui.nodes[index_of(ui, node, loc)].image
-	return {p.w, p.h} if p != nil else {}
+	return image_natural(p) if p != nil else {}
 }
 
 // The image named `src`, loaded from that file the first time.
@@ -129,6 +131,8 @@ images_destroy :: proc(ui: ^UI) {
 		free(p, ui.allocator)
 	}
 	delete(ui.images)
+	for c in ui.gpu_canvases do free(c, ui.allocator)
+	delete(ui.gpu_canvases)
 }
 
 // Where an image of natural size `natural` goes in `box`: sized by
@@ -162,7 +166,8 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	s := ui.nodes[i].style
 	b := lay_box(ui, i)
 	edges := edge_sum(b)
-	nat := [2]f32{f32(p.w), f32(p.h)}
+	size := image_natural(p)
+	nat := [2]f32{f32(size.x), f32(size.y)}
 	if is_turned(b) do nat = nat.yx // laid out in a vertical box's logical axes
 	explicit := aspect_of(b) > 0 && !s.aspect_auto
 	if axis == 0 {
@@ -189,7 +194,9 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)
-	dest := scaled(fit_image(ui, s, box, {f32(p.w), f32(p.h)}), scale)
+	nat := image_natural(p)
+	dest := scaled(fit_image(ui, s, box, {f32(nat.x), f32(nat.y)}), scale)
+	if p.drawn != nil do dest = snap(dest) // its texels are the screen's px
 	append(out, Draw_Image{image = drawn_image(ui, p, dest, s), dest = dest, mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
 }
 
@@ -198,6 +205,7 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 // node's `color` as its currentColor (raster.vector_raster).
 @(private)
 drawn_image :: proc(ui: ^UI, p: ^raster.Image, dest: Rect, s: ^Style) -> ^raster.Image {
+	if p.drawn != nil do gpu_canvas_shows(p, dest, ui.paint_scale)
 	if p.vector == nil do return p
 	return raster.vector_raster(p, {dest.w, dest.h}, s.color, ui.paints, MAX_IMAGE_SIDE)
 }

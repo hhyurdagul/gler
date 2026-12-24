@@ -6,6 +6,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:slice"
 import raster "raster"
 import "vendor:wgpu"
 
@@ -189,6 +190,7 @@ gpu_share :: proc(g, from: ^Gpu, make_surface: proc(instance: wgpu.Instance, dat
 		instance = from.instance,
 		adapter = from.adapter,
 		device = from.device,
+		device_no = from.device_no,
 		status = from.status,
 		queue = from.queue,
 		module = from.module,
@@ -244,28 +246,38 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	view := wgpu.TextureCreateView(target, nil)
 	defer wgpu.TextureViewRelease(view)
 
+	draw_cmd := gpu_encode(g, encoder, draw, arena, size, view, GPU_FORMAT, damage)
+	defer wgpu.CommandBufferRelease(draw_cmd)
+	if gpu_lost(g) do return {}, false
+	pixels, ok := gpu_read_texture(g, target, size, draw_cmd, true, allocator)
+	return raster.Canvas{w = int(size.x), h = int(size.y), pixels = pixels}, ok
+}
+
+// The pixels of `texture`, `size` px of 4 bytes, as RGBA (`bgra`: they are
+// not), read back once `first` was drawn. False when the device was lost.
+@(private)
+gpu_read_texture :: proc(g: ^Gpu, texture: wgpu.Texture, size: [2]u32, first: wgpu.CommandBuffer, bgra: bool, allocator: runtime.Allocator) -> ([][4]u8, bool) {
 	row := (size.x * 4 + 255) &~ 255 // copies need 256-byte aligned rows
 	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
 	defer wgpu.BufferRelease(readback)
-
-	draw_cmd := gpu_encode(g, encoder, draw, arena, size, view, GPU_FORMAT, damage)
-	defer wgpu.CommandBufferRelease(draw_cmd)
 	copier := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(copier)
+	if gpu_lost(g) do return nil, false
 	wgpu.CommandEncoderCopyTextureToBuffer(
 		copier,
-		&{texture = target, aspect = .All},
+		&{texture = texture, aspect = .All},
 		&{layout = {bytesPerRow = row, rowsPerImage = size.y}, buffer = readback},
 		&{size.x, size.y, 1},
 	)
 	copy_cmd := wgpu.CommandEncoderFinish(copier, nil)
 	defer wgpu.CommandBufferRelease(copy_cmd)
-	if gpu_lost(g) do return {}, false
+	if gpu_lost(g) do return nil, false
 	if g.lose_at_submit {
 		g.lose_at_submit = false
 		wgpu.DeviceDestroy(g.device)
 	}
-	wgpu.QueueSubmit(g.queue, {draw_cmd, copy_cmd})
+	if first != nil do wgpu.QueueSubmit(g.queue, {first, copy_cmd})
+	else do wgpu.QueueSubmit(g.queue, {copy_cmd})
 
 	mapped := false
 	wgpu.BufferMapAsync(readback, {.Read}, 0, uint(row * size.y), {
@@ -280,20 +292,37 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 		// A device lost at the submit (a library that reports it rather than
 		// aborting, SKALD_WGPU_REPORTS_LOSS) maps nothing: start it again.
 		gpu_device_lost(g)
-		return {}, false
+		return nil, false
 	}
 	defer wgpu.BufferUnmap(readback)
 
 	data := wgpu.BufferGetConstMappedRange(readback, 0, uint(row * size.y))
-	canvas := raster.Canvas{w = int(size.x), h = int(size.y), pixels = make([][4]u8, int(size.x * size.y), allocator)}
+	pixels := make([][4]u8, int(size.x * size.y), allocator)
 	for y in 0 ..< int(size.y) {
-		src := data[y * int(row):]
-		for x in 0 ..< int(size.x) {
-			b := src[x * 4:]
-			canvas.pixels[y * int(size.x) + x] = {b[2], b[1], b[0], b[3]} // BGRA -> RGBA
-		}
+		src := data[y * int(row):][:size.x * 4]
+		dst := pixels[y * int(size.x):][:size.x]
+		if bgra do for &p, x in dst do p = {src[x * 4 + 2], src[x * 4 + 1], src[x * 4], src[x * 4 + 3]}
+		else do copy(slice.reinterpret([]u8, dst), src)
 	}
-	return canvas, true
+	return pixels, true
+}
+
+// The app's GPU without a window, for GPU canvases drawn by the CPU: started
+// when first needed, and again when it was lost. Nil when there is none.
+@(private)
+gpu_offscreen :: proc(ui: ^UI) -> ^Gpu {
+	m := ui.main
+	if ui.config.gpu == .Off do return nil
+	if m.gpu_offscreen != nil && gpu_lost(m.gpu_offscreen) {
+		gpu_destroy(m.gpu_offscreen)
+		m.gpu_offscreen_tried = false
+	}
+	if !m.gpu_offscreen_tried {
+		m.gpu_offscreen_tried = true
+		if m.gpu_offscreen == nil do m.gpu_offscreen = new(Gpu, m.allocator)
+		if err := gpu_start(m.gpu_offscreen, ui.config.gpu, nil, nil, m.allocator); err != "" && !ui.config.quiet do fmt.eprintfln("skald: GPU canvases stay empty: %s", err)
+	}
+	return m.gpu_offscreen if m.gpu_offscreen.ready else nil
 }
 
 // For tests of what a window draws frame after frame: a GPU kept between

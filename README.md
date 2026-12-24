@@ -114,7 +114,7 @@ TrueType/OpenType cost nothing until imported (`skald/formats/`).
 | `make check` | Type-check the core (native and `js_wasm32`), the examples, `tests` and `tests/fuzz` with `-vet -strict-style` |
 | `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
-| `make counter`, `todo`, `widgets`, `music` | Debug builds of the examples in `build/` |
+| `make counter`, `todo`, `widgets`, `music`, `cube` | Debug builds of the examples in `build/` |
 | `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.7–7.3 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
 | `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |

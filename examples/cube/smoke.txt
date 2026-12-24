@@ -1,0 +1,11 @@
+# A 3D scene the app draws on the GPU, in a window without a screen.
+size 520 560
+expect #view
+screenshot start
+clock step 1000
+screenshot turned
+click #spin
+drag #view 80 20
+screenshot dragged
+click #reset
+screenshot reset

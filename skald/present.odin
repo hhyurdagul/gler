@@ -53,7 +53,10 @@ present_frame :: proc(ui: ^UI) {
 @(private)
 window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
 	w := &ui.window
-	if w.backend == .Cpu do return cpu_present(ui, damage)
+	if w.backend == .Cpu {
+		gpu_canvases_read(ui)
+		return cpu_present(ui, damage)
+	}
 	return gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf)
 }
 

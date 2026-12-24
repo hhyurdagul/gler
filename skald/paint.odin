@@ -30,6 +30,8 @@ Paint_State :: struct {
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
 	ui.paints += 1
+	ui.paint_scale = scale
+	gpu_canvases_paint(ui)
 	// Data the new draw list points into (gradient stops).
 	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
 	mem.dynamic_arena_reset(&ui.paint_arena)
@@ -37,6 +39,7 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	ui.paint_ps, ui.paint_window = &ps, {0, 0, ui.size.x * scale, ui.size.y * scale}
 	defer ui.paint_ps = nil
 	paint_context(ui, ui.root, scale, out, &ps)
+	gpu_canvases_painted(ui)
 }
 
 // Stacking context `c`: its box and flow with its negative z-index layers
