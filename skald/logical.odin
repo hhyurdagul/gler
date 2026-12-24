@@ -110,7 +110,7 @@ physical_logical :: proc(p: Prop, m: Writing_Mode, dir: Text_Direction) -> Prop 
 // ones. `s` holds the inherited values; its own writing-mode and direction
 // are applied first (compute_style applies them again, to the same).
 @(private, optimization_mode = "favor_size")
-map_logical :: proc(ui: ^UI, s: ^Style, specified: ^[Prop]^Value, order: ^[Prop]u32, parent, initial: ^Style) {
+map_logical :: proc(ui: ^UI, s: ^Style, specified: ^[Prop]^Value, set: ^Prop_Set, order: ^[Prop]u32, parent, initial: ^Style) {
 	if v := specified[.Writing_Mode]; v != nil do apply_specified(ui, s, .Writing_Mode, v, parent, initial)
 	if v := specified[.Direction]; v != nil do apply_specified(ui, s, .Direction, v, parent, initial)
 	m := s.writing_mode
@@ -121,21 +121,15 @@ map_logical :: proc(ui: ^UI, s: ^Style, specified: ^[Prop]^Value, order: ^[Prop]
 		p := logical_physical(l, m, s.text_dir)
 		if specified[p] == nil || order[l] > order[p] {
 			specified[p] = v
+			prop_incl(set, p)
 			order[p] = order[l]
 		}
 	}
 }
 
-// Whether any logical property has a value among `specified`.
-@(private)
-has_logical :: #force_inline proc(specified: ^[Prop]^Value) -> bool {
-	for k in int(FIRST_LOGICAL) ..= int(LAST_LOGICAL) do if specified[Prop(k)] != nil do return true
-	return false
-}
-
-// Whether `set` holds a logical property (a transition-property list).
+// Whether `set` holds a logical property.
 @(private)
 lists_logical :: proc(set: Prop_Set) -> bool {
-	for k in int(FIRST_LOGICAL) ..= int(LAST_LOGICAL) do if prop_has(set, Prop(k)) do return true
+	for bits, w in LOGICAL.bits do if set.bits[w] & bits != 0 do return true
 	return false
 }

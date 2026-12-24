@@ -166,6 +166,8 @@ pools_init :: proc(ui: ^UI) {
 		x.free = make([dynamic]u32, ui.allocator)
 	}
 	ui.grid_name_free = make([dynamic]u16, ui.allocator)
+	ui.style_index.hits = make([dynamic]^Indexed_Selector, ui.allocator)
+	ui.style_index.matches = make([dynamic]Match, ui.allocator)
 	ui.generated.contents = make([dynamic][]Content_Item, ui.allocator)
 	ui.generated.counters = make([dynamic][]Counter_Entry, ui.allocator)
 	ui.generated.quotes = make([dynamic][]string, ui.allocator)

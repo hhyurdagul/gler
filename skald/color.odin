@@ -1049,7 +1049,7 @@ parse_color :: proc(c: Component, deferred := false) -> (Value, string) {
 		return col, ""
 	case .Ident:
 		if strings.equal_fold(t.text, "currentcolor") do return CURRENT_COLOR, ""
-		for n in NAMED_COLORS do if strings.equal_fold(n.name, t.text) do return n.color, ""
+		for n in NAMED_COLORS do if len(n.name) == len(t.text) && strings.equal_fold(n.name, t.text) do return n.color, ""
 		return nil, fmt.tprintf("unknown color '%s'", t.text)
 	case .Function:
 		if _, bound := bound_current(); !bound && is_color_function(t.text) && has_currentcolor(c.args) {

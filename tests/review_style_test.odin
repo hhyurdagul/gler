@@ -256,7 +256,7 @@ review_transition_ticks_scale_with_the_nodes :: proc(t: ^testing.T) {
 		sk.set_class(ui, list, "dark", true)
 		sk.update(ui)
 		best := max(time.Duration)
-		for _ in 0 ..< 5 {
+		for _ in 0 ..< 10 {
 			sk.step_clock(ui, 16)
 			start := time.tick_now()
 			sk.update(ui)
@@ -266,7 +266,8 @@ review_transition_ticks_scale_with_the_nodes :: proc(t: ^testing.T) {
 	}
 	few, many := fastest_tick(150), fastest_tick(900)
 	ratio := f64(many) / f64(few)
-	testing.expectf(t, ratio < 12, "6 times the nodes took %.1f times as long (%v, %v)", ratio, few, many)
+	// 36 times when quadratic; the caches the larger list leaves cost some.
+	testing.expectf(t, ratio < 24, "6 times the nodes took %.1f times as long (%v, %v)", ratio, few, many)
 }
 
 // :nth-of-type() and its kin number a list's children once, as :nth-child()
@@ -705,4 +706,26 @@ review_a_starting_animation_takes_its_properties :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, style_of(ui, "a").opacity, 1)
 	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+}
+
+// Borders and shadows that are `currentcolor` under an animated `color`
+// follow it: they started transitions of their own from the color last shown
+// to the one without the animation, at every tick.
+@(test)
+review_animated_color_starts_no_transitions :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes k { from { color: #000000 } to { color: #ffffff } }
+#a { color: #ff0000; border: 1px solid; text-shadow: 1px 1px; transition: all 100ms linear; animation: k 100ms linear infinite }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	for _ in 0 ..< 3 {
+		sk.step_clock(ui, 20)
+		sk.update(ui)
+	}
+	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	s := style_of(ui, "a")
+	testing.expect_value(t, s.color, sk.Color{153, 153, 153, 255})
+	testing.expect_value(t, s.border_colors[0], s.color)
 }

@@ -159,6 +159,7 @@ Node_Ext :: struct {
 	gen_text:     [2]string,
 	gen_node:     [2]u32,
 	animated:     Prop_Set, // properties its animations set in the last style pass
+	transitioning: Prop_Set, // properties with a running transition (transition_at)
 	lang:         string,   // its language (set_lang), "" for its parent's
 	vars:         []Node_Var, // its own custom properties (set_var), over the sheets' (custom_properties)
 	widget:       ^Widget,    // its state and handler, when it is one (widget.odin)
@@ -532,15 +533,23 @@ restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
 // when a rightmost compound tests it, the descendants a selector reaches
 // from it (all, or those of the rightmost compounds' kinds, ids and
 // classes), its later siblings' subtrees when a sibling selector read it;
-// the whole tree when a :has() argument tests it (any ancestor's or earlier
-// sibling's :has() can match differently). Nothing when no selector tests
+// with a :has() argument that tests it, the same for its ancestors by where
+// the :has() stands, or the whole tree when it can be asked of other nodes
+// too (an earlier sibling, `:has(~ .x)`). Nothing when no selector tests
 // it (nil): what marks a node makes the update (`mark_above`).
 @(private)
 restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 	if i == 0 || inv == nil do return
-	if inv.has {
+	if inv.has_any {
 		mark_restyle(ui, ui.root)
 		return
+	}
+	if inv.has {
+		has := ui.style_index.has
+		here := Invalidation{self = has.self, siblings = has.siblings}
+		for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
+		has.self, has.siblings = false, false
+		restyle_by(ui, ui.root, &has) // the descendants of any of them
 	}
 	if p := ui.nodes[i].parent; inv.siblings && p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		mark_restyle(ui, p)
