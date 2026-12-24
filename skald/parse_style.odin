@@ -54,6 +54,15 @@ Parse_Ctx :: struct {
 	bound:   bool,
 }
 
+// The components of a value read outside `parse_declaration`: a calc() in
+// one needs the UI too.
+@(private)
+descriptor_components :: proc(ui: ^UI, toks: []css.Token) -> ([]Component, string) {
+	pc := Parse_Ctx{ui = ui}
+	context.user_ptr = &pc
+	return split_components(toks)
+}
+
 // The color a deferred color's `currentcolor` is bound to, when it is.
 @(private)
 bound_current :: #force_inline proc() -> (Color, bool) {

@@ -327,7 +327,7 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 				case contains_var(d.value):
 					fail(errors, sheet, &d, "var() is not supported in @keyframes", alloc)
 				case d.name == "animation-timing-function":
-					comps, cerr := split_components(d.value)
+					comps, cerr := descriptor_components(ui, d.value)
 					tf: Timing
 					ok := false
 					if cerr == "" && len(comps) == 1 do tf, ok, _ = parse_timing(comps[0])

@@ -639,3 +639,17 @@ review_an_empty_custom_property_is_a_value :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(sk.style_errors(ui)), 2)
 	testing.expect(t, strings.contains(sk.explain(ui, a, context.temp_allocator), "width"))
 }
+
+// A calc() that keeps a unit where no declaration is parsed (a keyframe's
+// easing, a @font-face descriptor) read the app's `context.user_ptr` as
+// Skald's own.
+@(test)
+review_calc_outside_declarations_is_an_error :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes k { from { animation-timing-function: calc(1em + 5%) } to { width: 3px; animation-timing-function: min(1em, 3px) } }
+@font-face { font-family: "Odd"; src: url(none.ttf); font-weight: calc(1em + 5%) }
+@font-face { font-family: "Odd"; src: url(none.ttf); unicode-range: calc(1em + 5%) }
+`)
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 4)
+}
