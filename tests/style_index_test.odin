@@ -366,7 +366,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 	if rich do switch next(r, 16) {
 	case 0:
 		if sk.node_kind(ui, n) == .Radio_Group {
-			sk.set_selected(ui, n, next(r, 4) - 1)
+			sk.set_selected_index(ui, n, next(r, 4) - 1)
 			return fmt.tprintf("select %d in #%s", sk.selected_index(ui, n), sk.node_id(ui, n))
 		}
 	case 1:

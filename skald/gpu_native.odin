@@ -307,6 +307,7 @@ Gpu_Session :: struct {
 	losses: int,
 }
 
+// Internal: may change in any release.
 end_gpu_session :: proc(s: ^Gpu_Session) {
 	gpu_destroy(&s.gpu)
 }
@@ -318,6 +319,7 @@ end_gpu_session :: proc(s: ^Gpu_Session) {
 // submitted (a loss the driver reports there; with a wgpu-native that does
 // not report it, SKALD_WGPU_REPORTS_LOSS false, the process aborts).
 // Does nothing before the session's first frame.
+// Internal: may change in any release.
 lose_gpu_device :: proc(s: ^Gpu_Session, at_submit := false) {
 	if at_submit {
 		s.gpu.lose_at_submit = true
@@ -336,6 +338,7 @@ lose_gpu_device :: proc(s: ^Gpu_Session, at_submit := false) {
 // found lost is started again, once per call, and the frame drawn on the new
 // one (whole, its atlases filled again), as a window does
 // (window_gpu_recover).
+// Internal: may change in any release.
 render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: ^Gpu_Stats = nil, session: ^Gpu_Session = nil) -> (raster.Canvas, bool) {
 	update(ui)
 	caret_tick(ui)

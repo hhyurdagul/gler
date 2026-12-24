@@ -158,7 +158,7 @@ tree_clear_and_replace_children :: proc(t: ^testing.T) {
 	sk.clear_children(ui, items)
 	sk.update(ui)
 	testing.expect_value(t, sk.child_count(ui, items), 0)
-	testing.expect(t, !sk.valid(ui, one), "its handles are stale")
+	testing.expect(t, !sk.is_valid(ui, one), "its handles are stale")
 	_, has_focus := sk.focused(ui)
 	testing.expect(t, !has_focus, "the focus inside went")
 	_, _, has_action := actions_of(ui)
@@ -234,7 +234,7 @@ tree_set_options :: proc(t: ^testing.T) {
 	sk.update(ui)
 	kept := sk.children(ui, size)
 	testing.expect_value(t, len(kept), 2)
-	testing.expect(t, kept[0] == radios[0] && !sk.valid(ui, radios[2]), "the first radio stays, the last went")
+	testing.expect(t, kept[0] == radios[0] && !sk.is_valid(ui, radios[2]), "the first radio stays, the last went")
 	testing.expect_value(t, sk.get_text(ui, kept[1]), "XL")
 	testing.expect_value(t, sk.selected_index(ui, size), -1)
 	testing.expect_value(t, sk.get_text(ui, size), "")
@@ -305,7 +305,7 @@ tree_set_placeholder :: proc(t: ^testing.T) {
 	sk.set_placeholder(ui, field, "Search")
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, field).color, RED)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	for a in tree do if a.node == field do testing.expect_value(t, a.name, "Search")
 	sk.set_placeholder(ui, field, "")
 	sk.update(ui)
@@ -332,7 +332,7 @@ desc_ref_captures_handles :: proc(t: ^testing.T) {
 	testing.expect(t, app.save == sk.find(ui, "save"), "button")
 	sk.insert_at(ui, app.root, 0, sk.row(ref = &app.later))
 	first, _ := sk.first_child(ui, app.root)
-	testing.expect(t, sk.valid(ui, app.later) && app.later == first, "insert_at fills it")
+	testing.expect(t, sk.is_valid(ui, app.later) && app.later == first, "insert_at fills it")
 }
 
 // `labelled_by` names a control by another node's id, built before it, after
@@ -356,7 +356,7 @@ desc_labels_and_clickable_parity :: proc(t: ^testing.T) {
 	sk.update(ui)
 	name_of :: proc(ui: ^sk.UI, id: string) -> string {
 		n := sk.find(ui, id)
-		for a in sk.accessibility_tree(ui) do if a.node == n do return a.name
+		for a in sk.a11y_tree(ui) do if a.node == n do return a.name
 		return "<not in the tree>"
 	}
 	testing.expect_value(t, name_of(ui, "vol"), "Volume")

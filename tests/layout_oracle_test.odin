@@ -257,7 +257,7 @@ sticky_follows_scrolling :: proc(t: ^testing.T) {
 
 	sk.click(ui, d)
 	sk.update(ui)
-	found, err := sk.select(ui, "#d .options")
+	found, err := sk.find_all(ui, "#d .options")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(found), 1)
 	if len(found) != 1 do return

@@ -63,6 +63,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 // string in them) are allocated with `allocator`, `context.allocator` by
 // default: a snapshot is kept to compare with a later one, and the caller
 // frees it, strings included.
+// Internal: may change in any release.
 take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	return snapshot_with(ui, {allocator = allocator})
 }
@@ -477,6 +478,7 @@ write_box :: proc(b: ^strings.Builder, r: [4]i32) {
 
 // Human-readable changes between two snapshots, one per line, allocated with
 // `allocator` (`context.allocator` by default: the caller frees them).
+// Internal: may change in any release.
 diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocator) -> []string {
 	out := make([dynamic]string, allocator)
 	// Mostly the tree is as it was: only between the first and the last node
@@ -565,7 +567,7 @@ explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Alloca
 	update(ui)
 	// The update can remove the node (a refreshed list's row) and give its
 	// slot to another: explain none.
-	if !valid(ui, node) do return strings.clone(`{"removed":true}` if as_json else "removed: the node left the tree in the update before it could be explained\n", allocator)
+	if !is_valid(ui, node) do return strings.clone(`{"removed":true}` if as_json else "removed: the node left the tree in the update before it could be explained\n", allocator)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	// Cascading the chain again is a look, not a restyle: the counters (and
 	// the units the cascade reads, such as the root's font size) stay as the

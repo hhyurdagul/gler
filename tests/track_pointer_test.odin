@@ -159,7 +159,7 @@ track_pointer_cancels :: proc(t: ^testing.T) {
 	if len(evs) == 1 {
 		testing.expect_value(t, evs[0].kind, sk.Event_Kind.Pointer_Cancel)
 		testing.expect_value(t, evs[0].node, p.pad)
-		testing.expect(t, !sk.valid(ui, evs[0].node))
+		testing.expect(t, !sk.is_valid(ui, evs[0].node))
 	}
 }
 

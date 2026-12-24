@@ -68,7 +68,7 @@ a11y_object :: proc(ui: ^UI, path: string) -> (i32, bool) {
 	gen, ok2 := strconv.parse_u64_of_base(tail[sep + 1:], 10)
 	if !ok1 || !ok2 || index > u64(max(u32)) || gen > u64(max(u32)) do return 0, false
 	node := Node{u32(index), u32(gen)}
-	if !valid(ui, node) do return 0, false
+	if !is_valid(ui, node) do return 0, false
 	a11y_refresh(ui)
 	return a11y_index_of(b.tree, b.at, node)
 }

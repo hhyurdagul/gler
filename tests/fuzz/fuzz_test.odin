@@ -206,7 +206,7 @@ build_tree :: proc(ui: ^sk.UI, rich: bool) {
 
 // Fills the list rows the batch asks for.
 fill :: proc(ui: ^sk.UI) {
-	for ev in sk.poll(ui) do if ev.kind == .Fill && sk.valid(ui, ev.node) {
+	for ev in sk.poll(ui) do if ev.kind == .Fill && sk.is_valid(ui, ev.node) {
 		sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
 	}
 }
@@ -259,13 +259,13 @@ exercise :: proc(css: string, rich: bool, gpu := false) {
 	render(ui)
 	_ = sk.snapshot_text(ui, context.temp_allocator)
 	_ = sk.explain(ui, sk.find(ui, "b1"), context.temp_allocator)
-	_ = sk.accessibility_tree(ui)
+	_ = sk.a11y_tree(ui)
 	_ = sk.check_usability(ui, {}, {}, context.temp_allocator)
 	sk.open_dialog(ui, sk.find(ui, "dlg"))
 	sk.key_down(ui, .Tab)
 	sk.update(ui)
 	render(ui)
-	_ = sk.accessibility_tree(ui)
+	_ = sk.a11y_tree(ui)
 	sk.key_down(ui, .Escape)
 	// The menu at a point, its submenu by the pointer and the keys, then
 	// a popover against a node, dismissed by a press outside it.
@@ -277,7 +277,7 @@ exercise :: proc(css: string, rich: bool, gpu := false) {
 	sk.key_down(ui, .D)
 	sk.update(ui)
 	render(ui)
-	_ = sk.accessibility_tree(ui)
+	_ = sk.a11y_tree(ui)
 	sk.key_down(ui, .Left)
 	sk.key_down(ui, .Enter)
 	sk.open_popover(ui, sk.find(ui, "pp"), sk.find(ui, "b1"), .End)

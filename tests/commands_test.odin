@@ -847,7 +847,7 @@ wait_hands_out_no_events_after_request_quit :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.button("Go", Msg.Inc, id = "go")}))
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "go")), sk.Click_Result.Clicked)
-	sk.request_quit(ui)
+	sk.quit(ui)
 	testing.expect(t, !sk.wait(ui))
 	testing.expect_value(t, len(ui.batch), 0) // nothing was handed out
 }

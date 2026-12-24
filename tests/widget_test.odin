@@ -181,9 +181,9 @@ widget_is_cleaned_up_with_the_ui :: proc(t: ^testing.T) {
 	show_toast(ui, "One", "one", &ticks, &removed)
 	node := show_toast(ui, "Two", "two", &ticks, &removed)
 	timer := sk.every(ui, 10, Part.Tick, owner = node)
-	testing.expect(t, sk.timer_active(ui, timer))
+	testing.expect(t, sk.is_timer_active(ui, timer))
 	sk.remove(ui, node)
-	testing.expect(t, !sk.timer_active(ui, timer), "its owner is gone")
+	testing.expect(t, !sk.is_timer_active(ui, timer), "its owner is gone")
 	testing.expect_value(t, removed, 1)
 	sk.destroy(ui)
 	testing.expect_value(t, removed, 2)
@@ -317,7 +317,7 @@ widget_events_keep_their_order :: proc(t: ^testing.T) {
 	// What an inner widget raises goes to the one around it, not to itself;
 	// keys go from the focused node outwards.
 	strings.builder_reset(&log)
-	nodes, _ := sk.select(ui, "#nested > button:last-child", 1, context.temp_allocator)
+	nodes, _ := sk.find_all(ui, "#nested > button:last-child", 1, context.temp_allocator)
 	inner = nodes[0]
 	sk.click(ui, inner)
 	drain(ui, &log)
@@ -349,7 +349,7 @@ widget_removes_others :: proc(t: ^testing.T) {
 	sk.click(ui, after)
 	drain(ui, &log)
 	testing.expect_value(t, strings.to_string(log), "inner:More app:After ")
-	testing.expect(t, !sk.valid(ui, outer) && !sk.valid(ui, inside) && sk.valid(ui, sibling))
+	testing.expect(t, !sk.is_valid(ui, outer) && !sk.is_valid(ui, inside) && sk.is_valid(ui, sibling))
 }
 
 // A widget busy with its own timer never comes back to the app, and still

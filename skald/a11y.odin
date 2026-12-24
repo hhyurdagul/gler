@@ -8,7 +8,7 @@ import "core:unicode/utf8"
 import raster "raster"
 
 // Accessibility: the tree assistive technology sees, built from the node
-// tree on demand (`accessibility_tree`), the actions it can take
+// tree on demand (`a11y_tree`), the actions it can take
 // (`a11y_do` and friends, which act as user input would, so the app gets
 // its usual events), and, inside the package, the changes between two trees
 // (`a11y_diff`), from which the platform backends (AT-SPI on Linux:
@@ -64,9 +64,9 @@ Role :: enum u8 {
 	// Widgets a UI kit makes of cols and rows (set_role).
 	Progress_Bar,  // its value: set_range_value (indeterminate until then)
 	Tree,
-	Tree_Item,     // set_expanded, set_item_selected; its level: set_role's `level`
+	Tree_Item,     // set_expanded, set_row_selected; its level: set_role's `level`
 	Table,
-	Table_Row,     // set_item_selected
+	Table_Row,     // set_row_selected
 	Cell,
 	Column_Header,
 	Toolbar,
@@ -158,7 +158,7 @@ A11y_State :: enum u8 {
 	Focused,
 	Disabled,
 	Checked,    // check boxes, switches, radio buttons
-	Selected,   // the chosen tab, the highlighted option, a selected tree item or row (set_item_selected)
+	Selected,   // the chosen tab, the highlighted option, a selected tree item or row (set_row_selected)
 	Expandable, // combo boxes, menu items with a submenu, what set_expanded made expandable
 	Expanded,   // an open combo box, a menu item whose submenu is open, an expanded node (set_expanded)
 	Modal,      // an open dialog
@@ -208,7 +208,7 @@ A11y_Props :: struct {
 	busy:        bool,
 	expandable:  bool, // set_expanded: a value, which `expanded` is
 	expanded:    bool,
-	selected:    bool, // set_item_selected
+	selected:    bool, // set_row_selected
 	determinate: bool, // set_range_value gave a value (Node_Ext.value, in Node_Ext.range)
 	described_by: Node, // set_described_by, {} for none
 	active:       Node, // set_active_row, {} for none
@@ -275,7 +275,7 @@ set_active_row :: proc(ui: ^UI, node: Node, row: Node, loc := #caller_location) 
 // banner, content info, complementary, region, search, form), an alert or
 // status (live regions: `set_live`), or the role of a widget a UI kit makes
 // of boxes: a progress bar (`set_range_value`), a tree and its items (`level`
-// 1 and up, 0 for none given; `set_expanded`, `set_item_selected`), a
+// 1 and up, 0 for none given; `set_expanded`, `set_row_selected`), a
 // table, its rows, cells and column headers, a toolbar, a splitter, a spin
 // button (`set_range_value` gives their value; an input takes the last). It applies to a
 // col, row, text or paragraph, a virtual list and its rows; a clickable box
@@ -328,7 +328,7 @@ set_expanded :: proc(ui: ^UI, node: Node, expanded: Maybe(bool), loc := #caller_
 
 // Says that the tree item or table row `node` is selected, or is not (the
 // app keeps which are: aria-selected).
-set_item_selected :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+set_row_selected :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	next := node_ext(ui, i).a11y
 	next.selected = on
@@ -446,7 +446,7 @@ a11y_waits :: proc(ui: ^UI, taken: time.Tick) -> bool {
 // index 0, every node in document order after its parent. The nodes and one
 // slice that all their `children` are parts of are allocated with
 // `allocator`, the temp allocator by default; the strings are the nodes'.
-accessibility_tree :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Accessible {
+a11y_tree :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Accessible {
 	out := make([dynamic]Accessible, allocator)
 	// Each node's transform to the window, as full_xf has it, kept for its
 	// descendants' bounds (by node index).
@@ -566,7 +566,7 @@ a11y_name :: proc(ui: ^UI, i: u32) -> string {
 	n := &ui.nodes[i]
 	switch {
 	case n.label != "":            return n.label
-	case valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
+	case is_valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             return ui.config.title if ui.config.title != "" || !is_window_open(ui) else "Skald" // as the window shows it
 	case is_field(n.kind):         return node_ext(ui, i).placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  return a11y_shown_text(ui, i) // as a button's: its content's text
@@ -588,7 +588,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	n := &ui.nodes[i]
 	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), name = a11y_name(ui, i), description = n.tooltip, text_name = n.kind == .Text}
 	props := node_ext(ui, i).a11y
-	if valid(ui, props.described_by) do a.description, a.described = a11y_shown_text(ui, props.described_by.index), true
+	if is_valid(ui, props.described_by) do a.description, a.described = a11y_shown_text(ui, props.described_by.index), true
 	#partial switch n.kind {
 	case .Input, .Textarea:
 		a.value = n.text
@@ -647,8 +647,8 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	// Behind an open dialog: everything but the dialog's ancestors (and
 	// window chrome).
 	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do a.states += {.Inert}
-	if valid(ui, n.labelled_by) do a.labelled_by = n.labelled_by
-	if valid(ui, props.active) && !hidden(ui, props.active.index) do a.active = props.active
+	if is_valid(ui, n.labelled_by) do a.labelled_by = n.labelled_by
+	if is_valid(ui, props.active) && !hidden(ui, props.active.index) do a.active = props.active
 	// What the app says (a dropdown and a menu item with a submenu say it
 	// themselves).
 	if props.expandable && .Expandable not_in a.states {
@@ -675,7 +675,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	if a.role == .Tree_Item do a.level = props.level
 	// A paragraph's selection (the one the mouse made, or assistive
 	// technology): offsets in its name, which is its text trimmed.
-	if n.kind == .Text && n.label == "" && !valid(ui, n.labelled_by) && in_text_selection(ui, i) {
+	if n.kind == .Text && n.label == "" && !is_valid(ui, n.labelled_by) && in_text_selection(ui, i) {
 		full := field_text(ui, i)
 		shift := gen_shift(ui, i) - (len(full) - len(strings.trim_left_space(full)))
 		a.caret, a.anchor = i32(clamp(int(n.caret) + shift, 0, len(a.name))), i32(clamp(int(n.anchor) + shift, 0, len(a.name)))
@@ -745,7 +745,7 @@ a11y_info :: proc(ui: ^UI, i: u32) -> string {
 	kind := ui.nodes[i].kind
 	if props.expandable && kind != .Dropdown && !(kind == .Menu_Item && submenu_of(ui, i) != 0) do word(&b, "expanded" if props.expanded else "collapsed")
 	if props.selected do word(&b, "selected")
-	if valid(ui, props.active) {
+	if is_valid(ui, props.active) {
 		word(&b, "active=")
 		strings.write_string(&b, node_key(ui, props.active.index))
 	}
@@ -841,14 +841,14 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 			// The box itself, not whatever a click at its centre would
 			// hit (a control inside it keeps its own action).
 			update(ui)
-			if !valid(ui, node) || hidden(ui, i) || !reachable(ui, i) do return false
+			if !is_valid(ui, node) || hidden(ui, i) || !reachable(ui, i) do return false
 			emit_action(ui, i)
 			return true
 		}
 		if click(ui, node) == .Clicked do return true
 		// Covered or scrolled away: the keyboard does it (not when the
 		// update removed the node: its slot may hold another).
-		if !valid(ui, node) || !focus(ui, node) do return false
+		if !is_valid(ui, node) || !focus(ui, node) do return false
 		key_down(ui, .Enter if ui.nodes[i].kind == .Link else .Space)
 		return true
 	case .Expand, .Collapse:
@@ -1049,7 +1049,7 @@ a11y_scroll :: proc(ui: ^UI, node: Node, how: A11y_Scroll, to: Maybe([2]f32) = n
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue
 		update(ui)
-		if !valid(ui, node) do return changed
+		if !is_valid(ui, node) do return changed
 		r := ui.nodes[i].rect
 		pb := padding_box(ui, a)
 		node_at := [2][2]f32{{r.x, r.x + r.w}, {r.y, r.y + r.h}} // [axis][start, end]

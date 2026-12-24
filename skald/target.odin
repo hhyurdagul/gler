@@ -132,14 +132,14 @@ target_nodes :: proc(ui: ^UI, selector: string, limit := 0) -> (nodes: []Node, e
 	q, has, bad := parse_target(selector)
 	if bad != "" do return nil, bad
 	if !has {
-		if !is_key_path(selector) do return select(ui, selector, limit, context.temp_allocator)
+		if !is_key_path(selector) do return find_all(ui, selector, limit, context.temp_allocator)
 		i, kerr := resolve_key(ui, selector)
 		if i == 0 do return nil, kerr
 		out := make([]Node, 1, context.temp_allocator)
 		out[0] = handle(ui, i)
 		return out, ""
 	}
-	all, serr := select(ui, q.base, 0, context.temp_allocator)
+	all, serr := find_all(ui, q.base, 0, context.temp_allocator)
 	if serr != "" do return nil, serr
 	n := 0
 	for node in all {
@@ -185,7 +185,7 @@ target_hint :: proc(ui: ^UI, selector: string) -> string {
 	if !has || len(q.texts) == 0 do return ""
 	near := Nearest{to = q.texts[0]}
 	clear(&q.texts)
-	all, _ := select(ui, q.base, 0, context.temp_allocator)
+	all, _ := find_all(ui, q.base, 0, context.temp_allocator)
 	for node in all do if target_passes(ui, node.index, &q) {
 		nearest_try(&near, strings.trim_space(a11y_name(ui, node.index)))
 		nearest_try(&near, target_text(ui, node.index))

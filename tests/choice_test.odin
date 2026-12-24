@@ -52,10 +52,10 @@ choose #size "Huge"
 
 	// The app clears it; the tree shows the group's choice and the checked radio.
 	size := sk.find(ui, "size")
-	sk.set_selected(ui, size, -1)
+	sk.set_selected_index(ui, size, -1)
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `radio-group #size "" [`) && !strings.contains(tree, `"Medium" checked`), "tree:\n%s", tree)
-	sk.set_selected(ui, size, 0)
+	sk.set_selected_index(ui, size, 0)
 	tree = sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `radio-group #size "Small"`) && strings.contains(tree, `"Small" checked`), "tree:\n%s", tree)
 }
@@ -108,7 +108,7 @@ expect #settings "About"
 	f, _ := sk.focused(ui)
 	testing.expect_value(t, sk.get_text(ui, f), "About")
 
-	sk.set_selected(ui, settings, 1)
+	sk.set_selected_index(ui, settings, 1)
 	testing.expect_value(t, len(without_focus(ui)), 0)
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `tab[1] "Advanced" hover checked`) && strings.contains(tree, `text #about "About Skald" hidden`), "tree:\n%s", tree)
@@ -156,7 +156,7 @@ empty_choice_groups_choose_nothing :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(children = {sk.radio_group({}, id = "radios"), sk.tabs({}, id = "tabs"), sk.button("B", Msg.Inc, id = "b")}))
 	radios := sk.find(ui, "radios")
 	testing.expect_value(t, sk.selected_index(ui, radios), -1)
-	sk.set_selected(ui, radios, 0)
+	sk.set_selected_index(ui, radios, 0)
 	testing.expect_value(t, sk.selected_index(ui, radios), -1)
 	sk.set_disabled(ui, radios, true)
 	sk.set_disabled(ui, radios, false)
@@ -180,7 +180,7 @@ tab_leaves_a_group_after_a_programmatic_choice :: proc(t: ^testing.T) {
 		sk.update(ui)
 		radios := sk.children(ui, size)
 		testing.expect(t, sk.focus(ui, radios[0]))
-		sk.set_selected(ui, size, 2)
+		sk.set_selected_index(ui, size, 2)
 		sk.key_down(ui, .Tab, {.Shift} if backwards else {})
 		f, _ := sk.focused(ui)
 		want := "before" if backwards else "after"

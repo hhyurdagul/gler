@@ -472,7 +472,7 @@ review_the_root_is_an_only_child :: proc(t: ^testing.T) {
 	testing.expect_value(t, root.width, sk.Length{11, .Px})
 	testing.expect_value(t, root.height, sk.Length{12, .Px})
 	testing.expect_value(t, style_of(ui, "a").order, 1)
-	found, err := sk.select(ui, "window:nth-child(2)")
+	found, err := sk.find_all(ui, "window:nth-child(2)")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(found), 0)
 }

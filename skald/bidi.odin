@@ -82,6 +82,7 @@ BIDI_MAX_DEPTH :: 125
 // character outside isolates is right to left, else 0). Skald shapes and
 // reorders each line of text by these levels (with `direction` giving the
 // paragraph's); allocated with `allocator`.
+// Internal: may change in any release.
 bidi_resolve :: proc(text: string, paragraph := -1, allocator := context.allocator) -> (levels: []u8, paragraph_level: int) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	n := utf8.rune_count_in_string(text)

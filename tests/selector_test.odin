@@ -20,7 +20,7 @@ tree :: proc(css := "") -> ^sk.UI {
 
 @(private = "file")
 ids_of :: proc(ui: ^sk.UI, sel: string) -> string {
-	nodes, err := sk.select(ui, sel, allocator = context.temp_allocator)
+	nodes, err := sk.find_all(ui, sel, allocator = context.temp_allocator)
 	if err != "" do return err
 	b := strings.builder_make(context.temp_allocator)
 	for n, k in nodes {
@@ -200,7 +200,7 @@ type_selectors_and_property_names_ignore_case :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "t2")).color == sk.Color{255, 0, 0, 255}, false)
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 0.5)
 	testing.expect_value(t, sk.computed_style(ui, t1).padding, [4]f32{3, 3, 3, 3})
-	nodes, err := sk.select(ui, "TEXT:NTH-CHILD(2)", allocator = context.temp_allocator)
+	nodes, err := sk.find_all(ui, "TEXT:NTH-CHILD(2)", allocator = context.temp_allocator)
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(nodes), 1)
 }

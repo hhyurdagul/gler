@@ -90,7 +90,7 @@ widget :: proc(desc: Desc, state: ^$T, on_event: proc(ui: ^UI, node: Node, state
 // or one with other state: what a kit's own procedures (`stepper_set(ui,
 // node, 5)`) work on.
 widget_state :: proc(ui: ^UI, node: Node, $T: typeid) -> ^T {
-	if !valid(ui, node) do return nil
+	if !is_valid(ui, node) do return nil
 	w := node_ext(ui, node.index).widget
 	return (^T)(w.state) if w != nil && w.type == T else nil
 }
@@ -132,10 +132,10 @@ widget_attach :: proc(ui: ^UI, i: u32, d: ^Widget_Desc) {
 widgets_mounted :: proc(ui: ^UI, from: int, loc := #caller_location) {
 	for k := from; k < len(ui.mounting); k += 1 {
 		node := ui.mounting[k]
-		if !valid(ui, node) do continue // one told before it removed it
+		if !is_valid(ui, node) do continue // one told before it removed it
 		w := node_ext(ui, node.index).widget
 		w.on_mount(ui, node, w.state)
-		assert(valid(ui, node), "skald: a widget's on_mount removed it", loc)
+		assert(is_valid(ui, node), "skald: a widget's on_mount removed it", loc)
 	}
 	resize(&ui.mounting, from)
 }
@@ -167,7 +167,7 @@ widgets_destroy :: proc(ui: ^UI) {
 // raised goes to the ones around it.
 @(private)
 widget_for :: proc(ui: ^UI, ev: Event) -> u32 {
-	if !valid(ui, ev.node) do return 0
+	if !is_valid(ui, ev.node) do return 0
 	n := ev.node.index
 	if ev.source == .Widget do n = ui.nodes[n].parent
 	for n != 0 && node_ext(ui, n).widget == nil do n = ui.nodes[n].parent
@@ -188,7 +188,7 @@ widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 			widget_free(ui, w)
 			return true
 		}
-		if consumed || (event_goes_with_node(ev) && !valid(ui, ev.node)) do return true
+		if consumed || (event_goes_with_node(ev) && !is_valid(ui, ev.node)) do return true
 	}
 	return false
 }
@@ -225,7 +225,7 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 	}
 	remove_range(&ui.events, 0, taken)
 	// A widget may have removed a row the app was to fill.
-	if mixed do #reverse for ev, k in ui.batch do if ev.node != {} && !valid(ui, ev.node) && event_goes_with_node(ev) {
+	if mixed do #reverse for ev, k in ui.batch do if ev.node != {} && !is_valid(ui, ev.node) && event_goes_with_node(ev) {
 		free_event(ui, ev)
 		ordered_remove(&ui.batch, k)
 	}

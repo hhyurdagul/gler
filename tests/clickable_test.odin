@@ -60,7 +60,7 @@ clickable_reports_clicks :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, track).background, sk.Color{255, 0, 0, 255})
 	focused, has_focus := sk.focused(ui)
 	testing.expect(t, has_focus && focused == track, "a press focuses the box")
-	testing.expect(t, !sk.valid(ui, ui.selected), "no text selection inside a clickable box")
+	testing.expect(t, !sk.is_valid(ui, ui.selected), "no text selection inside a clickable box")
 	sk.pointer_up(ui, title)
 	evs = actions(ui)
 	testing.expect(t, len(evs) == 1 && evs[0].node == track, "a click on its content clicks the box")
@@ -160,7 +160,7 @@ clickable_accessibility :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	mount_track(ui)
 	track := sk.find(ui, "track")
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	for a in tree {
 		if a.node != track do continue
 		testing.expect_value(t, a.role, sk.Role.Button)
@@ -175,7 +175,7 @@ clickable_accessibility :: proc(t: ^testing.T) {
 	sk.destroy(ui)
 	ui = new_ui(CSS, {700, 300})
 	mount_track(ui, label = "Play Song")
-	for a in sk.accessibility_tree(ui) {
+	for a in sk.a11y_tree(ui) {
 		if a.node == sk.find(ui, "track") do testing.expect_value(t, a.name, "Play Song")
 		if a.node == sk.root(ui) do continue
 		if a.role == .Group do testing.expect_value(t, a.name, "")

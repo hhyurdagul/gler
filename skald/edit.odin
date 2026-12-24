@@ -137,6 +137,7 @@ Text_Input :: enum u8 {
 
 // What the platform's text input is for now: for hosts with a loop of their
 // own, beside `ime_area`.
+// Internal: may change in any release.
 text_input_mode :: proc(ui: ^UI) -> Text_Input {
 	i := focused_input(ui)
 	if i == 0 do return .Off
@@ -333,7 +334,7 @@ commit_composition :: proc(ui: ^UI, text: string) -> bool {
 	composing, field := ui.composing, ui.compose_field
 	ui.composing, ui.compose_field = false, {}
 	if text == "" do return false
-	if composing && (!valid(ui, field) || field.index != focused_input(ui)) do return false
+	if composing && (!is_valid(ui, field) || field.index != focused_input(ui)) do return false
 	return text_input(ui, text)
 }
 
@@ -373,6 +374,7 @@ focused_input :: proc(ui: ^UI) -> u32 {
 // box of the area as it shows, the caret's x where it shows in it. Hosts
 // with a loop of their own read it after an update; Skald's platforms send
 // it to the IME on changes.
+// Internal: may change in any release.
 ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	i := focused_input(ui)
 	if i == 0 do return

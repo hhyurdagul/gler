@@ -272,6 +272,7 @@ Ctl_Args :: struct {
 }
 
 // Parses the arguments after `ctl`; a user mistake comes back as `err`.
+// Internal: may change in any release.
 parse_ctl_args :: proc(args: []string) -> (ctl: Ctl_Args, err: string) {
 	value: string
 	for i := 0; i < len(args); i += 1 {
@@ -421,6 +422,7 @@ pick_instance :: proc(pid: int) -> (path: string, msg: string) {
 
 // `reply` cut to at most `max_bytes` bytes, never inside a character, with an
 // ellipsis when something was cut.
+// Internal: may change in any release.
 shorten_reply :: proc(reply: string, max_bytes: int) -> string {
 	if len(reply) <= max_bytes do return reply
 	n := max_bytes
@@ -439,6 +441,7 @@ is_file :: proc(path: string) -> bool {
 // one text (a selector, a media query), unquoted. A command is one line: a
 // line break in an argument is written as the escape `\n` (in quotes), or,
 // in the text commands, as a space.
+// Internal: may change in any release.
 command_line :: proc(words: []string) -> string {
 	write_word :: proc(b: ^strings.Builder, arg: string) {
 		plain := arg != "" && strings.index_any(arg, " \t\"\n\r") < 0

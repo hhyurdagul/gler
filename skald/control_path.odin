@@ -43,6 +43,7 @@ find_instances :: proc(only_pid := 0) -> (instances: []Instance, err: string) {
 
 // `find_instances` in `dir` for sockets named <program>-<pid>.sock. Only
 // sockets of this user are looked at; anything else is left alone.
+// Internal: may change in any release.
 scan_instances :: proc(dir, program: string, only_pid: int, probe_ms: int) -> []Instance {
 	prefix := strings.concatenate({program, "-"}, context.temp_allocator)
 	entries := list_dir(dir)

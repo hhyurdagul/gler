@@ -105,7 +105,7 @@ loader_loop :: proc(ui: ^sk.UI) -> Loader {
 				sk.set_text(ui, status, fmt.tprintf("loaded %d", ev.action.data))
 				sk.add(ui, sk.find(ui, "root"), sk.text("row", class = "row"))
 			case .Quit:
-				sk.request_quit(ui)
+				sk.quit(ui)
 			case .Step:
 			}
 		}

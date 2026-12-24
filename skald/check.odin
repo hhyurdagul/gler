@@ -47,7 +47,7 @@ check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, all
 	if opts.min_target <= 0 do opts.min_target = 24
 	if opts.min_contrast <= 0 do opts.min_contrast = 4.5
 	out := make([dynamic]Issue, allocator)
-	start := node.index if valid(ui, node) else ui.root
+	start := node.index if is_valid(ui, node) else ui.root
 	// Inside a `display: none` subtree nothing shows (the whole-window walk
 	// never goes there): a scoped check finds nothing either.
 	for a := ui.nodes[start].parent; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return out[:]

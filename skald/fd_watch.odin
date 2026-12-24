@@ -47,6 +47,7 @@ WAKE_RETRY :: 50 * time.Millisecond
 
 // Starts a thread that polls `fds` and calls `wake(data)` when one is ready.
 // Nil when no pipe could be made (said on stderr).
+// Internal: may change in any release.
 fd_watcher_start :: proc(fds: []Poll_Fd, wake: proc "contextless" (data: rawptr), data: rawptr, allocator := context.allocator) -> ^Fd_Watcher {
 	pair, ok := socket_pair()
 	if !ok {
@@ -64,6 +65,7 @@ fd_watcher_start :: proc(fds: []Poll_Fd, wake: proc "contextless" (data: rawptr)
 
 // Stops and frees the watcher, whatever it was doing: polling, held, or
 // waiting for an answer to a wake-up (it wakes nothing after).
+// Internal: may change in any release.
 fd_watcher_stop :: proc(w: ^Fd_Watcher) {
 	sync.mutex_lock(&w.mutex)
 	w.stop = true
@@ -87,6 +89,7 @@ fd_watcher_set :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 
 // Returns once the thread is out of poll(), and keeps it out until
 // `fd_watcher_release`: the descriptors of its set may be closed meanwhile.
+// Internal: may change in any release.
 fd_watcher_hold :: proc(w: ^Fd_Watcher) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
@@ -98,6 +101,7 @@ fd_watcher_hold :: proc(w: ^Fd_Watcher) {
 
 // Lets the held thread poll again, on `fds`. One that woke the main thread
 // still waits for the answer.
+// Internal: may change in any release.
 fd_watcher_release :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
@@ -109,6 +113,7 @@ fd_watcher_release :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 // The main thread's answer to a wake-up: what was ready was served; the
 // thread polls `fds` again. (An answer to a wake-up asked for twice, or to
 // none, changes nothing more than the set.)
+// Internal: may change in any release.
 fd_watcher_answer :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)

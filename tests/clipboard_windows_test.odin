@@ -24,8 +24,8 @@ clipboard_app :: proc() {
 		fmt.println("not read:", why)
 	} else {
 		if why = sk.add_image(ui, "b", png); why != "" do fmt.println("not a PNG:", why)
-		a, _ := sk.canvas_of(ui, "a")
-		b, _ := sk.canvas_of(ui, "b")
+		a, _ := sk.find_canvas(ui, "a")
+		b, _ := sk.find_canvas(ui, "b")
 		was, _, _ := sk.canvas_pixels(a)
 		now, w, h := sk.canvas_pixels(b)
 		if w != 3 || h != 2 do fmt.println("size", w, h)

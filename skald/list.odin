@@ -148,7 +148,7 @@ scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 	i := index_of(ui, node, loc)
 	list_state(ui, i, loc)
 	update(ui)
-	if !valid(ui, node) do return false // the update removed it (a row of a refreshed list)
+	if !is_valid(ui, node) do return false // the update removed it (a row of a refreshed list)
 	st := list_state(ui, i, loc)
 	if st.count == 0 do return false
 	k := clamp(index, 0, st.count - 1)

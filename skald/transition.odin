@@ -941,14 +941,14 @@ add_transition :: proc(ui: ^UI, r: Running_Transition) {
 @(private)
 end_transition :: proc(ui: ^UI, k: int) {
 	r := ui.transitions[k]
-	if valid(ui, r.node) do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
+	if is_valid(ui, r.node) do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
 	drop_transition(ui, k)
 }
 
 @(private)
 drop_transition :: proc(ui: ^UI, k: int) {
 	r := &ui.transitions[k]
-	if valid(ui, r.node) {
+	if is_valid(ui, r.node) {
 		ui.nodes[r.node.index].transitions -= 1
 		prop_excl(&make_ext(ui, r.node.index).transitioning, r.prop)
 	}
@@ -1241,10 +1241,10 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
 	for k := len(ui.transitions) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.transitions[k].node) do drop_transition(ui, k)
+		if !is_valid(ui, ui.transitions[k].node) do drop_transition(ui, k)
 	}
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.animations[k].node) do drop_animation(ui, k)
+		if !is_valid(ui, ui.animations[k].node) do drop_animation(ui, k)
 	}
 	now := clock_ms(ui)
 	if now == ui.anim_ms do return
@@ -1329,6 +1329,7 @@ tick_node :: proc(ui: ^UI, i: u32) {
 // while something moves, and at its start for what is still in its delay
 // (it shows what it did until then). Public for hosts with a loop of their
 // own (`loop` and `wait` use it) and for tests of that scheduling.
+// Internal: may change in any release.
 anim_next_ms :: proc(ui: ^UI) -> i64 {
 	if ui.main.clock.paused do return -1
 	soonest :: proc(sooner, ms: i64) -> i64 {
@@ -1338,9 +1339,9 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	frame := frame_interval(ui)
 	next: i64 = frame if len(ui.smooth) > 0 else -1
 	if s := scroll_next_ms(ui, frame); s >= 0 do next = soonest(next, s)
-	for &r in ui.transitions do if valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
+	for &r in ui.transitions do if is_valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
 	for &a in ui.animations {
-		if a.settled || !valid(ui, a.node) do continue
+		if a.settled || !is_valid(ui, a.node) do continue
 		wait := animation_wait_ms(ui, &a, now)
 		next = soonest(next, wait if wait > 0 else frame)
 	}
@@ -1353,6 +1354,6 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 transitions_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	left := smooth_left_ms(ui)
-	for &r in ui.transitions do if valid(ui, r.node) do left = max(left, r.start + r.duration - now)
+	for &r in ui.transitions do if is_valid(ui, r.node) do left = max(left, r.start + r.duration - now)
 	return left
 }

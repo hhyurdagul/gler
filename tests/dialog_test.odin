@@ -108,7 +108,7 @@ expect #open:focus
 
 @(private = "file")
 has_state :: proc(ui: ^sk.UI, selector: string) -> bool {
-	nodes, _ := sk.select(ui, selector)
+	nodes, _ := sk.find_all(ui, selector)
 	return len(nodes) > 0
 }
 

@@ -277,7 +277,7 @@ list_refresh_with_the_focused_row_out_of_view :: proc(t: ^testing.T) {
 		testing.expect(t, sk.focus(ui, sk.find(ui, "in52")))
 		sk.scroll_to(ui, log, {0, away})
 		fill_inputs(ui)
-		testing.expect(t, sk.valid(ui, sk.find(ui, "in52")))
+		testing.expect(t, sk.is_valid(ui, sk.find(ui, "in52")))
 		for _ in 0 ..< 2 {
 			sk.refresh_list(ui, log)
 			fill_inputs(ui)
@@ -419,7 +419,7 @@ overlay_removed_by_the_update_opening_it :: proc(t: ^testing.T) {
 		sk.set_list_count(ui, log, 0)
 		if popover do sk.open_popover(ui, box, log)
 		else do sk.open_dialog(ui, box)
-		testing.expect(t, !sk.valid(ui, box))
+		testing.expect(t, !sk.is_valid(ui, box))
 		_, focused := sk.focused(ui)
 		testing.expect(t, !focused)
 		testing.expect(t, !sk.text_input(ui, "x"))
@@ -958,5 +958,5 @@ dropdown_in_an_open_popup_goes_with_it :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.click(ui, inner)
 	sk.update(ui)
-	testing.expect(t, !sk.valid(ui, inner))
+	testing.expect(t, !sk.is_valid(ui, inner))
 }

@@ -220,6 +220,7 @@ waiting_next_ms :: proc(ui: ^UI) -> i64 {
 
 // How long `ctl` gives the app to answer the command `line`: `timeout_ms`,
 // and for a `wait` the time that command itself may take on top.
+// Internal: may change in any release.
 reply_timeout_ms :: proc(line: string, timeout_ms: int) -> int {
 	_, command := split_window(line)
 	words, werr := split_words(command)

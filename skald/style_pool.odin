@@ -71,6 +71,7 @@ Style_Records :: struct {
 }
 
 // The records style `s` (of `ui`, as of the last `update`) refers to.
+// Internal: may change in any release.
 style_records :: proc(ui: ^UI, s: Style) -> Style_Records {
 	p := &ui.pools
 	return {
@@ -87,6 +88,7 @@ style_records :: proc(ui: ^UI, s: Style) -> Style_Records {
 }
 
 // The records of `node`'s computed style, as of the last `update`.
+// Internal: may change in any release.
 computed_records :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style_Records {
 	return style_records(ui, ui.nodes[index_of(ui, node, loc)].style^)
 }
@@ -482,6 +484,7 @@ calcs_mark_lists :: proc(ui: ^UI, calcs: []bool) {
 
 // Records in use in the UI's pools (garbage not swept yet included), for
 // tests of their bounds.
+// Internal: may change in any release.
 pool_records :: proc(ui: ^UI) -> int {
 	p := &ui.pools
 	return pool_live(&p.filters) + pool_live(&p.transforms) + pool_live(&p.shadows) + pool_live(&p.border_images) +

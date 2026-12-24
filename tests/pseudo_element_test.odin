@@ -48,7 +48,7 @@ pseudo_element_selectors_are_validated :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.input(placeholder = "x"))
-	nodes, err := sk.select(ui, "input::placeholder", allocator = context.temp_allocator)
+	nodes, err := sk.find_all(ui, "input::placeholder", allocator = context.temp_allocator)
 	testing.expect(t, len(nodes) == 0 && err != "", "select() refuses pseudo-elements")
 }
 

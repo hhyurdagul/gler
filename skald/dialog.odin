@@ -44,7 +44,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	set_flag(ui, i, .Open, true)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
-	if !valid(ui, node) do return // the update removed it (a refreshed list's row)
+	if !is_valid(ui, node) do return // the update removed it (a refreshed list's row)
 	focus_first_in(ui, i)
 	refresh_hover(ui) // the backdrop is under the pointer now (when it is over the window)
 }
@@ -73,7 +73,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 		stacking_changed(ui)
 		// The dialog above this one (opened from inside it) now gives focus
 		// back to where this one would have.
-		if !top && valid(ui, ui.modals[k].return_focus) && is_ancestor_or_self(ui, i, ui.modals[k].return_focus.index) {
+		if !top && is_valid(ui, ui.modals[k].return_focus) && is_ancestor_or_self(ui, i, ui.modals[k].return_focus.index) {
 			ui.modals[k].return_focus, ui.modals[k].return_visible = back, visible
 		}
 		break
@@ -88,8 +88,8 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	ui.dirty += {.Layout, .Paint}
 	node := handle(ui, i) // the update can remove it (a refreshed list's row), and its focus with it
 	update(ui)
-	if f := live(ui, ui.focused); f != 0 && valid(ui, node) && is_ancestor_or_self(ui, i, f) do blur(ui)
-	if top && valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
+	if f := live(ui, ui.focused); f != 0 && is_valid(ui, node) && is_ancestor_or_self(ui, i, f) do blur(ui)
+	if top && is_valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
 	refresh_hover(ui)
 }
 
@@ -149,7 +149,7 @@ dismiss_top_modal :: proc(ui: ^UI) -> bool {
 	if m == 0 do return false
 	node := handle(ui, m)
 	close_modal(ui, m)
-	if valid(ui, node) do append(&ui.events, Event{kind = .Close, node = node})
+	if is_valid(ui, node) do append(&ui.events, Event{kind = .Close, node = node})
 	return true
 }
 

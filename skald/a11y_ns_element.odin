@@ -15,7 +15,7 @@ import NS "core:sys/darwin/Foundation"
 @(private)
 ns_resolve :: proc(element: Ns_Id) -> (ui: ^UI, k: i32, ok: bool) {
 	ref := ns_ref(element)^
-	if ref.ui == nil || !valid(ref.ui, ref.node) do return
+	if ref.ui == nil || !is_valid(ref.ui, ref.node) do return
 	ns_refresh(ref.ui)
 	b := &ref.ui.a11y_backend
 	k, ok = a11y_index_of(b.tree, b.at, ref.node)

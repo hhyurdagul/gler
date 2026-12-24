@@ -418,7 +418,7 @@ style_error_messages_list_every_kind_and_shorthand :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col())
-	_, err := sk.select(ui, "div")
+	_, err := sk.find_all(ui, "div")
 	for kind in ([]string{"slider", "radio-group", "tabs", "dialog", "tooltip", "list"}) {
 		testing.expectf(t, strings.contains(err, kind), "%s missing from %s", kind, err)
 	}

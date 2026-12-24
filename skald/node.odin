@@ -259,7 +259,7 @@ root :: proc(ui: ^UI) -> Node {
 	return handle(ui, ui.root)
 }
 
-valid :: proc(ui: ^UI, node: Node) -> bool {
+is_valid :: proc(ui: ^UI, node: Node) -> bool {
 	i := node.index
 	return i != 0 && int(i) < len(ui.nodes) && ui.nodes[i].gen == node.gen && .Alive in ui.nodes[i].flags
 }
@@ -670,14 +670,14 @@ mark_above :: proc(ui: ^UI, i: u32) {
 // Sets the node's text: a text's, button's, field's (its value), link's,
 // checkbox's ... content, an image's source. Asserts on a node whose text
 // Skald keeps from its options or value: a dropdown, a radio group, tabs,
-// their options, radios and tabs (`set_options`, `set_selected`), a slider
+// their options, radios and tabs (`set_options`, `set_selected_index`), a slider
 // (`set_slider_value`). A field's undo history starts over; `replace_text`
 // edits a part of it as a step the user can undo.
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	#partial switch ui.nodes[i].kind {
 	case .Dropdown, .Radio_Group, .Tabs, .Option, .Radio, .Tab, .Slider:
-		fmt.panicf("skald: set_text: a %s's text comes from its options or value (set_options, set_selected, set_slider_value)", KIND_NAMES[ui.nodes[i].kind], loc = loc)
+		fmt.panicf("skald: set_text: a %s's text comes from its options or value (set_options, set_selected_index, set_slider_value)", KIND_NAMES[ui.nodes[i].kind], loc = loc)
 	}
 	set_node_text(ui, i, text)
 }
@@ -730,7 +730,7 @@ is_checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 }
 
 // Checks or unchecks a checkbox or toggle (no Change event: the app did it).
-// Asserts on other kinds (a radio or tab is chosen with `set_selected` on
+// Asserts on other kinds (a radio or tab is chosen with `set_selected_index` on
 // its group).
 set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
@@ -1060,6 +1060,7 @@ rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 
 // Computed style of `node`, as of the last `update`; its paddings and
 // margins are the used ones (percentages resolved by layout).
+// Internal: may change in any release.
 computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
 	i := index_of(ui, node, loc)
 	s := ui.nodes[i].style^
@@ -1108,7 +1109,7 @@ live :: #force_inline proc(ui: ^UI, n: Node) -> u32 {
 
 @(private)
 index_of :: proc(ui: ^UI, node: Node, loc := #caller_location) -> u32 {
-	if !valid(ui, node) do fmt.panicf("skald: stale or invalid node handle %v", node, loc = loc)
+	if !is_valid(ui, node) do fmt.panicf("skald: stale or invalid node handle %v", node, loc = loc)
 	return node.index
 }
 
@@ -1474,14 +1475,14 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 // change, submit, close or a list row's fill) go with it: they would carry a
 // stale handle. One look at the queue for all the nodes of a removal. Key events stay: they are keys pressed, not reports on a
 // node; so does a Pointer_Cancel: the app ends the drag it began with the
-// handle it got (`valid` tells it the node went); and so does what a widget
+// handle it got (`is_valid` tells it the node went); and so does what a widget
 // raised before it removed itself. With `row`, those about it and what is in
 // it go too: it is to be another row.
 @(private)
 drop_stale_events :: proc(ui: ^UI, row: u32 = 0) {
 	kept := 0
 	for ev, k in ui.events {
-		gone := ev.node != {} && (!valid(ui, ev.node) || (row != 0 && is_ancestor_or_self(ui, row, ev.node.index)))
+		gone := ev.node != {} && (!is_valid(ui, ev.node) || (row != 0 && is_ancestor_or_self(ui, row, ev.node.index)))
 		if gone && event_goes_with_node(ev) {
 			free_event(ui, ev)
 			continue

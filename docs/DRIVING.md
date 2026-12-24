@@ -150,7 +150,7 @@ So do the roles a UI kit gives its boxes (`set_role`: progress bar, tree,
 tree item, table, table row, cell, column header, toolbar, splitter), a
 progress bar's or splitter's value (`set_range_value`: AT-SPI's Value interface, `aria-valuenow`;
 indeterminate without one) and the expanded and selected states
-(`set_expanded`, `set_item_selected`), and the row a field's user is on
+(`set_expanded`, `set_row_selected`), and the row a field's user is on
 (`set_active_row`; `active=#row` in `tree`). An `input(role = .Spin_Button)` is a
 number field (`set_range_value` gives its value and range), and
 `described_by = ID` (`set_described_by`) ties a field to its help or error
@@ -605,10 +605,10 @@ the app's to read: relative ones mean its directory, not `ctl`'s.
 ### File dialogs and links
 
 `sk.pick_files(ui, msg, filters, many)`, `sk.pick_folder(ui, msg)` and
-`sk.pick_save(ui, msg, name)` open the system's dialog; its answer is an
+`sk.pick_save_file(ui, msg, name)` open the system's dialog; its answer is an
 Action event carrying `msg`, with the files in `ev.files` (none when
 cancelled; `ev.text` says why when it could not show). `sk.read_file`
-reads one, `sk.write_file` writes to the one `pick_save` gave (in a
+reads one, `sk.write_file` writes to the one `pick_save_file` gave (in a
 browser: a download; there are no folders to pick there). An agent answers
 with `files`:
 
@@ -630,7 +630,7 @@ nothing opens, and the reply's `events` show the address.
 
 `sk.every(ui, interval_ms, msg)` and `sk.after(ui, delay_ms, msg)` start a
 repeating or one-shot timer on the UI clock (see Time); `sk.stop_timer(ui,
-timer)` stops it (0, or a finished timer, is fine) and `sk.timer_active(ui,
+timer)` stops it (0, or a finished timer, is fine) and `sk.is_timer_active(ui,
 timer)` tells whether it will fire again. Each firing reaches the
 app as an Action event carrying `msg`, the timer's `data` (`data = n` when
 it was started: `ev.action.data`, as a button's) and the timer
@@ -772,7 +772,7 @@ What the app said about a node for assistive technology follows its text
 took it (`role=heading`, `role=navigation`, `role=tree-item`; a clickable
 box given a heading's stays a button and shows none), a progress bar's
 `value=40 min=0 max=100` or `indeterminate`, `level=N`, `expanded` or
-`collapsed` (`set_expanded`), `selected` (`set_item_selected`):
+`collapsed` (`set_expanded`), `selected` (`set_row_selected`):
 
 ```text
 col #files role=tree [0,0 300x200]

@@ -97,7 +97,7 @@ rule with nothing before its `{` is an "empty selector" error.
 ### Pseudo-elements
 
 A pseudo-element's style inherits from its node's; it counts as a type
-selector for specificity, and does not transition or animate. `select()`
+selector for specificity, and does not transition or animate. `find_all`
 and the driving commands that take a selector refuse selectors with one.
 
 | Pseudo-element | Of | Properties used |

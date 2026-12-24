@@ -161,7 +161,7 @@ node_var_dropped_node :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.remove(ui, fill)
 	sk.update(ui)
-	testing.expect(t, !sk.valid(ui, fill))
+	testing.expect(t, !sk.is_valid(ui, fill))
 	again := sk.add(ui, track, sk.col(class = "fill"))
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, again).w, 0)

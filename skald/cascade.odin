@@ -257,7 +257,7 @@ unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 // `children`, the result is a view for immediate use: it is allocated with
 // `allocator`, the temp allocator by default.
 @(require_results)
-select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_allocator) -> ([]Node, string) {
+find_all :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_allocator) -> ([]Node, string) {
 	update(ui)
 	parsed := css.parse_selectors(selector, context.temp_allocator)
 	defer css.destroy(&parsed)
@@ -598,7 +598,7 @@ child_position :: proc(ui: ^UI, i: u32, from_end: bool, of_type := false) -> i32
 }
 
 // What matching found, kept while nothing selectors read can change: during
-// one style pass or one `select` (`matching_begin`, `matching_end`).
+// one style pass or one `find_all` (`matching_begin`, `matching_end`).
 @(private)
 Match_Memo :: struct {
 	on:  bool,
@@ -784,7 +784,7 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector, note: bool) -> 
 // `anchor` (a :has() relative selector), the first compound must also
 // relate to it by its combinator. `note`: the cascade is matching, and what
 // the selector read of siblings is noted on their parent
-// (`note_siblings_read`); `select` only asks and leaves the tree as it is.
+// (`note_siblings_read`); `find_all` only asks and leaves the tree as it is.
 @(private)
 match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32 = 0) -> bool {
 	return match_compounds(ui, i, compounds, note, anchor) == .Matches

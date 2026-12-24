@@ -369,7 +369,7 @@ ns_refresh :: proc(ui: ^UI) {
 	if a11y_published_is_current(ui, &b.published) do return
 	b.taken = time.tick_now()
 	ui.a11y_due = false
-	cur := accessibility_tree(ui)
+	cur := a11y_tree(ui)
 	cur_at := a11y_indices(cur, context.temp_allocator)
 	notes: Ns_Notes
 	left := len(cur) == 0 // a node that went shows as a change of its parent's children (or it was the window)

@@ -977,7 +977,7 @@ bring_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) 
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue
 		update(ui)
-		if !valid(ui, target_node) do return changed
+		if !is_valid(ui, target_node) do return changed
 		r := caret_rect(ui, i) if caret else ui.nodes[i].rect
 		pb := padding_box(ui, a)
 		node := [2][2]f32{{r.x - pending.x, r.x + r.w - pending.x}, {r.y - pending.y, r.y + r.h - pending.y}}
@@ -1087,7 +1087,7 @@ Smooth_Scroll :: struct {
 scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui) // the content's extent
-	if !valid(ui, node) do return false // the update removed it
+	if !is_valid(ui, node) do return false // the update removed it
 	if ui.nodes[i].kind == .Textarea {
 		axis := textarea_axis(ui, i)
 		before := node_ext(ui, i).text_scroll.y
@@ -1111,7 +1111,7 @@ scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (offset: 
 scroll_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (limit: [2]f32) {
 	i := index_of(ui, node, loc)
 	update(ui) // the content's extent
-	if !valid(ui, node) do return {} // the update removed it
+	if !is_valid(ui, node) do return {} // the update removed it
 	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll_max
 	axis := textarea_axis(ui, i)
 	_, limit[axis], _, _, _ = scroll_state(ui, i, axis)
@@ -1124,7 +1124,7 @@ scroll_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (limit: [2
 text_offset_at :: proc(ui: ^UI, node: Node, pos: [2]f32, loc := #caller_location) -> int {
 	i := index_of(ui, node, loc)
 	update(ui)
-	if !valid(ui, node) || !(is_field(ui.nodes[i].kind) || ui.nodes[i].kind == .Text) do return 0
+	if !is_valid(ui, node) || !(is_field(ui.nodes[i].kind) || ui.nodes[i].kind == .Text) do return 0
 	return offset_at(ui, i, pos)
 }
 
@@ -1160,7 +1160,7 @@ scroll_programmatic :: proc(ui: ^UI, i: u32, to: [2]f32) -> bool {
 
 @(private)
 smooth_index :: proc(ui: ^UI, i: u32) -> int {
-	for &m, k in ui.smooth do if m.node.index == i && valid(ui, m.node) do return k
+	for &m, k in ui.smooth do if m.node.index == i && is_valid(ui, m.node) do return k
 	return -1
 }
 
@@ -1177,7 +1177,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 	now := clock_ms(ui)
 	for k := len(ui.smooth) - 1; k >= 0; k -= 1 {
 		m := ui.smooth[k]
-		if !valid(ui, m.node) {
+		if !is_valid(ui, m.node) {
 			unordered_remove(&ui.smooth, k)
 			continue
 		}

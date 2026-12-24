@@ -146,7 +146,7 @@ uia_app :: proc() {
 		for ev in sk.poll(ui) {
 			#partial switch ev.kind {
 			case .Fill:
-				if sk.valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
+				if sk.is_valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
 			case .Change:
 				fmt.println("change", ui.nodes[ev.node.index].id)
 			case .Close:
@@ -166,7 +166,7 @@ uia_app :: proc() {
 					sk.set_expanded(ui, ev.node, unfolded)
 				case .Menu:   sk.open_popover(ui, sk.find(ui, "menu"), sk.find(ui, "more"))
 				case .Item:   fmt.println("item", ui.nodes[ev.node.index].id)
-				case .Pick:   sk.set_item_selected(ui, ev.node, true)
+				case .Pick:   sk.set_row_selected(ui, ev.node, true)
 				case .Open:   fmt.println("open")
 				case .Turns:  sk.after(ui, 500, Msg.From) // the press's own animations are over
 				case .From:
@@ -174,7 +174,7 @@ uia_app :: proc() {
 					sk.after(ui, 1000, Msg.To)
 				case .To:     fmt.println("frames in a second:", ui.frame - frame, "turns:", turns - turn)
 				case .Next:   sk.set_active_row(ui, sk.find(ui, "palette"), sk.find(ui, "command-2"))
-				case .Quit:   sk.request_quit(ui)
+				case .Quit:   sk.quit(ui)
 				}
 			}
 		}

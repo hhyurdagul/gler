@@ -41,7 +41,7 @@ Nothing :: enum {
 
 @(private = "file")
 node :: proc(ui: ^sk.UI, sel: string) -> sk.Node {
-	found, err := sk.select(ui, sel, allocator = context.temp_allocator)
+	found, err := sk.find_all(ui, sel, allocator = context.temp_allocator)
 	assert(err == "" && len(found) > 0, sel)
 	return found[0]
 }

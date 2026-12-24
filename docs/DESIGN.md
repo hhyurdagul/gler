@@ -97,7 +97,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_set_maximized(ui, on)`, `window_set_fullscreen(ui, on)`, `window_set_hidden(ui, on)`, `window_raise(ui)` | the procedures of `window_control.odin`, `focus_window`, title bar buttons | window management (in a browser only fullscreen, through `skald.js`, and hiding the canvas); the platform reports what came of it with `window_state_changed` |
 | `window_set_icon(ui, img)`, `window_normal(ui) -> (size, position, positioned)` | `set_window_icon`, `window_placement` | the icon; the size and place the window has when neither maximized nor fullscreen |
-| `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
+| `window_set_title(ui, title)` | `set_window_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
@@ -434,7 +434,7 @@ been run.
   title bar) are not the app's to move or insert beside, and a node whose
   children Skald builds (a dropdown, a group, a list) takes none from the
   app (`add`, `insert_*`): those assert. So do setters on a kind they do not
-  apply to: `set_checked` takes a checkbox or toggle, `set_selected` and
+  apply to: `set_checked` takes a checkbox or toggle, `set_selected_index` and
   `set_options` a dropdown, radio group or tabs, `set_slider_value` and
   `set_slider_range` a slider, and `set_text` refuses the kinds whose text
   Skald keeps from their options or value (those, their options, radios
@@ -442,7 +442,7 @@ been run.
 - **Memory of results**: results an app keeps or frees itself (snapshots,
   screenshots, `render`, `explain`, `check_usability`) default to
   `context.allocator` and take an `allocator`; views for the handler at
-  hand (`children`, `select`, `style_errors`, `accessibility_tree`,
+  hand (`children`, `find_all`, `style_errors`, `a11y_tree`,
   `key_string`) default to the temp allocator. Strings the getters
   `get_text`, `node_id` and `tooltip` return are borrowed from the node and
   valid until it next changes (`strings.clone` to keep one).
@@ -633,7 +633,7 @@ been run.
   right in right-to-left text, where an on toggle's knob is at the left), filled with an opaque
   `accent-color` when checked.
 - **Dropdowns** (`dropdown.odin`): `dropdown(options, selected)`;
-  `selected_index`/`set_selected`, `get_text` for the option. Opening one
+  `selected_index`/`set_selected_index`, `get_text` for the option. Opening one
   builds its popup as real child nodes (flagged `Popup`): `option` nodes,
   their own kind so an app's `button` rules cannot restyle them. CSS styles
   them, `tree` shows them and clicks reach them; layout places the popup
@@ -674,7 +674,7 @@ been run.
   `expect #size Large` works); the chosen item and panel carry the
   `Checked` flag, which the UA sheet uses to show the panel. A click on an
   item or arrow keys choose it (a Change event on the group);
-  `selected_index`/`set_selected` and the `choose` command work as for
+  `selected_index`/`set_selected_index` and the `choose` command work as for
   dropdowns. Each group is one Tab stop (the chosen item, else the first
   that can take focus); arrows move focus and choice together, as in
   browsers.
@@ -787,7 +787,7 @@ been run.
   so a reply (and the next screenshot) shows filled rows; a row removed
   before the app filled it takes its Fill event along, unless the app is
   already handling the batch that announced it (the event stays in the
-  batch; `valid(ui, ev.node)` tells). Rows are fixed height unless the list
+  batch; `is_valid(ui, ev.node)` tells). Rows are fixed height unless the list
   has `.Variable` (below). A row that holds keyboard focus is *pinned*: it
   stays (kept after the rows in view, or before them, in index order; the
   snapshot says `pinned=N`) when it scrolls out of the range, until focus
@@ -835,7 +835,7 @@ been run.
   selection.
 - **Timers** (`timer.odin`): `every`/`after` keep a list on the UI (due
   clock ms, interval, Action with the `data` they were given, as a
-  button's); `timer_active` tells whether one will fire again; `update`
+  button's); `is_timer_active` tells whether one will fire again; `update`
   turns each due one into an Action event without a node, carrying the
   `Timer` (`ev.timer`), at most once per update (a late or long step
   coalesces; a repeating timer keeps its phase when on time, else counts
@@ -1019,7 +1019,7 @@ been run.
   app needs no layout to place a thumb). `Pointer_Cancel` ends a hold
   without a release: `pointer_cancel` (the platform took the pointer, the
   window lost focus), the node removed (its handle is then stale: the event
-  stays, `valid` says it went), disabled or no longer tracking, a list row
+  stays, `is_valid` says it went), disabled or no longer tracking, a list row
   holding it recycled, a dialog opening; `pos` is the last point. Moves with
   no button held raise nothing (`:hover` reports them), hover and `:active`
   go by hit testing as before, and Escape is a key like any other (the app
@@ -1295,7 +1295,8 @@ with each round's events and destroys the UI when the app ends. It runs on
 the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
 returns; skald.js calls back in on input and on the animation frames the UI
 asks for). An optional `on_quit` runs once as the app ends (the window
-closed, which the app can refuse in its Close_Request event, `request_quit`, a `quit` command, the end of the commands), before
+closed, which the app can refuse in its Close_Request event, `quit`, the
+command of that name, the end of the commands), before
 the UI is destroyed, so it can read the nodes and save the app's state; in
 a browser also when the page goes away (`pagehide`), where the page may
 come back from the back/forward cache and go on:
@@ -1344,7 +1345,7 @@ app with one window knows nothing of it.
   and its tool window asked at once): a window answers for one at a time, one
   that agreed counts for every closing it is part of, one that refused is asked
   again for a larger one, and one that goes meanwhile is not waited for.
-  `close_window` and `request_quit` ask nobody.
+  `close_window` and `quit` ask nobody.
 - **Handles**: the generations of a window's nodes start at a number of its own
   (`gen_base`), so a node used with another window's `ui` is a stale handle
   there, and asserts, rather than another node.
@@ -2779,7 +2780,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
 ## Accessibility
 
 `a11y.odin` builds the tree assistive technology sees on demand
-(`accessibility_tree`): the window first, then every node that shows in
+(`a11y_tree`): the window first, then every node that shows in
 document order, each with a role (from its kind; an open dropdown's popup
 is a list box, a popover a dialog that is not modal, a menu's items menu
 items, expandable when they open a submenu), a name (`label`, else
@@ -2835,7 +2836,7 @@ indeterminate (the state; no value on the web). `set_expanded(ui, node,
 Maybe(bool))` makes any node but a dropdown or a menu item with a submenu
 (which keep their own) expandable and expanded or collapsed, `nil` not
 expandable: a disclosure is a button with it, an accordion's header too.
-`set_item_selected(ui, node, on)` is a tree item's or row's selected state
+`set_row_selected(ui, node, on)` is a tree item's or row's selected state
 (selectable by their role). `set_active_row(ui, field, row)` says which row
 the user is on while the focus stays in a field (a palette, a combo box):
 AT-SPI's `ActiveDescendantChanged`, `aria-activedescendant` on the web. A
@@ -3161,11 +3162,11 @@ replies, and the CSS in `docs/CSS.md`. New procedures, parameters with a default
 at the end, and enum values (events, keys, roles, kinds) may come with any
 release: switch over them with `#partial switch`.
 
-Outside that promise, though public: the fields of `UI` and `Style`,
-`computed_style` and its value types, the statistics (`style_records`,
-`Gpu_Stats`, `perf`'s fields), snapshots (`take_snapshot`, `diff_snapshots`),
-and what only a host or a test needs: sockets, `ctl`'s client, `render_gpu`,
-`anim_next_ms`, `ime_area`, `text_input_mode`.
+Outside that promise, though public: every procedure whose comment ends in
+"Internal: may change in any release.", with the types it uses. Only a host or
+a test needs those: sockets, `ctl`'s client, `render_gpu`, snapshots
+(`take_snapshot`), the statistics (`style_records`), `computed_style`. So are the
+fields of `UI` and `Style`, and those of `perf`'s reply.
 
 Before v1 a person still has to try what only automatic tests have: a screen
 reader (NVDA or Narrator, VoiceOver) and an app in daily use on Windows and

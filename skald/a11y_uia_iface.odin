@@ -64,12 +64,12 @@ uia_enter :: proc(this: ^Uia_Slot) -> (c: Uia_Call, r: win.HRESULT) {
 	o := this.object
 	if win.GetCurrentThreadId() != o.link.thread do return {}, RPC_E_WRONG_THREAD
 	ui := o.link.ui
-	if ui == nil || !valid(ui, o.node) do return {}, UIA_E_ELEMENTNOTAVAILABLE
+	if ui == nil || !is_valid(ui, o.node) do return {}, UIA_E_ELEMENTNOTAVAILABLE
 	if ui.window.os.pumping {
 		if ui.dirty != {} {
 			update(ui)
 			window_wake(ui) // for the loop to go on with what that made
-			if !valid(ui, o.node) do return {}, UIA_E_ELEMENTNOTAVAILABLE
+			if !is_valid(ui, o.node) do return {}, UIA_E_ELEMENTNOTAVAILABLE
 		}
 		uia_refresh(ui)
 	}
@@ -629,7 +629,7 @@ uia_selection := struct {
 		context = uia_call_context(this)
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		c, r := uia_enter(this)
-		if r >= 0 do out^ = i32(c.a.role == .Tree || c.a.role == .Table) // the app's to say (set_item_selected)
+		if r >= 0 do out^ = i32(c.a.role == .Tree || c.a.role == .Table) // the app's to say (set_row_selected)
 		return r
 	},
 	required = proc "system" (this: ^Uia_Slot, out: ^i32) -> win.HRESULT {

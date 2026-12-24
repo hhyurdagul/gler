@@ -60,7 +60,7 @@ review_system_on_mount_removes_a_widget_not_told_yet :: proc(t: ^testing.T) {
 		mounts({name = "c", log = &log}),
 	}))
 	testing.expect_value(t, strings.to_string(log), "a c ")
-	testing.expect(t, !sk.valid(ui, second))
+	testing.expect(t, !sk.is_valid(ui, second))
 }
 
 // A mount inside an on_mount tells its own widgets, not the ones of the
@@ -88,7 +88,7 @@ review_system_widget_that_updates_does_not_starve_the_loop :: proc(t: ^testing.T
 		if _, ok := sk.action(ev, Rs_Msg); !ok do return false
 		s.calls^ += 1
 		if s.calls^ > 200 { // it never ends
-			sk.request_quit(ui)
+			sk.quit(ui)
 			for tm in ui.timers do sk.stop_timer(ui, tm.id)
 			return true
 		}
@@ -144,7 +144,7 @@ review_system_widget_event_of_a_removed_part_goes_with_it :: proc(t: ^testing.T)
 	}))
 	sk.click(ui, sk.find(ui, "x"))
 	stale := 0
-	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind != .Key && !sk.valid(ui, ev.node) do stale += 1
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind != .Key && !sk.is_valid(ui, ev.node) do stale += 1
 	testing.expect_value(t, stale, 0)
 }
 
@@ -193,7 +193,7 @@ review_system_caret_stays_in_a_paragraph_that_loses_spans :: proc(t: ^testing.T)
 			anchor, caret := sk.selection(ui, p)
 			testing.expectf(t, caret <= len(text) && anchor <= len(text), "%d %v: %d-%d of %q", how, key, anchor, caret, text)
 			_ = sk.snapshot_text(ui, context.temp_allocator)
-			_ = sk.accessibility_tree(ui)
+			_ = sk.a11y_tree(ui)
 			sk.text_input(ui, "x")
 			testing.expectf(t, utf8.valid_string(sk.rich_text(ui, p)), "%d %v: %q", how, key, sk.rich_text(ui, p))
 		}
@@ -224,7 +224,7 @@ review_system_ui_keeps_nothing_on_the_callers_allocator :: proc(t: ^testing.T) {
 		sk.update(ui)
 		free_all(context.temp_allocator)
 	}
-	testing.expect(t, sk.valid(ui, n))
+	testing.expect(t, sk.is_valid(ui, n))
 }
 
 // A resizer dragged as far as a pointer can be gives a size layout holds, not
@@ -390,7 +390,7 @@ review_system_list_in_a_widget_fills_at_once :: proc(t: ^testing.T) {
 	for sk.wait(ui) {
 		waits += 1
 		for ev in sk.poll(ui) do if ev.kind == .Fill {
-			testing.expect(t, sk.valid(ui, ev.node) && ev.index % 7 != 3)
+			testing.expect(t, sk.is_valid(ui, ev.node) && ev.index % 7 != 3)
 			fills += 1
 			sk.add(ui, ev.node, sk.text(fmt.tprint(ev.index)))
 		}
@@ -408,7 +408,7 @@ review_system_run_reports_an_app_that_quits_early :: proc(t: ^testing.T) {
 		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "f.txt"})
 		defer sk.destroy(ui)
 		sk.mount(ui, sk.col(children = {sk.button("Quit", Rs_Msg.Go, id = "end"), sk.button("x", Rs_Msg.Tick, id = "x")}))
-		for sk.wait(ui) do for ev in sk.poll(ui) do if m, ok := sk.action(ev, Rs_Msg); ok && m == .Go do sk.request_quit(ui)
+		for sk.wait(ui) do for ev in sk.poll(ui) do if m, ok := sk.action(ev, Rs_Msg); ok && m == .Go do sk.quit(ui)
 		return strings.clone(sk.run_failure(ui), context.temp_allocator)
 	}
 	testing.expect_value(t, run("click #x\nclick #end\n\n# later\nexpect #x y\nclick #x\n"), "f.txt:5: expect #x y: not run, nor the 1 after it: the app quit after 'click #end'")

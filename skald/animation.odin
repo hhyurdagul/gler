@@ -397,7 +397,7 @@ find_animation :: proc(ui: ^UI, i: u32, slot: int) -> int {
 @(private)
 drop_animation :: proc(ui: ^UI, k: int) {
 	a := &ui.animations[k]
-	if valid(ui, a.node) {
+	if is_valid(ui, a.node) {
 		n := &ui.nodes[a.node.index]
 		n.animations -= 1
 		if !a.settled do n.animating -= 1
@@ -642,7 +642,7 @@ animations_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	left: i64
 	for &a in ui.animations {
-		if a.settled || !valid(ui, a.node) do continue
+		if a.settled || !is_valid(ui, a.node) do continue
 		s := ui.nodes[a.node.index].style
 		count := list_at(anim_counts(ui, s.animation_count), a.slot)
 		if count == INFINITE do continue

@@ -12,6 +12,7 @@ import "core:sys/posix"
 // watcher (fd_watch.odin) use them; socket_windows.odin has the same
 // procedures. Every socket is non-blocking and not inherited by child
 // processes.
+// Internal, all of it: may change in any release.
 
 Socket :: posix.FD
 NO_SOCKET :: Socket(-1)

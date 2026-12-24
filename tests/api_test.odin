@@ -64,11 +64,11 @@ choices_past_the_options_are_the_nearest :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.dropdown({"A", "B", "C"}, id = "d"), sk.radio_group({"A", "B"}, id = "r")}))
 	d, r := sk.find(ui, "d"), sk.find(ui, "r")
-	sk.set_selected(ui, d, 9)
+	sk.set_selected_index(ui, d, 9)
 	testing.expect_value(t, sk.selected_index(ui, d), 2)
-	sk.set_selected(ui, d, -4)
+	sk.set_selected_index(ui, d, -4)
 	testing.expect_value(t, sk.selected_index(ui, d), 0)
-	sk.set_selected(ui, r, -1)
+	sk.set_selected_index(ui, r, -1)
 	testing.expect_value(t, sk.selected_index(ui, r), -1)
 }
 

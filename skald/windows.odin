@@ -56,7 +56,7 @@ open_window :: proc(ui: ^UI, config: Config) -> (win: ^UI, err: string) {
 
 // Closes `win` without asking the app (no Close_Request), once the events
 // being handled are: until then it can still be used. Closing the main window
-// ends the app (`request_quit`).
+// ends the app (`quit`).
 close_window :: proc(win: ^UI) {
 	win.quit = true
 }

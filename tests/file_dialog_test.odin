@@ -39,7 +39,7 @@ run_picks :: proc(commands: string, log: ^strings.Builder) -> (failure: string) 
 		case .Open:   sk.pick_files(ui, Pick.Opened, {{"Text", "txt;md"}})
 		case .Many:   sk.pick_files(ui, Pick.Opened, many = true, data = 2)
 		case .Folder: sk.pick_folder(ui, Pick.Opened)
-		case .Save:   sk.pick_save(ui, Pick.Saved, "copy.txt")
+		case .Save:   sk.pick_save_file(ui, Pick.Saved, "copy.txt")
 		case .Link:   sk.open_url(ui, "https://example.org/")
 		case .Opened:
 			fmt.sbprintf(log, "opened[%d]", ev.action.data)

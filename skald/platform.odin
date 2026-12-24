@@ -121,7 +121,7 @@ window_present :: proc(ui: ^UI) {
 // Changes the window's title (`Config.title` until then; "" is "Skald"): in
 // its title bar, the system's window list and for assistive technology; in a
 // browser, the page's title. Without a window `tree` shows it.
-set_title :: proc(ui: ^UI, title: string) {
+set_window_title :: proc(ui: ^UI, title: string) {
 	if ui.config.title == title do return
 	next := clone(title, ui.allocator) // before the old one goes: `title` may be a slice of it
 	delete(ui.config.title, ui.allocator)
@@ -140,9 +140,9 @@ window_title :: proc(ui: ^UI) -> string {
 // the app): the app's answer to a Close_Request event, given while it handles
 // the batch the event is in. It closes the window itself
 // later with `close_window` (after its question about unsaved work, say);
-// `request_quit` would end the app, whichever window `ui` is, without asking
+// `quit` would end the app, whichever window `ui` is, without asking
 // the others. In a browser the user is asked whether to leave the page. Does
-// nothing at other times. (`close_window`, `request_quit`, a `quit` command
+// nothing at other times. (`close_window`, `quit`, the command of that name
 // and the end of a commands file close without asking the app.)
 //
 //	case .Close_Request:
@@ -172,7 +172,7 @@ ask_to_close :: proc(ui: ^UI) {
 
 // Ends the app as the system's Quit does, for an app's own: every window gets a
 // Close_Request (`source` .Quit), and one that is refused keeps the app going.
-// (`request_quit` does not ask.)
+// (`quit` does not ask.)
 ask_to_quit :: proc(ui: ^UI) {
 	close_begin(ui.main, .Quit)
 }

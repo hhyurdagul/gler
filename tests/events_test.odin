@@ -172,14 +172,14 @@ events_selecting_text_in_a_recycled_row_ends_the_selection :: proc(t: ^testing.T
 	// first step builds the last two rows; the second takes row 0 away with
 	// nothing built in its place, so its index stays free.
 	moves := 0
-	for sk.valid(ui, text) && moves < 20 {
+	for sk.is_valid(ui, text) && moves < 20 {
 		sk.pointer_move(ui, {p.x + 5, 250})
 		fill_list(ui, &filled)
 		moves += 1
 	}
-	testing.expect(t, !sk.valid(ui, text), "row 0 was recycled")
-	testing.expect(t, !sk.valid(ui, ui.selecting))
-	testing.expect(t, !sk.valid(ui, ui.selected))
+	testing.expect(t, !sk.is_valid(ui, text), "row 0 was recycled")
+	testing.expect(t, !sk.is_valid(ui, ui.selecting))
+	testing.expect(t, !sk.is_valid(ui, ui.selected))
 	sk.pointer_move(ui, {p.x + 10, 260})
 	sk.pointer_up(ui, {p.x + 10, 260})
 	tree := sk.snapshot_text(ui, context.temp_allocator)
@@ -208,13 +208,13 @@ events_open_dropdown_in_a_recycled_row_is_closed :: proc(t: ^testing.T) {
 	sk.pointer_wheel(ui, {100, 50}, {0, 600}) // row 0 is far out of view
 	sk.update(ui)
 	clear(&ui.events)
-	testing.expect(t, sk.valid(ui, dropdown), "the row with focus stays")
+	testing.expect(t, sk.is_valid(ui, dropdown), "the row with focus stays")
 	testing.expect_value(t, ui.open_dropdown, dropdown)
 	sk.blur(ui) // closes it too (focus left)
 	sk.update(ui)
 	clear(&ui.events)
-	testing.expect(t, !sk.valid(ui, dropdown))
-	testing.expect(t, !sk.valid(ui, ui.open_dropdown))
+	testing.expect(t, !sk.is_valid(ui, dropdown))
+	testing.expect(t, !sk.is_valid(ui, ui.open_dropdown))
 	_, focused := sk.focused(ui)
 	testing.expect(t, !focused)
 	seen := make(map[u32]bool, context.temp_allocator)
@@ -494,7 +494,7 @@ closing_asks_the_app :: proc(t: ^testing.T) {
 					if app.unsaved {
 						sk.refuse_close(ui)
 						sk.set_text(ui, label, "unsaved")
-						sk.set_title(ui, "Two *")
+						sk.set_window_title(ui, "Two *")
 						app.unsaved = false
 					}
 				}

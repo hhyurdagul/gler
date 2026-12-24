@@ -47,7 +47,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 	b.frame = ui.frame
 	b.taken = time.tick_now()
 	ui.a11y_due = false
-	tree := accessibility_tree(ui)
+	tree := a11y_tree(ui)
 	changes := a11y_diff(b.tree, tree)
 	announcements := a11y_take_announcements(ui)
 	if len(changes) == 0 && len(announcements) == 0 do return
@@ -161,7 +161,7 @@ a11y_backend_destroy :: proc(ui: ^UI) {
 a11y_web_node :: proc(index, gen: u32) -> (^UI, Node, bool) {
 	ui := web_ui
 	node := Node{index, gen}
-	if ui == nil || !valid(ui, node) do return nil, {}, false
+	if ui == nil || !is_valid(ui, node) do return nil, {}, false
 	return ui, node, true
 }
 

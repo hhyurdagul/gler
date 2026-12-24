@@ -16,7 +16,7 @@ package skald
 focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui)
-	if !valid(ui, node) || !focusable(ui, i) do return false
+	if !is_valid(ui, node) || !focusable(ui, i) do return false
 	set_focus(ui, i, true)
 	bring_into_view(ui, i)
 	return true

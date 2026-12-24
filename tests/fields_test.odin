@@ -52,7 +52,7 @@ password_field_masks_its_value :: proc(t: ^testing.T) {
 	sk.set_text(ui, pw, "xy👍🏽z")
 	sk.set_selection(ui, pw, len("xy"), len("xy"))
 	sk.update(ui)
-	for a in sk.accessibility_tree(ui) {
+	for a in sk.a11y_tree(ui) {
 		if a.node != pw do continue
 		testing.expect_value(t, a.role, sk.Role.Password_Text)
 		testing.expect_value(t, a.value, "••••")

@@ -40,6 +40,7 @@ Dial_Result :: enum u8 {
 // Connects to the socket at `path`, waiting up to `timeout_ms`. A socket that
 // refuses while its lock is held is an app's all the same (Path_Lock), unless
 // it is the caller who holds the lock (`mine`).
+// Internal: may change in any release.
 dial :: proc(path: string, timeout_ms: int, mine := false) -> (s: Socket, res: Dial_Result, err: Socket_Error) {
 	s = socket_open()
 	if s == NO_SOCKET do return s, .Failed, socket_error()
@@ -79,6 +80,7 @@ Connection :: struct {
 
 // Connects to the app at `path` and checks that it is one of this user's
 // processes. Waits up to `timeout_ms`.
+// Internal: may change in any release.
 connect_control :: proc(path: string, timeout_ms: int) -> (conn: Connection, err: string) {
 	fd, res, e := dial(path, timeout_ms)
 	switch res {
@@ -97,12 +99,14 @@ connect_control :: proc(path: string, timeout_ms: int) -> (conn: Connection, err
 	return {}, fmt.tprintf("cannot connect to %s: %s (is the app running, without --no-control?)", path, socket_error_text(e))
 }
 
+// Internal: may change in any release.
 disconnect :: proc(conn: ^Connection) {
 	socket_close(conn.fd)
 }
 
 // Sends one command line and returns the reply line. Sending and the wait
 // for the reply together get `timeout_ms`.
+// Internal: may change in any release.
 round_trip :: proc(conn: ^Connection, line: string, timeout_ms: int) -> (string, string) {
 	deadline := monotonic_ms() + i64(timeout_ms)
 	secs := (timeout_ms + 999) / 1000

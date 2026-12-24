@@ -41,7 +41,7 @@ handle :: proc(ui: ^sk.UI) {
 			side, err := sk.open_window(ui, {name = "side", size = {200, 100}})
 			if err == "" do sk.mount(side, sk.button("Close", Msg.Close, id = "close"))
 		case .Close: sk.ask_to_close(w)
-		case .Leave: sk.request_quit(ui)
+		case .Leave: sk.quit(ui)
 		case .Go:
 		}
 	}

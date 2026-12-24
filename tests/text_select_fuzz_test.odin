@@ -16,7 +16,7 @@ walk :: proc(ui: ^sk.UI, i: u32, out: ^[dynamic]u32) {
 }
 
 @(private = "file")
-is_live :: proc(ui: ^sk.UI, n: sk.Node) -> bool {return n.index != 0 && sk.valid(ui, n)}
+is_live :: proc(ui: ^sk.UI, n: sk.Node) -> bool {return n.index != 0 && sk.is_valid(ui, n)}
 
 // What must hold of the selection after an update.
 @(private = "file")
@@ -30,7 +30,7 @@ check :: proc(t: ^testing.T, ui: ^sk.UI, what: string) -> bool {
 		n := &ui.nodes[i]
 		if n.kind != .Text do continue
 		in_parts := false
-		for p in ui.spread.parts do if p.index == i && sk.valid(ui, p) do in_parts = true
+		for p in ui.spread.parts do if p.index == i && sk.is_valid(ui, p) do in_parts = true
 		if in_parts do parts += 1
 		first := is_live(ui, ui.selected) && ui.selected.index == i
 		text := sk.rich_text(ui, {i, n.gen})
@@ -112,7 +112,7 @@ text_selection_survives_random_use :: proc(t: ^testing.T) {
 		dlg := sk.mount(ui, sk.dialog(id = "d", children = {sk.text("in dialog"), sk.text("more in it")}))
 		for step in 0 ..< 120 {
 			sk.update(ui)
-			for ev in sk.poll(ui) do if ev.kind == .Fill && sk.valid(ui, ev.node) {
+			for ev in sk.poll(ui) do if ev.kind == .Fill && sk.is_valid(ui, ev.node) {
 				if c, ok := sk.first_child(ui, ev.node); ok do sk.set_text(ui, c, fmt.tprintf("row %d", ev.index))
 				else do sk.add(ui, ev.node, sk.text(fmt.tprintf("row %d", ev.index)))
 			}

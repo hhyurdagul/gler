@@ -114,7 +114,7 @@ popover_index :: proc(ui: ^UI, i: u32) -> int {
 @(private = "file")
 popover_holds :: proc(ui: ^UI, p: Open_Popover, n: u32) -> bool {
 	if is_ancestor_or_self(ui, live(ui, p.node), n) do return true
-	return valid(ui, p.anchor) && is_ancestor_or_self(ui, p.anchor.index, n)
+	return is_valid(ui, p.anchor) && is_ancestor_or_self(ui, p.anchor.index, n)
 }
 
 @(private)
@@ -131,7 +131,7 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	// Those that hold neither it nor its anchor close, as when the user
 	// goes elsewhere (no Close events: the app opened another).
 	keep := len(ui.popovers)
-	for keep > 0 && !popover_holds(ui, ui.popovers[keep - 1], i) && !(valid(ui, anchor) && popover_holds(ui, ui.popovers[keep - 1], anchor.index)) do keep -= 1
+	for keep > 0 && !popover_holds(ui, ui.popovers[keep - 1], i) && !(is_valid(ui, anchor) && popover_holds(ui, ui.popovers[keep - 1], anchor.index)) do keep -= 1
 	close_popovers(ui, keep, false, false)
 	back: Node
 	visible: bool
@@ -146,7 +146,7 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	if !take_focus do return
 	node := handle(ui, i)
 	update(ui) // laid out: what can take focus is known
-	if !valid(ui, node) do return // the update removed it (a refreshed list's row)
+	if !is_valid(ui, node) do return // the update removed it (a refreshed list's row)
 	if ui.nodes[i].kind == .Menu {
 		set_focus(ui, i, true)
 	} else if f := first_focusable(ui, i); f != 0 {
@@ -176,7 +176,7 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 	}
 	ui.dirty += {.Layout, .Paint}
 	if !inside do return
-	if restore && valid(ui, base.return_focus) && focusable_or_menu(ui, base.return_focus.index) {
+	if restore && is_valid(ui, base.return_focus) && focusable_or_menu(ui, base.return_focus.index) {
 		set_focus(ui, base.return_focus.index, base.return_visible)
 	} else {
 		blur(ui)
@@ -218,7 +218,7 @@ forget_popover :: proc(ui: ^UI, i: u32) {
 		if live(ui, p.node) == i {
 			ordered_remove(&ui.popovers, k)
 			ui.dirty += {.Layout, .Paint}
-		} else if p.anchor.index == i && valid(ui, p.anchor) {
+		} else if p.anchor.index == i && is_valid(ui, p.anchor) {
 			p.at, p.anchor = ui.nodes[i].rect, {}
 		}
 	}
@@ -292,7 +292,7 @@ open_submenu :: proc(ui: ^UI, item: u32, keyboard: bool) {
 	if sub == 0 || .Disabled in ui.nodes[item].flags do return
 	menu := handle(ui, sub)
 	show_popover(ui, sub, handle(ui, item), {}, .End, keyboard)
-	if !keyboard || !valid(ui, menu) do return
+	if !keyboard || !is_valid(ui, menu) do return
 	if items := menu_items(ui, sub); len(items) > 0 do set_focus(ui, items[0], true)
 }
 
@@ -526,7 +526,7 @@ displayed :: proc(ui: ^UI, i: u32) -> bool {
 // arrange left, before the scroll pass shifted it).
 @(private = "file")
 popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
-	if !valid(ui, p.anchor) do return p.at
+	if !is_valid(ui, p.anchor) do return p.at
 	a := p.anchor.index
 	if !unscroll do return ui.nodes[a].rect
 	r := ui.nodes[a].box

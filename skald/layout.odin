@@ -186,7 +186,7 @@ layout_passes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
 	if !ui.lay_all && !same_rect(ui.nodes[r].box, {0, 0, ui.size.x, ui.size.y}) do lay_note(ui, r, ui.nodes[r].box)
-	if !ui.lay_all do for n in ui.lay_regrids do if valid(ui, n) do lay_add(ui, n.index, {.Width})
+	if !ui.lay_all do for n in ui.lay_regrids do if is_valid(ui, n) do lay_add(ui, n.index, {.Width})
 	clear(&ui.lay_regrids)
 	if ui.nodes[r].style.display != .None {
 		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}

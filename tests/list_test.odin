@@ -44,7 +44,7 @@ list_builds_only_rows_in_view :: proc(t: ^testing.T) {
 	// Rows that scroll away before the app fills them never reach it.
 	sk.pointer_wheel(ui, {150, 150}, {0, 900})
 	sk.pointer_wheel(ui, {150, 150}, {0, 900})
-	for ev in sk.poll(ui) do testing.expect(t, sk.valid(ui, ev.node))
+	for ev in sk.poll(ui) do testing.expect(t, sk.is_valid(ui, ev.node))
 	clear(&ui.events)
 
 	// scroll_to_row shows a row whole, at the bottom edge coming from above.
@@ -182,7 +182,7 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 	evs = without_focus(ui)
 	testing.expect_value(t, len(evs), 1)
 	testing.expect_value(t, evs[0].action.data, idx)
-	for a in sk.accessibility_tree(ui) do if a.node == rows[0] do testing.expect_value(t, a.role, sk.Role.List_Item)
+	for a in sk.a11y_tree(ui) do if a.node == rows[0] do testing.expect_value(t, a.role, sk.Role.List_Item)
 }
 
 // A list that was `visibility: hidden` is laid out and keeps its rows, so
@@ -408,7 +408,7 @@ list_keeps_the_row_with_focus :: proc(t: ^testing.T) {
 	sk.pointer_wheel(ui, {150, 150}, {0, 6000})
 	fill_with_inputs(ui)
 	sk.update(ui)
-	testing.expect(t, sk.valid(ui, field))
+	testing.expect(t, sk.is_valid(ui, field))
 	f, has := sk.focused(ui)
 	testing.expect(t, has && f == field, "focus stays")
 	testing.expect_value(t, sk.get_text(ui, field), "abc")

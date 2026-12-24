@@ -160,7 +160,7 @@ ax_app :: proc() {
 		for ev in sk.poll(ui) {
 			#partial switch ev.kind {
 			case .Fill:
-				if sk.valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
+				if sk.is_valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
 			case .Change:
 				fmt.println("change", sk.get_text(ui, ev.node))
 			case .Submit:
@@ -184,7 +184,7 @@ ax_app :: proc() {
 				case .Say: sk.announce(ui, "Söid", .Assertive)
 				case .Status: sk.set_text(ui, status, "Done")
 				case .Alarm: sk.set_text(ui, alarm, "Fire")
-				case .Pick: sk.set_item_selected(ui, row, true)
+				case .Pick: sk.set_row_selected(ui, row, true)
 				case .Fold: sk.set_expanded(ui, folder, false)
 				case .Finish:
 					held = ax_hold(ui)

@@ -46,9 +46,9 @@ after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, data := 0, owner := Node{}, l
 
 // Whether timer `t` will fire again: started and not stopped, and for an
 // `after` not fired yet. False for 0.
-timer_active :: proc(ui: ^UI, t: Timer) -> bool {
+is_timer_active :: proc(ui: ^UI, t: Timer) -> bool {
 	if t == 0 do return false
-	for r in ui.timers do if r.id == t do return r.owner == {} || valid(ui, r.owner)
+	for r in ui.timers do if r.id == t do return r.owner == {} || is_valid(ui, r.owner)
 	return false
 }
 
@@ -111,7 +111,7 @@ timers_tick :: proc(ui: ^UI) {
 	now := clock_ms(ui)
 	kept := 0
 	for &r in ui.timers {
-		if r.owner != {} && !valid(ui, r.owner) do continue // due or not: it never fires
+		if r.owner != {} && !is_valid(ui, r.owner) do continue // due or not: it never fires
 		if r.due <= now {
 			append(&ui.events, Event{kind = .Action, node = r.owner, action = r.action, timer = r.id})
 			if r.interval == 0 do continue

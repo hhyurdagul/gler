@@ -76,7 +76,7 @@ A11y_Text_Unit :: enum u8 {
 // IME composition in it): their starts map back into the value.
 @(private)
 a11y_visual_lines :: proc(ui: ^UI, a: ^Accessible, text: string) -> []i32 {
-	if !valid(ui, a.node) do return nil
+	if !is_valid(ui, a.node) do return nil
 	i := a.node.index
 	if ui.nodes[i].kind != .Textarea || ui.nodes[i].text != text do return nil
 	lines := node_lines(ui, i)
@@ -134,7 +134,7 @@ a11y_text_rects :: proc(ui: ^UI, a: ^Accessible, from, to: int) -> []Rect {
 	i := a.node.index
 	n := &ui.nodes[i]
 	if from >= to do return nil
-	own := is_field(n.kind) || (n.kind == .Text && (is_rich(ui, i) || (n.label == "" && !valid(ui, n.labelled_by))))
+	own := is_field(n.kind) || (n.kind == .Text && (is_rich(ui, i) || (n.label == "" && !is_valid(ui, n.labelled_by))))
 	if !own {
 		one := make([]Rect, 1, context.temp_allocator)
 		one[0] = a.bounds

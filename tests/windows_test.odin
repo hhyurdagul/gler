@@ -70,7 +70,7 @@ handle :: proc(t: ^testing.T, ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			sk.run_clock(ui)
 			sk.after(ui, 30, Msg.Shut)
 		case .Quit:
-			sk.request_quit(ui)
+			sk.quit(ui)
 		case .Which:
 			note(app, ui, "which")
 		case .Posted:
@@ -143,7 +143,7 @@ attached_windows_close_with_their_opener :: proc(t: ^testing.T) {
 @tools expect #ok
 `)
 	testing.expect_value(t, failure, "win.txt:5: @tools expect #ok: no window named 'tools' (`windows` lists them)")
-	// request_quit from any window ends the app.
+	// quit from any window ends the app.
 	_, failure = run(t, "click #ok\n@settings click #tools\n@tools click #ok\n")
 	testing.expect_value(t, failure, "")
 }
@@ -164,8 +164,8 @@ nodes_belong_to_their_window :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, "")
 	theirs := sk.mount(win, sk.input("other", id = "x"))
 	testing.expect_value(t, mine.index, theirs.index)
-	testing.expect(t, sk.valid(ui, mine) && sk.valid(win, theirs), "each in its own")
-	testing.expect(t, !sk.valid(win, mine) && !sk.valid(ui, theirs), "stale in the other")
+	testing.expect(t, sk.is_valid(ui, mine) && sk.is_valid(win, theirs), "each in its own")
+	testing.expect(t, !sk.is_valid(win, mine) && !sk.is_valid(ui, theirs), "stale in the other")
 	// Focus is each window's own.
 	sk.focus(ui, mine)
 	sk.focus(win, theirs)

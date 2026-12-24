@@ -98,7 +98,7 @@ lists_sweep :: proc(ui: ^UI) {
 	q := &ui.container_queries
 	// Running animations of removed nodes would name a freed string.
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.animations[k].node) do drop_animation(ui, k)
+		if !is_valid(ui, ui.animations[k].node) do drop_animation(ui, k)
 	}
 	m := List_Marks {
 		bg          = make([]bool, len(ui.bg_lists), context.temp_allocator),
@@ -201,6 +201,7 @@ list_sweep_raw :: proc(ui: ^UI, x: ^List_Index, lists: ^runtime.Raw_Dynamic_Arra
 
 // Lists in use in the UI's lists (garbage not swept yet included, the
 // initial values too), for tests of their bounds.
+// Internal: may change in any release.
 list_records :: proc(ui: ^UI) -> int {
 	return lists_live(ui)
 }

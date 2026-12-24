@@ -233,6 +233,9 @@ the music example's scenarios.
   `SCREAMING_CASE` constants. Code must pass the `-vet` flags `make check` passes.
 - Nodes are `Node` handles into `UI.nodes` (`#soa`). Never store pointers into
   the store; it reallocates.
+- What is public is a promise from v1 on (`docs/DESIGN.md`, "What may change").
+  Make a procedure `@(private)`; one that only tests or a host need ends its
+  comment with the line `// Internal: may change in any release.`.
 - Every tree or state change goes through the procedures in `skald/node.odin`,
   `skald/input.odin`, `skald/focus.odin` or `skald/edit.odin` so dirty bits,
   events and command replies stay correct.

@@ -59,12 +59,14 @@ registered_font_formats :: proc() -> []Font_Format {
 // The sfnt in font file `data`: `data` itself unless it is of a registered
 // format, then the sfnt decoded from it (made with `allocator`). Returns an
 // error message, "" when `sfnt` is the font.
+// Internal: may change in any release.
 decode_font_file :: proc(data: []byte, allocator := context.allocator) -> (sfnt: []byte, err: string) {
 	return decode_font_file_with(data, registered_font_formats(), allocator)
 }
 
 // decode_font_file reading the formats in `formats` only (a file of another
 // one is "not enabled").
+// Internal: may change in any release.
 decode_font_file_with :: proc(data: []byte, formats: []Font_Format, allocator := context.allocator) -> (sfnt: []byte, err: string) {
 	for f in formats do if f.sniff(data) do return f.decode(data, allocator)
 	if len(data) >= 4 do for f in KNOWN_FONT_FORMATS do if string(data[:4]) == f.tag do return nil, fmt.tprintf("format not enabled: import skald/formats/%s", f.name)

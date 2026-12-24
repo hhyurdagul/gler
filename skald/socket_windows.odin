@@ -10,6 +10,7 @@ import win "core:sys/windows"
 
 // Local sockets and the files they sit at, as socket_posix.odin has them:
 // Windows 10 (1803) and later have Unix sockets too, through Winsock.
+// Internal, all of it: may change in any release.
 
 Socket :: win.SOCKET
 NO_SOCKET :: win.INVALID_SOCKET

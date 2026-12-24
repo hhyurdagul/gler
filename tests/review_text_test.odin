@@ -332,7 +332,7 @@ empty_bitmaps_on_the_clipboard :: proc(t: ^testing.T) {
 		png, err := sk.clipboard_image(ui, context.temp_allocator)
 		testing.expect_value(t, err, "")
 		testing.expect_value(t, sk.add_image(ui, "pasted", png), "")
-		pasted, _ := sk.canvas_of(ui, "pasted")
+		pasted, _ := sk.find_canvas(ui, "pasted")
 		pixels, w, h := sk.canvas_pixels(pasted)
 		testing.expect(t, w == 2 && h == 1)
 		testing.expect_value(t, pixels[1], c.want)

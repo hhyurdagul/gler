@@ -36,9 +36,9 @@ review_node_of_another_window_is_stale :: proc(t: ^testing.T) {
 	mine := sk.mount(a, sk.text("A's", id = "x"))
 	theirs := sk.mount(b, sk.text("B's", id = "x"))
 	testing.expect_value(t, mine.index, theirs.index)
-	testing.expect(t, !sk.valid(a, theirs), "B's node is taken for A's")
-	testing.expect(t, !sk.valid(b, mine), "A's node is taken for B's")
-	if sk.valid(a, theirs) do testing.expect_value(t, sk.get_text(a, theirs), "B's")
+	testing.expect(t, !sk.is_valid(a, theirs), "B's node is taken for A's")
+	testing.expect(t, !sk.is_valid(b, mine), "A's node is taken for B's")
+	if sk.is_valid(a, theirs) do testing.expect_value(t, sk.get_text(a, theirs), "B's")
 }
 
 // `wait`'s own example, `for win in sk.windows(ui) do for ev in sk.poll(win)`,

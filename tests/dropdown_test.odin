@@ -154,7 +154,7 @@ overlays_fit_the_window_under_a_vertical_root :: proc(t: ^testing.T) {
 
 @(private = "file")
 highlighted :: proc(ui: ^sk.UI) -> string {
-	nodes, _ := sk.select(ui, "option.highlight")
+	nodes, _ := sk.find_all(ui, "option.highlight")
 	return sk.get_text(ui, nodes[0]) if len(nodes) == 1 else ""
 }
 
@@ -230,7 +230,7 @@ choice_items_ignore_generated_content :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
 }
 
-// set_selected on a closed dropdown between an empty option and another:
+// set_selected_index on a closed dropdown between an empty option and another:
 // :empty follows, as in a dropdown built with that choice.
 @(test)
 closed_dropdown_empty_follows_set_selected :: proc(t: ^testing.T) {
@@ -241,7 +241,7 @@ closed_dropdown_empty_follows_set_selected :: proc(t: ^testing.T) {
 	d := sk.mount(ui, sk.dropdown(OPTIONS, id = "d"))
 	sk.update(ui)
 	for index in ([]int{1, 0}) {
-		sk.set_selected(ui, d, index)
+		sk.set_selected_index(ui, d, index)
 		sk.update(ui)
 		twin := new_ui(CSS)
 		td := sk.mount(twin, sk.dropdown(OPTIONS, selected = index, id = "d"))

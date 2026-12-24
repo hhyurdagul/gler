@@ -215,6 +215,7 @@ OCCLUDED_RETRY_MS :: 250
 // the window is not visible) when the screen does not show it yet (a failed
 // present), -1 when it does or while the app is in the background; `sk.wait`
 // sleeps no longer than this.
+// Internal: may change in any release.
 present_retry_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
 	if w.suspended || w.hidden || (w.presented_frame == ui.frame && !w.needs_redraw) do return -1

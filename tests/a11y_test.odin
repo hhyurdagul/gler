@@ -43,7 +43,7 @@ a11y_tree_describes_the_ui :: proc(t: ^testing.T) {
 	ui := new_ui(`.gone { display: none } .total::after { content: ": 3" }`)
 	defer sk.destroy(ui)
 	mount_form(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	testing.expect_value(t, tree[0].role, sk.Role.Window)
 	testing.expect(t, acc(tree, sk.find(ui, "gone")) == nil, "display: none is left out")
 	form := acc(tree, sk.find(ui, "form"))
@@ -90,17 +90,17 @@ a11y_actions_act_as_input :: proc(t: ^testing.T) {
 
 	testing.expect(t, sk.a11y_do(ui, color, .Expand), "combo boxes open")
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	c := acc(tree, color)
 	testing.expect(t, .Expanded in c.states, "open")
 	// Its options are in the tree (in its popup); choose the first.
 	first: sk.Node
 	for a in tree do if a.role == .Option && a.name == "Red" do first = a.node
-	testing.expect(t, sk.valid(ui, first), "the open combo box shows its options")
+	testing.expect(t, sk.is_valid(ui, first), "the open combo box shows its options")
 	testing.expect(t, sk.a11y_do(ui, first, .Activate), "options activate")
 	sk.update(ui)
 	testing.expect_value(t, sk.selected_index(ui, color), 0)
-	testing.expect(t, .Expanded not_in acc(sk.accessibility_tree(ui), color).states, "choosing closes it")
+	testing.expect(t, .Expanded not_in acc(sk.a11y_tree(ui), color).states, "choosing closes it")
 }
 
 // Setting a field's text replaces only what differs, so the caret stays
@@ -150,7 +150,7 @@ a11y_bounds_follow_transforms :: proc(t: ^testing.T) {
 		sk.col(id = "box", children = {sk.button("Inside", Act.Save, id = "inside"), sk.button("Below", Act.Save, id = "below")}),
 	}))
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	moved := acc(tree, sk.find(ui, "moved"))
 	testing.expect_value(t, moved.bounds.x, 200)
 	testing.expect_value(t, moved.bounds.w, 100)
@@ -179,7 +179,7 @@ a11y_disabled_group_disables_its_items :: proc(t: ^testing.T) {
 	sk.set_disabled(ui, radios, true)
 	sk.set_disabled(ui, tabs, true)
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	for a in tree {
 		if a.role != .Radio_Button && a.role != .Tab do continue
 		testing.expect(t, .Disabled in a.states, "items of a disabled group are disabled")
@@ -203,23 +203,23 @@ a11y_labelled_by_names_a_control :: proc(t: ^testing.T) {
 	sk.set_labelled_by(ui, done, item)
 	sk.set_labelled_by(ui, volume, sk.find(ui, "caption"))
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	testing.expect_value(t, acc(tree, done).name, "Buy milk")
 	testing.expect_value(t, acc(tree, done).labelled_by, item)
 	testing.expect_value(t, acc(tree, volume).name, "Volume (dB)")
 
 	sk.set_text(ui, item, "Buy bread")
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "Buy bread")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), done).name, "Buy bread")
 	sk.set_label(ui, done, "Done")
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "Done")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), done).name, "Done")
 	testing.expect_value(t, sk.get_label(ui, done), "Done")
 	sk.set_label(ui, done, "")
 	testing.expect_value(t, sk.get_label(ui, done), "")
 	sk.remove(ui, item)
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), done).name, "")
 }
 
 // While a modal dialog is open, everything outside it is inert.
@@ -230,18 +230,18 @@ a11y_modal_makes_the_rest_inert :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(id = "page", children = {sk.slider(id = "volume", label = "Volume"), sk.text("Hello", id = "hello")}))
 	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Act.Save, id = "ok")}))
 	sk.update(ui)
-	for a in sk.accessibility_tree(ui) do testing.expect(t, .Inert not_in a.states, "nothing is inert without a dialog")
+	for a in sk.a11y_tree(ui) do testing.expect(t, .Inert not_in a.states, "nothing is inert without a dialog")
 
 	sk.open_dialog(ui, sk.find(ui, "dialog"))
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	testing.expect(t, .Inert not_in tree[0].states, "not the window")
 	for id in ([]string{"page", "volume", "hello"}) do testing.expect(t, .Inert in acc(tree, sk.find(ui, id)).states, "outside the dialog")
 	for id in ([]string{"dialog", "ok"}) do testing.expect(t, .Inert not_in acc(tree, sk.find(ui, id)).states, "the dialog")
 
 	sk.close_dialog(ui, sk.find(ui, "dialog"))
 	sk.update(ui)
-	testing.expect(t, .Inert not_in acc(sk.accessibility_tree(ui), sk.find(ui, "volume")).states, "closed")
+	testing.expect(t, .Inert not_in acc(sk.a11y_tree(ui), sk.find(ui, "volume")).states, "closed")
 }
 
 // Activating a clickable box through assistive technology presses the box
@@ -283,7 +283,7 @@ a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
 		sk.tabs({"A", "B"}, {sk.text("a"), sk.text("b")}, id = "tabs", label = "Sections", tooltip = "Switch", disabled = true),
 	}))
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	size, tabs := sk.find(ui, "size"), sk.find(ui, "tabs")
 	testing.expect_value(t, acc(tree, size).name, "Size")
 	testing.expect_value(t, acc(tree, size).description, "Pick one")
@@ -294,7 +294,7 @@ a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
 	testing.expect_value(t, acc(tree, list).role, sk.Role.Tab_List)
 	testing.expect_value(t, acc(tree, list).name, "Sections")
 	testing.expect(t, sk.is_disabled(ui, tabs))
-	sk.set_selected(ui, tabs, 0)
+	sk.set_selected_index(ui, tabs, 0)
 	testing.expect_value(t, sk.click(ui, sk.children(ui, sk.children(ui, tabs)[0])[1]), sk.Click_Result.Disabled)
 	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
 }
@@ -327,7 +327,7 @@ a11y_dropdown_highlight_is_the_selected_option :: proc(t: ^testing.T) {
 	testing.expect(t, sk.a11y_do(ui, color, .Expand))
 	selected :: proc(ui: ^sk.UI) -> (names: [dynamic]string) {
 		names = make([dynamic]string, context.temp_allocator)
-		for a in sk.accessibility_tree(ui) do if a.role == .Option && .Selected in a.states do append(&names, a.name)
+		for a in sk.a11y_tree(ui) do if a.role == .Option && .Selected in a.states do append(&names, a.name)
 		return
 	}
 	sk.update(ui)
@@ -340,11 +340,11 @@ a11y_dropdown_highlight_is_the_selected_option :: proc(t: ^testing.T) {
 	sk.update(ui)
 	chosen = selected(ui)
 	if testing.expect_value(t, len(chosen), 1) do testing.expect_value(t, chosen[0], "Blue")
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), color).value, "Red")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), color).value, "Red")
 
 	sk.key_down(ui, .Enter)
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), color).value, "Blue")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), color).value, "Blue")
 }
 
 // Behind an open modal dialog, and hidden, a node takes no action from
@@ -408,7 +408,7 @@ a11y_labelled_by_uses_descendant_labels :: proc(t: ^testing.T) {
 	sk.set_label(ui, sk.find(ui, "mute"), "Mute")
 	sk.set_labelled_by(ui, sk.find(ui, "slider"), sk.find(ui, "caption"))
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), sk.find(ui, "slider")).name, "Volume Mute level")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), sk.find(ui, "slider")).name, "Volume Mute level")
 }
 
 // A tooltip set or cleared on a node nobody hovers is its accessible
@@ -426,7 +426,7 @@ a_tooltip_change_alone_is_published :: proc(t: ^testing.T) {
 		sk.update(ui)
 		testing.expectf(t, ui.frame > frame, "setting the tooltip to %q made no frame to publish", text)
 		desc := ""
-		for a in sk.accessibility_tree(ui) do if a.node == b do desc = a.description
+		for a in sk.a11y_tree(ui) do if a.node == b do desc = a.description
 		testing.expect_value(t, desc, text)
 	}
 }
@@ -440,9 +440,9 @@ a11y_tab_panel_is_not_checked :: proc(t: ^testing.T) {
 	tabs := sk.mount(ui, sk.tabs({"A", "B"}, {sk.text("a"), sk.text("b")}, id = "tabs"))
 	sk.update(ui)
 	for chosen in ([]int{0, 1}) {
-		sk.set_selected(ui, tabs, chosen)
+		sk.set_selected_index(ui, tabs, chosen)
 		sk.update(ui)
-		tree := sk.accessibility_tree(ui)
+		tree := sk.a11y_tree(ui)
 		kids := sk.children(ui, tabs)
 		tab_nodes := sk.children(ui, kids[0])
 		for tab, k in tab_nodes {
@@ -463,7 +463,7 @@ a11y_open_dropdown_is_a_list_box :: proc(t: ^testing.T) {
 	testing.expect(t, sk.focus(ui, d))
 	sk.key_down(ui, .Space)
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	popup := sk.children(ui, d)[0]
 	testing.expect_value(t, acc(tree, popup).role, sk.Role.List_Box)
 	selected :: proc(ui: ^sk.UI, tree: []sk.Accessible, popup: sk.Node) -> int {
@@ -473,7 +473,7 @@ a11y_open_dropdown_is_a_list_box :: proc(t: ^testing.T) {
 	testing.expect_value(t, selected(ui, tree, popup), 0)
 	sk.key_down(ui, .Down)
 	sk.update(ui)
-	testing.expect_value(t, selected(ui, sk.accessibility_tree(ui), popup), 1)
+	testing.expect_value(t, selected(ui, sk.a11y_tree(ui), popup), 1)
 }
 
 // Headings, landmarks and status messages are roles an app gives a col, row
@@ -495,7 +495,7 @@ a11y_structure_roles :: proc(t: ^testing.T) {
 		sk.button("Go", Act.Save, id = "go"),
 	}))
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	at :: proc(ui: ^sk.UI, tree: []sk.Accessible, id: string) -> ^sk.Accessible {return acc(tree, sk.find(ui, id))}
 
 	nav := at(ui, tree, "nav")
@@ -520,19 +520,19 @@ a11y_structure_roles :: proc(t: ^testing.T) {
 	sk.set_role(ui, go, .Heading) // a button stays one
 	sk.set_live(ui, sub, .Assertive)
 	sk.update(ui)
-	tree = sk.accessibility_tree(ui)
+	tree = sk.a11y_tree(ui)
 	testing.expect(t, acc(tree, sub).role == .Heading && acc(tree, sub).level == 3 && acc(tree, sub).live == .Assertive, "set_role and set_live")
 	testing.expect_value(t, acc(tree, go).role, sk.Role.Button)
 	sk.set_role(ui, sub, .None)
 	sk.set_live(ui, sub, .Off)
 	sk.update(ui)
-	tree = sk.accessibility_tree(ui)
+	tree = sk.a11y_tree(ui)
 	testing.expect(t, acc(tree, sub).role == .Label && acc(tree, sub).level == 0 && acc(tree, sub).live == .Off, ".Window takes the kind's role back")
 
 	// A clickable box is a button, not a heading.
 	sk.mount(ui, sk.clickable(sk.row(id = "card", role = .Heading, children = {sk.text("Card")}), Act.Save))
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), sk.find(ui, "card")).role, sk.Role.Button)
+	testing.expect_value(t, acc(sk.a11y_tree(ui), sk.find(ui, "card")).role, sk.Role.Button)
 }
 
 // Invalid, required and busy are states an app sets on any node, with the
@@ -549,7 +549,7 @@ a11y_validation_states :: proc(t: ^testing.T) {
 	}))
 	sk.update(ui)
 	email, notes, kind, results := sk.find(ui, "email"), sk.find(ui, "notes"), sk.find(ui, "kind"), sk.find(ui, "results")
-	states :: proc(ui: ^sk.UI, n: sk.Node) -> sk.A11y_States {return acc(sk.accessibility_tree(ui), n).states & {.Invalid, .Required, .Busy}}
+	states :: proc(ui: ^sk.UI, n: sk.Node) -> sk.A11y_States {return acc(sk.a11y_tree(ui), n).states & {.Invalid, .Required, .Busy}}
 	testing.expect_value(t, states(ui, email), sk.A11y_States{.Invalid, .Required})
 	testing.expect_value(t, states(ui, notes), sk.A11y_States{.Required})
 	testing.expect_value(t, states(ui, kind), sk.A11y_States{.Invalid})
@@ -610,7 +610,7 @@ a11y_leaves_out_empty_groups :: proc(t: ^testing.T) {
 	}))
 	sk.set_busy(ui, sk.find(ui, "busy"), true)
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	for id in ([]string{"spacer", "holder", "inner"}) do testing.expectf(t, acc(tree, sk.find(ui, id)) == nil, "%s is left out", id)
 	for id in ([]string{"named", "region", "full", "a", "busy"}) do testing.expectf(t, acc(tree, sk.find(ui, id)) != nil, "%s stays", id)
 	testing.expect_value(t, len(acc(tree, sk.find(ui, "page")).children), 4)
@@ -639,7 +639,7 @@ a11y_recycled_rows_are_named_by_their_content :: proc(t: ^testing.T) {
 	fill(ui)
 	sk.update(ui)
 	for turn in 0 ..< 40 {
-		tree := sk.accessibility_tree(ui)
+		tree := sk.a11y_tree(ui)
 		rows := 0
 		for row in sk.children(ui, log) {
 			idx, _ := sk.list_row(ui, row)
@@ -669,7 +669,7 @@ a11y_described_by_and_spin_button :: proc(t: ^testing.T) {
 	count, help, box := sk.find(ui, "count"), sk.find(ui, "help"), sk.find(ui, "box")
 	sk.set_range_value(ui, count, 3, 1, 9)
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	a := acc(tree, count)
 	testing.expect_value(t, a.role, sk.Role.Spin_Button)
 	testing.expect_value(t, a.description, "1 to 9")
@@ -680,10 +680,10 @@ a11y_described_by_and_spin_button :: proc(t: ^testing.T) {
 
 	sk.set_text(ui, help, "Too many")
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), count).description, "Too many")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), count).description, "Too many")
 	sk.remove(ui, help)
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), count).description, "Tip")
+	testing.expect_value(t, acc(sk.a11y_tree(ui), count).description, "Tip")
 	sk.set_described_by(ui, count, box)
 	sk.set_described_by(ui, count, {})
 	testing.expect(t, sk.focus(ui, count) && sk.text_input(ui, "4"))
@@ -715,11 +715,11 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	src, docs, upload, r1 := sk.find(ui, "src"), sk.find(ui, "docs"), sk.find(ui, "upload"), sk.find(ui, "r1")
 	sk.set_role(ui, src, .Tree_Item, 1)
 	sk.set_expanded(ui, src, true)
-	sk.set_item_selected(ui, src, true)
+	sk.set_row_selected(ui, src, true)
 	sk.set_expanded(ui, docs, false)
 	sk.set_range_value(ui, upload, 40)
 	sk.update(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	at :: proc(ui: ^sk.UI, tree: []sk.Accessible, id: string) -> ^sk.Accessible {return acc(tree, sk.find(ui, id))}
 
 	Want :: struct {
@@ -751,12 +751,12 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	// Changes: collapsed, unselected, not expandable, a new value, then
 	// indeterminate again; a row selected.
 	sk.set_expanded(ui, src, false)
-	sk.set_item_selected(ui, src, false)
+	sk.set_row_selected(ui, src, false)
 	sk.set_expanded(ui, docs, nil)
 	sk.set_range_value(ui, upload, 250, 0, 200) // clamped
-	sk.set_item_selected(ui, r1, true)
+	sk.set_row_selected(ui, r1, true)
 	sk.update(ui)
-	tree = sk.accessibility_tree(ui)
+	tree = sk.a11y_tree(ui)
 	testing.expect_value(t, at(ui, tree, "src").states & {.Expandable, .Expanded, .Selected}, sk.A11y_States{.Expandable})
 	testing.expect_value(t, at(ui, tree, "docs").states & {.Expandable, .Expanded}, sk.A11y_States{})
 	testing.expect_value(t, at(ui, tree, "upload").range, [3]f64{200, 0, 200})
@@ -765,7 +765,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(text, "role=tree-item level=1 collapsed") && !strings.contains(text, "collapsed selected") && strings.contains(text, "value=200 min=0 max=200"), "tree follows")
 	sk.set_range_value(ui, upload, nil)
 	sk.update(ui)
-	testing.expect(t, .Indeterminate in at(ui, sk.accessibility_tree(ui), "upload").states, "nil: indeterminate again")
+	testing.expect(t, .Indeterminate in at(ui, sk.a11y_tree(ui), "upload").states, "nil: indeterminate again")
 }
 
 // A palette's or combo box's current row, while the focus stays in the
@@ -781,19 +781,19 @@ a11y_active_row_of_a_focused_field :: proc(t: ^testing.T) {
 	find, one, two := sk.find(ui, "find"), sk.find(ui, "one"), sk.find(ui, "two")
 	sk.focus(ui, find)
 	sk.set_active_row(ui, find, one)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, one)
+	testing.expect_value(t, acc(sk.a11y_tree(ui), find).active, one)
 	testing.expect(t, strings.contains(sk.snapshot_text(ui, context.temp_allocator), "active=#one"), "tree shows the active row")
 	sk.set_active_row(ui, find, two)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, two)
+	testing.expect_value(t, acc(sk.a11y_tree(ui), find).active, two)
 	// A row that hides or goes is nobody's place.
 	sk.set_class(ui, two, "gone", true)
 	sk.add_stylesheet(ui, "t.css", ".gone { display: none }")
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, sk.Node{})
+	testing.expect_value(t, acc(sk.a11y_tree(ui), find).active, sk.Node{})
 	sk.set_active_row(ui, find, one)
 	sk.remove(ui, one)
 	sk.update(ui)
-	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, sk.Node{})
+	testing.expect_value(t, acc(sk.a11y_tree(ui), find).active, sk.Node{})
 	testing.expect(t, !strings.contains(sk.snapshot_text(ui, context.temp_allocator), "active="))
 }
 
@@ -810,7 +810,7 @@ a11y_splitter_is_a_thin_target :: proc(t: ^testing.T) {
 	}))
 	divide := sk.find(ui, "divide")
 	sk.set_range_value(ui, divide, 240, 200, 480)
-	a := acc(sk.accessibility_tree(ui), divide)
+	a := acc(sk.a11y_tree(ui), divide)
 	testing.expect_value(t, a.role, sk.Role.Splitter)
 	testing.expect_value(t, a.range, [3]f64{240, 200, 480})
 	testing.expect(t, strings.contains(sk.snapshot_text(ui, context.temp_allocator), "role=splitter value=240 min=200 max=480"))

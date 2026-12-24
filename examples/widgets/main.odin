@@ -192,7 +192,7 @@ main :: proc() {
 				// control (or of the window).
 				sk.open_popover_at(ui, app.actions, ev.pos)
 			case .Fill:
-				if !sk.valid(ui, ev.node) do continue
+				if !sk.is_valid(ui, ev.node) do continue
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("%d B", (ev.index * 7919) % 4096), class = "size"))
 			case .Action:
@@ -204,7 +204,7 @@ main :: proc() {
 					sk.set_slider_value(ui, app.volume, 40)
 					sk.set_text(ui, app.volume_value, "40")
 					draw_meter(app.meter, 40)
-					sk.set_selected(ui, app.size, 1)
+					sk.set_selected_index(ui, app.size, 1)
 					sk.close_dialog(ui, app.confirm)
 					sk.announce(ui, "Controls reset") // nothing on the screen says it
 				case .Ask_Save:
@@ -220,7 +220,7 @@ main :: proc() {
 					} else {
 						sk.open_popover(ui, app.actions, app.more)
 					}
-				case .Pick_Size: sk.set_selected(ui, app.size, ev.action.data)
+				case .Pick_Size: sk.set_selected_index(ui, app.size, ev.action.data)
 				case .Share:
 					if sk.is_popover_open(ui, app.share_pop) {
 						sk.close_popover(ui, app.share_pop)

@@ -110,7 +110,7 @@ deep_list :: proc(t: ^testing.T) {
 				evs := make([dynamic]sk.Node, context.temp_allocator)
 				for ev in ui.events do if ev.kind == .Fill do append(&evs, ev.node)
 				clear(&ui.events)
-				for n in evs do if sk.valid(ui, n) do sk.add(ui, n, sk.text("row"))
+				for n in evs do if sk.is_valid(ui, n) do sk.add(ui, n, sk.text("row"))
 			}
 		}
 		fill(ui)

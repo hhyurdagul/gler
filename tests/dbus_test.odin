@@ -607,7 +607,7 @@ dbus_answers_tree_requests :: proc(t: ^testing.T) {
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
 	defer sk.destroy(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	window := tree[0]
 	hello := sk.find(ui, "hello")
 	f.calls[0] = fb_obj_path(window.node)
@@ -1540,7 +1540,7 @@ dbus_cache_lists_every_object :: proc(t: ^testing.T) {
 	r := f.replies[0]
 	testing.expect_value(t, r.signature, "a((so)(so)(so)iiassusau)")
 	items := fb_items(r)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	if !testing.expect_value(t, len(items), len(tree) + 1) do return
 	root := items[0]
 	testing.expect(t, root.path == FB_ROOT && root.role == 75 && root.children == 1 && root.index == -1, "the application root first")
@@ -1703,7 +1703,7 @@ dbus_paragraph_selection_is_in_the_tree :: proc(t: ^testing.T) {
 	if !fb_run(t, &f, ui, script) do return
 	testing.expect(t, fb_reply_bool(f.replies[0]), "a selection in a paragraph")
 	a: sk.Accessible
-	for x in sk.accessibility_tree(ui) do if x.node == para do a = x
+	for x in sk.a11y_tree(ui) do if x.node == para do a = x
 	// The name is the text trimmed ("Hello paragraph"): characters 0 to 5
 	// of it are "Hello".
 	testing.expect_value(t, a.name, "Hello paragraph")
@@ -2115,7 +2115,7 @@ dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
 		}
 		sk.update(ui)
 		// What a fresh build says now, kept (its strings are the nodes').
-		fresh := sk.accessibility_tree(ui)
+		fresh := sk.a11y_tree(ui)
 		copied := make([]sk.Accessible, len(fresh), context.temp_allocator)
 		for a, k in fresh {
 			copied[k] = a
@@ -2178,7 +2178,7 @@ dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
 	src, upload := sk.find(ui, "src"), sk.find(ui, "upload")
 	sk.set_role(ui, src, .Tree_Item, 2)
 	sk.set_expanded(ui, src, true)
-	sk.set_item_selected(ui, src, true)
+	sk.set_row_selected(ui, src, true)
 	sk.set_range_value(ui, upload, 60)
 	sk.update(ui)
 	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}

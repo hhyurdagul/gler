@@ -96,7 +96,7 @@ posts_take :: proc(ui: ^UI) {
 			left += 1
 			continue
 		}
-		if q.owner != {} && !valid(ui, q.owner) do continue
+		if q.owner != {} && !is_valid(ui, q.owner) do continue
 		append(&ui.events, Event{kind = .Action, node = q.owner, action = q.action, source = .Post})
 	}
 	resize(&p.queue, left)

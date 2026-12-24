@@ -449,7 +449,7 @@ cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, labels := false) -> (data: []byte, ok: bool) {
 	canvas := render(ui, context.temp_allocator, labels)
 	if canvas.w == 0 && ui.size.x >= 1 && ui.size.y >= 1 do return nil, false // no memory for its pixels
-	if valid(ui, node) {
+	if is_valid(ui, node) {
 		r := snap(ui.nodes[node.index].rect)
 		canvas = raster.crop(&canvas, raster.Rect{r.x, r.y, r.w, r.h}, context.temp_allocator)
 	}

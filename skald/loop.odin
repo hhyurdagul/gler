@@ -20,7 +20,7 @@ App_Quit :: proc(ui: ^UI, app: rawptr)
 // freed after each call.
 //
 // `on_quit`, when given, is called once the app is ending (the window was
-// closed, the app called `request_quit`, a `quit` command, the end of a
+// closed, the app called `quit`, the command of that name, the end of a
 // commands file), before `ui` is destroyed: the nodes are all there to read,
 // so it is where an app saves its state and frees what it owns. In a
 // browser a page that goes away (`pagehide`: the tab closes, the page
@@ -67,8 +67,8 @@ app_quit :: proc(ui: ^UI) {
 //
 // Brings the UI up to date, draws the window, runs commands (from a commands
 // file or pipe, or the control socket), and blocks until there are events for
-// the app or the app should exit. Returns false to exit: after `quit`,
-// `request_quit`, closing the window (which the app may refuse: the
+// the app or the app should exit. Returns false to exit: after `quit` or the
+// command of that name, closing the window (which the app may refuse: the
 // Close_Request event), the end of the commands, or when nothing could ever
 // happen (no window and no commands).
 //
@@ -290,6 +290,6 @@ take_batch :: proc(ui: ^UI) -> bool {
 
 // Makes the next `wait` return false: the app ends, without a Close_Request,
 // whichever of its windows `ui` is (`close_window` closes one).
-request_quit :: proc(ui: ^UI) {
+quit :: proc(ui: ^UI) {
 	ui.main.quit = true
 }

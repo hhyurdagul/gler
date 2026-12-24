@@ -409,7 +409,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		p.result = "hidden"
 		if r := ui.nodes[i].rect; r.w > 0 && r.h > 0 && !hidden(ui, i) {
 			bring_into_view(ui, i)
-			if !valid(ui, node) do return {}, true // its update removed it: still "hidden"
+			if !is_valid(ui, node) do return {}, true // its update removed it: still "hidden"
 			if at, shown := aim_point(ui, i); shown {
 				p.result = "moved"
 				pointer_move(ui, at)

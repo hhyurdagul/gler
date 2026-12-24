@@ -549,6 +549,7 @@ Pointer_Batch :: struct {
 // Takes pointer motion to `pos`. Moves in a row merge into the last one; a
 // wheel input held back goes out first, so it scrolls what was under the
 // pointer when it turned.
+// Internal: may change in any release.
 pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 	if b.pending == .Wheel do pointer_batch_flush(ui, b)
 	b.pending, b.pos = .Move, pos
@@ -562,6 +563,7 @@ pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 // turns back, one anywhere else, or one after motion goes out after what
 // came before it. `precise`: the steps are a touchpad's (pointer_wheel); a
 // run merges only with turns of its own kind.
+// Internal: may change in any release.
 pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods: Mods = {}, precise := false) {
 	delta := delta
 	if mods == {.Shift} && delta.x == 0 do delta = {delta.y, 0}
@@ -574,6 +576,7 @@ pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods
 }
 
 // Acts on the held-back input, if any.
+// Internal: may change in any release.
 pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 	switch b.pending {
 	case .None:
@@ -1042,6 +1045,7 @@ window_set_fullscreen :: proc(ui: ^UI, on: bool) {
 // when the system had not answered the call before it, which asked for the
 // opposite: on Wayland SDL then drops this one, so it is repeated as the
 // answers come in (window_state_told).
+@(private)
 Asked_State :: struct {
 	on: bool,
 	at: time.Tick,

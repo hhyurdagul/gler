@@ -18,7 +18,7 @@ import raster "raster"
 // again or uploaded. Coordinates are canvas px from its top left; colors
 // straight alpha.
 
-// A canvas to draw into: from `add_canvas` or `canvas_of`. It stays valid
+// A canvas to draw into: from `add_canvas` or `find_canvas`. It stays valid
 // while its UI lives (add_image or add_rgba_image on its name puts other
 // pixels in it); the zero value draws nothing.
 Canvas :: struct {
@@ -43,7 +43,7 @@ add_canvas :: proc(ui: ^UI, name: string, w, h: int) -> (Canvas, string) {
 
 // The canvas named `name`: any image registered under it (add_canvas,
 // add_rgba_image, add_image). False when there is none.
-canvas_of :: proc(ui: ^UI, name: string) -> (Canvas, bool) {
+find_canvas :: proc(ui: ^UI, name: string) -> (Canvas, bool) {
 	p, ok := ui.images[name]
 	if !ok || p.w == 0 do return {}, false
 	return {ui, p}, true

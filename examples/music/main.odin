@@ -379,7 +379,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			if sk.is_key(ev, .Left) do seek_to(app, position(app) - SEEK_STEP_MS)
 			if sk.is_key(ev, .Right) do seek_to(app, position(app) + SEEK_STEP_MS)
 		case .Fill:
-			if !sk.valid(ui, ev.node) do continue
+			if !sk.is_valid(ui, ev.node) do continue
 			// The row Skald built is the clickable track row: it only
 			// takes its look, its cells and a class naming its track (so a
 			// commands file can find row N: `.lib-N`).

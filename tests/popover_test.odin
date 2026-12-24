@@ -314,7 +314,7 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.pointer_move(ui, middle(ui, "paste"))
 	testing.expect_value(t, focused_id(ui), "paste")
-	visible, _ := sk.select(ui, "#paste:focus-visible")
+	visible, _ := sk.find_all(ui, "#paste:focus-visible")
 	testing.expect(t, len(visible) == 0, "the pointer's focus shows no ring")
 	sk.pointer_move(ui, middle(ui, "more"))
 	testing.expect_value(t, focused_id(ui), "more")
@@ -371,7 +371,7 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	sk.key_down(ui, .Right)
 	sk.update(ui)
 	roles := make(map[string]sk.Accessible, context.temp_allocator)
-	for a in sk.accessibility_tree(ui) do if id := sk.node_id(ui, a.node); id != "" do roles[id] = a
+	for a in sk.a11y_tree(ui) do if id := sk.node_id(ui, a.node); id != "" do roles[id] = a
 	testing.expect_value(t, roles["ctx"].role, sk.Role.Menu)
 	testing.expect_value(t, roles["copy"].role, sk.Role.Menu_Item)
 	testing.expect(t, .Disabled in roles["cut"].states)
@@ -597,7 +597,7 @@ dropdown_type_ahead_and_pages :: proc(t: ^testing.T) {
 	clear(&ui.events)
 
 	highlight :: proc(ui: ^sk.UI) -> string {
-		found, _ := sk.select(ui, "#lang option.highlight")
+		found, _ := sk.find_all(ui, "#lang option.highlight")
 		return sk.get_text(ui, found[0]) if len(found) > 0 else ""
 	}
 	sk.key_down(ui, .Space)

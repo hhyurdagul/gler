@@ -49,7 +49,7 @@ Fuzz :: struct {
 	main:    ^sk.UI,
 	recs:    [dynamic]^Rec,
 	left:    int, // things to do before the app is quiet
-	ended:   bool, // request_quit
+	ended:   bool, // quit
 	log:     [dynamic]string,
 	failed:  bool,
 }
@@ -178,8 +178,8 @@ act :: proc(f: ^Fuzz, ui: ^sk.UI) {
 		sk.post(win, Msg.Widget, owner = sk.find(win, "keeps"))
 	case:
 		if rand.int_max(6) != 0 do break
-		say(f, "[%d] request_quit", me.id)
-		sk.request_quit(win)
+		say(f, "[%d] quit", me.id)
+		sk.quit(win)
 		f.ended = true
 	}
 }

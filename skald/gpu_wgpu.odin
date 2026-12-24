@@ -28,6 +28,7 @@ GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
 // else RGBA8Unorm, else another one that does not encode (sRGB would
 // brighten the already encoded colors), else the first offered (the colors
 // are off but the window shows), GPU_FORMAT when none is listed.
+// Internal: may change in any release.
 surface_format :: proc(formats: []wgpu.TextureFormat) -> wgpu.TextureFormat {
 	srgb :: proc(f: wgpu.TextureFormat) -> bool {
 		#partial switch f {

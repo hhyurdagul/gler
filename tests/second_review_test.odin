@@ -187,7 +187,7 @@ second_active_row_recycled :: proc(t: ^testing.T) {
 		sk.set_active_row(ui, find, row)
 		sk.scroll_to_row(ui, rows, 100)
 		fill(ui)
-		for a in sk.accessibility_tree(ui) do if a.node == find {
+		for a in sk.a11y_tree(ui) do if a.node == find {
 			if a.active != {} do testing.expectf(t, false, "%v: the field's active row is now %q", options, sk.get_text(ui, sk.children(ui, a.active)[0]))
 		}
 	}

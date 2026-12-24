@@ -248,7 +248,7 @@ removing_a_node_drops_its_unhandled_events :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(kinds), 2)
 	testing.expect_value(t, kinds[0], sk.Event_Kind.Action)
 	testing.expect_value(t, kinds[1], sk.Event_Kind.Key)
-	for ev in sk.poll(ui) do if ev.kind == .Action do testing.expect(t, sk.valid(ui, ev.node))
+	for ev in sk.poll(ui) do if ev.kind == .Action do testing.expect(t, sk.is_valid(ui, ev.node))
 }
 
 // Disabling a node ends the drag or selection in progress on it: enabling it

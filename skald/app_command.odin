@@ -70,7 +70,7 @@ add_app_command :: proc(ui: ^UI, c: App_Command, loc := #caller_location) {
 	for n in COMMAND_NAMES do if n == c.name do fmt.panicf("skald: '%s' is a built-in command", c.name, loc = loc)
 	if app_command(ui, c.name) != nil do fmt.panicf("skald: the app has a command '%s' already", c.name, loc = loc)
 	if ui.commands == nil do ui.commands = make([dynamic]App_Command, ui.allocator)
-	for k := len(ui.commands) - 1; k >= 0; k -= 1 do if o := ui.commands[k].owner; o != {} && !valid(ui, o) {
+	for k := len(ui.commands) - 1; k >= 0; k -= 1 do if o := ui.commands[k].owner; o != {} && !is_valid(ui, o) {
 		free_app_command(ui, ui.commands[k])
 		ordered_remove(&ui.commands, k)
 	}
@@ -86,7 +86,7 @@ free_app_command :: proc(ui: ^UI, c: App_Command) {
 // The app's command `name`, nil when it has none (or its owner is gone).
 @(private)
 app_command :: proc(ui: ^UI, name: string) -> ^App_Command {
-	for &c in ui.commands do if c.name == name && (c.owner == {} || valid(ui, c.owner)) do return &c
+	for &c in ui.commands do if c.name == name && (c.owner == {} || is_valid(ui, c.owner)) do return &c
 	return nil
 }
 

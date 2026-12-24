@@ -88,7 +88,7 @@ main :: proc() {
 	sk.loop(ui, selected, proc(ui: ^sk.UI, selected: ^^sk.Node, events: []sk.Event) {
 		for ev in events {
 			_ = sk.action(ev, Msg) or_continue
-			if sk.valid(ui, selected^^) do sk.set_class(ui, selected^^, "selected", false)
+			if sk.is_valid(ui, selected^^) do sk.set_class(ui, selected^^, "selected", false)
 			selected^^ = sk.find(ui, fmt.tprintf("blk%d", ev.action.data * 7 % DOC_BLOCKS))
 			sk.set_class(ui, selected^^, "selected", true)
 		}

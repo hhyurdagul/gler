@@ -68,11 +68,11 @@ pick_folder :: proc(ui: ^UI, msg: $T, data := 0, owner := Node{}) where intrinsi
 
 // Asks where to save, proposing `name`: one file in the event, to give to
 // `write_file` with what goes in it.
-pick_save :: proc(ui: ^UI, msg: $T, name := "", filters: []File_Filter = nil, data := 0, owner := Node{}) where intrinsics.type_is_enum(T) {
+pick_save_file :: proc(ui: ^UI, msg: $T, name := "", filters: []File_Filter = nil, data := 0, owner := Node{}) where intrinsics.type_is_enum(T) {
 	file_dialog(ui, {kind = .Save, action = make_action(msg, data), owner = owner, name = name, filters = filters})
 }
 
-// Writes `data` to the file `pick_save` gave: at its path, or in a browser
+// Writes `data` to the file `pick_save_file` gave: at its path, or in a browser
 // as a download of that name. Returns why it could not, "" when it did.
 @(require_results)
 write_file :: proc(f: User_File, data: []byte) -> string {
@@ -113,8 +113,8 @@ file_dialog :: proc(ui: ^UI, want: File_Request) {
 file_dialog_end :: proc(ui: ^UI, files: []User_File, err := "") {
 	r := &ui.file_request
 	if !r.active do return
-	defer file_request_free(ui) // last: `files` may name what it holds (a browser's pick_save)
-	if r.owner != {} && !valid(ui, r.owner) do return
+	defer file_request_free(ui) // last: `files` may name what it holds (a browser's pick_save_file)
+	if r.owner != {} && !is_valid(ui, r.owner) do return
 	ev := Event{kind = .Action, node = r.owner, action = r.action, source = .Files, text = clone(err, ui.allocator)}
 	if len(files) > 0 {
 		ev.files = make([]User_File, len(files), ui.allocator)

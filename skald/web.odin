@@ -1079,7 +1079,7 @@ skald_shutdown :: proc "c" () {
 @(private)
 web_next_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
-	// A quit (the `quit` command, request_quit) is carried out by the next
+	// A quit (`quit`, the command of that name) is carried out by the next
 	// frame (skald_frame): it comes at once, not with whatever wakes the
 	// page next.
 	if ui.quit || len(ui.events) > 0 || posts_waiting(ui) || len(ui.pending) > 0 || run_ready(ui) do return 0

@@ -184,7 +184,7 @@ link:hover { text-decoration-color: #00ff00 }
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s3")).color, sk.Color{255, 0, 0, 255})
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s4")).color, sk.Color{0, 0, 0, 255})
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "p")).background, sk.Color{0xee, 0xee, 0xee, 255})
-	sel, err := sk.select(ui, "#p span")
+	sel, err := sk.find_all(ui, "#p span")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(sel), 4)
 }
@@ -240,7 +240,7 @@ spans_edit_lays_out_the_paragraph :: proc(t: ^testing.T) {
 spans_accessibility :: proc(t: ^testing.T) {
 	ui := para_ui()
 	defer sk.destroy(ui)
-	tree := sk.accessibility_tree(ui)
+	tree := sk.a11y_tree(ui)
 	p, l := sk.find(ui, "p"), sk.find(ui, "l")
 	pk, lk := -1, -1
 	for a, k in tree {

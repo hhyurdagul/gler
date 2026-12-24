@@ -276,7 +276,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 			blur(ui)
 		}
 		// Focus moving can remove it (a popover closing on blur).
-		if !valid(ui, tn) || .Disabled in ui.nodes[t].flags {
+		if !is_valid(ui, tn) || .Disabled in ui.nodes[t].flags {
 			ui.pressed = {} // the release acts on nothing
 			return
 		}
@@ -423,12 +423,12 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	if ui.press_clicks == 2 && press != 0 && !in_titlebar(ui, press) {
 		if t := event_target(ui, hit); t != 0 && t == event_target(ui, press) && .Disabled not_in ui.nodes[t].flags do double = handle(ui, t)
 	}
-	defer if valid(ui, double) do append(&ui.events, Event{kind = .Double_Click, node = double, pos = pos, mods = mods})
+	defer if is_valid(ui, double) do append(&ui.events, Event{kind = .Double_Click, node = double, pos = pos, mods = mods})
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
 		pressed_node := handle(ui, press)
 		emit_action(ui, target, mods = mods)
 		// Choosing a dropdown's option removes its popup, and the node with it.
-		if !valid(ui, pressed_node) do return
+		if !is_valid(ui, pressed_node) do return
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
@@ -655,11 +655,11 @@ drag :: proc(ui: ^UI, from, to: [2]f32) {
 click_point :: proc(ui: ^UI, node: Node) -> (center: [2]f32, result: Click_Result) {
 	i := node.index
 	update(ui)
-	if !valid(ui, node) do return {}, .Hidden
+	if !is_valid(ui, node) do return {}, .Hidden
 	r := ui.nodes[i].rect
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return {}, .Hidden
 	bring_into_view(ui, i)
-	if !valid(ui, node) do return {}, .Hidden
+	if !is_valid(ui, node) do return {}, .Hidden
 	shown: bool
 	center, shown = aim_point(ui, i)
 	if !shown do return {}, .Hidden // outside the window
