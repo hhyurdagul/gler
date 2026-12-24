@@ -2,6 +2,7 @@ package skald_tests
 
 import "core:fmt"
 import "core:math"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import sk "../skald"
@@ -657,4 +658,33 @@ vertical_flex_items_match_chromium :: proc(t: ^testing.T) {
 		{"vertical_block_size_not_definite", "#n{writing-mode:vertical-lr} #a{writing-mode:horizontal-tb;align-self:center} #b{height:27px;flex:0.3;padding:4px}", "r(n(a(b\"incremental\")))", {{"r", {0, 0, 780, 28}}, {"n", {0, 0, 780, 28}}, {"a", {0, 0, 85.469, 28}}, {"b", {0, 0, 85.469, 28}}}},
 		{"vertical_stretched_adds_its_content", "#n{flex-direction:row;height:215px;flex:0 1 50px} #a{writing-mode:vertical-rl}", "r(n(a))", {{"r", {0, 0, 780, 50}}, {"n", {0, 0, 780, 50}}, {"a", {0, 0, 0, 50}}}},
 	})
+}
+
+// scroll_to_row on a variable, recycling list keeps the row at its edge
+// until the rows are filled: they were taken as measured with the content
+// of the rows they showed before.
+@(test)
+recycling_list_seeks_past_its_old_rows :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 200})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable, .Recycle}))
+	fill :: proc(ui: ^sk.UI) {
+		sk.update(ui)
+		for ev in sk.poll(ui) do if ev.kind == .Fill {
+			if sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.text(""))
+			sk.set_text(ui, sk.children(ui, ev.node)[0], strings.repeat("word ", 1 + ev.index * 7 % 23, context.temp_allocator))
+		}
+		clear(&ui.events)
+		sk.update(ui)
+	}
+	fill(ui)
+	for row in 5 ..< 60 {
+		sk.scroll_to_row(ui, log, row / 2)
+		fill(ui)
+		sk.scroll_to_row(ui, log, row)
+		for _ in 0 ..< 4 do fill(ui)
+		top, height, _ := sk.list_row_span(ui, log, row)
+		scroll := f64(sk.scroll_offset(ui, log).y)
+		testing.expectf(t, top >= scroll - 1 && top + height <= scroll + 201, "row %d at %v, %v tall, in the view at %v", row, top, height, scroll)
+	}
 }

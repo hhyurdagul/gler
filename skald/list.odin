@@ -550,6 +550,8 @@ list_seek :: proc(ui: ^UI, i: u32) {
 	// Settled once the rows around it are built and measured.
 	done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last
 	for k in st.first ..< min(st.last, st.count) do done &&= st.measured[k] >= 0
+	// (A recycled row the app has yet to fill measured as its old content.)
+	for ev in ui.events do done &&= ev.kind != .Fill || ui.nodes[ev.node.index].parent != i
 	if done do st.goto_row = 0
 }
 
