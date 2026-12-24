@@ -123,3 +123,41 @@ review_render_posts_do_not_hold_back_the_window :: proc(t: ^testing.T) {
 	testing.expect_value(t, ui.size, [2]f32{240, 120})
 	testing.expect_value(t, window_differs(ui), 0)
 }
+
+// A partial CPU frame draws what reaches the damage, groups and filtered
+// boxes among it, and shows what a whole one would.
+@(test)
+cpu_partial_frames_with_groups_and_filters :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `
+:root { background: linear-gradient(#fff, #cdf) }
+#root { width: 100%; height: 100% }
+.b { position: absolute; width: 60px; height: 40px; background: #c43 }
+.b.on { background: #3a5 }
+#blur { left: 10px; top: 10px; filter: blur(5px) }
+#shadow { left: 50px; top: 30px; filter: drop-shadow(30px 20px 4px #000) }
+#fade { left: 100px; top: 20px; opacity: .5; border-radius: 12px }
+#in { position: static; width: 30px; height: 20px; mix-blend-mode: multiply; margin: 5px }
+#glass { left: 80px; top: 60px; backdrop-filter: blur(4px); background: #fff4 }
+#mask { left: 20px; top: 90px; mask: linear-gradient(90deg, #000, transparent); clip-path: circle(30px) }
+#plain { left: 150px; top: 100px }`)
+	if ui == nil do return
+	defer close_window(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "blur", class = "b"),
+		sk.col(id = "shadow", class = "b"),
+		sk.col(id = "fade", class = "b", children = {sk.col(id = "in", class = "b")}),
+		sk.col(id = "glass", class = "b"),
+		sk.col(id = "mask", class = "b"),
+		sk.col(id = "plain", class = "b"),
+	}))
+	turns(ui)
+	testing.expect_value(t, window_differs(ui), 0)
+	for id in ([]string{"plain", "blur", "in", "shadow", "mask", "fade", "plain", "blur"}) {
+		partial := ui.perf.partial
+		n := sk.find(ui, id)
+		sk.set_class(ui, n, "on", !sk.has_class(ui, n, "on"))
+		turns(ui)
+		testing.expectf(t, ui.perf.partial > partial, "%s: the frame was drawn whole", id)
+		testing.expectf(t, window_differs(ui) == 0, "%s: %d px differ from a whole frame", id, window_differs(ui))
+	}
+}

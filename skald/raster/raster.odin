@@ -30,6 +30,21 @@ Canvas :: struct {
 	shape_radii: Radii,
 	shape_inv:   Affine,
 	outer:       []Clip_Ready, // the shaped clips around the shape, which cut too
+	area:        [4]int, // drawing is limited to it too (as clip); zero: all of the canvas
+	stride:      int,    // of `pixels` where they hold a part of the canvas (a group's buffer); 0: all of it, `w` to a row
+	offset:      int,    // the part's first pixel's index, had it all of the canvas at that stride
+}
+
+// Where the canvas pixel (x, y) is in `pixels`.
+px_at :: #force_inline proc(c: ^Canvas, x, y: int) -> int {
+	return y * (c.stride if c.stride > 0 else c.w) + x - c.offset
+}
+
+// Makes `buffer` (at least the area's px) the pixels of the canvas in `area`,
+// what drawing is limited to now.
+set_layer :: proc(c: ^Canvas, buffer: [][4]u8, area: [4]int) {
+	c.pixels, c.area, c.stride = buffer, area, area[2] - area[0]
+	c.offset = area[1] * c.stride + area[0]
 }
 
 // A rounded rect in the space `xf` maps to canvas px: a shaped clip.
@@ -210,11 +225,12 @@ clear_clip :: proc(c: ^Canvas) {
 	c.clipped = false
 }
 
-// Drawable area: the canvas, or its intersection with the clip.
+// Drawable area: the canvas (or `area`), or its intersection with the clip.
 @(private)
 drawable :: proc(c: ^Canvas) -> (x0, y0, x1, y1: int) {
-	if !c.clipped do return 0, 0, c.w, c.h
-	return max(c.clip[0], 0), max(c.clip[1], 0), min(c.clip[2], c.w), min(c.clip[3], c.h)
+	a := c.area if c.area != {} else {0, 0, c.w, c.h}
+	if !c.clipped do return a[0], a[1], a[2], a[3]
+	return max(c.clip[0], a[0]), max(c.clip[1], a[1]), min(c.clip[2], a[2]), min(c.clip[3], a[3])
 }
 
 // Corner radii, (x, y) each: top-left, top-right, bottom-right, bottom-left.
@@ -342,7 +358,7 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 		inside := y >= fy0 && y < fy1 && fx0 < fx1
 		for x := x0; x < x1; x += 1 {
 			if inside && x == fx0 {
-				row := c.pixels[y * c.w + fx0:][:fx1 - fx0]
+				row := c.pixels[px_at(c, fx0, y):][:fx1 - fx0]
 				if fill[3] >= 1 {
 					for &p in row do p = solid
 				} else {
@@ -368,7 +384,7 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 			} else {
 				src += border * (cov_out - cov_in)
 			}
-			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, clip_mask(c, px, py))
+			if src[3] > 0 do blend(&c.pixels[px_at(c, x, y)], src, clip_mask(c, px, py))
 		}
 	}
 }
@@ -469,7 +485,7 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 	lut := text_table(text_level(color)) if !linear else nil
 	if c.moved && !device {
 		x0, y0, x1, y1 := span(c, Rect{f32(x), f32(y), f32(w), f32(h)})
-		at :: proc(mask: []u8, w, h, mx, my: int, lut: ^[256]u8) -> f32 {
+		texel :: proc(mask: []u8, w, h, mx, my: int, lut: ^[256]u8) -> f32 {
 			if mx < 0 || my < 0 || mx >= w || my >= h do return 0
 			v := mask[my * w + mx]
 			return f32(lut[v] if lut != nil else v)
@@ -481,22 +497,22 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 				ux, vy := math.floor(u), math.floor(v)
 				fx, fy := u - ux, v - vy
 				mx, my := int(ux), int(vy)
-				top := at(mask, w, h, mx, my, lut) * (1 - fx) + at(mask, w, h, mx + 1, my, lut) * fx
-				bottom := at(mask, w, h, mx, my + 1, lut) * (1 - fx) + at(mask, w, h, mx + 1, my + 1, lut) * fx
+				top := texel(mask, w, h, mx, my, lut) * (1 - fx) + texel(mask, w, h, mx + 1, my, lut) * fx
+				bottom := texel(mask, w, h, mx, my + 1, lut) * (1 - fx) + texel(mask, w, h, mx + 1, my + 1, lut) * fx
 				a := (top * (1 - fy) + bottom * fy) / 255
-				if a > 0 do blend(&c.pixels[cy * c.w + cx], col, a * clip_mask(c, f32(cx) + 0.5, f32(cy) + 0.5))
+				if a > 0 do blend(&c.pixels[px_at(c, cx, cy)], col, a * clip_mask(c, f32(cx) + 0.5, f32(cy) + 0.5))
 			}
 		}
 		return
 	}
 	cx0, cy0, cx1, cy1 := drawable(c)
 	for my in max(0, cy0 - y) ..< min(h, cy1 - y) {
-		row := (y + my) * c.w
+		row := px_at(c, x, y + my)
 		for mx in max(0, cx0 - x) ..< min(w, cx1 - x) {
 			a := mask[my * w + mx]
 			if lut != nil do a = lut[a]
 			if a == 0 do continue
-			blend(&c.pixels[row + x + mx], col, f32(a) / 255 * clip_mask(c, f32(x + mx) + 0.5, f32(y + my) + 0.5))
+			blend(&c.pixels[row + mx], col, f32(a) / 255 * clip_mask(c, f32(x + mx) + 0.5, f32(y + my) + 0.5))
 		}
 	}
 }
@@ -531,7 +547,7 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 			col := sample_level(&m0, level, {q.x * sx, q.y * sy}, sub)
 			if mix > 0 do col += (sample_level(&m1, level + 1, {q.x * sx, q.y * sy}, sub) - col) * mix
 			col *= o
-			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
+			if col[3] > 0 do blend(&c.pixels[px_at(c, x, y)], col, cov * clip_mask(c, px, py))
 		}
 	}
 }
@@ -840,7 +856,7 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 			} else {
 				a *= 1 - coverage_m(s.box, s.box_radii, p.x, p.y, m)
 			}
-			if a > 0 do blend(&c.pixels[y * c.w + x], col, a * clip_mask(c, px, py))
+			if a > 0 do blend(&c.pixels[px_at(c, x, y)], col, a * clip_mask(c, px, py))
 		}
 	}
 }

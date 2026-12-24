@@ -105,7 +105,7 @@ fill_polygon :: proc(c: ^Canvas, edges: [][4]f32, evenodd: bool, color: [4]u8, o
 	for y in y0 ..< y1 do for x in x0 ..< x1 {
 		px, py := f32(x) + 0.5, f32(y) + 0.5
 		cov := polygon_coverage(edges, evenodd, local(c, px, py), ramp_of(c.inv)) * clip_mask(c, px, py)
-		if cov > 0 do blend(&c.pixels[y * c.w + x], col, cov)
+		if cov > 0 do blend(&c.pixels[px_at(c, x, y)], col, cov)
 	}
 }
 
