@@ -64,3 +64,24 @@ review_render_container_calcs_in_lists_survive_a_sweep :: proc(t: ^testing.T) {
 	testing.expectf(t, worst == 0, "(%d,%d): %v, then %v", at % first.w, at / first.w, first.pixels[at], last.pixels[at])
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c0")).w, 40)
 }
+
+// A large blur's pyramid reaches past the box: in a small window its levels
+// are larger than the window, and so must the GPU's textures of them be.
+@(test)
+review_render_gpu_large_blur_in_a_small_window_matches_cpu :: proc(t: ^testing.T) {
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	for css in ([]string {
+		`#a { filter: blur(20px) }`,
+		`#a { filter: blur(60px) }`,
+		`#a { filter: blur(300px) }`,
+		`#a { filter: drop-shadow(4px 3px 25px #00f) }`,
+		`#b { backdrop-filter: blur(24px) }`,
+	}) {
+		ui := new_ui(`:root { background: #fff } #a { width: 30px; height: 34px; background: #f00 } #b { width: 30px; height: 20px; margin-top: -25px; opacity: 0.9 }`, {40, 44})
+		defer sk.destroy(ui)
+		sk.add_stylesheet(ui, "more.css", css)
+		sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+		if _, ok := gpu_matches_cpu(t, ui, css, s = &s); !ok do return
+	}
+}
