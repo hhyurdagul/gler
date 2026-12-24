@@ -20,8 +20,8 @@ Instance :: struct {
 }
 
 // How long discovery waits for one socket to accept before calling the app
-// busy, and how long startup and shutdown wait for another process that is
-// reaping or opening the same path.
+// busy, and how long startup waits for another process that is reaping,
+// opening or closing the same path.
 @(private)
 PROBE_MS :: 1000
 @(private)
@@ -71,16 +71,15 @@ scan_instances :: proc(dir, program: string, only_pid: int, probe_ms: int) -> []
 }
 
 // Removes the socket at `path` if it is still the stale one `seen` (no
-// listener). Under the path's lock, which every opener holds from before
-// its bind until it listens: a socket that was just bound refuses
-// connections too, and must not be taken for a dead one.
+// listener). Under the path's lock, which the app of a socket holds as long as
+// it lives.
 @(private)
 reap_stale :: proc(path: string, seen: File_Id, probe_ms: int) -> bool {
 	lock, locked := lock_path(path, 0)
 	if !locked do return false // someone is opening or closing it right now
-	defer unlock_path(&lock)
+	defer unlock_path(&lock, path)
 	if now, kind := socket_file(path); kind != .Socket || now != seen do return false
-	fd, res, _ := dial(path, probe_ms)
+	fd, res, _ := dial(path, probe_ms, mine = true)
 	if res == .Connected do socket_close(fd)
 	if res != .Refused do return false
 	return remove_socket_file(path)

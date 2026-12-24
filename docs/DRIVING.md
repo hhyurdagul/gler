@@ -51,12 +51,12 @@ with several it lists them and `--pid N` picks one (`ctl list` shows them
 too; with `--pid` only that instance's socket is touched). Before sending
 anything `ctl` checks that the process at the other end of the socket runs as
 your user (`SO_PEERCRED`, `getpeereid`) and refuses otherwise. A socket left
-by a crashed app (it exists, nothing listens: connecting is refused) is
-removed when `ctl` looks or when an app starts on its path; a path that is
-not a socket is never removed, and neither is a socket whose app is merely
-busy (a connection that is not accepted in time is a timeout, not a stale
-socket). Opening and removing a path are serialized with a lock file next to
-it (`PATH.lock`, gone again afterwards). `run` and tests (`Config.no_window`)
+by a crashed app is removed when `ctl` looks or when an app starts on its
+path; a path that is not a socket is never removed, and neither is a socket
+whose app is merely busy: an app holds a lock on a file next to its socket
+(`PATH.lock`) as long as it lives, and only a socket that refuses connections
+and whose lock is free is a crashed app's (macOS and Windows refuse a
+connection to a busy app too). `run` and tests (`Config.no_window`)
 open no socket.
 
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
@@ -69,7 +69,10 @@ connection's credentials), and `--control PATH` together with `--no-control`
 is a usage error.
 
 Limits, so one peer cannot make the app hold memory or stall: at most 32
-connections are open (more are closed at once); a command line is at most
+connections are open (past them the oldest client that is done sending and
+only waits, in a `wait`, is told so and gives its place to the new one;
+without such a one the new one is told that there are too many); an app that
+is out of file descriptors tries to take the next connection every 250 ms; a command line is at most
 1 MiB (a longer one is detected while it arrives and drops the connection);
 at most 2 MiB of a client's unread commands are buffered (the rest waits in
 the kernel, holding the peer back); a client whose unsent replies pass 256 KiB
@@ -87,7 +90,9 @@ A command is a line ending in a newline. A client that closes or stops
 sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still
 gets every command it finished answered (when it can still read), one it left
 half-written is dropped, and the app closes the connection after the last
-reply. An app that ends waits up to a second for its clients to take the
+reply. One that closes without reading its replies has every command it
+finished run all the same, but for those that only reply (`tree`, `expect`):
+end with a `wait` or an `expect` you read the reply of to know that they are done. An app that ends waits up to a second for its clients to take the
 replies they have coming.
 
 Any program can connect and speak the same lines; `ctl` is one such
@@ -108,7 +113,10 @@ $ ./build/counter ctl quit
 On Windows (10 version 1803 or later) all of this works the same, also over a
 Unix socket. The default sockets are in `%LOCALAPPDATA%\skald`, which other
 users cannot open; for a `--control PATH` somewhere else, the app checks each
-connection and answers only processes of your user.
+connection and answers only processes of your user. It finds out whose a
+connection is by looking the client's process up, so a client stays until it
+has its reply: one that sent its commands and ended before the app took the
+connection is turned away, commands and all.
 
 With a window open, `size W H` asks the window manager for that size; the
 reply has the size the window really got (a tiling compositor may refuse).
@@ -199,8 +207,9 @@ it is `inert` there, as it is to the mouse.
 ## Batches: `run`
 
 `run` reads all of FILE (or stdin when no FILE is given), runs the commands
-in order and exits when they end or one fails. Each reply goes to stdout as
-one JSON line; the summary and the failure go to stderr (keep your app's own
+in order and exits when they end or one fails (status 1). An app that quits
+by itself (not for a `quit` or `window close`) with commands left fails at the first of those: it was not run.
+Each reply goes to stdout as one JSON line; the summary and the failure go to stderr (keep your app's own
 prints on stderr too).
 
 ```text

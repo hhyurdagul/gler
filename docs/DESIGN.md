@@ -855,7 +855,8 @@ been run.
   (`widget_for`) and on to the ones around it until one consumes the event
   (`widget_dispatch`); what none does is the app's. The order of events
   holds: a batch for the app ends where a widget's event follows, and the
-  next one starts after it. `raise` reports to the widgets around and the
+  next one starts after it (but rows to fill come together, or a list in a
+  widget would take a batch and an update a row). `raise` reports to the widgets around and the
   app with the app's own enum (`make_action`). A timer or a post with an
   `owner` is about that node, so it reaches its widget and goes when the
   node does. A widget that removes itself in its handler is freed when that

@@ -74,6 +74,27 @@ run_finish :: proc(ui: ^UI) {
 	}
 }
 
+// The app ends. When it did so by itself with commands left, the run failed:
+// what they were to do or check did not happen. (`window close` asks for the
+// end as `quit` does.)
+@(private)
+run_ended :: proc(ui: ^UI) {
+	r := &ui.run
+	if !r.active || !ui.quit do return
+	after := r.current
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	line, more := run_next_line(r)
+	words, _ := split_words(after)
+	if !more || (len(words) == 2 && words[0] == "window" && words[1] == "close") {
+		run_finish(ui)
+		return
+	}
+	at, left := r.line_no, 1
+	for _ in run_next_line(r) do left += 1
+	r.line_no, r.current = at, line
+	run_reply(ui, Reply{error = fmt.tprintf("not run, nor the %d after it: the app quit after '%s'", left - 1, after) if left > 1 else fmt.tprintf("not run: the app quit after '%s'", after)})
+}
+
 @(private)
 run_ready :: proc(ui: ^UI) -> bool {
 	return ui.run.active && !ui.run.waiting

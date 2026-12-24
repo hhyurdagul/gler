@@ -345,3 +345,75 @@ review_system_wait_of_a_broken_client_is_dropped :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.control.clients), 0)
 	testing.expect_value(t, len(ui.waiting), 0)
 }
+
+// Removing many nodes looks at the events queued once, not once a node, and
+// keeps the ones about others in order.
+@(test)
+review_system_clearing_nodes_with_events_queued :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	N :: 12_000
+	rows := make([]sk.Desc, N, context.temp_allocator)
+	for &r in rows do r = sk.button("x", Rs_Msg.Go)
+	list := sk.mount(ui, sk.col(children = rows))
+	keep := sk.mount(ui, sk.button("keep", Rs_Msg.Tick))
+	kids := sk.children(ui, list)
+	for k in kids do append(&ui.events, sk.Event{kind = .Change, node = k})
+	append(&ui.events, sk.Event{kind = .Key, node = kids[3]}, sk.Event{kind = .Change, node = keep}, sk.Event{kind = .Close_Request})
+	start := time.tick_now()
+	sk.clear_children(ui, list)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 300 * time.Millisecond, "took %v", took)
+	if testing.expect_value(t, len(ui.events), 3) {
+		testing.expect_value(t, ui.events[0].kind, sk.Event_Kind.Key)
+		testing.expect_value(t, ui.events[1].node, keep)
+		testing.expect_value(t, ui.events[2].kind, sk.Event_Kind.Close_Request)
+	}
+}
+
+// The rows of a list inside a widget come to the app together, not one a
+// `wait`; those the widget fills itself do not come.
+@(test)
+review_system_list_in_a_widget_fills_at_once :: proc(t: ^testing.T) {
+	State :: struct {fills: int}
+	ui := sk.create({size = {300, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = "scroll #l 500\nscroll #l 900"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", "#l { height: 400px }")
+	seen: State
+	Seen :: struct {to: ^State}
+	st := Seen{&seen}
+	sk.mount(ui, sk.widget(sk.list(1000, 20, id = "l"), &st, proc(ui: ^sk.UI, node: sk.Node, s: ^Seen, ev: sk.Event) -> bool {
+		if ev.kind == .Fill do s.to.fills += 1
+		return ev.kind == .Fill && ev.index % 7 == 3 // some it fills itself
+	}))
+	waits, fills := 0, 0
+	for sk.wait(ui) {
+		waits += 1
+		for ev in sk.poll(ui) do if ev.kind == .Fill {
+			testing.expect(t, sk.valid(ui, ev.node) && ev.index % 7 != 3)
+			fills += 1
+			sk.add(ui, ev.node, sk.text(fmt.tprint(ev.index)))
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, fills > 40 && seen.fills > fills, "%d of %d rows", fills, seen.fills)
+	testing.expectf(t, waits < 12, "%d waits for %d rows", waits, fills)
+}
+
+// An app that quits by itself with commands left did not do what the file
+// asks: the run fails, and says where. Quitting at the last one is fine.
+@(test)
+review_system_run_reports_an_app_that_quits_early :: proc(t: ^testing.T) {
+	run :: proc(commands: string) -> string {
+		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "f.txt"})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(children = {sk.button("Quit", Rs_Msg.Go, id = "end"), sk.button("x", Rs_Msg.Tick, id = "x")}))
+		for sk.wait(ui) do for ev in sk.poll(ui) do if m, ok := sk.action(ev, Rs_Msg); ok && m == .Go do sk.request_quit(ui)
+		return strings.clone(sk.run_failure(ui), context.temp_allocator)
+	}
+	testing.expect_value(t, run("click #x\nclick #end\n\n# later\nexpect #x y\nclick #x\n"), "f.txt:5: expect #x y: not run, nor the 1 after it: the app quit after 'click #end'")
+	testing.expect_value(t, run("click #end\nclick #x"), "f.txt:2: click #x: not run: the app quit after 'click #end'")
+	testing.expect_value(t, run("click #x\nclick #end\n\n"), "")
+	testing.expect_value(t, run("window close\nclick #x"), "") // asked for, as
+	testing.expect_value(t, run("quit\nclick #x"), "")
+}

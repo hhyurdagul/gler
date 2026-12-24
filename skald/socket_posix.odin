@@ -26,6 +26,11 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	return {fd = s if events != {} else NO_SOCKET, events = events}
 }
 
+// A connection's hangup says that its peer closed it, not only that it is
+// done sending (macOS reports that so too).
+@(private)
+HANGUP_IS_GONE :: ODIN_OS == .Linux
+
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool, // the peer is gone; there may still be bytes to read
@@ -98,6 +103,9 @@ socket_path_fits :: proc(path: string) -> bool {
 // Makes the socket file at `path` (which must not exist yet).
 socket_bind :: proc(s: Socket, path: string) -> bool {
 	addr, ok := socket_address(path)
+	// The mode of the file bind makes is the socket's on Linux: closed to
+	// others from the start, without touching the path after.
+	when ODIN_OS == .Linux do if posix.fchmod(s, {.IRUSR, .IWUSR}) != .OK do return false
 	return ok && posix.bind(s, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK
 }
 
@@ -271,27 +279,37 @@ private_dir :: proc(dir: string, create: bool) -> string {
 }
 
 // Closes the socket file `id` just bound at `path` to everyone but this
-// user: only you can drive the app. "" when done, else why not. chmod after
-// bind, not umask around it: umask is process-wide and would strip
-// permissions from files other threads create meanwhile. The default
-// directory is closed to others, so nobody gets in before it.
+// user: only you can drive the app. "" when done, else why not. After bind,
+// not umask around it: umask is process-wide and would strip permissions
+// from files other threads create meanwhile. The default directory is closed
+// to others, so nobody gets in before it. (Linux: socket_bind did it.) A link
+// put at the path meanwhile is not followed.
 @(private)
 close_socket_file_to_others :: proc(path: string, id: File_Id) -> string {
-	if posix.chmod(cstr(path), {.IRUSR, .IWUSR}) != .OK do return fmt.tprintf("chmod: %s", posix.strerror())
+	when ODIN_OS != .Linux do if posix.fchmodat(posix.AT_FDCWD, cstr(path), {.IRUSR, .IWUSR}, {.SYMLINK_NOFOLLOW}) != .OK do return fmt.tprintf("chmod: %s", posix.strerror())
 	st: posix.stat_t
 	if posix.lstat(cstr(path), &st) != .OK || (File_Id{u64(st.st_dev), u64(st.st_ino)}) != id do return "the socket was replaced while it was being set up"
 	if st.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} do return "the socket is not private to this user"
 	return ""
 }
 
-// What the lock file of a path protects: no two processes open, reap or
-// close the same socket path at once. flock is per open file, so it also
+// The lock file of a socket path: an app holds it from before it binds the
+// socket until it closed it, so a socket is dead only when its lock can be
+// had. (Not when connecting is refused: macOS and Windows refuse a
+// connection to a busy app, whose queue is full, as they do one to a dead
+// socket.) A crash lets go of it. flock is per open file, so it also
 // separates two apps of one process.
 @(private)
 Path_Lock :: struct {
-	fd:   posix.FD,
-	path: cstring,
+	fd: posix.FD,
 }
+
+@(private = "file")
+LOCK_SH :: 1
+@(private = "file")
+LOCK_EX :: 2
+@(private = "file")
+LOCK_NB :: 4
 
 foreign import libc "system:c"
 
@@ -306,9 +324,7 @@ foreign libc {
 // file at the path: else its holder released it between our open and lock.
 @(private)
 lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
-	LOCK_EX :: 2
-	LOCK_NB :: 4
-	lp := cstr(strings.concatenate({path, ".lock"}, context.temp_allocator))
+	lp := lock_file(path)
 	deadline := monotonic_ms() + i64(wait_ms)
 	for {
 		fd := posix.open(lp, {.CREAT, .RDWR, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
@@ -316,7 +332,7 @@ lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 		if c_flock(c.int(fd), LOCK_EX | LOCK_NB) == 0 {
 			held, linked: posix.stat_t
 			if posix.fstat(fd, &held) == .OK && posix.lstat(lp, &linked) == .OK && held.st_ino == linked.st_ino && held.st_dev == linked.st_dev {
-				return {fd, lp}, true
+				return {fd}, true
 			}
 			posix.close(fd)
 			// The holder released it between our open and lock: try again,
@@ -331,9 +347,23 @@ lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 }
 
 @(private)
-unlock_path :: proc(lock: ^Path_Lock) {
-	posix.unlink(lock.path)
+unlock_path :: proc(lock: ^Path_Lock, path: string) {
+	posix.unlink(lock_file(path))
 	posix.close(lock.fd)
+}
+
+@(private = "file")
+lock_file :: proc(path: string) -> cstring {
+	return cstr(strings.concatenate({path, ".lock"}, context.temp_allocator))
+}
+
+// Whether someone holds the lock of socket `path` now.
+@(private)
+path_locked :: proc(path: string) -> bool {
+	fd := posix.open(lock_file(path), {.NOFOLLOW, .CLOEXEC})
+	if fd < 0 do return false
+	defer posix.close(fd)
+	return c_flock(c.int(fd), LOCK_SH | LOCK_NB) != 0 && would_block()
 }
 
 // The user id of the process at the other end of the connected socket `fd`

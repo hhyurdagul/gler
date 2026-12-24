@@ -180,6 +180,7 @@ $(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: FORCE
 # budgets: review the diff. The builds run side by side (-j).
 budget:
 	python3 tools/budget_test.py
+	bash tools/ci_step_test.sh
 	$(MAKE) -j release web bench-app
 	python3 tools/budget.py
 

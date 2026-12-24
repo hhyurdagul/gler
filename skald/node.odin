@@ -319,8 +319,9 @@ clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 		c := ui.nodes[i].first_child
 		for c != 0 && skald_built(ui, c) do c = ui.nodes[c].next_sibling
 		if c == 0 do break
-		drop_subtree(ui, c)
+		drop_subtree(ui, c, events = false)
 	}
+	drop_stale_events(ui) // of all of them at once
 	spans_changed(ui, i)
 	restyle_children(ui, i)
 	ui.dirty += {.Paint}
@@ -486,9 +487,9 @@ remove_node :: proc(ui: ^UI, i: u32) {
 // :focus-within. So does an open dropdown in it (its popup is one of its
 // children; closing it restyles what :open reaches).
 @(private)
-drop_subtree :: proc(ui: ^UI, i: u32) {
+drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
 	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
-	if t := live(ui, ui.tracking); t != 0 && is_ancestor_or_self(ui, i, t) do track_cancel(ui) // its Pointer_Cancel stays (drop_node_events)
+	if t := live(ui, ui.tracking); t != 0 && is_ancestor_or_self(ui, i, t) do track_cancel(ui) // its Pointer_Cancel stays (drop_stale_events)
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
 		mark_layout(ui, p)
@@ -496,6 +497,7 @@ drop_subtree :: proc(ui: ^UI, i: u32) {
 	}
 	detach(ui, i)
 	remove_subtree(ui, i)
+	if events do drop_stale_events(ui)
 }
 
 // Marks node `i`'s subtree for restyling: something its selectors read
@@ -1335,7 +1337,6 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == live(ui, ui.focused) do blur(ui)
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
 	if len(ui.popovers) > 0 do forget_popover(ui, i)
-	drop_node_events(ui, i)
 	if i == live(ui, ui.tip_owner) do hide_tooltip(ui)
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
@@ -1343,23 +1344,30 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	append(&ui.free_list, i)
 }
 
-// Events the app has not been handed yet that report on node `i` (its action,
+// Events the app has not been handed yet that report on a node (its action,
 // change, submit, close or a list row's fill) go with it: they would carry a
-// stale handle. Key events stay: they are keys pressed, not reports on a
+// stale handle. One look at the queue for all the nodes of a removal. Key events stay: they are keys pressed, not reports on a
 // node; so does a Pointer_Cancel: the app ends the drag it began with the
 // handle it got (`valid` tells it the node went); and so does what a widget
-// raised before it removed itself.
+// raised before it removed itself. With `row`, those about it and what is in
+// it go too: it is to be another row.
 @(private)
-drop_node_events :: proc(ui: ^UI, i: u32) {
-	for k := len(ui.events) - 1; k >= 0; k -= 1 {
-		ev := ui.events[k]
-		if ev.node.index != i || !event_goes_with_node(ev) do continue
-		free_event(ui, ev)
-		ordered_remove(&ui.events, k)
+drop_stale_events :: proc(ui: ^UI, row: u32 = 0) {
+	kept := 0
+	for ev, k in ui.events {
+		gone := ev.node != {} && (!valid(ui, ev.node) || (row != 0 && is_ancestor_or_self(ui, row, ev.node.index)))
+		if gone && event_goes_with_node(ev) {
+			free_event(ui, ev)
+			continue
+		}
+		if kept < k do ui.events[kept] = ev
+		kept += 1
 	}
+	resize(&ui.events, kept)
 }
 
-// Whether `ev` reports on its node, and goes when that does (drop_node_events).
+// Whether `ev` reports on its node, and goes when that does
+// (drop_stale_events).
 @(private)
 event_goes_with_node :: proc(ev: Event) -> bool {
 	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.source != .Widget

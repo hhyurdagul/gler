@@ -19,6 +19,8 @@ Control :: struct {
 	first:       int,              // the client whose lines run first (an index into clients, wrapped): the one after the client that ran out the last budget
 	ran:         int,              // commands run since the window and the sockets last had a turn (control_served)
 	file:        File_Id,          // the socket file this app bound, so shutdown unlinks only that
+	accept_at:   i64,              // monotonic ms of the next try to accept after one failed, 0: connections are waited for
+	lock:        Path_Lock,        // held as long as the socket is there: what says that it is not a dead one
 	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
 	wakes:       bool,             // `wake_pair` is open: without a window, a byte in it ends the main thread's poll() (control_wake)
 	wake_pair:   [2]Socket,
@@ -28,7 +30,7 @@ Control :: struct {
 MAX_LINE :: 1024 * 1024 // bytes in one command line, checked as the bytes arrive
 @(private)
 MAX_INBUF :: 2 * MAX_LINE // unread command bytes buffered per client; reading pauses there
-MAX_CLIENTS :: 32 // open connections; further ones are closed at once
+MAX_CLIENTS :: 32 // open connections; past them the oldest that only waits goes, or the new one is turned away
 @(private)
 OUT_HIGH :: 256 * 1024 // unsent reply bytes after which a client's commands wait
 @(private)
@@ -87,6 +89,10 @@ line_fits :: proc(cl: ^Client, chunk: []u8) -> bool {
 @(private)
 control_process :: proc(ui: ^UI) -> bool {
 	ui.control.backlog = false
+	if at := ui.control.accept_at; at != 0 && monotonic_ms() >= at {
+		ui.control.accept_at = 0
+		watcher_sync(ui)
+	}
 	control_reap(ui) // a stalled client is dropped on time, not when the next socket event comes
 	n := len(ui.control.clients)
 	if n == 0 do return false
@@ -119,6 +125,10 @@ control_process :: proc(ui: ^UI) -> bool {
 				}
 			}
 			if nl < 0 do break
+			if c.mute && only_replies(string(c.inbuf[consumed:nl])) {
+				consumed = nl + 1
+				continue
+			}
 			line := strings.clone(string(c.inbuf[consumed:nl]), context.temp_allocator)
 			consumed = nl + 1
 			ui.control.ran += 1
@@ -131,6 +141,17 @@ control_process :: proc(ui: ^UI) -> bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// Whether all the command `line` does is reply: nothing to do for a client
+// that is gone.
+@(private)
+only_replies :: proc(line: string) -> bool {
+	words := strings.trim_space(line)
+	switch words[:first_word_end(words)] {
+	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "media", "selection": return true
 	}
 	return false
 }

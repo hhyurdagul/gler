@@ -43,6 +43,9 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	return {fd = s if events != 0 else NO_SOCKET, events = events}
 }
 
+@(private)
+HANGUP_IS_GONE :: false
+
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool,
@@ -272,8 +275,8 @@ close_socket_file_to_others :: proc(path: string, id: File_Id) -> string {
 	return ""
 }
 
-// The lock file of a path, open for this process alone; Windows removes it
-// when it is closed, also by a crash.
+// The lock file of a path (what it is for: socket_posix.odin), open for this
+// process alone; Windows removes it when it is closed, also by a crash.
 @(private)
 Path_Lock :: struct {
 	file: win.HANDLE,
@@ -294,8 +297,19 @@ lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 }
 
 @(private)
-unlock_path :: proc(lock: ^Path_Lock) {
+unlock_path :: proc(lock: ^Path_Lock, path: string) {
 	win.CloseHandle(lock.file)
+}
+
+@(private)
+path_locked :: proc(path: string) -> bool {
+	h := win.CreateFileW(wide(strings.concatenate({path, ".lock"}, context.temp_allocator)), win.GENERIC_READ, 0, nil, win.OPEN_EXISTING, 0, nil)
+	if h != win.INVALID_HANDLE_VALUE {
+		win.CloseHandle(h)
+		return false
+	}
+	e := win.GetLastError()
+	return e == win.ERROR_SHARING_VIOLATION || e == win.ERROR_ACCESS_DENIED
 }
 
 foreign import advapi32 "system:Advapi32.lib"
