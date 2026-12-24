@@ -303,11 +303,15 @@ svg_rasters_per_size :: proc(t: ^testing.T) {
 	b := raster.vector_raster(&img, {100, 130}, BLACK, 2, 2048)
 	testing.expect_value(t, [2]int{b.w, b.h}, [2]int{100, 136})
 	raster.vector_raster(&img, {32, 32}, BLACK, 2, 2048)
-	// All four in use in paints 1 and 2: a fifth size shows the natural raster.
-	testing.expect(t, raster.vector_raster(&img, {40, 40}, BLACK, 3, 2048) == &img)
-	// In paint 4, those last drawn in paint 2 may go: the oldest does.
-	c := raster.vector_raster(&img, {40, 40}, BLACK, 4, 2048)
-	testing.expect(t, c != &img && c.w == 40)
+	// All four in use in paints 1 and 2: a fifth size is one more.
+	c := raster.vector_raster(&img, {40, 40}, BLACK, 3, 2048)
+	testing.expect(t, c != &img && c.w == 40 && a.w == 16 && b.w == 100)
+	testing.expect_value(t, len(img.vector.rasters), 5)
+	// In paint 4, those last drawn in paint 2 may go: the oldest for the new
+	// one, and what is past VECTOR_RASTERS.
+	d := raster.vector_raster(&img, {50, 50}, BLACK, 4, 2048)
+	testing.expect(t, d != &img && d.w == 50 && c.w == 40)
+	testing.expect_value(t, len(img.vector.rasters), raster.VECTOR_RASTERS)
 	small := raster.make_canvas(4, 2, {255, 0, 0, 255}, context.temp_allocator)
 	data, _ := raster.encode_png(&small, context.temp_allocator)
 	png_img, perr := raster.decode_image(data, 2048, context.temp_allocator)

@@ -558,14 +558,13 @@ been run.
   is drawn black too). Sizes go in buckets, exact up to 64 px and past
   that rounded up to 16 steps per doubling (drawn at most 1/16 smaller,
   bilinearly, below the mip bias: no mip chain), so a size that animates
-  draws the SVG again every 1/16. Each image keeps up to 4 rasters
-  (`VECTOR_RASTERS`, by size and, for an SVG that paints with
-  `currentColor`, color), each a `raster.Image` of its own (its own
-  version and GPU slot or texture) made with the UI's allocator; one is
-  replaced only when neither this paint nor the one before drew it (the
-  last draw list may point to it; `UI.paints` counts paints), and with
-  none free the image shows its natural raster, scaled. Under a CSS
-  transform that shrinks it, a raster is sampled from its own mip chain.
+  draws the SVG again every 1/16. Each image keeps a raster per size (and,
+  for an SVG that paints with `currentColor`, color) it shows at, each a
+  `raster.Image` of its own (its own version and GPU slot or texture) made
+  with the UI's allocator; one goes for a new one only when neither this
+  paint nor the one before drew it (the last draw list may point to it;
+  `UI.paints` counts paints), and at most 4 (`VECTOR_RASTERS`) stay with
+  such ones among them. Under a CSS transform that shrinks it, a raster is sampled from its own mip chain.
   The drawing: an XML reader (elements and attributes; malformed XML is an
   error, as in a browser; entities other than the predefined ones are not
   expanded), properties from presentation attributes and the `style`

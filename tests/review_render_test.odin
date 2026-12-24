@@ -277,3 +277,26 @@ review_render_cmyk_jpeg_is_converted :: proc(t: ^testing.T) {
 		for c in 0 ..< 4 do testing.expectf(t, abs(int(got[c]) - int(want[c])) <= 3, "%v, not %v", got, want)
 	}
 }
+
+// One SVG shown in more colors (and sizes) than four at a time: each is in
+// its own, where the fifth on showed the natural raster, black and scaled.
+@(test)
+review_render_svg_in_many_colors_at_once :: proc(t: ^testing.T) {
+	COLORS := [?]sk.Color{{255, 0, 0, 255}, {0, 200, 0, 255}, {0, 0, 255, 255}, {255, 200, 0, 255}, {0, 200, 200, 255}, {200, 0, 200, 255}, {120, 60, 0, 255}}
+	ui := new_ui(`:root { background: #fff } #root { flex-direction: row } image { width: 16px; height: 16px }`, {200, 40})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_image(ui, "dot", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>`)), "")
+	icons: [len(COLORS)]sk.Desc
+	for c, k in COLORS {
+		sk.add_stylesheet(ui, fmt.tprintf("c%d.css", k), fmt.tprintf("#i%d {{ color: rgb(%d, %d, %d) }}", k, c.r, c.g, c.b))
+		icons[k] = sk.image("dot", id = fmt.tprintf("i%d", k))
+	}
+	sk.mount(ui, sk.row(id = "root", children = icons[:]))
+	for _ in 0 ..< 3 {
+		canvas := sk.render(ui, context.temp_allocator)
+		for c, k in COLORS {
+			r := sk.rect(ui, sk.find(ui, fmt.tprintf("i%d", k)))
+			testing.expect_value(t, raster.pixel(&canvas, int(r.x) + 8, int(r.y) + 8), c)
+		}
+	}
+}
