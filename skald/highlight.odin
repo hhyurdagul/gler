@@ -247,36 +247,59 @@ highlights_flatten :: proc(ui: ^UI, h: ^Highlights) {
 		}
 		return
 	}
-	// The ranges by where they begin, and the ones the sweep is in, in the
-	// app's order.
-	order := make([]int, len(h.list), context.temp_allocator)
-	for &o, k in order do o = k
-	sort_by_ctx(order, h, proc(h: ^Highlights, a, b: int) -> bool {
-		l := &h.list
-		return l[a].from < l[b].from || (l[a].from == l[b].from && a < b)
-	})
-	open := make([dynamic]int, context.temp_allocator)
-	at: i32
-	next := 0
-	for next < len(order) || len(open) > 0 {
-		if len(open) == 0 do at = h.list[order[next]].from
-		for next < len(order) && h.list[order[next]].from <= at {
-			k := len(open)
-			for k > 0 && open[k - 1] > order[next] do k -= 1
-			inject_at(&open, k, order[next])
-			next += 1
+	// The text between one place where a range begins or ends and the next looks
+	// the same throughout. For each property, the ranges from the last to the
+	// first fill such parts that have none yet; `next` leads past the filled ones,
+	// so each is filled once however many ranges are over it.
+	cuts := make([]i32, 2 * len(h.list), context.temp_allocator)
+	for r, k in h.list do cuts[2 * k], cuts[2 * k + 1] = r.from, r.to
+	sort_by(cuts, proc(a, b: i32) -> bool {return a < b})
+	n := 1
+	for c in cuts[1:] do if c != cuts[n - 1] {
+		cuts[n] = c
+		n += 1
+	}
+	cuts = cuts[:n]
+	parts := make([]Highlight_Seg, n - 1, context.temp_allocator)
+	for &p, k in parts do p.from, p.to = cuts[k], cuts[k + 1]
+	next := make([]i32, n, context.temp_allocator)
+	for prop in 0 ..< 3 {
+		for &to, k in next do to = i32(k)
+		#reverse for r in h.list {
+			l := h.looks[r.look]
+			own: Highlight_Look // the look's `prop` alone
+			switch prop {
+			case 0: own.color = l.color
+			case 1: own.background = l.background
+			case 2: own.decoration = l.decoration
+			}
+			if own.color == nil && own.background[3] == 0 && own.decoration.lines == {} do continue
+			for k := next_open(next, cut_at(cuts, r.from)); cuts[k] < r.to; k = next_open(next, k) {
+				apply(&parts[k], &own)
+				next[k] = i32(k + 1)
+			}
 		}
-		end := max(i32)
-		if next < len(order) do end = h.list[order[next]].from
-		s := Highlight_Seg{from = at}
-		for o in open {
-			end = min(end, h.list[o].to)
-			apply(&s, &h.looks[h.list[o].look])
+	}
+	for p in parts do if p.color != nil || p.background[3] > 0 || p.decoration.lines != {} do append(&h.segs, p)
+
+	// Where `at` is in `cuts`.
+	cut_at :: proc(cuts: []i32, at: i32) -> int {
+		lo, hi := 0, len(cuts)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if cuts[mid] < at do lo = mid + 1
+			else do hi = mid
 		}
-		s.to = end
-		append(&h.segs, s)
-		at = end
-		for k := len(open) - 1; k >= 0; k -= 1 do if h.list[open[k]].to <= at do ordered_remove(&open, k)
+		return lo
+	}
+	// The first part from `k` on that is not filled, shortening the way there.
+	next_open :: proc(next: []i32, k: int) -> int {
+		k := k
+		for int(next[k]) != k {
+			next[k] = next[next[k]]
+			k = int(next[k])
+		}
+		return k
 	}
 }
 

@@ -20,13 +20,22 @@ Text_Spread :: struct {
 }
 
 // The text selected with the mouse in texts and paragraphs, or in the focused
-// field ("" for none), in temp memory: what a "Copy" or "Quote" item of the
-// app's own menu works on (a button too, for texts; a field's selection is
-// read while the field has the focus, which a button takes: a menu gives it
-// back before its item's Action arrives). Across several texts, each starts a
+// field ("" for none), in temp memory: what a "Copy" or "Quote" button, or item
+// of the app's own menu, works on; so while a control has the focus, also what
+// is selected in the field it took it from. Across several texts, each starts a
 // line, but those beside each other: a table's cells have a tab between them,
 // others a space.
 selected_text :: proc(ui: ^UI) -> string {
+	if f := live(ui, ui.left_field); f != 0 && is_editor(ui, f) && !field_opts(ui, f).password {
+		text := edit_value(ui, f)
+		if a, b := text_part(ui, f, text); a != b do return text[a:b]
+	}
+	return selection_shown(ui)
+}
+
+// The text whose selection shows, which Primary+C copies.
+@(private)
+selection_shown :: proc(ui: ^UI) -> string {
 	if f := focused_input(ui); f != 0 && !field_opts(ui, f).password {
 		text := edit_value(ui, f)
 		a, b := text_part(ui, f, text)
@@ -85,7 +94,7 @@ copy_selection :: proc(ui: ^UI) {
 	i := live(ui, ui.selected)
 	if i == 0 do return
 	if live(ui, ui.spread.to) != 0 {
-		if text := selected_text(ui); text != "" do set_clipboard(ui, text)
+		if text := selection_shown(ui); text != "" do set_clipboard(ui, text)
 		return
 	}
 	a, b := text_part(ui, i, content_text(ui, i))

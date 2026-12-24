@@ -1,3 +1,4 @@
+#+build !js
 package skald_tests
 
 import "core:fmt"
@@ -5,6 +6,8 @@ import "core:math"
 import "core:os"
 import "core:testing"
 import raster "../skald/raster"
+import "core:encoding/endian"
+import SDL "vendor:sdl3"
 import sk "../skald"
 
 // What a reviewer found in the selection over several texts, highlights, text in
@@ -292,4 +295,47 @@ selection_past_vertical_text :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {r.x - 20, r.y + 2})
 	testing.expect_value(t, sk.selected_text(ui), "above\nfirst\nsecond\nthird")
 	sk.pointer_up(ui, {r.x - 20, r.y + 2})
+}
+
+// A bitmap whose pixels have no alpha at all is opaque (a screenshot), but for
+// one that says it has alpha and is empty.
+@(test)
+empty_bitmaps_on_the_clipboard :: proc(t: ^testing.T) {
+	ui := review_render_try_window(t)
+	if ui == nil do return
+	defer review_render_done(ui)
+	HEADER :: 14 + 124
+	// 2 x 1 px, all `px` (blue, green, red, alpha), as BITMAPV5.
+	bitmap :: proc(px: [4]u8, alpha: bool) -> []u8 {
+		b := make([]u8, HEADER + 8, context.temp_allocator)
+		b[0], b[1] = 'B', 'M'
+		for v in ([][2]u32{{2, HEADER + 8}, {10, HEADER}, {14, 124}, {18, 2}, {22, 1}, {26, 1 | 32 << 16}, {30, 3}, {34, 8}, {54, 0xff0000}, {58, 0xff00}, {62, 0xff}, {66, 0xff000000 if alpha else 0}}) do endian.put_u32(b[v[0]:], .Little, v[1])
+		for k in 0 ..< 8 do b[HEADER + k] = px[k % 4]
+		return b
+	}
+	for c in ([]struct {px: [4]u8, alpha: bool, want: [4]u8}{
+		{{0, 0, 0, 0}, true, {0, 0, 0, 0}},
+		{{0, 0, 0, 0}, false, {0, 0, 0, 255}},
+		{{1, 2, 3, 0}, true, {3, 2, 1, 255}},
+		{{1, 2, 3, 255}, true, {3, 2, 1, 255}},
+	}) {
+		held := bitmap(c.px, c.alpha)
+		types := [1]cstring{"image/bmp"}
+		if !SDL.SetClipboardData(proc "c" (user: rawptr, type: cstring, size: ^uint) -> rawptr {
+			b := (^[]u8)(user)
+			size^ = len(b)
+			return raw_data(b^)
+		}, nil, &held, raw_data(&types), 1) {
+			testing.expect(t, false, string(SDL.GetError()))
+			return
+		}
+		png, err := sk.clipboard_image(ui, context.temp_allocator)
+		testing.expect_value(t, err, "")
+		testing.expect_value(t, sk.add_image(ui, "pasted", png), "")
+		pasted, _ := sk.canvas_of(ui, "pasted")
+		pixels, w, h := sk.canvas_pixels(pasted)
+		testing.expect(t, w == 2 && h == 1)
+		testing.expect_value(t, pixels[1], c.want)
+		_ = SDL.ClearClipboardData()
+	}
 }

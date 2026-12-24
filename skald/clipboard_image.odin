@@ -88,7 +88,8 @@ BMP_HEADERS :: 14 + 40 // the file's and the bitmap's
 
 // The pixels of the BMP file `data`, premultiplied, as Windows' clipboard has
 // them: 24 or 32 bits each, not compressed. 32 bits whose alpha is all zero
-// have none.
+// have none, unless the file says it has some and there is no color either: an
+// image with nothing on it.
 @(private)
 decode_bmp :: proc(data: []byte, allocator := context.allocator) -> (c: raster.Canvas, err: string) {
 	NOT_READ :: "an image in a form Skald does not read"
@@ -109,21 +110,24 @@ decode_bmp :: proc(data: []byte, allocator := context.allocator) -> (c: raster.C
 		if bits != 32 || len(data) < BMP_HEADERS + 12 || u32_at(data, 54) != 0xff0000 || u32_at(data, 58) != 0xff00 || u32_at(data, 62) != 0xff do return {}, NOT_READ
 		if header == 40 do start = max(start, BMP_HEADERS + 12)
 	}
+	alpha := form == 3 && header >= 56 && len(data) >= 70 && data[66] | data[67] | data[68] == 0 && data[69] == 255 // (its mask)
 	n := bits / 8
 	stride := (w * n + 3) &~ 3
 	if start < BMP_HEADERS || start > len(data) || (len(data) - start) / stride < h do return {}, NOT_READ
 	c = {w = w, h = h, pixels = make([][4]u8, w * h, allocator)}
-	seen := false // some alpha
+	seen, colored := false, false // some alpha, some color
 	for y in 0 ..< h {
 		row := data[start + (y if down else h - 1 - y) * stride:][:w * n]
 		for &p, x in c.pixels[y * w:][:w] {
 			s := row[x * n:][:n]
 			p = {s[2], s[1], s[0], s[3] if n == 4 else 255}
 			seen ||= p[3] != 0
+			colored ||= p[0] | p[1] | p[2] != 0
 		}
 	}
+	opaque := !seen && (colored || !alpha)
 	for &p in c.pixels {
-		if !seen do p[3] = 255
+		if opaque do p[3] = 255
 		a := u32(p[3])
 		if a != 255 do p = {u8((u32(p[0]) * a + 127) / 255), u8((u32(p[1]) * a + 127) / 255), u8((u32(p[2]) * a + 127) / 255), p[3]}
 	}

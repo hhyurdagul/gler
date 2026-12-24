@@ -1127,7 +1127,7 @@ been run.
   click all) and removes focus; dragging on goes over the texts between, in
   document order, to the one under the pointer or nearest to it. A Shift
   press takes the selection to where it is. `primary+c` copies it when no
-  input takes the key (`selected_text`): a line per text, texts beside each
+  input takes the key: a line per text, texts beside each
   other with a space between, a table's cells with a tab. One selection at a
   time: `ui.selected`, where it began, and `ui.spread`, where it ends and
   every text of it; each keeps its part in its `anchor` and `caret` (offsets
@@ -1137,8 +1137,10 @@ been run.
   paragraphs) and `user-select: none`. A text between the ends that changes,
   comes or goes leaves it be (`spread_sync`); an end that changes or goes, or a
   press elsewhere, drops it, but a press on a control that acts (a button, a
-  menu's item) leaves it for that to work on. In a virtual list it reaches the rows that are
-  built: scrolling the one it began in away ends it.
+  menu's item) leaves it for that to work on (`selected_text`, which
+  also gives such a control what is selected in the field its focus came from:
+  `ui.left_field`). In a virtual list it reaches the rows that are built:
+  scrolling the one it began in away ends it.
 - **Highlights** (`highlight.odin`, `set_highlights`): ranges of a text, a
   paragraph or a field shown as `::highlight(name)` styles them, without an
   edit: colors of a source, misspelled words, a search's finds. They change no

@@ -214,7 +214,7 @@ read_selection :: proc(ui: ^UI) -> (sel: Selection_Read) {
 		i = live(ui, ui.selected)
 		j := live(ui, ui.spread.to)
 		a, b := content_text(ui, i), content_text(ui, j)
-		return {node = i, last = j, from = strings.rune_count(a[:min(int(ui.nodes[i].anchor), len(a))]), to = strings.rune_count(b[:min(int(ui.nodes[j].caret), len(b))]), text = selected_text(ui)}
+		return {node = i, last = j, from = strings.rune_count(a[:min(int(ui.nodes[i].anchor), len(a))]), to = strings.rune_count(b[:min(int(ui.nodes[j].caret), len(b))]), text = selection_shown(ui)}
 	case live(ui, ui.selected) != 0 && ui.nodes[live(ui, ui.selected)].caret != ui.nodes[live(ui, ui.selected)].anchor:
 		i = live(ui, ui.selected)
 		value = content_text(ui, i)

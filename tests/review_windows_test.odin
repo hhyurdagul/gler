@@ -294,6 +294,50 @@ review_selected_text_for_a_quote_item :: proc(t: ^testing.T) {
 	testing.expect_value(t, quote_through(t, "menu", false), "Hello")
 	testing.expect_value(t, quote_through(t, "menu", true), "Hello")
 	testing.expect_value(t, quote_through(t, "button", false), "Hello")
+	testing.expect_value(t, quote_through(t, "button", true), "Hello")
+}
+
+// A field's selection is for the control that took its focus, and those after
+// it; not for Primary+C there, as it does not show.
+@(test)
+selection_of_the_field_left_for_a_control :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input("Hello field", id = "field"),
+		sk.button("One", Msg.Quote, id = "one"),
+		sk.button("Two", Msg.Quote, id = "two"),
+		sk.input("secret", id = "password", password = true),
+	}))
+	field, password := sk.find(ui, "field"), sk.find(ui, "password")
+	select :: proc(ui: ^sk.UI, n: sk.Node) {
+		sk.focus(ui, n)
+		sk.key_down(ui, .A, {sk.PRIMARY_MOD})
+	}
+	select(ui, field)
+	sk.focus(ui, sk.find(ui, "one"))
+	testing.expect_value(t, sk.selected_text(ui), "Hello field")
+	sk.focus(ui, sk.find(ui, "two"))
+	testing.expect_value(t, sk.selected_text(ui), "Hello field")
+	sk.set_clipboard(ui, "kept")
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.clipboard(ui), "kept")
+	sk.set_text(ui, field, "Hi")
+	testing.expect(t, len(sk.selected_text(ui)) <= 2)
+	select(ui, password)
+	sk.focus(ui, sk.find(ui, "one"))
+	testing.expect_value(t, sk.selected_text(ui), "")
+	select(ui, field)
+	sk.focus(ui, sk.find(ui, "one"))
+	sk.remove(ui, field)
+	testing.expect_value(t, sk.selected_text(ui), "")
+	// The focus gone, so is what it left.
+	field = sk.mount(ui, sk.input("again"))
+	select(ui, field)
+	sk.focus(ui, sk.find(ui, "one"))
+	sk.pointer_down(ui, {790, 590})
+	sk.pointer_up(ui, {790, 590})
+	testing.expect_value(t, sk.selected_text(ui), "")
 }
 
 // Pressing what does not act still drops the selection, as before.

@@ -1,7 +1,10 @@
 package skald_tests
 
+import "core:log"
+import "core:math/rand"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 import raster "../skald/raster"
 
@@ -125,6 +128,59 @@ overlapping_highlights_add_up :: proc(t: ^testing.T) {
 	plain := picture(ui)
 	sk.set_highlights(ui, n, nil)
 	testing.expect(t, same(plain, picture(ui)))
+}
+
+// Ranges at random, against the same worked out byte by byte.
+@(test)
+random_highlights_add_up :: proc(t: ^testing.T) {
+	NAMES := [?]string{"kw", "bg", "both", "typo", "nothing"}
+	ui := new_ui(LOOKS)
+	defer sk.destroy(ui)
+	TEXT :: "abcdefghijklmnopqrstuvwxyz"
+	n := sk.mount(ui, sk.text(TEXT, id = "t"))
+	rand.reset(7)
+	for round in 0 ..< 300 {
+		list := make([]sk.Highlight, 2 + rand.int_max(9), context.temp_allocator)
+		for &r in list {
+			r.from = rand.int_max(len(TEXT))
+			r.to = r.from + 1 + rand.int_max(len(TEXT) - r.from)
+			r.name = rand.choice(NAMES[:])
+		}
+		sk.set_highlights(ui, n, list)
+		_ = picture(ui)
+		h := ui.highlights[n.index]
+		looks: [len(NAMES)]type_of(h.looks[0])
+		for name, k in NAMES do for l in h.looks do if l.name == name do looks[k] = l
+		for at in 0 ..< len(TEXT) {
+			want, got: type_of(h.segs[0])
+			for r in list do if r.from <= at && at < r.to do for name, k in NAMES do if name == r.name {
+				if looks[k].color != nil do want.color = looks[k].color
+				if looks[k].background[3] > 0 do want.background = looks[k].background
+				if looks[k].decoration.lines != {} do want.decoration = looks[k].decoration
+			}
+			for s in h.segs do if int(s.from) <= at && at < int(s.to) do got = s
+			got.from, got.to = 0, 0
+			if !testing.expectf(t, got == want, "round %d, byte %d of %v: %v, not %v", round, at, list, got, want) do return
+		}
+	}
+}
+
+// Thousands of ranges in one another do not take the square of their count.
+@(test)
+nested_highlights_are_quick :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS)
+	defer sk.destroy(ui)
+	N :: 10_000
+	n := sk.mount(ui, sk.textarea(strings.repeat("ab\n", N, context.temp_allocator), id = "t"))
+	_ = picture(ui)
+	list := make([]sk.Highlight, N, context.temp_allocator)
+	for &r, k in list do r = {k, 3 * N - k, "bg" if k % 2 == 0 else "both"}
+	sk.set_highlights(ui, n, list)
+	start := time.tick_now()
+	_ = picture(ui)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 500 * time.Millisecond, "%v", took) // (2.5 s before; some 20 ms)
+	log.debug("nested highlights:", took)
 }
 
 @(test)

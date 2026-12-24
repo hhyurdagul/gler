@@ -96,6 +96,9 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	ui.last_edit = .None
 	if i != 0 && is_editor(ui, i) do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
+	// (Kept from control to control: a field's selection is theirs to work on.)
+	if i == 0 || is_editor(ui, i) do ui.left_field = {}
+	else if old != 0 && is_editor(ui, old) do ui.left_field = handle(ui, old)
 	ui.focused = handle(ui, i)
 	if i != 0 {
 		ui.nodes[i].flags += {.Focus}

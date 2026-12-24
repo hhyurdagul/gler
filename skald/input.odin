@@ -533,7 +533,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		if is_rich(ui, f) do bring_into_view(ui, f, caret = true) // a paragraph scrolls in its container
 		return
 	}
-	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
+	if key == .C && mods == {PRIMARY_MOD} && selection_shown(ui) != "" {
 		copy_selection(ui)
 		return
 	}
