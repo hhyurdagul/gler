@@ -1512,9 +1512,9 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// A span shown or hidden adds its text to its paragraph's or takes
 		// it away: a selection's offsets in that text no longer point
 		// where they did (as when the text changes, set_text).
-		if shown && .Styled in n.marks && n.parent == live(ui, ui.selected) && n.parent != 0 {
-			if live(ui, ui.selecting) == n.parent do ui.selecting = {}
-			clear_text_selection(ui)
+		if shown && .Styled in n.marks && n.parent != 0 {
+			selection_text_changed(ui, n.parent)
+			if live(ui, ui.selecting) == n.parent && ui.selected == {} && ui.nodes[n.parent].kind == .Text && !is_rich(ui, n.parent) do ui.selecting = {}
 		}
 	}
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size

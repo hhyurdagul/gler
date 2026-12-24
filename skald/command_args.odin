@@ -199,6 +199,7 @@ states_text :: proc(states: Snap_States) -> string {
 Selection_Read :: struct {
 	node:     u32, // 0: nothing is selected
 	from, to: int,
+	last:     u32, // the text `to` is in, when the selection runs on into another; else 0
 	text:     string,
 }
 
@@ -209,6 +210,11 @@ read_selection :: proc(ui: ^UI) -> (sel: Selection_Read) {
 	switch {
 	case i != 0:
 		value = masked(ui, ui.nodes[i].text) if field_opts(ui, i).password else edit_value(ui, i) // an editable paragraph's: its spans'
+	case live(ui, ui.spread.to) != 0:
+		i = live(ui, ui.selected)
+		j := live(ui, ui.spread.to)
+		a, b := content_text(ui, i), content_text(ui, j)
+		return {node = i, last = j, from = strings.rune_count(a[:min(int(ui.nodes[i].anchor), len(a))]), to = strings.rune_count(b[:min(int(ui.nodes[j].caret), len(b))]), text = selected_text(ui)}
 	case live(ui, ui.selected) != 0 && ui.nodes[live(ui, ui.selected)].caret != ui.nodes[live(ui, ui.selected)].anchor:
 		i = live(ui, ui.selected)
 		value = content_text(ui, i)

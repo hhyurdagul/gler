@@ -120,6 +120,7 @@ Node_Bit :: enum u8 {
 	Text_Over,      // its text may run past its box (extent_text)
 	Moved,          // the layout running noted its box (lay_note)
 	Ink_Queued,     // ink_noted is to compute its ink
+	Selected,       // the text selection runs over it and others (text_select.odin)
 	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
 }
 @(private)
@@ -367,7 +368,10 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	}
 	// A paragraph's text is its spans': a selection in it is in offsets of
 	// that text.
-	if sel := live(ui, ui.selected); sel != 0 && is_span(ui.nodes[i].kind) && (old == sel || p == sel) do clear_text_selection(ui)
+	if is_span(ui.nodes[i].kind) {
+		selection_text_changed(ui, old)
+		selection_text_changed(ui, p)
+	}
 	f := live(ui, ui.focused)
 	focus_inside := f != 0 && is_ancestor_or_self(ui, i, f)
 	if focus_inside do for a := old; a != 0; a = ui.nodes[a].parent do restyle_state(ui, a, {.Focus_Within})
@@ -503,7 +507,7 @@ drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
 		mark_layout(ui, p)
-		if p == live(ui, ui.selected) && is_span(ui.nodes[i].kind) do clear_text_selection(ui) // its offsets are in the paragraph's text
+		if is_span(ui.nodes[i].kind) do selection_text_changed(ui, p) // its offsets are in the paragraph's text
 	}
 	detach(ui, i)
 	remove_subtree(ui, i)
@@ -681,7 +685,7 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	}
 	if ui.nodes[i].text == text do return
 	// The selection's offsets are in its paragraph's text (a span's too).
-	if sel := live(ui, ui.selected); i == sel || (is_span(ui.nodes[i].kind) && ui.nodes[i].parent == sel) do clear_text_selection(ui)
+	selection_text_changed(ui, ui.nodes[i].parent if is_span(ui.nodes[i].kind) else i)
 	was_empty := ui.nodes[i].text == ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
@@ -1252,7 +1256,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	}
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
-		if parent == live(ui, ui.selected) do clear_text_selection(ui) // its offsets are in the paragraph's text
+		selection_text_changed(ui, parent) // its offsets are in the paragraph's text
 	}
 	i := alloc_node(ui, desc.kind)
 	if too_deep do ui.too_deep = handle(ui, i)

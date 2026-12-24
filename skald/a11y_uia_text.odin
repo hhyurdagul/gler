@@ -33,7 +33,7 @@ uia_text := struct {
 		if r < 0 do return r
 		// A field has a caret, an empty selection; a text one only where the
 		// user selected in it.
-		if .Editable not_in c.a.states && live(c.ui, c.ui.selected) != c.a.node.index {
+		if .Editable not_in c.a.states && !in_text_selection(c.ui, c.a.node.index) {
 			out^ = uia_array(nil)
 			return win.S_OK
 		}

@@ -418,6 +418,12 @@ record_meant :: proc(ui: ^UI, r: ^Recording, pos: [2]f32) -> bool {
 		pointer_move(ui, pos)
 		i := live(ui, r.press_select)
 		if i == 0 do return false
+		if !is_field(ui.nodes[i].kind) && live(ui, ui.spread.to) != 0 {
+			sel := read_selection(ui)
+			record_flush(ui)
+			write_record_line(r, fmt.tprintf("select %s %d %s %d", quote_arg(node_key(ui, sel.node)), sel.from, quote_arg(node_key(ui, sel.last)), sel.to))
+			return true
+		}
 		if ui.nodes[i].caret == ui.nodes[i].anchor do return false
 		text := ui.nodes[i].text if is_field(ui.nodes[i].kind) else content_text(ui, i)
 		a, c := min(int(ui.nodes[i].anchor), len(text)), min(int(ui.nodes[i].caret), len(text))

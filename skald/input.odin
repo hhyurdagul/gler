@@ -214,8 +214,9 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // text node they select a word, 3 all of its text. Pressing a button,
 // clickable box (or anything inside one) or input focuses it; pressing
 // anything else removes focus. Pressing a selectable text node starts a text
-// selection; pressing anywhere else drops it. With Shift a press in the field
-// or text that holds the selection extends it.
+// selection, which a drag takes on into the texts around it; pressing anywhere
+// else drops it. With Shift a press in the field that holds the selection, or in
+// any text, extends it.
 //
 // The right button focuses as the left one does (a field takes the caret
 // there unless the press is on its selection) and raises a Context_Menu
@@ -280,7 +281,10 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	}
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	extend := .Shift in mods && clicks == 1
-	if owner != live(ui, ui.selected) do clear_text_selection(ui)
+	// With Shift a press on text takes the selection there, whichever it began in.
+	from := live(ui, ui.selected)
+	extend_text := extend && from != 0 && owner != 0 && selectable(ui, owner) && clickable_box_of(ui, target) == 0 && selection_scope(ui, owner) == selection_scope(ui, from)
+	if !extend_text && (owner != from || ui.spread.to != {}) do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
 		extend &&= target == live(ui, ui.focused)
@@ -304,13 +308,13 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 		}
 	case owner != 0 && selectable(ui, owner):
 		blur(ui)
-		if extend && owner == live(ui, ui.selected) {
-			select_drag(ui, owner, pos)
+		if extend_text {
+			drag_text_selection(ui, from, pos)
 		} else {
 			ui.selected = handle(ui, owner)
 			select_at(ui, owner, pos, clicks)
 		}
-		ui.selecting = handle(ui, owner)
+		ui.selecting = ui.selected
 	case:
 		blur(ui)
 	}

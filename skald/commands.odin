@@ -57,6 +57,7 @@ when it has spaces):
   scroll SEL [ROW]         scroll SEL's first match into view; with ROW, show row ROW of the list SEL
   select SEL [FROM TO]     select characters FROM to TO of the input, textarea or selectable text SEL
                            (all of it without a range); an input is focused
+  select SEL FROM SEL2 TO  select from character FROM of the text SEL to character TO of the text SEL2
   selection                what is selected: the focused input's or the selected text's node, from, to, text
   check [--target PX] [--contrast RATIO] [SEL]
                            usability problems (covered, small targets, cut-off text,
@@ -601,8 +602,8 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		return {}, true
 
 	case "select":
-		usage :: "usage: select SEL [FROM TO] (characters, FROM and TO from 0)"
-		if len(args) != 1 && len(args) != 3 do return failed(usage), false
+		usage :: "usage: select SEL [FROM TO] | select SEL FROM SEL2 TO (characters, FROM and TO from 0)"
+		if len(args) != 1 && len(args) != 3 && len(args) != 4 do return failed(usage), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
 		i := node.index
@@ -611,6 +612,24 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		if !field && !selectable(ui, i) do return failed("%s is a %s with no selectable text (inputs, textareas and text without user-select: none)", node_key(ui, i), KIND_NAMES[kind]), false
 		if field && field_opts(ui, i).password do return failed("%s is a password field", node_key(ui, i)), false
 		if hidden(ui, i) || (field && !focusable(ui, i)) do return failed("%s cannot be selected in (disabled or hidden)", node_key(ui, i)), false
+		if len(args) == 4 { // on into another text
+			node2, err2 := first_match(ui, args[2])
+			if err2 != "" do return failed("%s", err2), false
+			ends := [2]u32{i, node2.index}
+			offsets: [2]int
+			for e, k in ends {
+				if ui.nodes[e].kind != .Text || !selection_takes(ui, e) || hidden(ui, e) || !text_reached(ui, i, e) do return failed("%s is no text a selection from %s can reach (texts and paragraphs of the same dialog or window, not editable, not in a control)", node_key(ui, e), node_key(ui, i)), false
+				whole := content_text(ui, e)
+				count := strings.rune_count(whole)
+				at, ok := strconv.parse_int(args[1 + 2 * k])
+				if !ok || at < 0 || at > count do return failed("%s has %d characters: FROM and TO go from 0 to %d", node_key(ui, e), count, count), false
+				offsets[k] = byte_of_rune(whole, at)
+			}
+			begin_pending(ui, origin, "selected")
+			blur(ui)
+			select_texts(ui, ends[0], offsets[0], ends[1], offsets[1])
+			return {}, true
+		}
 		text := edit_value(ui, i)
 		n := strings.rune_count(text)
 		from, to := 0, n
@@ -626,10 +645,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			set_selection(ui, node, byte_of_rune(text, from), byte_of_rune(text, to))
 		} else {
 			blur(ui)
-			if live(ui, ui.selected) != i do clear_text_selection(ui)
-			ui.selected = node
-			ui.nodes[i].anchor, ui.nodes[i].caret = i32(byte_of_rune(text, from)), i32(byte_of_rune(text, to))
-			ui.dirty += {.Paint}
+			select_texts(ui, i, byte_of_rune(text, from), i, byte_of_rune(text, to))
 		}
 		return {}, true
 
@@ -642,7 +658,12 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		} else {
 			strings.write_string(&b, `{"node":`)
 			write_json_string(&b, node_key(ui, sel.node))
-			fmt.sbprintf(&b, `,"from":%d,"to":%d,"text":`, sel.from, sel.to)
+			fmt.sbprintf(&b, `,"from":%d`, sel.from)
+			if sel.last != 0 {
+				strings.write_string(&b, `,"to_node":`)
+				write_json_string(&b, node_key(ui, sel.last))
+			}
+			fmt.sbprintf(&b, `,"to":%d,"text":`, sel.to)
 			write_json_string(&b, sel.text)
 			strings.write_byte(&b, '}')
 		}

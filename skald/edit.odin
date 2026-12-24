@@ -271,7 +271,7 @@ edit_value :: #force_inline proc(ui: ^UI, i: u32) -> string {
 // focused editable paragraph (while no composition shows).
 @(private)
 text_selection_shown :: proc(ui: ^UI, i: u32) -> bool {
-	return i == live(ui, ui.selected) || (i == live(ui, ui.focused) && ui.preedit == "" && is_rich(ui, i))
+	return in_text_selection(ui, i) || (i == live(ui, ui.focused) && ui.preedit == "" && is_rich(ui, i))
 }
 
 // Text dropped at window point `pos` on node `hit`: when that is an input or
@@ -938,10 +938,14 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	ui.dirty += {.Paint}
 }
 
-// Mouse drag with the button held: moves the caret, keeping the anchor.
+// Mouse drag with the button held: moves the caret, keeping the anchor; a
+// text's selection goes on into the others (text_select.odin).
 @(private)
 select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
-	if ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All do return
+	if ui.nodes[i].kind == .Text && !is_rich(ui, i) {
+		drag_text_selection(ui, i, pos)
+		return
+	}
 	at := offset_at(ui, i, pos)
 	if i32(at) == ui.nodes[i].caret do return
 	typing_clear(ui)
@@ -953,41 +957,6 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 @(private)
 selectable :: proc(ui: ^UI, i: u32) -> bool {
 	return ui.nodes[i].kind == .Text && (ui.nodes[i].text != "" || has_spans(ui, i) || is_rich(ui, i)) && ui.nodes[i].style.user_select != .None
-}
-
-// Copies the text node selection to the clipboard (with its spans' styles,
-// for a paste in an editable paragraph of this UI).
-@(private)
-copy_selection :: proc(ui: ^UI) {
-	i := live(ui, ui.selected)
-	if i == 0 do return
-	text := content_text(ui, i)
-	a, b := rune_start(text, min(int(ui.nodes[i].anchor), len(text))), rune_start(text, min(int(ui.nodes[i].caret), len(text)))
-	if a != b do copy_range(ui, i, min(a, b), max(a, b))
-}
-
-// Drops the text node selection, if any.
-@(private)
-clear_text_selection :: proc(ui: ^UI) {
-	i := live(ui, ui.selected)
-	if i == 0 do return
-	ui.selected = {}
-	ui.nodes[i].caret = 0
-	ui.nodes[i].anchor = 0
-	ui.dirty += {.Paint}
-}
-
-// The selected text of the selected text node (temp-allocated across a
-// paragraph's spans), or "".
-@(private)
-selected_text :: proc(ui: ^UI) -> string {
-	i := live(ui, ui.selected)
-	if i == 0 do return ""
-	text := content_text(ui, i)
-	// On character boundaries whatever happened to the text (never half
-	// a character on the clipboard).
-	a, b := rune_start(text, min(int(ui.nodes[i].anchor), len(text))), rune_start(text, min(int(ui.nodes[i].caret), len(text)))
-	return text[min(a, b):max(a, b)]
 }
 
 // --- geometry -------------------------------------------------------------------

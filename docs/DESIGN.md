@@ -1117,13 +1117,22 @@ been run.
   scroll its clipping ancestors to keep it in view (`bring_into_view`
   with `caret`; `caret_rect`, vertical text's mapped from its frame to the
   window, which the IME is told too).
-- **Text selection**: pressing a text node (unless `user-select: none`)
-  selects within it (drag, double click word, triple click all) and removes
-  focus; `primary+c` copies it when no input takes the key. One selection at
-  a time, within one text node (no selection across nodes yet): a
-  paragraph's runs across its spans (a press on a plain span selects in its
-  paragraph; offsets are in `content_text`); pressing anything else or
-  changing the text (a span's too) drops it.
+- **Text selection** (`text_select.odin`): pressing a text node (unless
+  `user-select: none`) selects within it (drag, double click word, triple
+  click all) and removes focus; dragging on goes over the texts between, in
+  document order, to the one under the pointer or nearest to it. A Shift
+  press takes the selection to where it is. `primary+c` copies it when no
+  input takes the key (`selected_text`): a line per text, texts beside each
+  other with a space between, a table's cells with a tab. One selection at a
+  time: `ui.selected`, where it began, and `ui.spread`, where it ends and
+  every text of it; each keeps its part in its `anchor` and `caret` (offsets
+  in `content_text`: a paragraph's runs across its spans), which painting,
+  `tree` and accessibility read. It stays in its dialog, popover or window,
+  and passes over what takes presses (controls, clickable boxes, editable
+  paragraphs) and `user-select: none`. A text between the ends that changes,
+  comes or goes leaves it be (`spread_sync`); an end that changes or goes, or a
+  press elsewhere, drops it. In a virtual list it reaches the rows that are
+  built: scrolling the one it began in away ends it.
 - **Scroll containers** (`overflow` not `visible`): layout places content as
   if unscrolled, then a pass clamps each `scroll` offset to the content's
   extent (the border boxes of everything whose nearest clipping box it is:

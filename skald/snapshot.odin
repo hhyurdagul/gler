@@ -191,7 +191,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, keep
 		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
 		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
 		caret = fmt.aprintf("caret=%d", c, allocator = keep.allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = keep.allocator)
-	} else if i == live(ui, ui.selected) && ui.nodes[i].caret != ui.nodes[i].anchor {
+	} else if in_text_selection(ui, i) && ui.nodes[i].caret != ui.nodes[i].anchor {
 		text := content_text(ui, i) // a paragraph's spans' too
 		c := strings.rune_count(text[:min(int(ui.nodes[i].caret), len(text))])
 		a := strings.rune_count(text[:min(int(ui.nodes[i].anchor), len(text))])

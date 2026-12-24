@@ -675,7 +675,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	if a.role == .Tree_Item do a.level = props.level
 	// A paragraph's selection (the one the mouse made, or assistive
 	// technology): offsets in its name, which is its text trimmed.
-	if n.kind == .Text && n.label == "" && !valid(ui, n.labelled_by) && i == live(ui, ui.selected) {
+	if n.kind == .Text && n.label == "" && !valid(ui, n.labelled_by) && in_text_selection(ui, i) {
 		full := field_text(ui, i)
 		shift := gen_shift(ui, i) - (len(full) - len(strings.trim_left_space(full)))
 		a.caret, a.anchor = i32(clamp(int(n.caret) + shift, 0, len(a.name))), i32(clamp(int(n.anchor) + shift, 0, len(a.name)))
@@ -999,11 +999,8 @@ a11y_select :: proc(ui: ^UI, node: Node, text: string, anchor, caret: int, loc :
 	case selectable(ui, i):
 		content := content_text(ui, i)
 		from, to := rune_start(content, clamp(a11y_content_offset(ui, i, a), 0, len(content))), rune_start(content, clamp(a11y_content_offset(ui, i, c), 0, len(content)))
-		if live(ui, ui.selected) != i do clear_text_selection(ui)
-		ui.selected = node
-		n.anchor, n.caret = i32(from), i32(to)
+		select_texts(ui, i, from, i, to)
 		ui.last_edit = .None
-		ui.dirty += {.Paint}
 	case:
 		return false
 	}

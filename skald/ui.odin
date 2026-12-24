@@ -229,7 +229,8 @@ Input_State :: struct {
 	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
 	aux_button:   Mouse_Button, // ...that button
 	selecting:    Node,         // input or text node whose text the held mouse button is selecting
-	selected:     Node,         // text node holding the (non-input) text selection, {} = none
+	selected:     Node,         // text node the (non-input) text selection begins in, {} = none
+	spread:       Text_Spread,  // ...and the others it runs over (text_select.odin)
 	sliding:      Node,         // slider whose thumb the held mouse button drags, {} = none
 	slide_grab:   f32,          // px between the pointer and the thumb's center while sliding
 	tracking:     Node,         // node that tracks the pointer and holds it while the button is held (set_track_pointer), {} = none
@@ -607,6 +608,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.ink_nodes)
 	delete(ui.modals)
 	delete(ui.popovers)
+	delete(ui.spread.parts)
 	delete(ui.lists)
 	scroll_input_destroy(ui)
 	delete(ui.timers)
@@ -720,6 +722,7 @@ update_stages :: proc(ui: ^UI) {
 		ink_update(ui)
 		ui.rows.gen += 1 // inks moved
 	}
+	spread_sync(ui)
 	ui.style_moved_layout = false
 	clear(&ui.ink_nodes)
 	// Without a layout no field's text or box changed: only the focused

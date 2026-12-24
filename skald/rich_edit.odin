@@ -544,7 +544,7 @@ rich_snapshot_free :: proc(ui: ^UI, segs: []Rich_Seg) {
 // the spans kept stay valid.
 @(private)
 rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
-	if live(ui, ui.selected) == i do clear_text_selection(ui)
+	selection_text_changed(ui, i)
 	// Their strings may be slices of the spans' own, which setting a span's
 	// text or dropping one frees: copies first.
 	segs := make([]Rich_Seg, len(segs_in), context.temp_allocator)

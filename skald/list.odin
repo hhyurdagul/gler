@@ -475,7 +475,7 @@ recycle_row :: proc(ui: ^UI, st: ^List_State, row: u32, k: int) {
 	if forget(ui, row, ui.pressed) || forget(ui, row, ui.aux_pressed) || forget(ui, row, ui.sliding) || forget(ui, row, ui.selecting) || forget(ui, row, ui.scroll_drag.node) {
 		pointer_cancel(ui)
 	}
-	if forget(ui, row, ui.selected) do clear_text_selection(ui)
+	if forget(ui, row, ui.selected) || forget(ui, row, ui.spread.to) do clear_text_selection(ui)
 	if forget(ui, row, ui.open_dropdown) do close_dropdown(ui)
 	if forget(ui, row, ui.tip_owner) do hide_tooltip(ui)
 	drop_stale_events(ui, row)
