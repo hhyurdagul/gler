@@ -34,7 +34,8 @@ send_all :: proc(s: sk.Socket, data: string) -> bool {
 			continue
 		}
 		p := []sk.Poll_Fd{sk.poll_fd(s, false, true)}
-		if sk.socket_poll(p, 10_000) <= 0 || sk.poll_ready(p[0]).failed do return false
+		if sk.socket_poll(p, 10_000) <= 0 do return false
+		if r := sk.poll_ready(p[0]); r.failed || r.hangup do return false // (a peer that is gone is a hangup alone on macOS)
 	}
 	return true
 }
