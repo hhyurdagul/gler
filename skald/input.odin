@@ -30,6 +30,7 @@ Event_Kind :: enum u8 {
 	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
 	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
+	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
 	Window_Blur,   // ...another window has it now
@@ -98,8 +99,10 @@ Event :: struct {
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
 	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's, a file dialog's answer; Close_Request: why
-	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
-	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
+	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*, Zoom: the window point (logical px)
+	local:  [2]f32,       // Pointer_*, Zoom: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
+	zoom:   f32,          // Zoom: how much larger, since the last one (0.5: half the size)
+	moved:  [2]f32,       // Zoom: how far the middle between two fingers on a screen came since the last one, to `pos`
 	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
 	text:   string,         // Drop: the text dropped ("" for files); a file dialog's answer: why it could not show; Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
 	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)

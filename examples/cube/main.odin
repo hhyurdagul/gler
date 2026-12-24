@@ -19,6 +19,7 @@ Msg :: enum {
 Scene :: struct {
 	spinning:    bool,
 	turn:        [2]f32, // radians around y and x
+	zoom:        f32,
 	last_ms:     Maybe(i64), // when it was drawn last, while it spins
 	pipeline:    wgpu.RenderPipeline,
 	camera:      wgpu.Buffer,
@@ -47,17 +48,19 @@ main :: proc() {
 	ui := sk.create({title = "Cube", size = {520, 560}, app_id = "dev.skald.cube"})
 	sk.add_stylesheet(ui, "examples/cube/cube.css", CSS)
 	scene := new(Scene)
-	scene.turn, scene.spinning = {0.7, 0.5}, true
+	scene.turn, scene.zoom, scene.spinning = {0.7, 0.5}, 1, true
 	if err := sk.add_gpu_canvas(ui, "cube", draw, scene); err != "" do fmt.eprintln(err)
 	sk.mount(ui, sk.col(id = "stage", children = {
 		sk.canvas("cube", id = "view", label = "A cube with a color on each side"),
-		sk.text("Drag to turn", id = "hint"),
+		sk.text("Drag to turn, pinch to zoom", id = "hint"),
 	}))
 	sk.mount(ui, sk.row(class = "bar", children = {
 		sk.toggle("Spin", true, id = "spin"),
 		sk.button("Reset", Msg.Reset, id = "reset"),
+		sk.text("100%", id = "zoom"),
 	}))
 	sk.set_track_pointer(ui, sk.find(ui, "view"), true)
+	sk.set_zoomable(ui, sk.find(ui, "view"), true)
 	sk.loop(ui, App{scene = scene}, update, done)
 }
 
@@ -71,11 +74,14 @@ update :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			if ev.node != sk.find(ui, "view") do continue
 			s.turn += (ev.pos - app.from) * 0.01
 			app.from = ev.pos
+		case .Zoom:
+			s.zoom = clamp(s.zoom * ev.zoom, 0.3, 4)
 		case .Change:
 			s.spinning = sk.is_checked(ui, sk.find(ui, "spin"))
 		}
-		if msg, ok := sk.action(ev, Msg); ok && msg == .Reset do s.turn = {0.7, 0.5}
+		if msg, ok := sk.action(ev, Msg); ok && msg == .Reset do s.turn, s.zoom = {0.7, 0.5}, 1
 	}
+	sk.set_text(ui, sk.find(ui, "zoom"), fmt.tprintf("%.0f%%", s.zoom * 100))
 	sk.redraw_gpu_canvas(ui, "cube")
 }
 
@@ -104,7 +110,7 @@ draw :: proc(d: ^sk.Gpu_Draw, s: ^Scene) {
 	d.again = s.spinning
 
 	aspect := f32(d.size.x) / f32(d.size.y)
-	fit := linalg.matrix4_scale_f32({min(1 / aspect, 1), min(aspect, 1), 0.4})
+	fit := linalg.matrix4_scale_f32({min(1 / aspect, 1) * s.zoom, min(aspect, 1) * s.zoom, 0.4})
 	turn := linalg.matrix4_rotate_f32(-s.turn.y, {1, 0, 0}) * linalg.matrix4_rotate_f32(s.turn.x, {0, 1, 0})
 	camera := linalg.matrix4_translate_f32({0, 0, 0.5}) * fit * turn
 	wgpu.QueueWriteBuffer(d.queue, s.camera, 0, &camera, size_of(camera))

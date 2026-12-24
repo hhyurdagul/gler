@@ -77,6 +77,10 @@ BLINKING = {'todo'}
 # (real DOM pointer events, through the canvas).
 PRESS = {'counter': '#inc'}
 
+# After the probe, two fingers pinch this node to half its size and the wheel
+# with Ctrl held takes it back to 60% (1.2 a notch).
+PINCH = {'cube': '#view'}
+
 # Variants: the query each load adds.
 VARIANTS = {'gpu': '', 'cpu': '&gpu=off', 'lost': ''}
 
@@ -224,7 +228,7 @@ def main():
                     f.write(index.replace('</body>', PROBE % (json.dumps(commands), json.dumps(variant == 'cpu'), lose)))
                 try:
                     for attempt in range(HANG_TRIES):
-                        replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app))
+                        replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app), PINCH.get(app))
                         if not hung(replies):
                             break
                         print(f'{app:<8} {variant}  the browser hung ({replies[0]}): again with a new one ({attempt + 1} of {HANG_TRIES})', flush=True)
@@ -989,12 +993,13 @@ def run_dialog(chromium, profile, url):
         page.close()
 
 
-def run(chromium, profile, url, press):
+def run(chromium, profile, url, press, pinch=None):
     """Opens `url` in headless Chromium, driven over the DevTools protocol on
     a pipe (real time: idle frames are counted over real seconds), and
     returns the probe's lines. With `press` (a node's id) the mouse then
     clicks it and a finger taps it, real DOM pointer events, and a last line
-    `POINTER` has the `tree` reply after."""
+    `POINTER` has the `tree` reply after; `pinch`: two fingers pinch it, and the
+    wheel turns on it with Ctrl held."""
     # LD_LIBRARY_PATH (the dev shell's SDL3 and Vulkan) breaks Chromium's own
     # libraries; SwiftShader gives WebGPU without a GPU.
     env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
@@ -1021,8 +1026,20 @@ def run(chromium, profile, url, press):
         if lines is None:
             return ['NO PROBE (the page never ran it)']
         tree = evaluate('window.skald ? window.skald.run("tree").tree : ""') or ''
-        at = re.search(re.escape(press) + r'\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree) if press else None
-        if at:
+        at = re.search(re.escape(press or pinch) + r'\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree) if press or pinch else None
+        if at and pinch:
+            x, y, w, h = map(int, at.groups())
+            x, y = x + w / 2, y + h / 2
+            for kind, apart in (('touchStart', 0), ('touchStart', 100), ('touchMove', 80), ('touchMove', 50)):
+                points = [{'x': x - apart, 'y': y, 'id': 1}, {'x': x + apart, 'y': y, 'id': 2}][:2 if apart else 1]
+                if not apart:
+                    points[0]['x'] = x - 100
+                browser.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': points}, session)
+            browser.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session)
+            browser.send('Input.dispatchMouseEvent', {'type': 'mouseWheel', 'x': x, 'y': y, 'deltaX': 0, 'deltaY': -120, 'modifiers': 2}, session)
+            time.sleep(0.3)
+            lines.append('POINTER ' + json.dumps(evaluate('window.skald.run("tree")')))
+        elif at:
             x, y, w, h = map(int, at.groups())
             x, y = x + w / 2, y + h / 2
             for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
@@ -1208,6 +1225,8 @@ def check(app, variant, replies):
             return f'after each lost device the window drew on {lost} and ended {gpu}, not on {want}', stats
     if variant in ('cpu', 'lost') and stats['canvas'] != 'equal':
         return f'the canvas is not the screenshot: {stats["canvas"]}', stats
+    if app in PINCH and not (pointer and '#zoom "60%"' in (pointer[0] or {}).get('tree', '')):
+        return 'a pinch and the wheel with Ctrl did not zoom to 60%', stats
     if app in PRESS and not (pointer and '#count "4"' in (pointer[0] or {}).get('tree', '')):
         return 'a mouse click and a tap on #inc did not make #count "4"', stats
     return '', stats

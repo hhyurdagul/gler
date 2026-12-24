@@ -864,8 +864,22 @@ skald_wheel :: proc "c" (x, y, dx, dy: f64, mode: i32, precise: bool) -> bool {
 	return moved
 }
 
+// A touchpad's pinch, or the wheel with Primary held, at client point (x, y).
+// False when nothing there zooms: the page may do it then.
+@(export)
+skald_zoom :: proc "c" (x, y, factor: f64) -> bool {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_pointer_ui()
+	if ui == nil do return false
+	took := pointer_zoom(ui, web_point(ui, {x, y}), f32(factor))
+	if took do web_handle_events(ui)
+	return took
+}
+
 // The page's one finger (a touch pointer): `kind` 0 went down, 1 moved, 2
-// lifted, 3 was taken away, at client point (x, y). The core tells a tap
+// lifted, 3 was taken away, at client point (x, y); 4, 5, 6: a second one went
+// down, moved, lifted. The core tells a tap
 // from a scroll and flicks on (fling.odin).
 @(export)
 skald_touch :: proc "c" (kind: i32, x, y: f64) {
@@ -879,6 +893,9 @@ skald_touch :: proc "c" (kind: i32, x, y: f64) {
 	case 1: touch_move(ui, p)
 	case 2: touch_up(ui, p)
 	case 3: touch_cancel(ui)
+	case 4: touch_second_down(ui, p)
+	case 5: touch_second_move(ui, p)
+	case 6: touch_second_up(ui)
 	}
 	web_handle_events(ui)
 	skald_wake() // a flick goes on from here

@@ -305,9 +305,11 @@ async function runSkald(wasm, options = {}) {
 	}
 	// One finger (a touch pointer) goes to the core (skald_touch): a tap, or a
 	// scroll of what is under where it went down, flicking on when it lifts
-	// still moving, all by the UI's clock (fling.odin). Other fingers are
-	// ignored; mice and pens press and drag as they are.
+	// still moving, all by the UI's clock (fling.odin). A second one may pinch
+	// with it (zoom.odin), others are ignored; mice and pens press and drag as
+	// they are.
 	let touchId = null; // the pointerId of the finger the core follows
+	let secondId = null; // ...and of the one beside it
 	// Modifier bits (web_mods) and MouseEvent.button values, with the
 	// `buttons` bit of each. A Mac's Ctrl+click is its right click.
 	const mods = (e) => (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -316,7 +318,14 @@ async function runSkald(wasm, options = {}) {
 	let macRight = false; // the left button went down with Ctrl on a Mac: a right click, up to its release
 	function pointerDown(e) {
 		if (e.pointerType === "touch") {
-			if (!e.isPrimary) return;
+			if (!e.isPrimary) {
+				if (touchId === null || secondId !== null) return;
+				flush();
+				secondId = e.pointerId;
+				canvas.setPointerCapture(e.pointerId);
+				exports.skald_touch(4, e.clientX, e.clientY);
+				return;
+			}
 			flush();
 			touchId = e.pointerId;
 			canvas.setPointerCapture(e.pointerId);
@@ -343,6 +352,10 @@ async function runSkald(wasm, options = {}) {
 			return;
 		}
 		if (e.pointerId === touchId) holdTouch(e.clientX, e.clientY);
+		else if (e.pointerId === secondId) {
+			flush();
+			exports.skald_touch(5, e.clientX, e.clientY);
+		}
 	}
 	function pointerUp(e) {
 		if (e.pointerType !== "touch") {
@@ -357,16 +370,24 @@ async function runSkald(wasm, options = {}) {
 			exports.skald_pointer_up(e.clientX, e.clientY, button, bits);
 			return;
 		}
-		if (e.pointerId !== touchId) return;
+		if (secondUp(e) || e.pointerId !== touchId) return;
 		touchId = null;
 		flush();
 		exports.skald_touch(2, e.clientX, e.clientY);
+	}
+	// Whether `e` ends the second finger's touch.
+	function secondUp(e) {
+		if (e.pointerId !== secondId) return false;
+		secondId = null;
+		flush();
+		exports.skald_touch(6, 0, 0);
+		return true;
 	}
 	// The browser took the pointer (a lost capture also follows every
 	// release, when Skald has nothing pressed any more).
 	function pointerCancel(e) {
 		if (e.pointerType === "touch") {
-			if (e.pointerId === touchId) {
+			if (!secondUp(e) && e.pointerId === touchId) {
 				touchId = null;
 				flush();
 				exports.skald_touch(3, 0, 0);
@@ -391,12 +412,31 @@ async function runSkald(wasm, options = {}) {
 			exports.skald_pointer_leave();
 		});
 		on("wheel", (e) => {
-			e.preventDefault(); // the UI scrolls, not the page
 			// A touchpad's steps are small and not whole notches (a wheel's are
 			// multiples of 120 in wheelDelta, or come in lines): they never ease.
 			const notch = e.wheelDeltaY || e.wheelDeltaX || 0;
-			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode, e.deltaMode === 0 && (notch === 0 || notch % 120 !== 0));
+			const precise = e.deltaMode === 0 && (notch === 0 || notch % 120 !== 0);
+			// Browsers tell a touchpad's pinch as the wheel with Ctrl held. What
+			// zooms nothing in the UI zooms the page, as anywhere else.
+			if (e.ctrlKey || (mac && e.metaKey)) {
+				flush();
+				const factor = precise ? Math.exp(-e.deltaY / 100) : 1.2 ** -Math.sign(e.deltaY);
+				if (exports.skald_zoom(e.clientX, e.clientY, factor)) e.preventDefault();
+				return;
+			}
+			e.preventDefault(); // the UI scrolls, not the page
+			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode, precise);
 		}, { passive: false });
+		// Safari on a Mac tells a pinch as gestures, their scale since the start.
+		if (mac && !navigator.maxTouchPoints) {
+			let last = 1;
+			on("gesturestart", () => { last = 1; });
+			on("gesturechange", (e) => {
+				flush();
+				if (exports.skald_zoom(e.clientX, e.clientY, e.scale / last)) e.preventDefault();
+				last = e.scale;
+			}, { passive: false });
+		}
 		// No text selection or focus change on the page (see the pointerdown
 		// listener above), no middle-button autoscroll, no context menu (the
 		// app's Context_Menu event comes from the press), and the back and

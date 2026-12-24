@@ -111,6 +111,7 @@ Scroll_Input :: struct {
 	tap_at:          [2]f32,
 	taps:            int,
 	fling:           Fling,
+	pinch:           Pinch,  // two fingers (zoom.odin)
 	// A touchpad.
 	pad:             Pad_Stream,
 	no_pad_momentum: bool, // a touchpad's scroll does not flick on (the system does it, or the app does not want it)
@@ -149,7 +150,8 @@ set_touchpad_momentum :: proc(ui: ^UI, on: bool) {
 // ---- A finger on a touch screen
 
 // A finger went down at window point `pos`. One finger scrolls or taps at a
-// time: others are ignored by the callers. A tap (a finger that lifts where
+// time; a second may pinch (`touch_second_down`), others are ignored by the
+// callers. A tap (a finger that lifts where
 // it went down) presses and releases the left button there; a finger that
 // moves past TOUCH_SLOP scrolls what is under where it went down, by the
 // precise (never eased) steps of its motion, and flicks on when it lifts
@@ -161,7 +163,7 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
 	update(ui)
 	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags {
-		t.touching, t.pressing = true, true
+		t.touching, t.pressing, t.last = true, true, pos
 		pointer_down(ui, pos)
 		return
 	}
@@ -172,8 +174,10 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 // The finger moved to `pos`.
 touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
+	if t.pinch.on do pinch_move(ui, 0, pos)
 	if !t.touching do return
 	if t.pressing {
+		t.last = pos
 		pointer_move(ui, pos)
 		return
 	}
@@ -193,6 +197,7 @@ touch_move :: proc(ui: ^UI, pos: [2]f32) {
 // The finger lifted at `pos`.
 touch_up :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
+	t.pinch = {}
 	if !t.touching do return
 	t.touching = false
 	if t.pressing {
@@ -219,6 +224,7 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 
 // The system took the finger (a call, a gesture): no tap, no flick.
 touch_cancel :: proc(ui: ^UI) {
+	ui.scroll_input.pinch = {}
 	ui.scroll_input.touching = false
 	ui.scroll_input.scrolling = false
 	if ui.scroll_input.pressing {

@@ -56,7 +56,9 @@ Platform_Window :: struct {
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
 	asked_fullscreen, asked_maximized: Asked_State,
-	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)
+	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none)
+	second:        SDL.FingerID, // ...the one beside it, which may pinch with it (0: none; others are ignored)
+	pinch:         f32,          // the scale of the touchpad pinch going on, as SDL told last
 }
 
 @(private)
@@ -357,6 +359,34 @@ window_min_size :: proc(ui: ^UI, units: f32) {
 	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(f32(max(m.x, 0)) * units)), i32(math.round(f32(max(m.y, 0)) * units)))
 }
 
+// A touchpad's pinch, which SDL has since 3.4 and the bindings do not.
+@(private = "file")
+SDL_PINCH_BEGIN :: SDL.EventType(0x710)
+@(private = "file")
+SDL_PINCH_UPDATE :: SDL.EventType(0x711)
+@(private = "file")
+Sdl_Pinch :: struct {
+	type, reserved: u32,
+	timestamp:      u64,
+	scale:          f32,
+	window:         SDL.WindowID,
+}
+
+// The factor of pinch step `e`; 0 when it is none. SDL says it is since the
+// last step, but on Wayland and X11 passes on the one since the pinch began.
+@(private = "file")
+window_pinch :: proc(ui: ^UI, e: ^SDL.Event) -> f32 {
+	scale := (^Sdl_Pinch)(e).scale
+	if !(scale > 0) do return 0
+	when ODIN_OS == .Darwin do return scale
+	else {
+		w := &ui.window.os
+		last := w.pinch if w.pinch > 0 else 1
+		w.pinch = scale
+		return scale / last
+	}
+}
+
 // Where a finger event is, in logical px (SDL gives it relative to the window).
 @(private)
 finger_point :: proc(ui: ^UI, e: ^SDL.Event) -> [2]f32 {
@@ -540,10 +570,12 @@ Pointer_Batch :: struct {
 		None,
 		Move,
 		Wheel,
+		Zoom,
 	},
 	pos:     [2]f32, // Move: the pointer's last position; Wheel: where the wheel turned
 	delta:   [2]f32, // Wheel: logical px, positive y scrolls down
 	precise: bool,   // Wheel: a touchpad's steps (pointer_wheel)
+	zoom:    f32,    // Zoom: the factor so far
 }
 
 // Takes pointer motion to `pos`. Moves in a row merge into the last one; a
@@ -551,7 +583,7 @@ Pointer_Batch :: struct {
 // pointer when it turned.
 // Internal: may change in any release.
 pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
-	if b.pending == .Wheel do pointer_batch_flush(ui, b)
+	if b.pending == .Wheel || b.pending == .Zoom do pointer_batch_flush(ui, b)
 	b.pending, b.pos = .Move, pos
 }
 
@@ -566,6 +598,11 @@ pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 // Internal: may change in any release.
 pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods: Mods = {}, precise := false) {
 	delta := delta
+	if mods == {PRIMARY_MOD} && delta.y != 0 && zoomable_at(ui, pos) != 0 {
+		// (A Windows touchpad's pinch comes as this, in small steps.)
+		pointer_batch_zoom(ui, b, pos, math.pow(f32(ZOOM_NOTCH), -delta.y / WHEEL_STEP))
+		return
+	}
 	if mods == {.Shift} && delta.x == 0 do delta = {delta.y, 0}
 	if b.pending == .Wheel && b.pos == pos && b.precise == precise && wheel_turns_add(b.delta, delta) {
 		b.delta += delta
@@ -575,6 +612,18 @@ pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods
 	b.pending, b.pos, b.delta, b.precise = .Wheel, pos, delta, precise
 }
 
+// Takes a touchpad's pinch step at `pos` (pointer_zoom); steps in a row at one
+// place are one.
+// Internal: may change in any release.
+pointer_batch_zoom :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32, factor: f32) {
+	if b.pending == .Zoom && b.pos == pos {
+		b.zoom *= factor
+		return
+	}
+	pointer_batch_flush(ui, b)
+	b.pending, b.pos, b.zoom = .Zoom, pos, factor
+}
+
 // Acts on the held-back input, if any.
 // Internal: may change in any release.
 pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
@@ -582,6 +631,7 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 	case .None:
 	case .Move: pointer_move(ui, b.pos)
 	case .Wheel: pointer_wheel(ui, b.pos, b.delta, b.precise)
+	case .Zoom: pointer_zoom(ui, b.pos, b.zoom)
 	}
 	b^ = {}
 }
@@ -631,6 +681,14 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 			// A wheel's notches are whole numbers; a touchpad's steps are not.
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
 			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
+		case SDL_PINCH_BEGIN:
+			ui.window.os.pinch = 1
+		case SDL_PINCH_UPDATE:
+			if factor := window_pinch(ui, &e); factor > 0 {
+				x, y: f32
+				_ = SDL.GetMouseState(&x, &y)
+				pointer_batch_zoom(ui, &batch, window_point(ui, x, y), factor)
+			}
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
@@ -690,18 +748,28 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		if w.os.finger == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
 			w.os.finger = e.tfinger.fingerID
 			touch_down(ui, finger_point(ui, e))
+		} else if w.os.finger != 0 && w.os.second == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
+			w.os.second = e.tfinger.fingerID
+			touch_second_down(ui, finger_point(ui, e))
 		}
 	case .FINGER_MOTION:
 		if w.os.finger == e.tfinger.fingerID do touch_move(ui, finger_point(ui, e))
+		else if w.os.second == e.tfinger.fingerID do touch_second_move(ui, finger_point(ui, e))
 	case .FINGER_UP:
 		if w.os.finger == e.tfinger.fingerID {
 			w.os.finger = 0
 			touch_up(ui, finger_point(ui, e))
+		} else if w.os.second == e.tfinger.fingerID {
+			w.os.second = 0
+			touch_second_up(ui)
 		}
 	case .FINGER_CANCELED:
 		if w.os.finger == e.tfinger.fingerID {
 			w.os.finger = 0
 			touch_cancel(ui)
+		} else if w.os.second == e.tfinger.fingerID {
+			w.os.second = 0
+			touch_second_up(ui)
 		}
 	case .MOUSE_BUTTON_DOWN:
 		if e.button.which == SDL.TOUCH_MOUSEID do break // a finger: its own events act

@@ -347,6 +347,7 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `popover SEL X Y` \| `popover SEL ANCHOR [SIDE]` | `frame`, `result`, `diff` | Opens the popover or menu SEL at window point X Y (a context menu, where a right click would open it) or against the node ANCHOR on SIDE (`below`, the default, `above`, `start`, `end`), as the app's `open_popover_at`/`open_popover` do: focus moves into it; one already open moves there. Result `opened` |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` (a notch on a `scroll-behavior: smooth` box eases over 140ms: `clock step 200` finishes it) |
+| `zoom SEL FACTOR`, `zoom X Y FACTOR` | `frame`, `result`, `diff` | Pinches over the middle of SEL, or over a point: 2 makes it twice as large, 0.5 half. The zoomable node there (`set_zoomable`) gets a Zoom event; result `zoomed` or `nothing to zoom` |
 | `scroll SEL [ROW]` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); with ROW, scrolls the list SEL until its row ROW shows whole (the reply comes after the app filled the rows that came into view); result `scrolled` or `already in view`. A container with `scroll-behavior: smooth` eases there over 300ms of clock time: `clock settle` finishes it |
 | `select SEL [FROM TO]` | `frame`, `result`, `diff` | Selects characters FROM to TO (counted in characters, from 0; FROM after TO selects backwards) of the input, textarea, editable paragraph or selectable text SEL, all of it without a range; an input, textarea or editable paragraph is focused (the caret ends at TO), text is selected as a drag would. Fails when SEL has no selectable text (`user-select: none`, a password field, a disabled or hidden input) or the range is outside it. Result `selected` |
 | `select SEL FROM SEL2 TO` | `frame`, `result`, `diff` | Selects from character FROM of the text SEL to character TO of another, SEL2, with what lies between, as a drag from one to the other does |
@@ -805,6 +806,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Typed text | `type "TEXT"` (one line per run of typing; text typed into a password field is left out) |
 | Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
 | Wheel | `wheel X Y DX DY` (steps at one point in one direction summed: they scroll as their sum does; a step back starts a new line) |
+| Pinch, wheel with Primary held, over a zoomable node | `zoom X Y FACTOR` (steps at one point multiplied) |
 | Window resize | `size W H` |
 | Closing a window with its close button | `window close` (not for a window that was open before the recording and is not used in it) |
 

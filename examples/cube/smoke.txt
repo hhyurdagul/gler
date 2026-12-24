@@ -7,5 +7,8 @@ screenshot turned
 click #spin
 drag #view 80 20
 screenshot dragged
+zoom #view 0.5
+expect #zoom 50%
+screenshot zoomed
 click #reset
 screenshot reset

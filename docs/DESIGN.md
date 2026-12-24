@@ -1049,6 +1049,14 @@ been run.
   through `pointer_down/move/up`. A recording writes a press on it by its
   point (`click X Y`, or `down` and `up` for a drag: its replay has one
   `Pointer_Move` to the release point).
+- **Zooming** (`zoom.odin`, `set_zoomable`): a pinch over a zoomable node, or the
+  wheel with Primary held, is a Zoom event (`zoom` the factor since the last,
+  `pos` the middle, `moved` how far that came); what it scales is the app's. A
+  touchpad's pinch comes from SDL (3.4's events, whose scale runs on from the
+  start of the pinch on Wayland and X11), from Windows and browsers as a wheel
+  with Ctrl held; a touch screen's from its two fingers
+  (`touch_second_down`: over something zoomable the second one calls off what
+  the first began). In a browser a pinch over anything else zooms the page.
 - **Focus**: enabled, visible buttons, clickable boxes, inputs and
   editable paragraphs.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses

@@ -42,7 +42,7 @@ expect "#l text" "Item 0"
 		batches += 1
 		batch := sk.poll(ui)
 		for ev in batch {
-			switch ev.kind {
+			#partial switch ev.kind {
 			case .Fill:
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
 				append(&filled, ev.index)

@@ -55,6 +55,7 @@ when it has spaces):
                            or against the node ANCHOR, as the app's open_popover does
   slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
+  zoom SEL FACTOR          pinch over the middle of SEL (or X Y FACTOR: over a point): 2 is twice as large
   scroll SEL [ROW]         scroll SEL's first match into view; with ROW, show row ROW of the list SEL
   select SEL [FROM TO]     select characters FROM to TO of the input, textarea or selectable text SEL
                            (all of it without a range); an input is focused
@@ -589,6 +590,27 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		if !ok do return failed("usage: wheel X Y DX DY (DY > 0 scrolls down)"), false
 		p := begin_pending(ui, origin, "")
 		p.result = "scrolled" if pointer_wheel(ui, {vals[0], vals[1]}, {vals[2], vals[3]}) else "nothing to scroll"
+		return {}, true
+
+	case "zoom":
+		usage :: "usage: zoom SEL FACTOR | zoom X Y FACTOR (2: twice as large, 0.5: half)"
+		if len(args) != 2 && len(args) != 3 do return failed(usage), false
+		factor, ok := parse_finite_f32(args[len(args) - 1])
+		if !ok || factor <= 0 do return failed(usage), false
+		at: [2]f32
+		if len(args) == 3 {
+			for k in 0 ..< 2 {
+				at[k], ok = parse_finite_f32(args[k])
+				if !ok do return failed(usage), false
+			}
+		} else {
+			node, err := first_match(ui, args[0])
+			if err != "" do return failed("%s", err), false
+			at, ok = aim_point(ui, node.index)
+			if !ok do return failed("%s does not show", node_key(ui, node.index)), false
+		}
+		p := begin_pending(ui, origin, "")
+		p.result = "zoomed" if pointer_zoom(ui, at, factor) else "nothing to zoom"
 		return {}, true
 
 	case "scroll":
