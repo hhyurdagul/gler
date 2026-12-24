@@ -25,7 +25,7 @@ Pending :: struct {
 	keys:   []Key_Press, // a `key` command's keys (in `arena`)...
 	next:   int,         // ...and the first not pressed yet (press_pending_keys)
 	events: [dynamic]string, // the events it made, as the reply lists them (log_event; in `arena`)...
-	raised: int,             // ...and how many there were
+	raised: [Event_Kind]int, // ...and how many there were
 	close:  bool,        // `window close`: whether the app refused is the result
 	app:    bool,        // a command of the app's (add_command)...
 	reply:  string,      // ...what it answered (reply_command, in `arena`)
@@ -54,18 +54,20 @@ arena_of :: proc(p: ^Pending) -> mem.Allocator {
 	return mem.dynamic_arena_allocator(p.arena)
 }
 
-// The most events a reply lists (a `drag` makes one a step).
+// The most events of a kind a reply lists (a `drag` makes one a step, a list
+// that shows one a row).
 @(private)
-MAX_LOGGED_EVENTS :: 40
+MAX_LOGGED_EVENTS :: 4
 
 // Notes an event handed to the app or its widgets while a command's reply
 // waits for them: with nothing changed, the reply still tells an event
 // nobody acted on from no event at all.
 @(private)
-log_event :: proc(ui: ^UI, text: string) {
+log_event :: proc(ui: ^UI, text: string, kind := Event_Kind.Action) {
+	if kind == .Focus || kind == .Blur do return // the diff has them: +focus, -focus
 	p := &ui.pending[0]
-	p.raised += 1
-	if len(p.events) < MAX_LOGGED_EVENTS do append(&p.events, clone(text, arena_of(p)))
+	p.raised[kind] += 1
+	if p.raised[kind] <= MAX_LOGGED_EVENTS do append(&p.events, clone(text, arena_of(p)))
 }
 
 // `#save Action Save`, `#entry Key ctrl+k`: the node, the event and what it
@@ -148,14 +150,10 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			strings.write_string(&b, `,"reply":`)
 			write_json_string(&b, p.reply)
 		}
-		write_diff(&b, p.before, after)
-		strings.write_string(&b, `,"events":[`)
-		for e, k in p.events {
-			if k > 0 do strings.write_byte(&b, ',')
-			write_json_string(&b, e)
-		}
-		if p.raised > len(p.events) do fmt.sbprintf(&b, `,"… %d more"`, p.raised - len(p.events))
-		strings.write_byte(&b, ']')
+		write_diff(ui, &b, p.before, after)
+		for n, kind in p.raised do if n > MAX_LOGGED_EVENTS do append(&p.events, fmt.tprintf("… %d more %v", n - MAX_LOGGED_EVENTS, kind))
+		strings.write_string(&b, `,"events":`)
+		write_json_strings(&b, p.events[:])
 		text := strings.to_string(b)
 		deliver(ui, p.origin, Reply{error = p.error, extra = text} if p.error != "" else Reply{ok = true, body = text})
 		free_pending(ui, &p)
@@ -164,13 +162,31 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	return false
 }
 
-// `,"diff":[...]`: what changed from `before` to `after`.
+// `,"diff":[...]`: what changed from `before` to `after`, compact; every
+// change stays for the `diff` command.
 @(private)
-write_diff :: proc(b: ^strings.Builder, before, after: []Snap_Node) {
-	strings.write_string(b, `,"diff":[`)
-	for d, k in diff_snapshots(before, after, context.temp_allocator) {
+write_diff :: proc(ui: ^UI, b: ^strings.Builder, before, after: []Snap_Node) {
+	lines, whole := diff_compact(before, after)
+	strings.write_string(b, `,"diff":`)
+	from := strings.builder_len(b^)
+	write_json_strings(b, lines)
+	delete(ui.last_diff, ui.allocator)
+	if whole {
+		ui.last_diff = strings.clone(strings.to_string(b^)[from:], ui.allocator)
+		return
+	}
+	every := strings.builder_make(ui.allocator)
+	write_json_strings(&every, diff_snapshots(before, after, context.temp_allocator))
+	ui.last_diff = strings.clone(strings.to_string(every), ui.allocator)
+	strings.builder_destroy(&every)
+}
+
+@(private)
+write_json_strings :: proc(b: ^strings.Builder, list: []string) {
+	strings.write_byte(b, '[')
+	for s, k in list {
 		if k > 0 do strings.write_byte(b, ',')
-		write_json_string(b, d)
+		write_json_string(b, s)
 	}
 	strings.write_byte(b, ']')
 }
@@ -188,7 +204,7 @@ deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
 
 @(private)
 format_reply :: proc(reply: Reply) -> string {
-	b := strings.builder_make(context.temp_allocator)
+	b := strings.builder_make(0, len(reply.body) + 16, context.temp_allocator)
 	if reply.ok {
 		strings.write_string(&b, `{"ok":true`)
 		strings.write_string(&b, reply.body)
@@ -202,100 +218,98 @@ format_reply :: proc(reply: Reply) -> string {
 	return strings.to_string(b)
 }
 
-// Every node, or `roots` and their subtrees, as indented text; `depth` >= 0:
-// at most that many levels below them, a node whose own are left out
-// ending in how many those are (`(+12)`).
+// Every node, or `roots` (in document order) and their subtrees, as indented
+// text; `depth` >= 0: at most that many levels below them (write_subtree).
+// The caller frees it.
 @(private)
-tree_text :: proc(ui: ^UI, roots: []Node, depth := -1) -> string {
-	if roots == nil && depth < 0 do return snapshot_text(ui, context.temp_allocator)
-	nodes := take_snapshot(ui, context.temp_allocator)
-	b := strings.builder_make(context.temp_allocator)
-	wanted := make(map[string]struct{}, context.temp_allocator)
-	for r in roots do wanted[node_key(ui, r.index)] = {}
-	if roots == nil do wanted["window"] = {}
-	for k := 0; k < len(nodes); k += 1 {
-		if nodes[k].key not_in wanted do continue
-		base := nodes[k].depth
-		j := k
-		for j < len(nodes) && (j == k || nodes[j].depth > base) {
-			level := nodes[j].depth
-			for _ in 0 ..< level - base do strings.write_string(&b, "  ")
-			write_snap_line(&b, nodes[j])
-			j += 1
-			if level - base == depth {
-				below := j
-				for j < len(nodes) && nodes[j].depth > level do j += 1
-				if j > below do fmt.sbprintf(&b, " (+%d)", j - below)
-			}
-			strings.write_byte(&b, '\n')
-		}
-		k = j - 1 // matches inside this subtree are in it already: not printed twice
+tree_text :: proc(ui: ^UI, roots: []Node, depth: int, allocator: runtime.Allocator) -> string {
+	if roots == nil && depth < 0 do return snapshot_text(ui, allocator)
+	b := strings.builder_make(allocator)
+	w := tree_writer(ui, &b)
+	defer tree_writer_free(&w)
+	window := [1]Node{handle(ui, ui.root)}
+	last: u32
+	for r in roots if roots != nil else window[:] {
+		if last != 0 && is_ancestor_or_self(ui, last, r.index) do continue // in it already
+		last = r.index
+		clear(&w.path)
+		append(&w.path, node_key(ui, last))
+		write_subtree(&w, last, 0, 0, depth, undisplayed(ui, last))
 	}
 	return strings.to_string(b)
 }
 
-// `"frame":N,"size":[w,h],"nodes":[...]` for every node or only `only`'s.
+// `"frame":N,"size":[w,h],"nodes":[...]` for every node or only `only`'s
+// (in document order).
 @(private)
 write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
-	nodes := take_snapshot(ui, context.temp_allocator)
-	wanted: map[string]struct{}
-	if only != nil {
-		wanted = make(map[string]struct{}, context.temp_allocator)
-		for n in only do wanted[node_key(ui, n.index)] = {}
-	}
 	fmt.sbprintf(b, `"frame":%d,"size":[%v,%v],"nodes":[`, ui.frame, ui.size.x, ui.size.y)
-	first := true
-	for n in nodes {
-		if only != nil && n.key not_in wanted do continue
-		if !first do strings.write_byte(b, ',')
-		first = false
-		strings.write_string(b, `{"key":`)
-		write_json_string(b, n.key)
-		fmt.sbprintf(b, `,"kind":"%s","depth":%d,"rect":[%d,%d,%d,%d]`, KIND_NAMES[n.kind], n.depth, n.rect[0], n.rect[1], n.rect[2], n.rect[3])
-		if len(n.classes) > 0 {
-			strings.write_string(b, `,"classes":[`)
-			for c, k in n.classes {
-				if k > 0 do strings.write_byte(b, ',')
-				write_json_string(b, c)
-			}
-			strings.write_byte(b, ']')
-		}
-		if shows_text(n.kind) {
-			strings.write_string(b, `,"text":`)
-			write_json_string(b, n.text)
-		}
-		if n.placeholder != "" {
-			strings.write_string(b, `,"placeholder":`)
-			write_json_string(b, n.placeholder)
-		}
-		if n.info != "" {
-			strings.write_string(b, `,"info":`)
-			write_json_string(b, n.info)
-		}
-		if n.caret != "" {
-			strings.write_string(b, `,"caret":`)
-			write_json_string(b, n.caret)
-		}
-		if n.scroll_max != {} {
-			fmt.sbprintf(b, `,"scroll":[%d,%d],"scroll_max":[%d,%d]`, n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
-		}
-		if n.states != {} {
-			strings.write_string(b, `,"states":[`)
-			k := 0
-			for s in n.states {
-				if k > 0 do strings.write_byte(b, ',')
-				write_json_string(b, SNAP_STATE_NAMES[s])
-				k += 1
-			}
-			strings.write_byte(b, ']')
-		}
-		if n.action != "" {
-			strings.write_string(b, `,"action":`)
-			write_json_string(b, n.action)
-		}
-		strings.write_byte(b, '}')
+	if only == nil {
+		all := strings.builder_make(ui.allocator)
+		defer strings.builder_destroy(&all)
+		w := tree_writer(ui, &all, json = true)
+		defer tree_writer_free(&w)
+		append(&w.path, "window")
+		write_subtree(&w, ui.root, 0, 0, -1, undisplayed(ui, ui.root))
+		strings.builder_grow(b, strings.builder_len(b^) + strings.builder_len(all) + 8)
+		strings.write_string(b, strings.to_string(all))
+	}
+	for o, k in only {
+		if k > 0 do strings.write_byte(b, ',')
+		depth := 0
+		for a := ui.nodes[o.index].parent; a != 0; a = ui.nodes[a].parent do depth += 1
+		write_layout_node(b, snap_one(ui, o.index, node_key(ui, o.index), depth, undisplayed(ui, o.index), context.temp_allocator))
 	}
 	strings.write_byte(b, ']')
+}
+
+@(private)
+write_layout_node :: proc(b: ^strings.Builder, n: Snap_Node) {
+	strings.write_string(b, `{"key":`)
+	write_json_string(b, n.key)
+	fmt.sbprintf(b, `,"kind":"%s","depth":%d,"rect":[%d,%d,%d,%d]`, KIND_NAMES[n.kind], n.depth, n.rect[0], n.rect[1], n.rect[2], n.rect[3])
+	if len(n.classes) > 0 {
+		strings.write_string(b, `,"classes":[`)
+		for c, k in n.classes {
+			if k > 0 do strings.write_byte(b, ',')
+			write_json_string(b, c)
+		}
+		strings.write_byte(b, ']')
+	}
+	if shows_text(n.kind) {
+		strings.write_string(b, `,"text":`)
+		write_json_string(b, n.text)
+	}
+	if n.placeholder != "" {
+		strings.write_string(b, `,"placeholder":`)
+		write_json_string(b, n.placeholder)
+	}
+	if n.info != "" {
+		strings.write_string(b, `,"info":`)
+		write_json_string(b, n.info)
+	}
+	if n.caret != "" {
+		strings.write_string(b, `,"caret":`)
+		write_json_string(b, n.caret)
+	}
+	if n.scroll_max != {} {
+		fmt.sbprintf(b, `,"scroll":[%d,%d],"scroll_max":[%d,%d]`, n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
+	}
+	if n.states != {} {
+		strings.write_string(b, `,"states":[`)
+		k := 0
+		for s in n.states {
+			if k > 0 do strings.write_byte(b, ',')
+			write_json_string(b, SNAP_STATE_NAMES[s])
+			k += 1
+		}
+		strings.write_byte(b, ']')
+	}
+	if n.action != "" {
+		strings.write_string(b, `,"action":`)
+		write_json_string(b, n.action)
+	}
+	strings.write_byte(b, '}')
 }
 
 // `[{"rule","node","selector","message","rect"}...]`: `rule` is the problem

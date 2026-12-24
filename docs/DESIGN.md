@@ -1237,7 +1237,11 @@ been run.
   accepted wherever a selector is.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
-  goes out at the start of the next `wait`, after the app reacted.
+  goes out at the start of the next `wait`, after the app reacted. What a
+  reply says is for a reader who pays per word (`diff_compact`): nodes are
+  matched by handle, then by key under a parent that stayed, and what went,
+  came or moved with its surroundings is summed up. When that left something
+  out, every change is kept for the `diff` command.
 
 An app hands its state and a handler to `sk.loop`, which calls the handler
 with each round's events and destroys the UI when the app ends. It runs on
@@ -2809,7 +2813,9 @@ whole is about 55 ns a node (13 µs for 250 nodes, a screen of music's size)
 and nothing in the UI says which nodes' names, states or bounds a change
 reached (a name reads other nodes through `labelled_by`; focus, dialogs and
 popovers move states of nodes far from them), so it is rebuilt whole and
-diffed, not patched. While a
+diffed, not patched. Frames that only animate leave it for up to 500 ms, or
+until the animations end (`a11y_waits`, the browser's mirror too); a request
+gets the tree of its frame. While a
 window sleeps in SDL_WaitEvent the window's watcher waits on the bus socket
 too, beside the control socket's (one thread); a headless app polls the bus
 in `control_io`. The watcher only ever polls a descriptor that is open: it

@@ -3,6 +3,7 @@ package skald
 import "base:runtime"
 import "core:math"
 import "core:strings"
+import "core:time"
 import "core:unicode/utf8"
 import raster "raster"
 
@@ -403,6 +404,18 @@ a11y_take_announcements :: proc(ui: ^UI) -> []A11y_Announcement {
 	for a in ui.a11y_announcements do delete(a.text, ui.allocator)
 	clear(&ui.a11y_announcements)
 	return out
+}
+
+// How long assistive technology may see an animation where it was.
+@(private)
+A11Y_ANIMATION_WAIT :: 500 * time.Millisecond
+
+// Whether a backend that took the tree at `taken` can leave it: only
+// animations ran since (a spinner: 10,000 nodes take 1.5 ms a frame), and
+// not for long. What asks for the tree gets it as it is.
+@(private)
+a11y_waits :: proc(ui: ^UI, taken: time.Tick) -> bool {
+	return !ui.a11y_due && time.tick_since(taken) < A11Y_ANIMATION_WAIT
 }
 
 // The accessibility tree of the UI as of its last update: the window at

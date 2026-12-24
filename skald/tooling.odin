@@ -486,6 +486,8 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 			events := obj["events"].(json.Array) or_else nil
 			for e in events do fmt.println("  event:", e.(json.String) or_else "")
 		}
+	case "diff" in obj:
+		for d in obj["diff"].(json.Array) or_else nil do fmt.println(d.(json.String) or_else "")
 	case "node" in obj:
 		fmt.println(obj["node"].(json.String) or_else "")
 		if c, ok := obj["cursor"].(json.String); ok do fmt.printfln("cursor: %s", c)

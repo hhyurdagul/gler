@@ -25,6 +25,7 @@ Snap_Node :: struct {
 	layout_rect: [4]i32, // the rect without ancestors' scrolling: what diffs compare
 	scroll:      [2]i32, // scroll containers: offset and how far it can go
 	scroll_max:  [2]i32,
+	node:        Node, // which node it is: its key can change as its siblings do
 }
 
 Snap_State :: enum u8 {
@@ -65,15 +66,17 @@ take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	// As many as there are nodes, at most: one array, not every doubling of
 	// it left behind in an arena allocator (a large tree takes megabytes).
 	out := make([dynamic]Snap_Node, 0, len(ui.nodes), allocator)
-	snap_node(ui, ui.root, strings.clone("window", allocator), 0, false, &out, allocator)
+	spans := span_memo(ui)
+	defer span_memo_free(&spans)
+	snap_node(ui, ui.root, strings.clone("window", allocator), 0, false, &out, allocator, &spans)
 	return out[:]
 }
 
 // Node `i` and its subtree, in document order.
 @(private)
-snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, allocator: runtime.Allocator) {
+snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, allocator: runtime.Allocator, spans: ^Span_Memo) {
 	is_hidden := parent_hidden || ui.nodes[i].style.display == .None
-	append(out, snap_one(ui, i, key, depth, is_hidden, allocator))
+	append(out, snap_one(ui, i, key, depth, is_hidden, allocator, spans))
 	counts: [Kind]int
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // part of its element
@@ -82,16 +85,17 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		if ui.nodes[c].id != "" {
 			child_key = strings.concatenate({"#", ui.nodes[c].id}, allocator)
 		} else {
-			child_key = fmt.aprintf("%s/%s[%d]", key, KIND_NAMES[kind], counts[kind], allocator = allocator)
+			buf: [20]u8
+			child_key = strings.concatenate({key, "/", KIND_NAMES[kind], "[", strconv.write_int(buf[:], i64(counts[kind]), 10), "]"}, allocator)
 		}
 		if counts_in_key(ui, c, kind) do counts[kind] += 1
-		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
+		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator, spans)
 	}
 }
 
 // The states of node `i` (`is_hidden`: it does not show, as `hidden` has it).
 @(private)
-node_states :: proc(ui: ^UI, i: u32, is_hidden: bool) -> Snap_States {
+node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, spans: ^Span_Memo = nil) -> Snap_States {
 	flags := ui.nodes[i].flags
 	states: Snap_States
 	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
@@ -109,7 +113,7 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool) -> Snap_States {
 	if field_opts(ui, i).read_only do states += {.Read_Only}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
-		if _, shown := aim_point(ui, i); !shown do states += {.Clipped} // as click finds it (transforms too)
+		if _, shown := aim_point(ui, i, spans); !shown do states += {.Clipped} // as click finds it (transforms too)
 	}
 	return states
 }
@@ -117,8 +121,8 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool) -> Snap_States {
 // Node `i` alone; `is_hidden`: it does not show (display: none on it or an
 // ancestor).
 @(private)
-snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator) -> Snap_Node {
-	states := node_states(ui, i, is_hidden)
+snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator, spans: ^Span_Memo = nil) -> Snap_Node {
+	states := node_states(ui, i, is_hidden, spans)
 	// A password field's value shows as its mask, here too; an editable
 	// paragraph's is its spans'.
 	opts := field_opts(ui, i)
@@ -167,6 +171,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 		layout_rect = round_rect(lr),
 		scroll = {i32(math.round(ui.nodes[i].scroll.x)), i32(math.round(ui.nodes[i].scroll.y))},
 		scroll_max = {i32(math.round(ui.nodes[i].scroll_max.x)), i32(math.round(ui.nodes[i].scroll_max.y))},
+		node = handle(ui, i),
 	}
 }
 
@@ -185,15 +190,106 @@ round_rect :: proc(r: Rect) -> [4]i32 {
 // the caller frees it).
 snapshot_text :: proc(ui: ^UI, allocator := context.allocator) -> string {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
-	nodes := take_snapshot(ui, context.temp_allocator)
+	update(ui)
 	b := strings.builder_make(allocator)
-	fmt.sbprintf(&b, "window %q %vx%v frame=%v\n", ui.config.title, nodes[0].rect[2], nodes[0].rect[3], ui.frame)
-	for n in nodes[1:] {
-		for _ in 0 ..< n.depth do strings.write_string(&b, "  ")
-		write_snap_line(&b, n)
-		strings.write_byte(&b, '\n')
-	}
+	r := round_rect(ui.nodes[ui.root].rect)
+	fmt.sbprintf(&b, "window %q %vx%v frame=%v\n", ui.config.title, r[2], r[3], ui.frame)
+	w := tree_writer(ui, &b)
+	defer tree_writer_free(&w)
+	append(&w.path, "window")
+	write_children(&w, ui.root, 0, 1, -1, undisplayed(ui, ui.root))
 	return strings.to_string(b)
+}
+
+@(private)
+Tree_Writer :: struct {
+	ui:    ^UI,
+	b:     ^strings.Builder,
+	path:  [dynamic]u8, // ends in the key of the node being written
+	spans: Span_Memo,
+	json:  bool, // `dump`: an object a node, not a line
+}
+
+@(private)
+tree_writer :: proc(ui: ^UI, b: ^strings.Builder, json := false) -> Tree_Writer {
+	return {ui = ui, b = b, path = make([dynamic]u8, ui.allocator), spans = span_memo(ui), json = json}
+}
+
+@(private)
+tree_writer_free :: proc(w: ^Tree_Writer) {
+	delete(w.path)
+	span_memo_free(&w.spans)
+}
+
+// Node `i`, whose key is `path[at:]`, and what is under it, a line each,
+// indented `level` times; `left` >= 0: at most that many levels below it, a
+// node whose own are left out ending in how many those are (`(+12)`). A line
+// is written as its node is looked at, so the text is all a large tree takes.
+@(private)
+write_subtree :: proc(w: ^Tree_Writer, i: u32, at, level, left: int, is_hidden: bool) {
+	if w.json {
+		if level > 0 do strings.write_byte(w.b, ',')
+	} else {
+		for _ in 0 ..< level do strings.write_string(w.b, "  ")
+	}
+	{
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = w.b.buf.allocator == context.temp_allocator)
+		n := snap_one(w.ui, i, string(w.path[at:]), level, is_hidden, context.temp_allocator, &w.spans)
+		if w.json do write_layout_node(w.b, n)
+		else do write_snap_line(w.b, n)
+	}
+	if w.json {
+		write_children(w, i, at, level + 1, -1, is_hidden)
+		return
+	}
+	if left == 0 {
+		if n := count_below(w.ui, i); n > 0 do fmt.sbprintf(w.b, " (+%d)", n)
+		strings.write_byte(w.b, '\n')
+		return
+	}
+	strings.write_byte(w.b, '\n')
+	write_children(w, i, at, level + 1, left - 1, is_hidden)
+}
+
+@(private = "file")
+write_children :: proc(w: ^Tree_Writer, i: u32, at, level, left: int, is_hidden: bool) {
+	ui := w.ui
+	counts: [Kind]int
+	end := len(w.path)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // part of its element
+		kind := ui.nodes[c].kind
+		start := at
+		if ui.nodes[c].id != "" {
+			start = end
+			append(&w.path, "#")
+			append(&w.path, ui.nodes[c].id)
+		} else {
+			buf: [20]u8
+			append(&w.path, "/")
+			append(&w.path, KIND_NAMES[kind])
+			append(&w.path, "[")
+			append(&w.path, strconv.write_int(buf[:], i64(counts[kind]), 10))
+			append(&w.path, "]")
+		}
+		if counts_in_key(ui, c, kind) do counts[kind] += 1
+		write_subtree(w, c, start, level, left, is_hidden || ui.nodes[c].style.display == .None)
+		resize(&w.path, end)
+	}
+}
+
+// Whether node `i` or what it is in is `display: none`.
+@(private)
+undisplayed :: proc(ui: ^UI, i: u32) -> bool {
+	for n := i; n != 0; n = ui.nodes[n].parent do if ui.nodes[n].style.display == .None do return true
+	return false
+}
+
+// How many nodes the tree shows below node `i`.
+@(private = "file")
+count_below :: proc(ui: ^UI, i: u32) -> (n: int) {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do n += 1 + count_below(ui, c)
+	return
 }
 
 // Snapshot key of node `i`: "#id", or a path from the nearest ancestor with an id.

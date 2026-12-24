@@ -112,6 +112,7 @@ UI :: struct {
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
 	has_generated: bool,           // some node has generated content
 	a11y_backend: A11y_Backend,    // the platform's accessibility bridge (a11y_*.odin)
+	a11y_due:           bool, // more than an animation changed since the backend last took the tree (a11y_waits)
 	a11y_announcements: [dynamic]A11y_Announcement, // announce()d and not yet taken by the backend
 
 	dirty:        Dirty_Set,
@@ -280,6 +281,7 @@ Loop_State :: struct {
 Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
+	last_diff:       string, // every change the last reply told of, as a JSON array (`diff`)
 	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
 	commands:        [dynamic]App_Command, // the app's own (add_command)
 	run:             Run,
@@ -474,6 +476,7 @@ destroy :: proc(ui: ^UI) {
 		for &w in ui.waiting do free_waiting(ui, &w)
 	}
 	delete(ui.pending)
+	delete(ui.last_diff, ui.allocator)
 	delete(ui.waiting)
 	for c in ui.commands do free_app_command(ui, c)
 	delete(ui.commands)
@@ -554,6 +557,7 @@ destroy :: proc(ui: ^UI) {
 // see `mark_layout`).
 update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
+	calm := ui.dirty == {}
 	transition_tick(ui)
 	smooth_scroll_tick(ui)
 	scroll_tick(ui)
@@ -563,6 +567,8 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.file_request.shown do window_file_poll(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
+	// (.Paint alone, on a tree that was up to date, is what animations do.)
+	if !(calm && ui.dirty == {.Paint} && anim_next_ms(ui) >= 0) do ui.a11y_due = true
 	scrolled := .Scroll in ui.dirty
 	update_stages(ui)
 	// Content scrolled under a still pointer: the hover (and with it the

@@ -212,7 +212,8 @@ skald: stdin:2: click #nope: no node matches '#nope'
 
 An input command's reply comes after the app has handled the events it
 caused, so `diff` includes what the app changed in response. `events` lists
-those events (`"#save Action Save"`, `"#entry Change"`; the first 40): with
+those events (`"#save Action Save"`, `"#entry Change"`; the first 4 of a
+kind; not Focus and Blur, which `diff` has as `+focus` and `-focus`): with
 an empty `diff` it tells an event the app did nothing visible with from a
 click nothing listens to. `ctl` prints them when nothing changed.
 
@@ -281,6 +282,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 |---|---|---|
 | `help` | `help` | The command list, with the commands the app added (`ctl help` asks the running app) |
 | `tree [--controls] [--depth N] [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches. `--depth N`: at most N levels below them, a node with more ending in how many are left out (`(+12)`). `--controls`: only what can be operated now, one line each with its kind, key, name, value, states and action (`row #nav-home "Home" action=Nav_Home`): a small part of the whole tree, and what `click`, `fill` and the others need |
+| `diff` | `frame`, `diff` | Every change the last reply that had a `diff` told of, none summed up (see Diffs); `[]` before the first |
 | `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, scroll, action. Rects are layout boxes: CSS transforms move what paints and hits, not the rect |
 | `pick X Y` | `frame`, `key`, `node`, `cursor`; `cursor_image`, `cursor_hotspot` when an image cursor shows | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...; with `cursor: url(...)`, the image's source and hotspot, `cursor` being the fallback keyword) |
 | `explain [--json] SEL` | `frame`, `text`; with `--json` `explain` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model. `--json` gives the same as an object instead of the text: `node` (its tree line), `rules` (`sheet`, `line`, `selector`), `declarations` (`name`, `value`, `important`, `sheet`, `line`, `selector`), `computed` (`color`, `background`, `border_width`, `border_style`, `border_color`, `opacity`, `font_family`, `font_weight`, `font_size`, `text_align`, `direction`, the flex values and the `width`/`height`/`min_*`/`max_*` lengths) and `box` (`margin`, `border`, `padding` as top, right, bottom, left; `content`, `preferred`, `content_based` as width, height) |
@@ -649,19 +651,50 @@ focus moves on, and `key escape` hides it and does nothing else.
 
 ### Diffs
 
-`<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,
-`disabled`, `hover`, `active`, `focus`, `checked`, `broken`, `animating`,
-`open`),
-`<key> class "a" → "a b"`,
-`<key> scroll x,y → x,y`, `<key> rect [x,y wxh] → [...]`,
-`added <node line>`, `removed <key>`. `<key>` is `#id`, or a path such as
-`#list/row[2]` for nodes without an id. `hover`/`active` are reported on
-the deepest node only. Scrolling is one `scroll` line: nodes that only moved
-because an ancestor scrolled get no `rect` line (only `+clipped`/`-clipped`
-when they leave or enter the view). Caret and selection moves are not
-diffed; `tree` shows them. An image's line shows its source
-(`image #logo src="logo.png" [...]`) and `broken` when it could not be
-loaded (it is then 0×0); a changed source diffs as `text`.
+A reply's `diff` says what a person would notice, in as few lines as that
+takes. One line for each node that changed, all of it on that line:
+
+```text
+#play +focus +.playing -.paused
+#count text "0" → "1"
+#rows scroll 0,0 → 0,640
+#name text "…end of the ol…" → "…end of the li…" (1204 → 1205 chars)
+```
+
+- `+state` / `-state`: `hidden`, `clipped`, `disabled`, `hover`, `active`,
+  `focus`, `checked`, `broken`, `animating`, `open`. `+.name` / `-.name` are
+  classes. `hover` and `active` are on the deepest node only.
+- `text "a" → "b"`; of a text over 80 bytes only the part that differs, with
+  both lengths. An image's source is its `text` here.
+- `<key> +hidden (300 nodes)`, `removed <key> (300 nodes)`: a subtree that
+  went is one line; more than 3 siblings that went are one together
+  (`removed 12 × row from #songs (108 nodes)`).
+- `added <node line> (300 nodes)`, `<key> -hidden (300 nodes)`: a subtree
+  that came. Under it, indented, is what can be operated (with the key to
+  click it by), has an id or says something; plain texts follow what holds
+  them on its line. A long text is cut (`"The first words…" (900 chars)`).
+  After about 1000 bytes of one subtree and 2400 of a reply, and for what is
+  out of view, there is `… 120 more nodes (tree #songs)`: that command
+  shows them.
+- `nodes moved or resized: 37`, `nodes +clipped: 8`, `nodes +animating: 5`:
+  nodes with no other change, by name when there are 3 or fewer
+  (`<key> rect [x,y wxh] → [...]`). `hidden nodes changed: 4`: in a subtree
+  that shows neither before nor after. `… 60 more nodes changed`: past the
+  first 40.
+
+`<key>` is `#id`, or a path such as `#list/row[2]` for nodes without an id.
+Scrolling is one `scroll` line: nodes that only moved because an ancestor
+scrolled are not in `nodes moved`. A virtual list's row that shows another
+item is a new row. Caret and selection moves are not diffed; `tree` shows
+them.
+
+`diff` has the rest: the last reply's lines when they summed nothing up, else
+every change on a line of its own (`<key> class "a" → "a b"`, `<key> rect ...`
+for each node that moved, `added <node line>` for each new one), as
+`diff_snapshots` gives an app.
+
+An image's line in `tree` shows its source (`image #logo src="logo.png"
+[...]`) and `broken` when it could not be loaded (it is then 0×0).
 
 ### Scrolling in `tree`
 

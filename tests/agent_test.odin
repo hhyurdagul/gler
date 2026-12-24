@@ -174,7 +174,7 @@ agent_replies_list_events :: proc(t: ^testing.T) {
 	defer done(r)
 	if len(r) != len(q) do return
 	holds(t, q[0], r[0], `"events":["`, `"#ignored Action Ignored"`)
-	holds(t, q[1], r[1], `"events":["#ignored Blur"]`) // nothing listens there
+	holds(t, q[1], r[1], `"#ignored -hover -focus"`, `"events":[]`) // nothing listens there
 	holds(t, q[2], r[2], `"#swallow Action Swallowed"`)
 	holds(t, q[3], r[3], `"events":["#swallow Key f5"]`)
 	holds(t, q[4], r[4], `"#name Change"`)

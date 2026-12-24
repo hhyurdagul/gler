@@ -242,7 +242,7 @@ take_batch :: proc(ui: ^UI) -> bool {
 	clear_events(ui, &ui.batch)
 	if ui.widgets > 0 do return widgets_take_batch(ui)
 	ui.batch, ui.events = ui.events, ui.batch
-	when SKALD_TOOLING do if len(ui.pending) > 0 do for ev in ui.batch do log_event(ui, event_text(ui, ev))
+	when SKALD_TOOLING do if len(ui.pending) > 0 do for ev in ui.batch do log_event(ui, event_text(ui, ev), ev.kind)
 	return true
 }
 
