@@ -815,6 +815,7 @@ splice_text :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_K
 	if focused do ui.last_edit, ui.caret_goal = kind, -1
 
 	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
+	highlights_edited(ui, i, old, ui.nodes[i].text)
 	value_changed(ui, i, old == "")
 	delete(old, ui.allocator)
 }
@@ -880,6 +881,7 @@ undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
 		} else {
 			ui.nodes[i].text = step.text
 		}
+		highlights_edited(ui, i, now.text, ui.nodes[i].text)
 		step_shrink(ui, &now, ui.nodes[i].text)
 	}
 	append(to, now)

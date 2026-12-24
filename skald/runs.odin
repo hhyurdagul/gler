@@ -442,10 +442,11 @@ Runs_Part :: enum u8 {
 // background and borders, then its text's shadows, then its decorations
 // and glyphs (in `color` instead of the runs' own when given, without
 // shadows; only its content's runs, its own text and its spans', then), or
-// the `parts` asked. `above`: run_line_box's, the same for every line. A span with `visibility: hidden` paints nothing and
+// the `parts` asked, with the content's highlights `marks` (in offsets of the
+// node's displayed text). `above`: run_line_box's, the same for every line. A span with `visibility: hidden` paints nothing and
 // keeps its room.
 @(private)
-paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}) {
+paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}, marks: []Highlight_Seg = nil) {
 	baseline := math.round(l.y * scale) + above * scale
 	own_only := color != nil
 	sides := run_sides(ui, i)
@@ -493,9 +494,16 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run
 				paint_text_shadows(ui, s, r.face, grun, decos, p.str, x0 * scale, x1 * scale, baseline, scale, op, out)
 				continue
 			}
+			own_marks: []Highlight_Seg
+			if marks != nil && (own || r.kind == .Span) {
+				own_marks = highlight_line(clone_slice(marks, context.temp_allocator), p.lo)
+				grun.colors = own_marks
+			}
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
+			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, false, out, l.justify, tab_from = p.tab)
 			paint_line(ui, r.face, size, p.str, x0 * scale, baseline, color.? or_else s.color, op, out, grun)
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, true, out)
+			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, true, out, l.justify, tab_from = p.tab)
 		}
 	}
 }

@@ -685,7 +685,9 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	}
 	if ui.nodes[i].text == text do return
 	// The selection's offsets are in its paragraph's text (a span's too).
-	selection_text_changed(ui, ui.nodes[i].parent if is_span(ui.nodes[i].kind) else i)
+	whole := ui.nodes[i].parent if is_span(ui.nodes[i].kind) else i
+	selection_text_changed(ui, whole)
+	highlights_free(ui, whole)
 	was_empty := ui.nodes[i].text == ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
@@ -1496,6 +1498,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	// Side tables keyed by the node's index.
 	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
+	highlights_free(ui, i)
 	history_free(ui, i)
 	if ui.nodes[i].kind == .List do list_forget(ui, i)
 	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)

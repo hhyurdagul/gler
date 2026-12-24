@@ -1014,7 +1014,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, e
 	clear(hits)
 	pseudo := element != .None
 	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector, pseudo: bool, vars: ^Var_Env) {
-		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo, vars)) do append(hits, &e)
+		for &e in bucket do if e.rule.active && highlight_named(ui, e.sel) && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo, vars)) do append(hits, &e)
 	}
 	if id := ui.nodes[i].id; id != "" {
 		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], hits, pseudo, vars)
@@ -1088,6 +1088,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		p.style = st
 		p.set = set
 	}
+	highlight_looks(ui, i, env)
 }
 
 // Node `i`'s style for pseudo-element `e` and the properties rules declared

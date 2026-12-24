@@ -1,0 +1,178 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// Styled ranges of a text (skald/highlight.odin).
+
+@(private = "file")
+LOOKS :: `
+#t { font-size: 16px; width: 260px; }
+.kw { color: rgb(200, 0, 0); }
+::highlight(kw) { color: rgb(200, 0, 0); }
+::highlight(bg) { background-color: rgb(255, 255, 0); }
+::highlight(both) { color: rgb(0, 0, 200); background-color: rgb(0, 255, 255); }
+#t::highlight(typo) { text-decoration: underline 2px rgb(0, 160, 0); }
+`
+
+@(private = "file")
+Px :: [4]u8
+
+@(private = "file")
+picture :: proc(ui: ^sk.UI) -> raster.Canvas {
+	sk.update(ui)
+	return sk.render(ui, context.temp_allocator)
+}
+
+@(private = "file")
+count :: proc(c: raster.Canvas, px: Px, r: sk.Rect) -> (n: int) {
+	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if c.pixels[y * c.w + x] == px do n += 1
+	return
+}
+
+@(private = "file")
+same :: proc(a, b: raster.Canvas) -> bool {
+	for p, k in a.pixels do if p != b.pixels[k] do return false
+	return true
+}
+
+@(test)
+highlight_colors_as_a_span_does :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS, {300, 100})
+	defer sk.destroy(ui)
+	p := sk.mount(ui, sk.para(id = "t", children = {sk.span("let "), sk.span("answer", class = "kw"), sk.span(" be a number that wraps")}))
+	want := picture(ui)
+	sk.remove(ui, p)
+	texts := [?]sk.Desc{sk.text("let answer be a number that wraps", id = "t"), sk.para(id = "t", children = {sk.span("let ans"), sk.span("wer be a number that wraps")})}
+	for d in texts {
+		node := sk.mount(ui, d)
+		sk.set_highlights(ui, node, {{4, 10, "kw"}})
+		got := picture(ui)
+		if d.children == nil do testing.expect(t, same(want, got), "colored as a span of its own is")
+		testing.expect(t, count(got, {200, 0, 0, 255}, {0, 0, 300, 40}) > 20)
+		// And gone again.
+		sk.set_highlights(ui, node, nil)
+		testing.expect_value(t, count(picture(ui), {200, 0, 0, 255}, {0, 0, 300, 100}), 0)
+		sk.remove(ui, node)
+	}
+}
+
+@(test)
+highlights_move_with_typing :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS + "textarea, input { border: 0; padding: 0; color: black; outline: none; accent-color: transparent; caret-color: transparent; }", {300, 200})
+	defer sk.destroy(ui)
+	for field in ([]sk.Desc{sk.textarea("one two three", id = "t"), sk.input("one two three", id = "t"), sk.para(id = "t", editable = true, children = {sk.span("one two three")})}) {
+		n := sk.mount(ui, field)
+		r := sk.rect(ui, n)
+		sk.update(ui)
+		sk.focus(ui, n)
+		sk.set_highlights(ui, n, {{4, 7, "bg"}}) // "two"
+		// What shows after each edit is what highlighting that word afresh shows.
+		check :: proc(t: ^testing.T, ui: ^sk.UI, n: sk.Node, value, word: string, loc := #caller_location) {
+			text := sk.rich_text(ui, n) if sk.node_kind(ui, n) == .Text else sk.get_text(ui, n)
+			testing.expect_value(t, text, value, loc = loc)
+			got := picture(ui)
+			at := strings.index(text, word)
+			sk.set_highlights(ui, n, nil)
+			sk.set_highlights(ui, n, {{at, at + len(word), "bg"}})
+			testing.expect(t, same(got, picture(ui)), word, loc = loc)
+			testing.expect(t, count(got, {255, 255, 0, 255}, {0, 0, 300, 200}) > 50, word, loc = loc)
+		}
+		sk.set_selection(ui, n, 0, 0)
+		sk.text_input(ui, "X ")
+		check(t, ui, n, "X one two three", "two")
+		sk.set_selection(ui, n, 8, 8) // inside: it grows
+		sk.text_input(ui, "-")
+		check(t, ui, n, "X one tw-o three", "tw-o")
+		sk.set_selection(ui, n, 10, 10) // at its end: in it
+		sk.text_input(ui, "s")
+		check(t, ui, n, "X one tw-os three", "tw-os")
+		sk.set_selection(ui, n, 1, 8) // cut from before it into it
+		sk.text_input(ui, "+")
+		check(t, ui, n, "X+-os three", "-os")
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		testing.expect_value(t, sk.rich_text(ui, n) if sk.node_kind(ui, n) == .Text else sk.get_text(ui, n), "X one tw-os three")
+		sk.set_selection(ui, n, 0, 17)
+		sk.text_input(ui, "all new")
+		testing.expect_value(t, count(picture(ui), {255, 255, 0, 255}, {0, 0, 300, 200}), 0)
+		_ = r
+		sk.remove(ui, n)
+	}
+}
+
+@(test)
+overlapping_highlights_add_up :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS, {300, 60})
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.text("aaaa bbbb cccc dddd", id = "t"))
+	// Yellow under all, cyan over a part of it with a color, a line under both.
+	sk.set_highlights(ui, n, {{0, 19, "bg"}, {5, 14, "both"}, {10, 19, "typo"}, {7, 7, "kw"}, {500, 600, "kw"}})
+	c := picture(ui)
+	r := sk.rect(ui, n)
+	testing.expect(t, count(c, {255, 255, 0, 255}, r) > 200)
+	testing.expect(t, count(c, {0, 255, 255, 255}, r) > 200)
+	testing.expect(t, count(c, {0, 0, 200, 255}, r) > 20)
+	testing.expect(t, count(c, {0, 160, 0, 255}, r) > 60)
+	// The same painted as four that do not overlap, in any order.
+	sk.set_highlights(ui, n, {{14, 19, "bg"}, {14, 19, "typo"}, {5, 10, "both"}, {10, 14, "typo"}, {0, 5, "bg"}, {10, 14, "both"}})
+	testing.expect(t, same(c, picture(ui)))
+	// A rule that changes repaints; a name no rule styles shows nothing.
+	sk.add_stylesheet(ui, "more.css", "::highlight(bg) { background-color: rgb(9, 9, 9); }")
+	testing.expect(t, count(picture(ui), {9, 9, 9, 255}, r) > 200)
+	sk.set_highlights(ui, n, {{0, 4, "nothing"}})
+	plain := picture(ui)
+	sk.set_highlights(ui, n, nil)
+	testing.expect(t, same(plain, picture(ui)))
+}
+
+@(test)
+highlights_during_a_composition :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS + "input { caret-color: transparent; outline: none; }", {300, 60})
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.input("ab cd", id = "t"))
+	sk.focus(ui, n)
+	sk.set_highlights(ui, n, {{3, 5, "both"}})
+	sk.set_selection(ui, n, 0, 0)
+	sk.set_preedit(ui, "xyz")
+	got := picture(ui)
+	sk.set_preedit(ui, "")
+	sk.text_input(ui, "xyz")
+	committed := picture(ui)
+	r := sk.rect(ui, n)
+	testing.expect_value(t, count(got, {0, 255, 255, 255}, r), count(committed, {0, 255, 255, 255}, r))
+	// A password shows none.
+	sk.set_password(ui, n, true)
+	testing.expect_value(t, count(picture(ui), {0, 255, 255, 255}, r), 0)
+}
+
+@(test)
+highlights_are_no_edit :: proc(t: ^testing.T) {
+	ui := new_ui(LOOKS)
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.textarea("one", id = "t"))
+	sk.focus(ui, n)
+	sk.update(ui)
+	for sk.poll(ui) != nil && len(ui.events) > 0 do clear(&ui.events)
+	sk.set_highlights(ui, n, {{0, 3, "kw"}})
+	sk.update(ui)
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, n), "one")
+	frame := sk.frame(ui)
+	sk.set_highlights(ui, n, {{0, 3, "kw"}}) // the same again
+	sk.update(ui)
+	testing.expect_value(t, sk.frame(ui), frame)
+}
+
+@(test)
+highlight_rules_are_checked :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	errs := sk.add_stylesheet(ui, "bad.css", "::highlight { color: red; }\n::highlight() { color: red; }\n::highlight(a b) { color: red; }\ntext::highlight( ok ) { color: red; }\n::highlight(a):hover { color: red; }")
+	testing.expect_value(t, len(errs), 4)
+	testing.expect_value(t, errs[0].message, "::highlight() takes a name, ::highlight(typo)")
+	testing.expect_value(t, errs[1].message, "::highlight() takes one name, ::highlight(typo)")
+	testing.expect_value(t, errs[3].message, "nothing can follow the pseudo-element '::highlight'")
+}

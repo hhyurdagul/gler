@@ -176,6 +176,7 @@ Pseudo_Element :: enum u8 {
 	Backdrop,
 	Before,
 	After,
+	Highlight, // ::highlight(name): Selector.highlight
 }
 Pseudo_Elements :: bit_set[Pseudo_Element; u8]
 
@@ -186,6 +187,7 @@ PSEUDO_ELEMENT_NAMES := [Pseudo_Element]string {
 	.Backdrop    = "backdrop",
 	.Before      = "before",
 	.After       = "after",
+	.Highlight   = "highlight",
 }
 
 Compound :: struct {
@@ -201,6 +203,7 @@ Compound :: struct {
 Selector :: struct {
 	compounds:      []Compound,
 	pseudo_element: Pseudo_Element,
+	highlight:      string, // ::highlight()'s name
 	specificity:    u32, // ids << 16 | classes+pseudos << 8 | types (+ pseudo-element)
 	reach:          Selector_Reaches,
 	expanded:       u32,    // its compounds, those of its arguments and of each `&` included
@@ -1099,14 +1102,31 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 			legacy := !double && i + 1 < len(toks) && toks[i + 1].kind == .Ident && (ascii_lower(toks[i + 1].text) == "before" || ascii_lower(toks[i + 1].text) == "after")
 			if double || legacy {
 				at := i + 2 if double else i + 1
-				if at >= len(toks) || toks[at].kind != .Ident {
+				named := double && at < len(toks) && toks[at].kind == .Function && ascii_lower(toks[at].text) == "highlight"
+				if at >= len(toks) || (toks[at].kind != .Ident && !named) {
 					error_at(p, t, "expected a pseudo-element name after '::'")
 					return {}, false
 				}
 				name := ascii_lower(toks[at].text)
 				for pname, pe in PSEUDO_ELEMENT_NAMES do if pe != .None && pname == name do sel.pseudo_element = pe
 				if sel.pseudo_element == .None {
-					error_at(p, toks[at], "unsupported pseudo-element '::%s' (supported: ::before, ::after, ::placeholder, ::selection, ::backdrop)", toks[at].text)
+					error_at(p, toks[at], "unsupported pseudo-element '::%s' (supported: ::before, ::after, ::placeholder, ::selection, ::backdrop, ::highlight())", toks[at].text)
+					return {}, false
+				}
+				if named {
+					// `(name)`, spaces around the name allowed.
+					args := at + 1
+					for args < len(toks) && toks[args].kind == .Whitespace do args += 1
+					end := args + 1
+					for end < len(toks) && toks[end].kind == .Whitespace do end += 1
+					if end >= len(toks) || toks[args].kind != .Ident || toks[end].kind != .Close_Paren {
+						error_at(p, toks[at], "::highlight() takes one name, ::highlight(typo)")
+						return {}, false
+					}
+					sel.highlight = toks[args].text
+					at = end
+				} else if sel.pseudo_element == .Highlight {
+					error_at(p, toks[at], "::highlight() takes a name, ::highlight(typo)")
 					return {}, false
 				}
 				for k in at + 1 ..< len(toks) do if toks[k].kind != .Whitespace {

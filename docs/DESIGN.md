@@ -1133,6 +1133,17 @@ been run.
   comes or goes leaves it be (`spread_sync`); an end that changes or goes, or a
   press elsewhere, drops it. In a virtual list it reaches the rows that are
   built: scrolling the one it began in away ends it.
+- **Highlights** (`highlight.odin`, `set_highlights`): ranges of a text, a
+  paragraph or a field shown as `::highlight(name)` styles them, without an
+  edit: colors of a source, misspelled words, a search's finds. They change no
+  width, so shaping, wrapping and layout never see them: `paint_line` takes a
+  glyph's color from the range its letter is in, and backgrounds and
+  decorations go under and over it. A name's look is cascaded with its node
+  (`highlight_looks`); the ranges are cut where they overlap
+  (`highlights_flatten`) and found per line by bisection. An edit moves them
+  (`highlights_edited`: what differs between the two texts), so typing keeps
+  colors in place until the app answers its Change event; `set_text` drops
+  them. 12,000 ranges in a 240 KB textarea add 0.1 ms to a keystroke.
 - **Scroll containers** (`overflow` not `visible`): layout places content as
   if unscrolled, then a pass clamps each `scroll` offset to the content's
   extent (the border boxes of everything whose nearest clipping box it is:
@@ -3140,7 +3151,7 @@ and what only a host or a test needs: sockets, `ctl`'s client, `render_gpu`,
 
 Before v1 a person still has to try what only automatic tests have: a screen
 reader (NVDA or Narrator, VoiceOver) and an app in daily use on Windows and
-macOS. After it: styling a text while it is typed, then Android and iOS.
+macOS. After it: Android and iOS.
 
 ## Known simplifications
 

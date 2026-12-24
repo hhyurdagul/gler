@@ -38,6 +38,10 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	anchor := shown_offset(ui, i, int(ui.nodes[i].anchor)) // a password's: in its mask
 	selecting := focused && ui.preedit == "" && anchor != caret
 	sel_bg, sel_fg, recolor := selection_colors(ui, i, s)
+	marks := highlight_segs(ui, i, 0, len(text))
+	for m in marks do if m.background[3] > 0 do for sp in text_spans(ui, i, text, int(m.from), int(m.to)) {
+		append(out, Draw_Rect{rect = snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh}), fill = m.background, opacity = opacity})
+	}
 	spans: [][2]f32
 	if selecting {
 		spans = text_spans(ui, i, text, min(anchor, caret), max(anchor, caret))
@@ -54,8 +58,12 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
 		paint_text_shadows(ui, s, face_index, run, decos, text, x0, x1, baseline, scale, opacity, out)
 		if len(decos) > 0 do paint_decorations(ui, face, s, decos, x0, x1, baseline, scale, opacity, false, out)
-		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, run)
+		paint_highlight_decorations(ui, i, face, s, marks, text, x0, baseline, scale, opacity, false, out)
+		colored := run
+		colored.colors = marks
+		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, colored)
 		if len(decos) > 0 do paint_decorations(ui, face, s, decos, x0, x1, baseline, scale, opacity, true, out)
+		paint_highlight_decorations(ui, i, face, s, marks, text, x0, baseline, scale, opacity, true, out)
 		if selecting && recolor {
 			for sp in spans {
 				push_clip(out, ps, vclip(ui, snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh})))
@@ -93,6 +101,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	focused := i == live(ui, ui.focused)
 	anchor := int(ui.nodes[i].anchor)
 	selecting := focused && ui.preedit == "" && anchor != caret
+	paint_highlight_backgrounds(ui, i, opacity, scale, out)
 	if selecting do paint_text_selection(ui, i, s, opacity, scale, out)
 	if text != "" {
 		paint_text(ui, i, s, opacity, scale, out)
@@ -339,10 +348,14 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
-			if text_selection_shown(ui, i) {
+			marks := highlight_segs(ui, i, l.start, l.end)
+			if selected := text_selection_shown(ui, i); selected || marks != nil {
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Boxes})
-				paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
-				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})
+				for m in marks do if m.background[3] > 0 do for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from) - p.lo, int(m.to) - p.lo, l.justify, tab_from = p.tab) {
+					append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = m.background, opacity = opacity})
+				}
+				if selected do paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
+				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text}, marks = marks)
 			} else {
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out)
 			}
@@ -374,9 +387,13 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
 			}
+			marks := highlight_line(highlight_segs(ui, i, l.start, l.end), l.start)
+			lrun.colors = marks
 			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
+			paint_highlight_decorations(ui, i, face, s, marks, text[l.start:l.end], x * scale, baseline, scale, opacity, false, out, l.justify, l.hyphen)
 			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, lrun)
 			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
+			paint_highlight_decorations(ui, i, face, s, marks, text[l.start:l.end], x * scale, baseline, scale, opacity, true, out, l.justify, l.hyphen)
 		}
 	}
 }
@@ -440,8 +457,9 @@ ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room:
 // upright (neither italic nor oblique: at an angle of 0).
 @(private)
 Glyph_Run :: struct {
-	opts:  Shape_Opts,
-	slant: i8, // degrees
+	opts:   Shape_Opts,
+	slant:  i8, // degrees
+	colors: []Highlight_Seg, // the line's highlights, in its offsets: their colors instead of the text's
 }
 
 @(private)
@@ -564,7 +582,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			vis = {view.x - margin, view.x + view.w + margin}
 		}
 	}
-	if reuse && !memo.other {
+	if reuse && !memo.other && run.colors == nil {
 		// Written in place, not appended one by one (most of every frame).
 		n := len(out)
 		non_zero_resize(out, n + len(memo.glyphs))
@@ -581,6 +599,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		return
 	}
 	for g, gi in sh.glyphs {
+		color := color if run.colors == nil else highlight_color(run.colors, i32(g.cluster), color)
 		if reuse {
 			m := &memo.glyphs[gi]
 			switch m.kind {

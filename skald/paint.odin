@@ -324,6 +324,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		// With runs, paint_text puts the highlight over their boxes.
 		selected := text_selection_shown(ui, i)
+		if !has_runs(ui, i) do paint_highlight_backgrounds(ui, i, opacity, scale, out)
 		if selected && !has_runs(ui, i) do paint_text_selection(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)

@@ -545,6 +545,19 @@ rich_snapshot_free :: proc(ui: ^UI, segs: []Rich_Seg) {
 @(private)
 rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 	selection_text_changed(ui, i)
+	if h, has := ui.highlights[i]; has { // (what follows sets the spans' texts one by one)
+		delete_key(&ui.highlights, i)
+		old := strings.clone(content_text(ui, i), context.temp_allocator)
+		rich_put(ui, i, segs_in)
+		ui.highlights[i] = h
+		highlights_edited(ui, i, old, content_text(ui, i))
+		return
+	}
+	rich_put(ui, i, segs_in)
+}
+
+@(private = "file")
+rich_put :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 	// Their strings may be slices of the spans' own, which setting a span's
 	// text or dropping one frees: copies first.
 	segs := make([]Rich_Seg, len(segs_in), context.temp_allocator)
@@ -608,6 +621,7 @@ rich_restore :: proc(ui: ^UI, i: u32, segs: []Rich_Seg) {
 // span without classes, the caret at its end; undo starts over.
 @(private)
 rich_set_plain :: proc(ui: ^UI, i: u32, text: string) {
+	highlights_free(ui, i)
 	segs := make([dynamic]Rich_Seg, context.temp_allocator)
 	for s in rich_segs(ui, i) do if !s.shown do append(&segs, s)
 	if text != "" do inject_at(&segs, 0, Rich_Seg{text = text, kind = .Span, shown = true})
