@@ -6,6 +6,8 @@ import "core:fmt"
 // No control socket in a browser: `window.skald.run` drives the app.
 Socket :: distinct int
 File_Id :: struct {}
+@(private)
+Path_Lock :: struct {}
 
 @(private)
 CONTROL_SUPPORTED :: false
@@ -43,6 +45,11 @@ control_wake :: proc(ui: ^UI) {}
 
 @(private)
 control_reap :: proc(ui: ^UI) {}
+@(private)
+monotonic_ms :: proc() -> i64 {
+	return 0
+}
+
 
 @(private)
 control_next_ms :: proc(ui: ^UI) -> i64 {

@@ -19,6 +19,8 @@ Control :: struct {
 	first:       int,              // the client whose lines run first (an index into clients, wrapped): the one after the client that ran out the last budget
 	ran:         int,              // commands run since the window and the sockets last had a turn (control_served)
 	file:        File_Id,          // the socket file this app bound, so shutdown unlinks only that
+	accept_at:   i64,              // monotonic ms of the next try to accept after one failed, 0: connections are waited for
+	lock:        Path_Lock,        // held as long as the socket is there: what says that it is not a dead one
 	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
 	wakes:       bool,             // `wake_pair` is open: without a window, a byte in it ends the main thread's poll() (control_wake)
 	wake_pair:   [2]Socket,
@@ -87,6 +89,10 @@ line_fits :: proc(cl: ^Client, chunk: []u8) -> bool {
 @(private)
 control_process :: proc(ui: ^UI) -> bool {
 	ui.control.backlog = false
+	if at := ui.control.accept_at; at != 0 && monotonic_ms() >= at {
+		ui.control.accept_at = 0
+		watcher_sync(ui)
+	}
 	control_reap(ui) // a stalled client is dropped on time, not when the next socket event comes
 	n := len(ui.control.clients)
 	if n == 0 do return false

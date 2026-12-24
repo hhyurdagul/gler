@@ -177,12 +177,17 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	}
 
 	control_reap(ui) // peers that left do not count against the cap below
-	if poll_ready(fds[0]).read {
+	if listening := poll_ready(fds[0]); listening != {} {
 		// A bounded number per call: a flood of connections cannot hold the
 		// UI thread here, and the rest is still pending for the next poll.
 		for _ in 0 ..< MAX_ACCEPT {
 			fd := socket_accept(s.fd)
-			if fd == NO_SOCKET do break
+			if fd == NO_SOCKET {
+				// Out of descriptors, say: the connection stays pending, and
+				// polling for it would end at once, again and again.
+				if !would_block() || listening.hangup || listening.failed do s.accept_at = monotonic_ms() + ACCEPT_RETRY_MS
+				break
+			}
 			// Between bind and chmod the socket path was open to others, and
 			// `--control PATH` may sit in a directory they can reach: only
 			// this user's own processes get to drive the app (the commands
@@ -209,10 +214,28 @@ MAX_ACCEPT :: 16
 control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]Poll_Fd) {
 	s := &ui.control
 	if !s.active do return
-	append(fds, poll_fd(s.fd, true, false))
+	append(fds, poll_fd(s.fd, s.accept_at == 0, false))
 	for cl in s.clients do append(fds, client_pollfd(cl))
 }
 
+@(private)
+ACCEPT_RETRY_MS :: 250
+@(private = "file")
+TOO_MANY :: `{"ok":false,"error":"too many connections: the app serves 32 at a time"}` + "\n"
+
+// Ends the oldest client that is done sending and only waits (`wait`, which
+// can take an hour), so that a new one gets in; false when there is none.
+@(private)
+control_make_room :: proc(ui: ^UI) -> bool {
+	s := &ui.control
+	at := -1
+	for cl, k in s.clients do if cl.eof && !cl.closed && is_waiting(ui, cl.id) && (at < 0 || cl.id < s.clients[at].id) do at = k
+	if at < 0 do return false
+	deliver(ui, s.clients[at].id, Reply{error = "stopped waiting: a new client needed the connection"})
+	s.clients[at].closed = true
+	control_reap(ui)
+	return true
+}
 // Reads what the client has sent, up to MAX_INBUF unread bytes (the rest
 // stays in the kernel's buffer, which holds the peer back). A line over
 // MAX_LINE drops the client.
@@ -293,9 +316,9 @@ control_reap :: proc(ui: ^UI) {
 	}
 }
 
-// Real-time ms until the first stalled client is due to be dropped (at least
-// 1), -1 when none is stalled: an idle app wakes for it, or the client would
-// hold its slot until some other socket event came.
+// Real-time ms until the first stalled client is due to be dropped or the
+// next try to accept one (at least 1), -1 for neither: an idle app wakes for
+// it, or the client would hold its slot until some other socket event came.
 @(private)
 control_next_ms :: proc(ui: ^UI) -> i64 {
 	s := &ui.control
@@ -332,6 +355,7 @@ client_flush :: proc(cl: ^Client) {
 	}
 	cl.stalled = 0
 }
+	if s.accept_at != 0 do next = max(s.accept_at - now, 1)
 
 @(private)
 close_client :: proc(cl: ^Client) {
