@@ -438,3 +438,18 @@ review_deeply_nested_colors_are_an_error :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(errs), 1)
 	sk.update(ui)
 }
+
+// Ordering layers recursed into each sublayer: a dotted name of thousands
+// of parts crashed the app (and took gigabytes to parse).
+@(test)
+review_deeply_nested_layer_names_are_an_error :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "@layer a")
+	for _ in 0 ..< 20000 do strings.write_string(&b, ".a")
+	strings.write_string(&b, ";")
+	errs := sk.add_stylesheet(ui, "a", strings.to_string(b))
+	testing.expect_value(t, len(errs), 1)
+	sk.update(ui)
+}

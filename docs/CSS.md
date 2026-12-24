@@ -184,7 +184,8 @@ that layer, under that condition). Rules cannot nest inside a
 pseudo-element rule (`input::placeholder { &:hover {} }`).
 
 Style rules and `@media` / `@supports` / `@container` / `@layer` blocks nest at most 128 levels deep
-(the limit browsers use); a block past it is an error and is skipped.
+(the limit browsers use); a block past it is an error and is skipped, and so
+is a layer name (`@layer a.b.c`) that nests deeper.
 Parenthesized `@media` / `@supports` / `@container` conditions are limited
 to 128 levels too.
 

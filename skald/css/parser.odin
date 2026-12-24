@@ -208,7 +208,8 @@ Selector :: struct {
 
 // Deepest nesting the parser accepts; past it the block or selector is
 // reported as an error instead of recursing further. Rules: style rules and
-// @media / @supports blocks inside each other (browsers allow the same 128).
+// @media / @supports blocks inside each other (browsers allow the same 128),
+// and layers (`@layer a.b.c` is three deep).
 // Selectors and conditions: `:not(`/`:is(`/`:where(`/`:has(`/`:nth-child(... of`
 // inside each other, and parenthesized @media / @supports conditions.
 MAX_RULE_DEPTH :: 128
@@ -570,6 +571,12 @@ layer_name_valid :: proc(p: ^Parser, toks: []Token, at: Token) -> bool {
 	}
 	if len(toks) % 2 == 0 {
 		error_at(p, toks[len(toks) - 1], "a layer name cannot end with '.'")
+		return false
+	}
+	depth := len(toks) / 2 + 1
+	for l := p.layer; l >= 0; l = p.layers[l].parent do depth += 1
+	if depth > MAX_RULE_DEPTH {
+		error_at(p, toks[0], "layers are nested too deeply (at most %d levels)", MAX_RULE_DEPTH)
 		return false
 	}
 	return true
