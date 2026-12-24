@@ -327,6 +327,11 @@ def run_mirror_todo(chromium, profile, url):
         info = page.evaluate(MIRROR_QUERY)
         if not any(x['text'] == '1 item' and x['live'] == 'polite' for x in info['status']):
             return f'the count after adding an item: {info["status"]}'
+        # A command of many keys, each with events for the app, gets its own
+        # reply (not the last command's), once the app handled them all.
+        got = page.evaluate('window.skald.run("key ' + 'x enter ' * 30 + '")')
+        if got.get('result') != 'pressed' or '31 items' not in page.tree():
+            return f'the reply to a key command of 60 keys: {json.dumps(got)[:200]}'
         errors = page.evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:

@@ -1148,7 +1148,9 @@ when SKALD_TOOLING {
 		if !deferred do deliver(ui, FROM_BRIDGE, reply)
 		// The app handles what the command caused (input; the timers `clock
 		// step` fired) before the reply returns; a deferred reply goes out then.
+		// (A `key` command of many keys takes more than one round of it.)
 		web_dispatch(ui)
+		for len(ui.pending) > 0 do web_dispatch(ui)
 		update(ui)
 		a11y_backend_sync(ui)
 		// A command that changed the UI or the caret (`clock step` past a
