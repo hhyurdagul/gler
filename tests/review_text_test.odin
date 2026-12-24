@@ -408,3 +408,23 @@ review_text_caret_stops_at_each_invalid_byte :: proc(t: ^testing.T) {
 	caret, anchor := sk.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{5, 6})
 }
+
+// A drop on a full field moves the caret all the same: it shows there.
+@(test)
+review_text_drop_on_a_full_field_shows_the_caret :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #i { width: 60px; font-size: 16px }`)
+	defer sk.destroy(ui)
+	n: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("wwwwwwwwww", id = "i", ref = &n)}))
+	sk.set_max_length(ui, n, 5)
+	sk.focus(ui, n)
+	sk.key_down(ui, .End)
+	sk.update(ui)
+	r := sk.rect(ui, n)
+	sk.pointer_move(ui, {r.x + 1, r.y + r.h / 2})
+	sk.update(ui)
+	sk.pointer_drop(ui, {r.x + 1, r.y + r.h / 2}, nil, "zz")
+	caret, _ := sk.selection(ui, n)
+	testing.expect(t, caret < 10)
+	testing.expect(t, sk.update(ui), "the caret moved, and nothing is drawn")
+}
