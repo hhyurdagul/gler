@@ -108,7 +108,9 @@ end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
 		}
 	}
 	drawn, only, nested := 0, -1, false
-	for cmd, k in out[at + 1:] {
+	for &cmd, k in out[at + 1:] {
+		// Enough to know it stays: groups in groups each look at theirs.
+		if nested || drawn > 1 do break
 		#partial switch _ in cmd {
 		case Draw_Clip, Draw_Transform, Draw_Group_End:
 		case Draw_Group, Draw_Backdrop, Draw_Mask:
