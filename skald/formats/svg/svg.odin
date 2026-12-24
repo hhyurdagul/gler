@@ -109,6 +109,8 @@ render :: proc(data: []byte, w, h: int, color: [4]u8, allocator: runtime.Allocat
 	ctx.pts = make([dynamic][2]f32, 0, 64, context.temp_allocator)
 	ctx.corners = make([dynamic]bool, 0, 64, context.temp_allocator)
 	ctx.poly = make([dynamic][2]f32, 0, 64, context.temp_allocator)
+	ctx.dash_pts = make([dynamic][2]f32, 0, 64, context.temp_allocator)
+	ctx.dash_flags = make([dynamic]bool, 0, 64, context.temp_allocator)
 	// The root's viewport is the image; without a viewBox its natural
 	// size is mapped into it as one would be.
 	natural := natural_size(root)

@@ -1,5 +1,6 @@
 package skald_svg
 
+import "core:slice"
 import raster "../../raster"
 
 // Shapes as segments (raster.Path_Seg) in subpaths, open or closed: what
@@ -23,9 +24,16 @@ Shape :: struct {
 // raster.PATH_MAX_LINES lines).
 MAX_SEGMENTS :: 1 << 16
 
+// Empties `sh` for the next shape (its memory, temporary, is kept).
 @(private)
-shape_make :: proc() -> Shape {
-	return {segs = make([dynamic]raster.Path_Seg, 0, 16, context.temp_allocator), subs = make([dynamic]Subpath, 0, 4, context.temp_allocator)}
+shape_clear :: proc(sh: ^Shape) {
+	if sh.segs == nil {
+		sh.segs = make([dynamic]raster.Path_Seg, 0, 16, context.temp_allocator)
+		sh.subs = make([dynamic]Subpath, 0, 4, context.temp_allocator)
+	}
+	clear(&sh.segs)
+	clear(&sh.subs)
+	sh.cur, sh.full = {}, false
 }
 
 @(private)
@@ -60,8 +68,8 @@ cubic_to :: proc(sh: ^Shape, p1, p2, p3: [2]f32) {
 
 @(private)
 arc_to :: proc(sh: ^Shape, p: [2]f32, rx, ry, rotation: f32, large, sweep: bool) {
-	arcs: [dynamic]raster.Path_Seg
-	arcs.allocator = context.temp_allocator
+	buf: [1]raster.Path_Seg // (path_arc gives one segment at most)
+	arcs := slice.into_dynamic(buf[:])
 	raster.path_arc(&arcs, sh.cur, p, abs(rx), abs(ry), rotation, large, sweep)
 	for a in arcs do add_seg(sh, a)
 	if len(arcs) == 0 && len(sh.subs) > 0 do add_seg(sh, {kind = .Line, p = {sh.cur, p, {}, {}}}) // a == p: a zero length segment, for caps

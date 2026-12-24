@@ -1,9 +1,12 @@
 package skald_tests
 
 import "core:fmt"
+import "core:mem"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
+import svg_format "../skald/formats/svg"
 
 // Bugs found by a review of the painting, the two renderers and the image
 // formats.
@@ -222,4 +225,41 @@ review_render_radial_gradients_of_no_size :: proc(t: ^testing.T) {
 		testing.expectf(t, raster.pixel(&cpu, c.at.x, c.at.y) == c.want, "%s at %v: %v, not %v", c.image, c.at, raster.pixel(&cpu, c.at.x, c.at.y), c.want)
 		if _, ok := gpu_matches_cpu(t, ui, c.image); !ok do return
 	}
+}
+
+// A `use` draws what it references again: a small file repeats a long path,
+// or a gradient's stops, thousands of times. The memory it takes stays that
+// of one drawing, and past what it may read in all the rest is not drawn.
+@(test)
+review_render_svg_uses_do_not_multiply_memory :: proc(t: ^testing.T) {
+	file :: proc(attrs: string, points, doublings: int, allocator := context.temp_allocator) -> string {
+		b := strings.builder_make(allocator)
+		strings.write_string(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><defs><path id="g0" `)
+		strings.write_string(&b, attrs)
+		strings.write_string(&b, ` d="M0 0`)
+		for k in 0 ..< points do fmt.sbprintf(&b, "a5 5 0 0 1 %d 1", 1 - 2 * (k % 2))
+		strings.write_string(&b, `"/>`)
+		for k in 1 ..= doublings do fmt.sbprintf(&b, `<g id="g%d"><use href="#g%d"/><use href="#g%d"/></g>`, k, k - 1, k - 1)
+		fmt.sbprintf(&b, `</defs><rect width="4" height="4" fill="red"/><use href="#g%d"/></svg>`, doublings)
+		return strings.to_string(b)
+	}
+	peak :: proc(t: ^testing.T, svg: string) -> i64 {
+		track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track, context.allocator)
+		defer mem.tracking_allocator_destroy(&track)
+		arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&arena, mem.tracking_allocator(&track), mem.tracking_allocator(&track))
+		defer mem.dynamic_arena_destroy(&arena)
+		context.temp_allocator = mem.dynamic_arena_allocator(&arena)
+		pixels, _, err := svg_format.render(transmute([]u8)svg, 16, 16, {0, 0, 0, 255}, context.temp_allocator)
+		testing.expect_value(t, err, "")
+		testing.expect(t, len(pixels) == 256 && pixels[17] == {255, 0, 0, 255}, "what comes before is drawn")
+		return track.peak_memory_allocated
+	}
+	for attrs in ([]string{`fill="none"`, `fill="none" stroke="#000" stroke-width="0.01" stroke-dasharray="1 2 3"`, `transform="translate(100 0)"`}) {
+		one, many := peak(t, file(attrs, 400, 0)), peak(t, file(attrs, 400, 8))
+		testing.expectf(t, many < 2 * one + 5_000_000, "%s: 256 uses take %d bytes, one %d", attrs, many, one)
+	}
+	// 2^15 uses of a 400 KB path: 13 GB to read.
+	peak(t, file(`fill="none" stroke="#000" transform="translate(100 0)"`, 24_000, 15))
 }
