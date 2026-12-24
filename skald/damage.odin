@@ -379,11 +379,12 @@ same_state :: proc(old: []Draw_Cmd, oi: ^Draw_Info, new: []Draw_Cmd, ni: ^Draw_I
 // damage and starts again from `r`: damage_add takes much longer.
 @(private = "file")
 damage_gather :: proc(d: ^Damage, gathered: ^Rect, r: Rect) {
-	WASTE :: 128 // px
+	// (With all its rects taken, the damage would join them at a worse cost.)
+	waste: f32 = 128 if d.count >= MAX_DAMAGE_RECTS else 16 // px
 	if r.w <= 0 || r.h <= 0 do return
 	if gathered.w > 0 {
 		u := union_rect(gathered^, r)
-		if u.w * u.h <= gathered.w * gathered.h + r.w * r.h + WASTE {
+		if u.w * u.h <= gathered.w * gathered.h + r.w * r.h + waste {
 			gathered^ = u
 			return
 		}
