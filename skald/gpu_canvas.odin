@@ -207,8 +207,16 @@ gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> bool
 	wgpu.DevicePushErrorScope(g.device, .Validation)
 	c.draw(&d, c.state)
 	c.again = d.again
-	if cmd := wgpu.CommandEncoderFinish(encoder, nil); cmd != nil {
-		if !gpu_lost(g) do wgpu.QueueSubmit(g.queue, {cmd})
+	cmd := wgpu.CommandEncoderFinish(encoder, nil)
+	failed := false
+	when ODIN_OS != .JS {
+		// Submitting a drawing that is wrong ends the app in the wgpu-native
+		// others build (it answers here and now, a browser later).
+		wgpu.DevicePopErrorScope(g.device, {mode = .AllowSpontaneos, callback = gpu_canvas_error, userdata1 = &failed})
+		wgpu.DevicePushErrorScope(g.device, .Validation)
+	}
+	if cmd != nil {
+		if !failed && !gpu_lost(g) do wgpu.QueueSubmit(g.queue, {cmd})
 		wgpu.CommandBufferRelease(cmd)
 	}
 	wgpu.DevicePopErrorScope(g.device, {mode = .AllowSpontaneos, callback = gpu_canvas_error})
@@ -219,6 +227,7 @@ gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> bool
 gpu_canvas_error :: proc "c" (status: wgpu.PopErrorScopeStatus, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
 	@(static) last: u64 // the message said last: a canvas that moves makes it every frame
 	if status != .Success || type == .NoError do return
+	if userdata1 != nil do (^bool)(userdata1)^ = true
 	context = runtime.default_context()
 	h := hash.fnv64a(transmute([]byte)message)
 	if intrinsics.atomic_exchange(&last, h) == h do return
