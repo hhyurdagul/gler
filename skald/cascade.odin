@@ -278,6 +278,8 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_
 		}
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do walk(ui, c, sels, limit, out)
 	}
+	matching_begin(ui)
+	defer matching_end(ui)
 	walk(ui, ui.root, sels, limit, &out)
 	return out[:], ""
 }
@@ -520,20 +522,16 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		switch fn.kind {
 		case .Not:       ok = !any_selector(ui, i, fn.args, note)
 		case .Is, .Where: ok = any_selector(ui, i, fn.args, note)
-		case .Has:       ok = has_relative(ui, i, fn.args, note)
+		case .Has:       ok = has_matches(ui, i, fn.args, note)
 		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
-			if len(fn.args) > 0 && !any_selector(ui, i, fn.args, note) do return false
-			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
-			n: i32 = 1
-			// Counted once for all the siblings, but for `of S`.
-			if fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type {
-				n = child_position(ui, i, from_end, of_type = true)
-			} else if len(fn.args) == 0 {
-				n = child_position(ui, i, from_end)
+			n: i32
+			if len(fn.args) > 0 {
+				if n = position_among(ui, i, from_end, fn.args, note); n == 0 do return false
 			} else {
-				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if any_selector(ui, s, fn.args, note) do n += 1
+				n = child_position(ui, i, from_end, of_type = fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type)
 			}
+			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			// n = a*k + b for some k >= 0.
 			ok = n == fn.b if fn.a == 0 else (n - fn.b) % fn.a == 0 && (n - fn.b) / fn.a >= 0
 		}
@@ -592,6 +590,69 @@ child_position :: proc(ui: ^UI, i: u32, from_end: bool, of_type := false) -> i32
 		m.at[c] = {k, count - k + 1, seen[kind], kinds[kind] - seen[kind] + 1}
 	}
 	return m.at[i][which]
+}
+
+// What matching found, kept while nothing selectors read can change: during
+// one style pass or one `select` (`matching_begin`, `matching_end`).
+@(private)
+Match_Memo :: struct {
+	on:  bool,
+	nth: map[Match_Key][2]i32, // where the siblings matching S stand among them, from the start and from the end
+	has: map[Match_Key]bool,   // whether a :has() holds: `.list:has(.x) .row` asks it for every row
+}
+
+@(private)
+Match_Key :: struct {
+	node: u32,
+	args: rawptr, // the function's selectors
+}
+
+@(private)
+matching_begin :: proc(ui: ^UI) {
+	ui.memo = {
+		on  = true,
+		nth = make(map[Match_Key][2]i32, ui.allocator),
+		has = make(map[Match_Key]bool, ui.allocator),
+	}
+}
+
+@(private)
+matching_end :: proc(ui: ^UI) {
+	delete(ui.memo.nth)
+	delete(ui.memo.has)
+	ui.memo = {}
+}
+
+// Where node `i` stands among its siblings that match `sels`, 0 when it does
+// not match itself (:nth-child(... of S)).
+@(private)
+position_among :: proc(ui: ^UI, i: u32, from_end: bool, sels: []css.Selector, note: bool) -> i32 {
+	m := &ui.memo
+	key := Match_Key{i, raw_data(sels)}
+	p, known := m.nth[key]
+	if !known {
+		if !any_selector(ui, i, sels, note) do return 0
+		if ui.nodes[i].parent == 0 do return 1
+		all := make([dynamic]u32, context.temp_allocator)
+		for c := first_element_child(ui, ui.nodes[i].parent); c != 0; c = sibling(ui, c, true) {
+			if c != i && !any_selector(ui, c, sels, note) do continue
+			append(&all, c)
+			if c == i do p[0] = i32(len(all))
+		}
+		p[1] = i32(len(all)) + 1 - p[0]
+		if m.on do for c, k in all do m.nth[{c, key.args}] = {i32(k) + 1, i32(len(all) - k)}
+	}
+	return p[1] if from_end else p[0]
+}
+
+@(private)
+has_matches :: proc(ui: ^UI, i: u32, sels: []css.Selector, note: bool) -> bool {
+	if !ui.memo.on do return has_relative(ui, i, sels, note)
+	key := Match_Key{i, raw_data(sels)}
+	if ok, known := ui.memo.has[key]; known do return ok
+	ok := has_relative(ui, i, sels, note)
+	ui.memo.has[key] = ok
+	return ok
 }
 
 // The previous sibling, or the next one when `next` (generated ::before and
@@ -1243,6 +1304,8 @@ substitute_vars :: proc(ui: ^UI, env: ^Var_Env, toks: []css.Token, depth: int, o
 @(private)
 style_tree :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	matching_begin(ui)
+	defer matching_end(ui)
 	root_env: Var_Env
 	style_subtree(ui, ui.root, nil, &root_env)
 }
@@ -1379,6 +1442,8 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 @(private)
 restyle_nodes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	matching_begin(ui)
+	defer matching_end(ui)
 	root_env: Var_Env
 	restyle_walk(ui, ui.root, nil, &root_env, {}, {})
 }

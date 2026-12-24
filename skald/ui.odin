@@ -178,6 +178,7 @@ UI :: struct {
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
 	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
+	memo:           Match_Memo,       // what matching found in the style pass now (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]Node,    // scroll containers whose offset moved since the scroll pass (scroll_moved)
 	scroll_input:   Scroll_Input,     // fingers, flicks, held scrollbar tracks, fading bars (fling.odin)
