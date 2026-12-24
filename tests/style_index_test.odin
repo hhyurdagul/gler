@@ -919,6 +919,28 @@ has_restyles_what_it_can_reach :: proc(t: ^testing.T) {
 	testing.expectf(t, ui.cascades - before > 100, "%d cascades for a class :has(+ ...) tests", ui.cascades - before)
 }
 
+// Rows added and removed under a :has() that looks inside the node it is
+// asked of: the row's ancestors cascade, not the tree.
+@(test)
+has_restyles_ancestors_as_rows_come_and_go :: proc(t: ^testing.T) {
+	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(.current) { padding: 3px }\n"}, context.temp_allocator), {400, 3000})
+	defer sk.destroy(ui)
+	tracks := mount_pages(ui)
+	page := sk.find(ui, "library")
+	row := track_row(40)
+	row.class = "track current"
+	before := ui.cascades
+	added := sk.add(ui, tracks, row)
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before <= 10, "%d cascades for adding a row of 4 nodes", ui.cascades - before)
+	testing.expect_value(t, sk.computed_style(ui, page).padding, [4]f32{3, 3, 3, 3})
+	before = ui.cascades
+	sk.remove(ui, added)
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before <= 6, "%d cascades for removing a row", ui.cascades - before)
+	testing.expect_value(t, sk.computed_style(ui, page).padding, [4]f32{})
+}
+
 // Adding or removing a row restyles the rows a selector read the positions
 // of (`.eq .bar:nth-child(2)`: the bars), not the rows of a list no
 // positional selector reads.

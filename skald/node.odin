@@ -503,17 +503,20 @@ drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
 // Marks node `i`'s subtree for restyling: something its selectors read
 // changed that no narrower restyle below describes. The next `update`
 // recomputes those styles only, and layout only if they changed what
-// layout reads. With :has() in a sheet, the whole tree is restyled; when a
-// selector read `i`'s state from a sibling (`+`, `~`), its parent's subtree.
+// layout reads. When a :has() can read `i` from outside its ancestors, the
+// whole tree is restyled; when a selector read `i`'s state from a sibling
+// (`+`, `~`), its parent's subtree.
 // (A class or state change restyles less, `restyle_by`.)
 @(private)
 restyle :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
 	r := i
-	if .Has in ui.selector_reach {
+	p := ui.nodes[i].parent
+	if ui.style_index.has_any {
 		r = ui.root
-	} else if p := ui.nodes[i].parent; p != 0 && .Child_Siblings in ui.nodes[p].marks {
-		r = p
+	} else {
+		if .Has in ui.selector_reach do restyle_has(ui, p)
+		if p != 0 && .Child_Siblings in ui.nodes[p].marks do r = p
 	}
 	mark_restyle(ui, r)
 }
@@ -563,13 +566,7 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 		mark_restyle(ui, ui.root)
 		return
 	}
-	if inv.has {
-		has := ui.style_index.has
-		here := Invalidation{self = has.self, siblings = has.siblings}
-		for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
-		has.self, has.siblings = false, false
-		restyle_by(ui, ui.root, &has) // the descendants of any of them
-	}
+	if inv.has do restyle_has(ui, ui.nodes[i].parent)
 	if p := ui.nodes[i].parent; inv.siblings && p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		mark_restyle(ui, p)
 		return
@@ -591,16 +588,31 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 	if inv.self do mark_self(ui, i)
 }
 
+// Restyles what the :has()s asked of node `i` and its ancestors can change,
+// something inside `i` having changed that they read there.
+@(private)
+restyle_has :: proc(ui: ^UI, i: u32) {
+	has := ui.style_index.has
+	here := Invalidation{self = has.self, siblings = has.siblings}
+	for a := i; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
+	has.self, has.siblings = false, false
+	restyle_by(ui, ui.root, &has) // the descendants of any of them
+}
+
 // Node `i`'s children were added, removed or reordered: restyles them all
 // when a selector read their positions or siblings (Child_Positions,
-// Child_Siblings), and `i` when sheets have :empty. (An added node is
+// Child_Siblings), `i` when sheets have :empty, and what a :has() asked of
+// `i` or above it styles (the whole tree as in `restyle`). (An added node is
 // styled anyway.)
 @(private)
 restyle_children :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
 	if .Has in ui.selector_reach {
-		mark_restyle(ui, ui.root)
-		return
+		if ui.style_index.has_any {
+			mark_restyle(ui, ui.root)
+			return
+		}
+		restyle_has(ui, i)
 	}
 	if ui.nodes[i].marks & {.Child_Positions, .Child_Siblings} != {} && .Restyle not_in ui.nodes[i].marks {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do mark_restyle(ui, c)
