@@ -81,7 +81,9 @@ close_path :: proc(sh: ^Shape) {
 	if len(sh.subs) == 0 do return
 	sp := &sh.subs[len(sh.subs) - 1]
 	sp.closed = true
-	if sh.cur != sp.start do line_to(sh, sp.start)
+	// (One moved to and closed at once is a line of no length, for caps.)
+	moved := sp.count == 0 && !(len(sh.subs) > 1 && sh.subs[len(sh.subs) - 2].closed)
+	if sh.cur != sp.start || moved do line_to(sh, sp.start)
 	sh.cur = sp.start
 	// What follows without a moveto starts at the same point.
 	append(&sh.subs, Subpath{first = len(sh.segs), start = sp.start})
