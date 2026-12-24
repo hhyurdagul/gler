@@ -1,8 +1,10 @@
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:strings"
 import css "css"
 import raster "raster"
@@ -40,6 +42,11 @@ prop_has :: #force_inline proc "contextless" (s: Prop_Set, p: Prop) -> bool {
 @(private)
 prop_incl :: #force_inline proc "contextless" (s: ^Prop_Set, p: Prop) {
 	s.bits[uint(p) >> 6] |= 1 << (u64(p) & 63)
+}
+
+@(private)
+prop_excl :: #force_inline proc "contextless" (s: ^Prop_Set, p: Prop) {
+	s.bits[uint(p) >> 6] &~= 1 << (u64(p) & 63)
 }
 
 // Every property.
@@ -865,6 +872,18 @@ transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, ti
 	return
 }
 
+// The properties that may transition as `s` lists them: every one
+// `transition_for` has a time for, and maybe more.
+@(private)
+transition_props :: proc(ui: ^UI, s: ^Style) -> (listed: Prop_Set) {
+	if s.transition_duration == 0 && s.transition_delay == 0 do return
+	for set in anim_props(ui, s.transition_property) {
+		if lists_logical(set) do return INTERPOLATES
+		for bits, w in set.bits do listed.bits[w] |= bits & INTERPOLATES.bits[w]
+	}
+	return
+}
+
 @(private)
 transition_key :: #force_inline proc(i: u32, p: Prop) -> u64 {
 	return u64(i) << 16 | u64(p)
@@ -872,7 +891,7 @@ transition_key :: #force_inline proc(i: u32, p: Prop) -> u64 {
 
 @(private)
 find_transition :: proc(ui: ^UI, i: u32, p: Prop) -> int {
-	if ui.nodes[i].transitions == 0 do return -1
+	if ui.nodes[i].transitions == 0 || !prop_has(node_ext(ui, i).transitioning, p) do return -1
 	k, ok := ui.transition_at[transition_key(i, p)]
 	return k if ok && ui.transitions[k].node.gen == ui.nodes[i].gen else -1
 }
@@ -886,6 +905,7 @@ add_transition :: proc(ui: ^UI, r: Running_Transition) {
 	append(&ui.transitions, r)
 	ui.transition_at[transition_key(r.node.index, r.prop)] = len(ui.transitions) - 1
 	ui.nodes[r.node.index].transitions += 1
+	prop_incl(&make_ext(ui, r.node.index).transitioning, r.prop)
 }
 
 // Ends transition `k` having run to its end: the app hears of it.
@@ -899,7 +919,10 @@ end_transition :: proc(ui: ^UI, k: int) {
 @(private)
 drop_transition :: proc(ui: ^UI, k: int) {
 	r := &ui.transitions[k]
-	if valid(ui, r.node) do ui.nodes[r.node.index].transitions -= 1
+	if valid(ui, r.node) {
+		ui.nodes[r.node.index].transitions -= 1
+		prop_excl(&make_ext(ui, r.node.index).transitioning, r.prop)
+	}
 	// A removed node's slot, reused, can have one of its own under the key.
 	key := transition_key(r.node.index, r.prop)
 	if ui.transition_at[key] == k do delete_key(&ui.transition_at, key)
@@ -913,9 +936,10 @@ drop_transition :: proc(ui: ^UI, k: int) {
 // Starts, retargets, advances and ends the transitions of node `i`, whose
 // freshly cascaded style is `s` (the target); `s` leaves with the values to
 // show now. `hidden`: `display: none` hides the node (itself or an ancestor).
-// `animating`: what its animations set in this pass.
+// `animating`: what its animations set in this pass. `tick`: only the clock
+// moved, so only running ones change.
 @(private)
-transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, animating: Prop_Set) {
+transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, animating: Prop_Set, tick: bool) {
 	n := &ui.nodes[i]
 	first := .Styled not_in n.marks
 	n.marks += {.Styled}
@@ -926,11 +950,18 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if n.transitions > 0 do for p in ANIMATABLE do if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 		return
 	}
-	old := n.style
+	old := &n.style
+	set := node_ext(ui, i).transitioning
+	if !tick && mem.compare_ptrs(old, s, size_of(Style)) != 0 {
+		listed := transition_props(ui, s)
+		for bits, w in listed.bits do set.bits[w] |= bits
+	}
+	if set == {} do return
 	now := clock_ms(ui)
 	was_animated := node_ext(ui, i).animated
 	color_moves := prop_has(animating, .Color) || prop_has(was_animated, .Color) || find_transition(ui, i, .Color) >= 0
-	for p in ANIMATABLE {
+	for word, w in set.bits do for bits := word; bits != 0; bits &= bits - 1 {
+		p := Prop(64 * w + int(intrinsics.count_trailing_zeros(bits)))
 		// An animation drives it (or did until this pass: what showed was the
 		// animation's), or the size the user dragged the box to
 		// (finish_style): no transition (it would fight them).
@@ -938,17 +969,18 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
-		target, kind, ok := anim_get(ui, s, p)
 		k := find_transition(ui, i, p)
+		if k < 0 && holds_same(ui, p, old, s) do continue
+		target, kind, ok := anim_get(ui, s, p)
 		prev: Anim_Vec
 		prev_kind: Anim_Kind
 		prev_ok: bool
 		if k >= 0 {
 			prev, prev_kind, prev_ok = ui.transitions[k].to, ui.transitions[k].kind, true
-		} else if color_moves && follows_color(ui, p, &old, s) {
+		} else if color_moves && follows_color(ui, p, old, s) {
 			continue // what showed was the moving `color`, as what shows next will be
 		} else {
-			prev, prev_kind, prev_ok = anim_get(ui, &old, p)
+			prev, prev_kind, prev_ok = anim_get(ui, old, p)
 		}
 		// A running transition over padded lists is compared with the target padded too.
 		cmp, cmp_kind := target, kind
@@ -1030,6 +1062,32 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if n.parent != 0 do parent = &ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
+}
+
+// Whether property `p` has nothing to interpolate between two styles, as
+// far as is cheap to tell: most of a style's properties (an Anim_Vec is half
+// a KiB). False says nothing.
+@(private)
+holds_same :: proc(ui: ^UI, p: Prop, a, b: ^Style) -> bool {
+	#partial switch p {
+	case .Transform, .Translate, .Transform_Origin, .Scale, .Rotate: return a.transform == b.transform
+	case .Filter:                  return a.filter == b.filter
+	case .Backdrop_Filter:         return a.backdrop_filter == b.backdrop_filter
+	case .Box_Shadow:              return a.shadows == b.shadows
+	case .Text_Shadow:             return a.text_shadows == b.text_shadows
+	case .Font_Variation_Settings: return a.font_variations == b.font_variations
+	case .Object_Position:         return a.object_position == b.object_position
+	case .Background_Position:     return a.bg_position == b.bg_position
+	case .Background_Size:         return a.bg_size == b.bg_size
+	case .Mask_Position:           return a.mask_position == b.mask_position
+	case .Mask_Size:               return a.mask_size == b.mask_size
+	case .Clip_Path:               return a.clip_path == b.clip_path
+	case .Aspect_Ratio:            return a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset: return a.border_image_sizes == b.border_image_sizes
+	}
+	va, ua, oka := anim_get4(ui, a, p)
+	vb, ub, okb := anim_get4(ui, b, p)
+	return !oka || !okb || (ua == ub && va == vb)
 }
 
 // Whether color property `p` is `currentcolor` in both styles, and so shows
@@ -1215,7 +1273,7 @@ tick_node :: proc(ui: ^UI, i: u32) {
 		parent_style = ui.nodes[p].style
 		ps = &parent_style
 	}
-	finish_style(ui, i, &base, ps, {})
+	finish_style(ui, i, &base, ps, {}, tick = true)
 	ui.dirty += {.Paint}
 }
 

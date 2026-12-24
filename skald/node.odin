@@ -159,6 +159,7 @@ Node_Ext :: struct {
 	gen_text:     [2]string,
 	gen_node:     [2]u32,
 	animated:     Prop_Set, // properties its animations set in the last style pass
+	transitioning: Prop_Set, // properties with a running transition (transition_at)
 	lang:         string,   // its language (set_lang), "" for its parent's
 	vars:         []Node_Var, // its own custom properties (set_var), over the sheets' (custom_properties)
 	widget:       ^Widget,    // its state and handler, when it is one (widget.odin)

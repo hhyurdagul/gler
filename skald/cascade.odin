@@ -1312,20 +1312,20 @@ current_colors_follow :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 // transitions and animations at the clock, the size the user resized it
 // to), notes whether that moved layout or only ink, and stores it. While
 // transitions or animations run on it, it keeps `base` in `ui.anim_base`,
-// so a clock tick redoes only this step (`transition_tick`).
+// so a clock tick redoes only this step (`transition_tick`, `tick`).
 @(private)
-finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden: Hidden_Above) -> Style {
+finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden: Hidden_Above, tick := false) -> Style {
 	style := base^
 	// The style it replaces is one without them: they would transition from
 	// their initial values at every restyle.
 	if is_span(ui.nodes[i].kind) do span_style(&style)
 	active, animated := animations_advance(ui, i, &style, hidden.now)
-	transition_apply(ui, i, &style, hidden, animated)
+	transition_apply(ui, i, &style, hidden, animated, tick)
 	animation_apply(ui, i, &style, parent_style, active, animated)
 	current_colors_follow(ui, i, &style, parent_style)
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animations > 0 {
 		if ui.anim_base == nil do ui.anim_base = make(map[u32]Style, ui.allocator)
-		ui.anim_base[i] = base^
+		if !tick do ui.anim_base[i] = base^
 	} else if len(ui.anim_base) > 0 {
 		delete_key(&ui.anim_base, i)
 	}
