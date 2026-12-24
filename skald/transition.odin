@@ -491,7 +491,7 @@ ease :: proc(t: Timing, x: f32) -> f32 {
 // The value of a running transition at clock `now`.
 @(private)
 transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
-	if now <= r.start do return r.from
+	if now < r.start do return r.from // (at the start an easing can be past 0: step-start)
 	if r.duration <= 0 || now >= r.start + r.duration do return r.to
 	e := ease(r.timing, f32(now - r.start) / f32(r.duration))
 	return r.from + (r.to - r.from) * e
@@ -698,10 +698,10 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Padding_Right:     return {s.padding[1], s.padding_pct[1], 0, 0}, .Px, s.edge_calc[1] == 0
 	case .Padding_Bottom:    return {s.padding[2], s.padding_pct[2], 0, 0}, .Px, s.edge_calc[2] == 0
 	case .Padding_Left:      return {s.padding[3], s.padding_pct[3], 0, 0}, .Px, s.edge_calc[3] == 0
-	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, s.edge_calc[4] == 0
-	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0
-	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0
-	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0
+	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, s.edge_calc[4] == 0 && !s.margin_auto[0]
+	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0 && !s.margin_auto[1]
+	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0 && !s.margin_auto[2]
+	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0 && !s.margin_auto[3]
 	// A percentage gap (stored negated) interpolates only with another.
 	// (A calc() gap interpolates when it is one `px + %` term, with another.)
 	case .Row_Gap:           return gap_anim(ui, s, 0)
@@ -799,8 +799,8 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Word_Spacing:      s.word_spacing = x
 	case .Font_Stretch:      s.font_stretch = nn
 	case .Visibility:        s.visibility = .Visible if x > 0 else .Hidden
-	case .Order:             s.order = i32(math.round(clamp(x, -1e6, 1e6)))
-	case .Z_Index:           s.z_index, s.has_z = i32(math.round(clamp(x, -2147483520, 2147483520))), true
+	case .Order:             s.order = i32(math.floor(clamp(x, -1e6, 1e6) + 0.5)) // (a half rounds up, CSS Values)
+	case .Z_Index:           s.z_index, s.has_z = i32(math.floor(f64(clamp(x, -2147483520, 2147483520)) + 0.5)), true
 	case .Text_Decoration_Color:     s.decoration.color = color(v)
 	case .Text_Decoration_Thickness: s.decoration.thickness = {nn, unit}
 	case .Text_Indent:       s.text_indent = anim_length(v, x, unit, false, ui)

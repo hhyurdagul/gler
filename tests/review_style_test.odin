@@ -528,3 +528,34 @@ review_calc_offsets_from_the_far_edge :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "b")).object_position[0], sk.Bg_Offset{90, {-5, .Px}})
 }
+
+// Interpolation as Chromium's: `auto` margins do not interpolate, integers
+// round a half up, an easing past 0 at its start shows there, and a
+// position's calc() of px and % moves by its two parts.
+@(test)
+review_interpolation_matches_chromium :: proc(t: ^testing.T) {
+	ui := new_ui(`
+col { font-size: 10px; transition: all 1000ms linear }
+#a { margin-left: 25px; z-index: 0; order: 0; object-position: calc(10% + 5px) 0 }
+#a.x { margin-left: auto; z-index: -5; order: -5; object-position: 0 0 }
+#b { width: 100px; transition-timing-function: step-start }
+#b.x { width: 200px }
+#c { width: 100px; transition-timing-function: steps(4, jump-both) }
+#c.x { width: 200px }
+`)
+	defer sk.destroy(ui)
+	for id in ([]string{"a", "b", "c"}) do sk.mount(ui, sk.col(id = id))
+	sk.update(ui)
+	for id in ([]string{"a", "b", "c"}) do sk.set_class(ui, sk.find(ui, id), "x", true)
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "b").width, sk.Length{200, .Px})
+	testing.expect_value(t, style_of(ui, "c").width, sk.Length{120, .Px})
+	testing.expect_value(t, sk.transitions_running(ui, sk.find(ui, "a")), 3) // z-index, order, object-position
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	a := style_of(ui, "a")
+	testing.expect_value(t, a.margin_auto[3], true)
+	testing.expect_value(t, a.z_index, -2)
+	testing.expect_value(t, a.order, -2)
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "a")).object_position[0], sk.Bg_Offset{5, {2.5, .Px}})
+}
