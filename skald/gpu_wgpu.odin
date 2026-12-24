@@ -123,6 +123,8 @@ Gpu :: struct {
 	// An error came while the device was being set up (desktop: its
 	// uncaptured-error callback, synchronous): gpu_init fails the backend.
 	setup_failed:  bool,
+	max_side:      u32, // the largest texture side the device makes (0: not asked)
+	too_large:     bool, // the window is larger: it draws on the CPU from the next frame on (present_frame)
 	probing:       bool, // an error now only answers a question (gpu_shader)
 	making:        bool, // a pipeline is made after the start (gpu_use): an error sets setup_failed too
 }
@@ -703,6 +705,10 @@ gpu_destroy :: proc(g: ^Gpu) {
 @(private)
 gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	if g.surface == nil || size.x == 0 || size.y == 0 do return
+	if g.max_side != 0 && max(size.x, size.y) > g.max_side {
+		g.too_large = true
+		return
+	}
 	g.history.valid = false
 	mode := wgpu.PresentMode.Fifo
 	format := GPU_FORMAT

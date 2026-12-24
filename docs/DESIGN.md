@@ -2276,7 +2276,8 @@ size. Outlines are border-only rects painted after the node's children.
   every driver. An instance without an adapter (no driver for it) is passed
   over before a surface is asked of it (wgpu-native aborts on that), and
   one whose pipelines fail to build fails its start; when none starts, the
-  window draws on the CPU. On Wayland
+  window draws on the CPU, as does one larger than the GPU's textures may be
+  (`Gpu.too_large`; mostly 16,384 px a side). On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the

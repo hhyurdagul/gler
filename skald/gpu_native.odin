@@ -137,11 +137,14 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	// Frames are textures: as large as the GPU can make them, where WebGPU's
 	// default stops at 8192 px a side (a window across several screens is
 	// wider). Every other limit stays the default (undefined: all ones).
+	// A larger one is drawn on the CPU (Gpu.too_large).
 	limits: wgpu.Limits
+	g.max_side = 8192
 	if has, status := wgpu.AdapterGetLimits(g.adapter); status == .Success && has.maxTextureDimension2D > 8192 {
 		mem.set(&limits, 0xff, size_of(limits))
 		limits.nextInChain = nil
 		limits.maxTextureDimension2D = has.maxTextureDimension2D
+		g.max_side = has.maxTextureDimension2D
 		device_desc.requiredLimits = &limits
 	}
 	wgpu.AdapterRequestDevice(g.adapter, &device_desc, {
@@ -296,6 +299,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 			if session != nil do session.losses += 1
 		}
 		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
+		if max(size.x, size.y) > g.max_side do return render(ui, allocator), true // as a window does (Gpu.too_large)
 		gpu_sync_atlas(g, &ui.fonts)
 		// Painted again each time, as a window repeating a frame does: the
 		// last one drawn went to the history.

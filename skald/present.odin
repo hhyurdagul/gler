@@ -17,6 +17,7 @@ present_frame :: proc(ui: ^UI) {
 	if w.backend == .Gpu && (w.gpu.lost || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
 		window_gpu_recover(ui)
 	}
+	if w.gpu.too_large do window_use_cpu(ui)
 	if w.backend == .Pending || (w.backend == .Gpu && !w.gpu.ready) do return
 	if caret_tick(ui) do w.needs_redraw = true
 	if gpu_sync_atlas(&w.gpu, &ui.fonts) do w.needs_redraw = true
