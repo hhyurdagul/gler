@@ -217,7 +217,6 @@ Compiled_Rule :: struct {
 	elements:  css.Pseudo_Elements, // its selectors' pseudo-elements (.None: the node itself)
 	media:     []^css.Condition,    // the @media blocks around it
 	active:    bool,                // they all match now (media_sync)
-	order:     u32,                 // its first declaration's position among its sheet's declarations (cascade order)
 	containers: []^css.Condition,   // the @container blocks around it: each node tests them (container_rule_holds)
 	layer:     i32,                 // its cascade layer, an index into its sheet's `parsed.layers`; -1: none
 }
@@ -320,7 +319,6 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 
 	// Lists grow on the temp allocator; the sheet keeps them at their length.
 	rules := make([dynamic]Compiled_Rule, context.temp_allocator)
-	decl_order: u32
 	rule_loop: for &r in parsed.rules {
 		media := make([dynamic]^css.Condition, context.temp_allocator)
 		containers := make([dynamic]^css.Condition, context.temp_allocator)
@@ -379,10 +377,9 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		}
 		append(&rules, Compiled_Rule{
 			selectors = slice.clone(sels[:], alloc), decls = slice.clone(decls[:], alloc), elements = elements,
-			media = slice.clone(media[:], alloc), active = len(media) == 0, order = decl_order,
+			media = slice.clone(media[:], alloc), active = len(media) == 0,
 			containers = slice.clone(containers[:], alloc), layer = r.layer,
 		})
-		decl_order += u32(len(decls))
 	}
 	// Conditions no rule kept are still read after layouts (container_sync):
 	// checked too, their errors unreported, as nothing they hold applies.
@@ -711,7 +708,7 @@ relates :: proc(ui: ^UI, x, anchor: u32, comb: css.Combinator) -> bool {
 
 @(private)
 Match :: struct {
-	key:      u64, // important | layer (layer_key) | specificity | sheet | order; ascending = increasing priority
+	key:      u64, // important | layer (layer_key) | specificity | order of appearance; ascending = increasing priority
 	decl:     ^Compiled_Decl,
 	sheet:    ^Sheet,
 	selector: ^css.Selector,
@@ -862,9 +859,10 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, e
 			k += 1
 		}
 		sheet := &ui.sheets[best.sheet]
-		for &d, n in best.rule.decls {
-			order := u64(best.rule.order) + u64(n)
-			key := u64(d.decl.important) << 63 | layer_key(sheet, best.rule, d.decl.important) | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(best.sheet & 0xFF) << 24 | (order & 0xFFFFFF)
+		// The hits come in document order: a declaration's position among
+		// them is its order of appearance.
+		for &d in best.rule.decls {
+			key := u64(d.decl.important) << 63 | layer_key(sheet, best.rule, d.decl.important) | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(len(out))
 			append(out, Match{key = key, decl = &d, sheet = sheet, selector = best.sel})
 		}
 	}
