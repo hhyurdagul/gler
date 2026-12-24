@@ -86,7 +86,7 @@ MAX_DROP_BYTES :: 64 << 20
 Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
-	action: Action, // Action events
+	action: Action, // Action events; Change and Submit: its `data` is what the control was built with
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
 	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click, Pointer_Down, Pointer_Up: the modifiers held
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
@@ -109,6 +109,12 @@ read_dropped :: proc(f: Dropped_File, allocator := context.allocator) -> (data: 
 	}
 	if f.data != nil do return clone_slice(f.data, allocator), ""
 	return sys_read_file(f.name, allocator)
+}
+
+// A control's Change or Submit, with the `data` its constructor took.
+@(private)
+field_event :: proc(ui: ^UI, kind: Event_Kind, i: u32) {
+	append(&ui.events, Event{kind = kind, node = handle(ui, i), action = {data = ui.nodes[i].action.data}})
 }
 
 // Decodes an action event as enum `T`: `msg := sk.action(ev, Msg) or_continue`.
@@ -180,7 +186,9 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	update(ui)
 	moved := pos != ui.pointer
 	ui.pointer = pos
-	set_state_chain(ui, .Hover, hit_test(ui, pos))
+	over := hit_test(ui, pos)
+	set_state_chain(ui, .Hover, over)
+	if moved && len(ui.popovers) > 0 do menu_hover(ui, over)
 	if t := live(ui, ui.tracking); t != 0 {
 		if moved do track_event(ui, .Pointer_Move, t, pos)
 		return

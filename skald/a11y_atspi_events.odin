@@ -11,6 +11,7 @@ import "core:unicode/utf8"
 a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_Change) {
 	b := &ui.a11y_backend
 	prev := b.tree
+	active := i32(-1) // the focused node, when the row in it changed
 	gained := i32(-1) // the newly focused node: announced last, after the old one lost focus
 	// Bounds change with every scroll and animation, and update no
 	// client's cache: sent only to a listener that asked for them (as
@@ -41,7 +42,7 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 		if .Name in ch.kinds && a.text_name && .Value not_in ch.kinds do a11y_text_events(b, p, a, path)
 		if .Value in ch.kinds {
 			if .Editable in a.states || a.role == .Combo_Box || a.text_name do a11y_text_events(b, p, a, path) // a combo box's text is its choice
-			if (a.role == .Slider || a.role == .Progress_Bar || a.role == .Spin_Button) && a.range != p.range {
+			if (a.role == .Slider || a.role in VALUE_ROLES) && a.range != p.range {
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
 				dbus_w_f64(&w, a.range[0])
 				a11y_event_end(&w)
@@ -61,6 +62,7 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 				}
 			}
 		}
+		if .Relations in ch.kinds && a.active != p.active && .Focused in a.states && .Focused in p.states do active = ch.index
 		if .Bounds in ch.kinds && bounds {
 			w := a11y_event(b, path, ATSPI_EVENT, "BoundsChanged", "", 0, 0, "(iiii)")
 			a11y_w_rect(&w, a.bounds, a11y_window_pos(ui))
@@ -71,6 +73,13 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 		path := a11y_path(cur[gained].node)
 		a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", "focused", 1)
 		a11y_event_int(b, path, "org.a11y.atspi.Event.Focus", "Focus", "", 0)
+		active = gained
+	}
+	// The row the user is on, once the focus is told.
+	if active >= 0 do if row, there := a11y_index_of(cur, cur_at, cur[active].active); there {
+		w := a11y_event(b, a11y_path(cur[active].node), ATSPI_EVENT, "ActiveDescendantChanged", "", 0, 0, "(so)")
+		a11y_w_ref(&w, b.bus.name, a11y_path(cur[row].node))
+		a11y_event_end(&w)
 	}
 	a11y_cache_removed(ui, cur, cur_at, changes)
 }

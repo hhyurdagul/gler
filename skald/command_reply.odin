@@ -137,6 +137,7 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 		case .Command: strings.write_string(&b, " (command)")
 		case .Files:   fmt.sbprintf(&b, " (%d files)", len(ev.files))
 		}
+	case .Change, .Submit: if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
 	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
 	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)
 	case .Transition_End: fmt.sbprintf(&b, " %s", PROP_INFO[ev.prop].name)

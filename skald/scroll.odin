@@ -1103,6 +1103,28 @@ scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (offset: 
 	return
 }
 
+// How far the scroll container `node`, or a textarea's text, can scroll on
+// each axis: `scroll_offset` at its end.
+scroll_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (limit: [2]f32) {
+	i := index_of(ui, node, loc)
+	update(ui) // the content's extent
+	if !valid(ui, node) do return {} // the update removed it
+	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll_max
+	axis := textarea_axis(ui, i)
+	_, limit[axis], _, _, _ = scroll_state(ui, i, axis)
+	return
+}
+
+// Where in the text of a field, text or paragraph the window point `pos`
+// is: the byte offset of the nearest character edge, as a press there would
+// put the caret. The top left corner of `rect` gives the first line shown.
+text_offset_at :: proc(ui: ^UI, node: Node, pos: [2]f32, loc := #caller_location) -> int {
+	i := index_of(ui, node, loc)
+	update(ui)
+	if !valid(ui, node) || !(is_field(ui.nodes[i].kind) || ui.nodes[i].kind == .Text) do return 0
+	return offset_at(ui, i, pos)
+}
+
 // How long a smooth scroll takes, eased in and out.
 @(private)
 SMOOTH_SCROLL_MS :: 300

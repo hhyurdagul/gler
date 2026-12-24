@@ -147,10 +147,11 @@ the bus as AT-SPI roles, object attributes (`level`, `xml-roles`,
 `container-live`), states and `Announcement` events; the same app on the web
 has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
 So do the roles a UI kit gives its boxes (`set_role`: progress bar, tree,
-tree item, table, table row, cell, column header, toolbar), a progress
-bar's value (`set_progress`: AT-SPI's Value interface, `aria-valuenow`;
+tree item, table, table row, cell, column header, toolbar, splitter), a
+progress bar's or splitter's value (`set_progress`: AT-SPI's Value interface, `aria-valuenow`;
 indeterminate without one) and the expanded and selected states
-(`set_expanded`, `set_item_selected`). An `input(role = .Spin_Button)` is a
+(`set_expanded`, `set_item_selected`), and the row a field's user is on
+(`set_active_row`; `active=#row` in `tree`). An `input(role = .Spin_Button)` is a
 number field (`set_progress` gives its value and range), and
 `described_by = ID` (`set_described_by`) ties a field to its help or error
 text, which is then its description.

@@ -232,7 +232,7 @@ to 128 levels too.
   are compared at the precision of the window's size and density (`f32`):
   `1.8dppx` matches a 1.8 scale. Negative ratios and resolutions are invalid. Rules follow the window as it changes;
   `sk.emulate_media(ui, feature, value)` (the `media` command) overrides a
-  preference and `sk.media_matches(ui, query)` evaluates a query.
+  preference, for an app's own light, dark or system switch too, and `sk.media_matches(ui, query)` evaluates a query.
 - `@supports <condition> { rules }`: `(property: value)` holds when Skald
   parses that declaration, `selector(...)` when it parses that selector
   (with known element kinds; a selector Skald cannot parse makes it false
@@ -863,8 +863,10 @@ background and a shadow; a popover has 12px padding and an 8px gap, a menu
 4px padding and `min-width: 160px`. Skald places it against its anchor:
 on the side the app asked for (4px away), or on the other side when it
 does not fit there and that side has more room, then no taller (or wider)
-than the room, scrolling; at a point (a context menu) right from the point,
-back from it in right-to-left text. Its `width`, `height` and min/max sizes
+than the room, scrolling; lined up with the anchor's start, or with its end
+when it only fits so; at a point (a context menu) right from the point, back
+from it in right-to-left text. Moved back into the window it stays 4px off
+its edge. Its `width`, `height` and min/max sizes
 apply (percentages of the window); insets are not used.
 
 A `menu-item` is a control (`:hover`, `:focus`, `:disabled`, and `:open`

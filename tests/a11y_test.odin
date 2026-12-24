@@ -767,3 +767,54 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect(t, .Indeterminate in at(ui, sk.accessibility_tree(ui), "upload").states, "nil: indeterminate again")
 }
+
+// A palette's or combo box's current row, while the focus stays in the
+// field: the field names it, and `tree` shows it.
+@(test)
+a11y_active_row_of_a_focused_field :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input(id = "find", label = "Find"),
+		sk.col(id = "rows", role = .List, children = {sk.text("One", id = "one", role = .List_Item), sk.text("Two", id = "two", role = .List_Item)}),
+	}))
+	find, one, two := sk.find(ui, "find"), sk.find(ui, "one"), sk.find(ui, "two")
+	sk.focus(ui, find)
+	sk.set_active_row(ui, find, one)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, one)
+	testing.expect(t, strings.contains(sk.snapshot_text(ui, context.temp_allocator), "active=#one"), "tree shows the active row")
+	sk.set_active_row(ui, find, two)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, two)
+	// A row that hides or goes is nobody's place.
+	sk.set_class(ui, two, "gone", true)
+	sk.add_stylesheet(ui, "t.css", ".gone { display: none }")
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, sk.Node{})
+	sk.set_active_row(ui, find, one)
+	sk.remove(ui, one)
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), find).active, sk.Node{})
+	testing.expect(t, !strings.contains(sk.snapshot_text(ui, context.temp_allocator), "active="))
+}
+
+// A splitter: a thin clickable box with a value. `check` measures it along
+// its length, and still finds one too short to grab.
+@(test)
+a11y_splitter_is_a_thin_target :: proc(t: ^testing.T) {
+	ui := new_ui(".split { width: 6px; height: 200px } #short { height: 10px }", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.row(children = {
+		sk.clickable(sk.col(id = "divide", class = "split", role = .Splitter, label = "Sidebar"), Act.Save),
+		sk.clickable(sk.col(id = "short", class = "split", role = .Splitter, label = "Short"), Act.Save),
+		sk.clickable(sk.col(id = "thin", class = "split", label = "Thin"), Act.Save),
+	}))
+	divide := sk.find(ui, "divide")
+	sk.set_progress(ui, divide, 240, 200, 480)
+	a := acc(sk.accessibility_tree(ui), divide)
+	testing.expect_value(t, a.role, sk.Role.Splitter)
+	testing.expect_value(t, a.range, [3]f64{240, 200, 480})
+	testing.expect(t, strings.contains(sk.snapshot_text(ui, context.temp_allocator), "role=splitter value=240 min=200 max=480"))
+	small := make(map[string]bool, context.temp_allocator)
+	for issue in sk.check_usability(ui, {}, {}, context.temp_allocator) do if issue.kind == .Small_Target do small[sk.node_id(ui, issue.node)] = true
+	testing.expect(t, "divide" not_in small && "short" in small && "thin" in small, fmt.tprint(small))
+}

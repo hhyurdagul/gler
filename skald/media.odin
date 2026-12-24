@@ -126,7 +126,9 @@ media_sync :: proc(ui: ^UI, force := false) {
 	layer_order(ui)
 }
 
-// Sets an emulated preference, like a browser's devtools: `feature` is a
+// Overrides a preference of the system's: how an app offers its own light,
+// dark or system theme ("prefers-color-scheme"), and what a browser's
+// devtools emulate. `feature` is a
 // media feature (prefers-color-scheme, prefers-reduced-motion,
 // prefers-reduced-transparency, prefers-contrast, forced-colors, hover,
 // pointer) and `value` one of its values, or "auto" for the system's.

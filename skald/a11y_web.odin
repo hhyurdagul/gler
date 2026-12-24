@@ -20,7 +20,7 @@ import "core:time"
 //		index u32, gen u32, role u8 (Role), states u16 (A11y_States),
 //		level u8, live u8 (Live), flags u8 (bit 0: its name is its own text),
 //		bounds 4 × f32, range 3 × f64, step f64, caret i32, anchor i32,
-//		name, description, value (each u32 length + UTF-8),
+//		active u32 (the index of its active row, 0: none), name, description, value (each u32 length + UTF-8),
 //		children i32 (-1: unchanged), then index u32 + gen u32 each
 //	op u8 = 2, a node gone: index u32, gen u32
 //	op u8 = 3, an announcement (`announce`): live u8 (Live), text (u32 length + UTF-8)
@@ -84,6 +84,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 		a11y_put(&b.batch, a.step)
 		a11y_put(&b.batch, a.caret)
 		a11y_put(&b.batch, a.anchor)
+		a11y_put(&b.batch, a.active.index)
 		a11y_put_string(&b.batch, a.name)
 		a11y_put_string(&b.batch, a.description)
 		a11y_put_string(&b.batch, a.value)

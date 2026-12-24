@@ -251,6 +251,8 @@ Overlay_State :: struct {
 	typeahead:          Typeahead, // what was typed into a dropdown or menu to find an item by (typeahead_find)
 	modals:             [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	popovers:           [dynamic]Open_Popover, // open popovers and menus, top last; each holds or anchors the next (popover.odin)
+	menu_from:          [2]f32, // where the pointer last was on an item whose submenu is open...
+	menu_aim:           Menu_Aim, // ...and the item it crosses on its way there (menu_hover)
 	tooltip:            Node, // the shown tooltip node, {} = none (tooltip.odin)
 	tip_owner:          Node, // node under the pointer whose tooltip is pending or shown
 	tip_since:          i64,  // clock ms when the pointer came to tip_owner
@@ -584,6 +586,7 @@ update :: proc(ui: ^UI) -> bool {
 	smooth_scroll_tick(ui)
 	scroll_tick(ui)
 	tooltip_tick(ui)
+	menu_aim_tick(ui)
 	timers_tick(ui)
 	posts_take(ui)
 	if ui.file_request.shown do window_file_poll(ui)

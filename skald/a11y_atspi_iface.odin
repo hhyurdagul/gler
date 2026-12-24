@@ -83,7 +83,7 @@ a11y_path :: proc(node: Node) -> string {
 a11y_ifaces :: proc(ui: ^UI, a: ^Accessible) -> bit_set[A11y_Iface] {
 	out: bit_set[A11y_Iface] = {.Accessible, .Component}
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
-	if a.role == .Slider || a.role == .Progress_Bar || a.role == .Spin_Button do out += {.Value}
+	if a.role == .Slider || a.role in VALUE_ROLES do out += {.Value}
 	if a.text_name || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
 	if .Editable in a.states && .Read_Only not_in a.states do out += {.Editable_Text}
 	return out
@@ -936,6 +936,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	case .Check_Box, .Switch, .Radio_Button:    out += {.Checkable}
 	case .Tab, .Option, .Tree_Item, .Table_Row: out += {.Selectable}
 	case .Slider:                               out += {.Horizontal}
+	case .Splitter:                             out += {.Vertical if a.bounds.h > a.bounds.w else .Horizontal}
 	}
 	return out
 }

@@ -740,7 +740,10 @@ been run.
   its first item, Left closes it, Tab closes the menus and moves on from
   where they opened. The pointer on an item focuses it (without
   `:focus-visible`) and opens its submenu at once, so runs stay
-  deterministic; a press inside a menu on what takes no focus leaves focus
+  deterministic. Only on the straight way from an item to its open submenu
+  (between the lines to the corners of the submenu's near side, `menu_aims`)
+  do the items it crosses wait: they count once the pointer turns away or
+  rests on one for MENU_AIM_MS (250) on the UI clock; a press inside a menu on what takes no focus leaves focus
   alone. The submenu's arrow is painted in the item's end padding, as the
   dropdown's chevron.
 - **Tooltips** (`tooltip.odin`): `set_tooltip`/`tooltip`, or the `tooltip`
@@ -1146,7 +1149,8 @@ been run.
   scroll their target into view (`bring_into_view`). Programmatic scrolls (the `scroll` command,
   `scroll_to_row`, the app's `scroll_to` and `scroll_into_view`, which
   scrolls a node's clipping ancestors to show it without focusing it, as
-  the `scroll` command does; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
+  the `scroll` command does; `scroll_offset` reads it, `scroll_range` its
+  end) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
   box stops one. The wheel eases too on a container with `scroll-behavior:
   smooth` (its notches only: `pointer_wheel`'s `precise` steps, a touchpad's or a
@@ -2732,6 +2736,7 @@ or paragraph a `.Heading` (with a `level`, 2 when 0), a landmark
 is named by what it shows. The widgets a UI kit makes of boxes take roles
 the same way: `.Progress_Bar`, `.Tree`, `.Tree_Item` (its `level`, 0 for
 none given), `.Table`, `.Table_Row`, `.Cell`, `.Column_Header`, `.Toolbar`,
+`.Splitter`,
 and a document's `.List`, `.List_Item` and `.Block_Quote`;
 a virtual list and its rows take them too (a tree or table that scrolls),
 and a clickable box takes an item's (tree item, row, cell, column header:
@@ -2745,7 +2750,12 @@ Maybe(bool))` makes any node but a dropdown or a menu item with a submenu
 (which keep their own) expandable and expanded or collapsed, `nil` not
 expandable: a disclosure is a button with it, an accordion's header too.
 `set_item_selected(ui, node, on)` is a tree item's or row's selected state
-(selectable by their role). They change no style: no pseudo-class matches
+(selectable by their role). `set_active_row(ui, field, row)` says which row
+the user is on while the focus stays in a field (a palette, a combo box):
+AT-SPI's `ActiveDescendantChanged`, `aria-activedescendant` on the web. A
+clickable box with the role `.Splitter` is a divider with a value
+(`set_progress`); `check` holds its length, not its thickness, to the
+smallest target. They change no style: no pseudo-class matches
 them, a kit toggles a class beside them (`.open`, `.selected`). `tree`
 shows them (`role=tree-item level=2 expanded selected`,
 `role=progress-bar value=40 min=0 max=100`, `indeterminate`). `set_live(ui, node, .Polite | .Assertive)` (a

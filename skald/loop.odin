@@ -216,6 +216,7 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	next := reload_next_ms(ui)
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
 	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	if t := menu_aim_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	// SDL hears a portal's dialog only when it is asked for events.
 	if ui.file_request.shown && (next < 0 || next > FILE_DIALOG_POLL_MS) do next = FILE_DIALOG_POLL_MS

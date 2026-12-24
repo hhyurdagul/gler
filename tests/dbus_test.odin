@@ -2196,3 +2196,27 @@ dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
 	testing.expect(t, expandable && expanded && selected, "expanding and selecting are StateChanged events")
 	testing.expect(t, value_changed, "a new value is a value change")
 }
+
+// The row a focused field is on (set_active_row) is told as its active
+// descendant, which screen readers read as if it had the focus.
+@(test)
+atspi_active_row_is_the_active_descendant :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "active", sk.col(children = {
+		sk.input(id = "find", label = "Find"),
+		sk.col(id = "rows", role = .List, children = {sk.text("One", id = "one", role = .List_Item), sk.text("Two", id = "two", role = .List_Item)}),
+	}))
+	defer fb_close(&f, ui)
+	find, two := sk.find(ui, "find"), sk.find(ui, "two")
+	sk.focus(ui, find)
+	sk.set_active_row(ui, find, two)
+	sk.update(ui)
+	if !fb_run(t, &f, ui, {{path = fb_obj_path(find), interface = "org.a11y.atspi.Accessible", member = "GetRole"}}) do return
+	told := 0
+	for sig in f.seen do if sig.member == "ActiveDescendantChanged" {
+		testing.expect_value(t, sig.path, fb_obj_path(find))
+		testing.expect(t, strings.contains(string(sig.body), fb_obj_path(two)), "it names the row")
+		told += 1
+	}
+	testing.expect_value(t, told, 1)
+}

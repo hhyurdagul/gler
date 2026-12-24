@@ -71,10 +71,10 @@ popover_placed_against_its_anchor :: proc(t: ^testing.T) {
 	// 1px border before it).
 	testing.expect_value(t, p.y, a.y - 13)
 
-	// At a point near the right edge: moved back into the window.
+	// At a point near the right edge: moved back into the window, 4px off its edge.
 	sk.open_popover_at(ui, pop, {390, 10})
 	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{280, 10, 120, 60})
+	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{276, 10, 120, 60})
 	// Low in the window: above the point.
 	sk.open_popover_at(ui, pop, {100, 280})
 	sk.update(ui)
@@ -82,7 +82,7 @@ popover_placed_against_its_anchor :: proc(t: ^testing.T) {
 	// Right to left: it opens back from the point.
 	sk.add_stylesheet(ui, "rtl.css", "#pop { direction: rtl }")
 	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop).x, -20 + 20) // 100 - 120, moved back in
+	testing.expect_value(t, sk.rect(ui, pop).x, 4) // 100 - 120, moved back in
 	sk.open_popover_at(ui, pop, {300, 100})
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, pop).x, 180)
@@ -378,6 +378,84 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	testing.expect(t, roles["more"].states & {.Expandable, .Expanded} == {.Expandable, .Expanded})
 	testing.expect(t, sk.a11y_do(ui, sk.find(ui, "large"), .Activate))
 	testing.expect_value(t, take_events(ui), "Action:Large")
+}
+
+// The straight way from an item to its open submenu crosses the items
+// below it: they do not take the menu over, unless the pointer rests on one
+// or turns away.
+@(test)
+submenu_stays_open_on_the_way_to_it :: proc(t: ^testing.T) {
+	ui := new_ui("#more .item { height: 30px }", {500, 400})
+	defer sk.destroy(ui)
+	sk.pause_clock(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.menu(id = "ctx", items = {
+			sk.submenu("More", id = "more", items = {sk.menu_item("Small", Act.Small, class = "item"), sk.menu_item("Medium", Act.Small, class = "item"), sk.menu_item("Large", Act.Large, id = "large", class = "item")}),
+			sk.menu_item("Below", Act.Copy, id = "below"),
+			sk.menu_item("Last", Act.Copy, id = "last"),
+		}),
+	}))
+	more, below := sk.find(ui, "more"), sk.find(ui, "below")
+	sub := sk.children(ui, more)[0]
+	open :: proc(ui: ^sk.UI, more: sk.Node) {
+		sk.open_popover_at(ui, sk.find(ui, "ctx"), {20, 20})
+		sk.pointer_move(ui, middle(ui, "more"))
+		sk.update(ui)
+		m := sk.rect(ui, more)
+		sk.pointer_move(ui, {m.x + m.w - 12, m.y + m.h - 2})
+	}
+	open(ui, more)
+	b, l := sk.rect(ui, below), sk.rect(ui, sk.find(ui, "large"))
+	at := [2]f32{b.x + b.w - 4, b.y + 3} // right and down, toward Large
+	sk.pointer_move(ui, at)
+	testing.expect(t, sk.popover_open(ui, sub), "crossing an item on the way closed it")
+	sk.pointer_move(ui, {l.x + 5, l.y + l.h / 2})
+	testing.expect(t, sk.popover_open(ui, sub))
+	testing.expect_value(t, focused_id(ui), "large")
+	// Resting on the item on the way takes it.
+	sk.close_popover(ui, sk.find(ui, "ctx"))
+	open(ui, more)
+	sk.pointer_move(ui, at)
+	sk.step_clock(ui, 200)
+	sk.update(ui)
+	testing.expect(t, sk.popover_open(ui, sub))
+	sk.step_clock(ui, 60)
+	sk.update(ui)
+	testing.expect(t, !sk.popover_open(ui, sub), "resting on another item keeps the submenu")
+	testing.expect_value(t, focused_id(ui), "below")
+	// So does turning away from it, at once.
+	sk.close_popover(ui, sk.find(ui, "ctx"))
+	open(ui, more)
+	sk.pointer_move(ui, at)
+	sk.pointer_move(ui, {b.x + 10, b.y + b.h / 2})
+	testing.expect(t, !sk.popover_open(ui, sub))
+	testing.expect_value(t, focused_id(ui), "below")
+}
+
+// A popover that does not fit from its anchor's start lines up with its end;
+// one that fits neither way is moved into the window, a few px off its edge.
+@(test)
+popover_keeps_off_the_windows_edge :: proc(t: ^testing.T) {
+	ui := new_ui("#end { align-self: flex-end; margin-right: 20px } #pp { width: 150px }", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("At the end", Act.Copy, id = "end"),
+		sk.button("At the edge", Act.Copy, id = "edge"),
+		sk.popover(id = "pp", children = {sk.text("Hello")}),
+	}))
+	pp := sk.find(ui, "pp")
+	sk.open_popover(ui, pp, sk.find(ui, "end"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, pp).x + sk.rect(ui, pp).w, 380)
+	sk.close_popover(ui, pp)
+	sk.open_popover(ui, pp, sk.find(ui, "edge")) // it fits from its start, at the very edge
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, pp).x, sk.rect(ui, sk.find(ui, "edge")).x)
+	sk.add_stylesheet(ui, "wide.css", "#pp { width: 385px }")
+	sk.close_popover(ui, pp)
+	sk.open_popover(ui, pp, sk.find(ui, "end"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, pp).x + sk.rect(ui, pp).w, 396)
 }
 
 // A menu an app sheet shows in the flow while closed: its item's submenu,

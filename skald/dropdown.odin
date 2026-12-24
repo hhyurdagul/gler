@@ -65,7 +65,7 @@ choose_option :: proc(ui: ^UI, i: u32, index: int) {
 	close_dropdown(ui)
 	if index < 0 || index >= len(node_ext(ui, i).options) || int(node_ext(ui, i).selected) == index do return
 	set_option(ui, i, index)
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+	field_event(ui, .Change, i)
 }
 
 @(private)

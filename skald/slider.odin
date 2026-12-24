@@ -67,7 +67,7 @@ slide_to :: proc(ui: ^UI, i: u32, v: f64) {
 	next := snap_value(ui, i, v)
 	if next == node_ext(ui, i).value do return
 	set_value(ui, i, next)
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+	field_event(ui, .Change, i)
 }
 
 // `v` clamped to the range and rounded to the nearest step from the minimum

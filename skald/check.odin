@@ -193,7 +193,9 @@ check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach:
 			}
 		}
 		// A link in a sentence is as tall as its text (WCAG's inline exception).
-		if interactive && kind != .Link && (r.w < opts.min_target || r.h < opts.min_target) {
+		// A splitter is as long as what it divides: its thin side is not held to it.
+		splitter := a11y_role(ui, i) == .Splitter && max(r.w, r.h) >= opts.min_target
+		if interactive && kind != .Link && !splitter && (r.w < opts.min_target || r.h < opts.min_target) {
 			issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 		}
 		ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose

@@ -102,11 +102,12 @@ heading :: proc(text: string, level := 1, id := "", class := "", tooltip := "", 
 // A paragraph of spans: a text node whose text is its spans' (`span`,
 // `link`) in order, laid out and wrapped as one inline text (lines break
 // across them, on one baseline), each span in its own style. `editable`
-// makes it a rich text field (set_editable, rich_edit.odin).
+// makes it a rich text field (set_editable, rich_edit.odin); `role = .Heading`
+// and `level` a heading.
 //
 //	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, role := Role.Window, live := Live.Off, ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, editable = editable, role = role, live = live, ref = ref}
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, role := Role.Window, level := 0, live := Live.Off, ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, editable = editable, role = role, level = level, live = live, ref = ref}
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own
@@ -187,48 +188,48 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 // not acceptable (set_required, set_invalid; they do not stop the app from
 // reading it). `described_by` is the id of its help or error text
 // (set_described_by); `role = .Spin_Button` makes it a number field.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.Window) -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role}
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.Window, data := 0) -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role, action = {data = data}}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
 // `read_only`, `max_length` and `described_by` as for `input`.
-textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, read_only := false, max_length := 0, required := false, invalid := false, described_by := "") -> Desc {
-	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by}
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
 // A checkbox with its text beside it, which names it unless `label` or
 // `labelled_by` does. A click or Space flips it and reports a Change event;
 // read it with `checked`.
-checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
+	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
 }
 
 // An on/off switch with its text; behaves like a checkbox.
-toggle :: proc(text: string, on := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+toggle :: proc(text: string, on := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
+	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
 }
 
 // A dropdown (a select) over `options`, showing option `selected`. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
-dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false) -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid}
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, data := 0) -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, action = {data = data}}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from
 // `min` (0: any value). Dragging it or arrow keys report Change events; read
 // it with `slider_value`.
-slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
+	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
 }
 
 // A column of radios, one per option, with option `selected` checked (-1:
 // none yet). Choosing another reports a Change event on the group; read it
 // with `selected_index` or `get_text`. `label` names the group for assistive
 // technology.
-radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
+	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
 }
 
 // Tabs: a tab per label over `panels`, panel k showing while tab k is
@@ -236,8 +237,8 @@ radio_group :: proc(options: []string, selected := 0, id := "", class := "", dis
 // content itself). Choosing another tab reports a Change event on the
 // tabs node; read it with `selected_index` or `get_text`. `label` names the
 // tab list for assistive technology; `disabled` stops the user choosing.
-tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Tabs, id = id, class = class, options = desc_slice(labels), selected = selected, children = desc_slice(panels), disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
+	return Desc{kind = .Tabs, id = id, class = class, options = desc_slice(labels), selected = selected, children = desc_slice(panels), disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
 }
 
 // A modal dialog: hidden until `open_dialog`, then centered over the

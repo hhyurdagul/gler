@@ -642,7 +642,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		if rich {
 			switch mods {
 			case {}:
-				append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
+				field_event(ui, .Submit, i)
 				return true
 			case {.Shift}:
 				if !opts.read_only do replace_selection(ui, i, "\n", .Typing)
@@ -657,13 +657,13 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 				if !opts.read_only do replace_selection(ui, i, "\n", .Typing)
 				return true
 			case {PRIMARY_MOD}:
-				append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
+				field_event(ui, .Submit, i)
 				return true
 			}
 			return false
 		}
 		if mods != {} do return false
-		append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
+		field_event(ui, .Submit, i)
 		return true
 	}
 
@@ -794,7 +794,7 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	splice_text(ui, i, from, to, put, kind)
 	ui.nodes[i].caret = i32(from + len(put))
 	ui.nodes[i].anchor = ui.nodes[i].caret
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+	field_event(ui, .Change, i)
 }
 
 // Puts `insert` in place of a field's text[from:to], as an undo step (one with
@@ -890,7 +890,7 @@ undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
 	ui.caret_goal = -1
 	if rich do ui.dirty += {.Paint}
 	else do value_changed(ui, i, was_empty)
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+	field_event(ui, .Change, i)
 }
 
 @(private)

@@ -248,7 +248,8 @@ unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 	return {}, false
 }
 
-// Nodes matching a CSS selector list, in document order (`limit` > 0 stops
+// Nodes matching a CSS selector list (states too: `.toast:is(:hover,
+// :focus-within)`), in document order (`limit` > 0 stops
 // after that many). Returns an error message for an invalid selector. Like
 // `children`, the result is a view for immediate use: it is allocated with
 // `allocator`, the temp allocator by default.

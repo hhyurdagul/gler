@@ -108,7 +108,7 @@ choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 	if item == 0 || .Disabled in ui.nodes[g].flags || .Disabled in ui.nodes[item].flags do return
 	if int(node_ext(ui, g).selected) == k do return
 	set_choice(ui, g, k)
-	append(&ui.events, Event{kind = .Change, node = handle(ui, g)})
+	field_event(ui, .Change, g)
 }
 
 // Whether item `i` is its group's Tab stop: the chosen item, else the first

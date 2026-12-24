@@ -40,7 +40,7 @@ CLASSES := []string{"a", "b", "c", "d"}
 RARE_CLASSES := []string{"e", "f"}
 
 // The extra pseudo-classes of the rich generator (the cascade reviewer's,
-// REVIEW.md Appendix B): negations and :is()/:where() of complex selectors,
+// from an old review): negations and :is()/:where() of complex selectors,
 // :nth-*(of S), states inside them.
 @(private = "file")
 RICH_PSEUDO := []string {
@@ -285,7 +285,7 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	}
 	// Scrolled as far, 0 included: focusing scrolls what it focuses into view
 	// in the fresh UI, where the live one may have focused it before its box
-	// moved (seed 2056, and the 6 px shift REVIEW.md recorded for seed 2332).
+	// moved (seed 2056, and a 6 px shift with seed 2332).
 	nodes := make([dynamic]sk.Node, context.temp_allocator)
 	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
 	for n in nodes {
@@ -561,7 +561,7 @@ layered_container_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in ([]u64{8063, 8123, 8151, 8176}) do if !run_random(t, seed, 25, false, rich = true, cq = true) do return
 }
 
-// The cascade reviewer's richer generator (REVIEW.md Appendix B): more
+// The cascade reviewer's richer generator (from an old review): more
 // pseudo-classes and combinators, nested rules, inherit, currentcolor,
 // !important, writing modes, rem, pseudo-elements, radio groups, dialogs
 // opened and closed, controls disabled. Scanning seeds 2000-3600 found a

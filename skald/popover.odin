@@ -309,11 +309,66 @@ menu_item_clicked :: proc(ui: ^UI, i: u32) {
 	if open_menu_of(ui, i) != 0 do open_submenu(ui, i, false)
 }
 
-// The pointer came to `target`: an item of an open menu that can take
-// focus takes it (as the keyboard's would, without :focus-visible), and
-// its submenu opens.
+// The pointer crosses item `item` on its way to a sibling's open submenu.
+@(private)
+Menu_Aim :: struct {
+	item:  Node,
+	since: i64, // the clock's ms when it last came closer
+}
+
+// How long the pointer may rest on such an item before it counts.
+@(private = "file")
+MENU_AIM_MS :: 250
+
+// Whether the pointer, now over `item`, is on the straight way from a
+// sibling whose submenu is open to that submenu: between the lines from
+// where it left the sibling to the corners of the submenu's near side.
+// Without this the submenu closes under whoever moves to it diagonally.
+@(private = "file")
+menu_aims :: proc(ui: ^UI, item: u32) -> bool {
+	for p in ui.popovers {
+		sub := live(ui, p.node)
+		if sub == 0 || !is_submenu(ui, sub) do continue
+		owner := ui.nodes[sub].parent
+		if owner == item || open_menu_of(ui, owner) != open_menu_of(ui, item) do continue
+		r := ui.nodes[sub].rect
+		from, to := ui.menu_from, ui.pointer
+		near := r.x if r.x + r.w / 2 > from.x else r.x + r.w
+		way := near - from.x
+		if way * (to.x - from.x) <= 0 do return false // not toward it
+		y := from.y + (to.y - from.y) * way / (to.x - from.x) // where it gets there
+		return y >= r.y && y <= r.y + r.h
+	}
+	return false
+}
+
+// It rested there: the item it is on after all.
+@(private)
+menu_aim_tick :: proc(ui: ^UI) {
+	if ui.menu_aim == {} || clock_ms(ui) - ui.menu_aim.since < MENU_AIM_MS do return
+	item := live(ui, ui.menu_aim.item)
+	ui.menu_aim = {}
+	if item != 0 && .Hover in ui.nodes[item].flags && open_menu_of(ui, item) != 0 && focusable(ui, item) do menu_enter(ui, item)
+}
+
+@(private)
+menu_aim_next_ms :: proc(ui: ^UI) -> i64 {
+	if ui.menu_aim == {} || ui.clock.paused do return -1
+	return max(0, MENU_AIM_MS - (clock_ms(ui) - ui.menu_aim.since))
+}
+
+@(private = "file")
+menu_enter :: proc(ui: ^UI, item: u32) {
+	if live(ui, ui.focused) != item do set_focus(ui, item, false)
+	open_submenu(ui, item, false)
+}
+
+// The pointer came to `target`, or moved on it: an item of an open menu
+// that can take focus takes it (as the keyboard's would, without
+// :focus-visible), and its submenu opens.
 @(private)
 menu_hover :: proc(ui: ^UI, target: u32) {
+	ui.menu_aim = {}
 	item: u32
 	for n := target; n != 0 && item == 0; n = ui.nodes[n].parent {
 		#partial switch ui.nodes[n].kind {
@@ -322,8 +377,16 @@ menu_hover :: proc(ui: ^UI, target: u32) {
 		}
 	}
 	if item == 0 || open_menu_of(ui, item) == 0 || !focusable(ui, item) do return
-	if live(ui, ui.focused) != item do set_focus(ui, item, false)
-	open_submenu(ui, item, false)
+	if submenu_open(ui, item) {
+		ui.menu_from = ui.pointer
+		return
+	}
+	if menu_aims(ui, item) {
+		ui.menu_aim = {handle(ui, item), clock_ms(ui)}
+		return
+	}
+	menu_enter(ui, item)
+	ui.menu_from = ui.pointer
 }
 
 // Keys on the focused node `f` when it is an open menu or in one. Returns
@@ -474,8 +537,9 @@ popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 // Open popover `p`'s extent along `axis` against `anchor` (window px): its
 // preferred size within its sizes (percentages of the window) and the
 // window; on its side of the anchor (POPUP_GAP px away; at a point, right
-// at it), else on the other; across, at the anchor's start (a submenu's
-// first item level with its item), kept in the window.
+// at it), else on the other; across, at the anchor's start, or its end when
+// it only fits so (a submenu's
+// first item level with its item), kept in the window, a few px off its edge.
 @(private = "file", optimization_mode = "favor_size")
 popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos, size: f32) {
 	i := live(ui, p.node)
@@ -494,9 +558,16 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 		return anchor_side(lo, lo + length, size, gap, win[axis], after, true)
 	}
 	at := lo
-	if axis == 0 && rtl do at = lo + length - size
+	if axis == 0 {
+		// Aligned with the anchor's start, or its end when it only fits so.
+		end := lo + length - size
+		if rtl do at, end = end, at
+		if length > 0 && (at < 0 || at + size > win[axis]) && end >= 0 && end + size <= win[axis] do at = end
+	}
 	if axis == 1 do at -= edge_before(b, 1) // beside it: its content level with the anchor
-	return anchor_align(at, size, win[axis], 0), size
+	// Moved back into the window it keeps off its edge, but not from an anchor that is there.
+	margin := clamp(min(lo, win[axis] - lo - length), 0, POPUP_GAP)
+	return anchor_align(at, size, win[axis], margin), size
 }
 
 // Whether an open popover sits somewhere other than where its anchor, as

@@ -510,7 +510,7 @@ rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, 
 	typing_spend(ui, i)
 	rich_apply(ui, i, segs[:])
 	ui.dirty += {.Paint}
-	if user do append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+	if user do field_event(ui, .Change, i)
 }
 
 // `segs` copied into the UI's memory (an undo step, the clipboard).

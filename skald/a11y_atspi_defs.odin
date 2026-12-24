@@ -87,6 +87,7 @@ ATSPI_ROLES := [Role]u32 {
 	.Toolbar       = 63, // tool bar
 	.Spin_Button   = 52,
 	.Block_Quote   = 105,
+	.Splitter      = 50, // separator
 }
 
 // The ARIA role of a landmark, as its xml-roles attribute says.
@@ -155,6 +156,7 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Toolbar       = "tool bar",
 	.Spin_Button   = "spin button",
 	.Block_Quote   = "block quote",
+	.Splitter      = "separator",
 }
 
 @(private)
@@ -182,6 +184,7 @@ Atspi_State :: enum u8 {
 	Sensitive   = 24,
 	Showing     = 25,
 	Single_Line = 26,
+	Vertical    = 29,
 	Visible     = 30,
 	Indeterminate = 32,
 	Required    = 33,
@@ -212,6 +215,7 @@ ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
 	.Sensitive   = "sensitive",
 	.Showing     = "showing",
 	.Single_Line = "single-line",
+	.Vertical    = "vertical",
 	.Visible     = "visible",
 	.Indeterminate = "indeterminate",
 	.Required    = "required",

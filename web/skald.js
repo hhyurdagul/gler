@@ -133,11 +133,11 @@ async function runSkald(wasm, options = {}) {
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 		"listbox", "menu", "menuitem", "separator", "textbox",
 		"heading", "navigation", "main", "banner", "contentinfo", "complementary", "region", "search", "form", "alert", "status",
-		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar", "spinbutton", "blockquote",
+		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar", "spinbutton", "blockquote", "separator",
 	];
 	const WINDOW = 0, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
 		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27,
-		PROGRESS_BAR = 38, TREE_ITEM = 40, TABLE_ROW = 42, SPIN_BUTTON = 46;
+		PROGRESS_BAR = 38, TREE_ITEM = 40, TABLE_ROW = 42, SPIN_BUTTON = 46, SPLITTER = 48;
 	const isField = (e) => e.role === TEXT_FIELD || e.role === TEXT_AREA || e.role === PASSWORD || (e.role === SPIN_BUTTON && !!(e.states & EDITABLE));
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
@@ -537,6 +537,7 @@ async function runSkald(wasm, options = {}) {
 				e.bounds = [f32(), f32(), f32(), f32()];
 				e.now = f64(); e.min = f64(); e.max = f64(); e.step = f64();
 				const caret = i32(), anchor = i32();
+				e.active = u32();
 				e.name = decoder.decode(utf8());
 				e.description = decoder.decode(utf8());
 				const value = utf8();
@@ -566,6 +567,7 @@ async function runSkald(wasm, options = {}) {
 				}
 			}
 			for (const c of combos) wirePopup(c);
+			if (focus && focus.role !== COMBO_BOX && !isField(focus)) activeRow(focus.el, focus); // (speak does it for a field)
 			// Moving an element blurs it: focus goes back where it was.
 			if (active !== document.activeElement && active?.isConnected && mirror.contains(active)) active.focus({ preventScroll: true });
 			if (focus !== focused) moveFocus(focus);
@@ -595,6 +597,15 @@ async function runSkald(wasm, options = {}) {
 		attr(e.el, "aria-activedescendant", current ? current.id : null);
 	}
 
+	// The row the user is on while the focus stays on `e` (set_active_row),
+	// told by the element that has the focus for it.
+	function activeRow(el, e) {
+		const row = e.active ? nodes.get(e.active) : null;
+		if (row) row.el.id = `${scope}-${row.i}`;
+		attr(el, "aria-activedescendant", row ? row.el.id : null);
+		attr(el, "aria-controls", row ? ((row.el.parentElement.id ||= `${scope}-${row.el.parentElement.skald?.i ?? "p"}`)) : null);
+	}
+
 	// Gives `e` the element its role takes (a slider's is an
 	// <input type=range>, whose value assistive technology can set).
 	function make(e, role) {
@@ -621,7 +632,7 @@ async function runSkald(wasm, options = {}) {
 	// A progress bar's or spin button's value; one without (an indeterminate
 	// bar) has no aria-valuenow.
 	function range(el, e) {
-		const has = (e.role === PROGRESS_BAR || e.role === SPIN_BUTTON) && !(e.states & INDETERMINATE);
+		const has = (e.role === PROGRESS_BAR || e.role === SPIN_BUTTON || e.role === SPLITTER) && !(e.states & INDETERMINATE);
 		attr(el, "aria-valuenow", has ? String(e.now) : null);
 		attr(el, "aria-valuemin", has ? String(e.min) : null);
 		attr(el, "aria-valuemax", has ? String(e.max) : null);
@@ -647,6 +658,7 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-busy", s & BUSY ? "true" : null);
 		attr(el, "aria-level", role === HEADING || (role === TREE_ITEM && e.level > 0) ? String(e.level) : null);
 		range(el, e);
+		attr(el, "aria-orientation", role === SPLITTER ? (e.bounds[3] > e.bounds[2] ? "vertical" : "horizontal") : null);
 		attr(el, "aria-live", LIVE_NAMES[e.live] ?? null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];
@@ -702,7 +714,7 @@ async function runSkald(wasm, options = {}) {
 		focused = e;
 		if (field && field !== e) {
 			attr(field.el, "aria-hidden", null);
-			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly", "aria-invalid", "aria-required", "aria-busy", "aria-valuenow", "aria-valuemin", "aria-valuemax"]) attr(ime, name, null);
+			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly", "aria-invalid", "aria-required", "aria-busy", "aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-activedescendant", "aria-controls"]) attr(ime, name, null);
 			attr(ime, "aria-hidden", "true");
 			// Back to the container, which is never inert: left beside the
 			// field, it could end up behind an open dialog and refuse focus.
@@ -733,6 +745,7 @@ async function runSkald(wasm, options = {}) {
 		// The password input is a password field of itself.
 		attr(ime, "role", ime === secret ? null : e.role === SPIN_BUTTON ? "spinbutton" : "textbox");
 		range(ime, e);
+		activeRow(ime, e);
 		attr(ime, "aria-label", e.name || null);
 		attr(ime, "aria-description", e.description || null);
 		attr(ime, "aria-multiline", ime === secret ? null : String(e.role === TEXT_AREA));
