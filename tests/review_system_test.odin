@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import sk "../skald"
 
@@ -198,4 +199,50 @@ review_system_recording_a_key_command_with_events :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.run_failure(ui), "")
 	data, _ := os.read_entire_file(path, context.temp_allocator)
 	testing.expect_value(t, string(data), "# Recorded by skald; replay with: APP run FILE\nsize 300 300\nfocus #entry\nkey a enter b enter\n")
+}
+
+// --- Control clients ---
+
+@(private = "file")
+Asker :: struct {
+	path:  string,
+	send:  string,
+	got:   int,
+	whole: bool, // what came ends with a whole reply to `quit`
+}
+
+@(private = "file")
+run_asker :: proc(a: ^Asker) {
+	fd := connect_socket(a.path)
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
+	if !send_all(fd, a.send) do return
+	time.sleep(200 * time.Millisecond) // it is slow to read
+	got := make([dynamic]u8)
+	defer delete(got)
+	for {
+		buf: [64 * 1024]u8
+		n, res := receive(fd, buf[:])
+		if res != .Data do break
+		append(&got, ..buf[:n])
+	}
+	a.got = strings.count(string(got[:]), "\n")
+	a.whole = strings.has_suffix(string(got[:]), "\n")
+}
+
+// A client pipelines commands and `quit` and is slow to read: it gets every
+// reply whole before the app goes.
+@(test)
+review_system_quit_delivers_the_replies_before_it :: proc(t: ^testing.T) {
+	path := tmp_path("skald-review-quit-%d.sock", os.get_pid())
+	ui := rs_ui(control = path)
+	sk.mount(ui, sk.text(strings.repeat("0123456789", 12_000, context.temp_allocator)))
+	a := Asker{path = path, send = "tree\ntree\nquit\n"}
+	th := thread.create_and_start_with_poly_data(&a, run_asker)
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	sk.destroy(ui)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, a.got, 3)
+	testing.expect(t, a.whole, "the last reply was cut")
 }
