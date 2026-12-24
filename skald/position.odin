@@ -341,14 +341,21 @@ auto_margin_shift :: proc(ui: ^UI, cb: u32, axis: int, free: f32, auto_b, auto_a
 	return free if rtl else 0
 }
 
-// `relative`: shifts the box by its start inset (or back by its end one),
-// percentages of the parent's content size.
+// How far `relative` shifts a box: by its start inset, or back by its end one
+// (which wins in a right-to-left parent); percentages of the parent's content
+// size.
 @(private)
-offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
+relative_shift :: proc(ui: ^UI, i: u32, axis: int, ref: f32) -> f32 {
 	inset_b, inset_a := insets(lay_box(ui, i), axis)
 	start, has_start := resolve(ui, inset_b, ref)
 	end, has_end := resolve(ui, inset_a, ref)
-	d := start if has_start else (-end if has_end else 0)
+	if has_end && (!has_start || mirrors(ui, ui.nodes[i].parent, axis)) do return -end
+	return start if has_start else 0
+}
+
+@(private)
+offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
+	d := relative_shift(ui, i, axis, ref)
 	if d == 0 do return
 	pos, size := axis_span(ui.nodes[i].rect, axis)
 	set_span(&ui.nodes[i].rect, axis, pos + d, size)

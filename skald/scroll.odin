@@ -94,26 +94,27 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 }
 
 // Per physical axis, which way node `i`'s scroll offset moves its content
-// in the window: -1 where its writing mode starts its content at the far
-// side (vertical-rl and sideways-rl blocks stack leftward, sideways-lr
-// lines run upward, a horizontal rtl box starts at its right), so the offset counts from the start of its content
-// and its content extents past the near side. A reversed flex container
-// (row-reverse, column-reverse) starts its content at its main end.
+// in the window: -1 where its content starts at the far side (vertical-rl and
+// sideways-rl blocks stack leftward, sideways-lr lines run upward, rtl lines
+// run backward), so the offset counts from the start of its content and its
+// content extents past the near side. A reversed flex container
+// (row-reverse, column-reverse) starts its content at its main end, a
+// wrap-reverse one its lines at the cross end.
 @(private)
 scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	s := &ui.nodes[i].style
-	switch s.writing_mode {
-	case .Vertical_Rl, .Sideways_Rl: return {-1, 1}
-	case .Sideways_Lr:               return {1, -1}
-	case .Vertical_Lr:
-	case .Horizontal_Tb:
-		// direction: rtl starts the content at the right edge and overflows
-		// leftward (layout mirrors it: mirror_children).
-		sign := [2]f32{-1 if s.text_dir == .Rtl else 1, 1}
-		if is_reversed(s) && is_container(ui.nodes[i].kind) && ui.nodes[i].kind != .List && !is_grid(ui, i) do sign[main_axis(s)] *= -1
-		return sign
+	sign := [2]f32{-1 if s.text_dir == .Rtl else 1, 1} // inline, block
+	if (is_reversed(s) || s.wrap == .Wrap_Reverse) && is_container(ui.nodes[i].kind) && ui.nodes[i].kind != .List && !is_grid(ui, i) {
+		if is_reversed(s) do sign[main_axis(s)] *= -1
+		if s.wrap == .Wrap_Reverse do sign[1 - main_axis(s)] *= -1
 	}
-	return {1, 1}
+	switch s.writing_mode {
+	case .Horizontal_Tb:
+	case .Vertical_Rl, .Sideways_Rl: return {-sign[1], sign[0]}
+	case .Vertical_Lr:               return {sign[1], sign[0]}
+	case .Sideways_Lr:               return {sign[1], -sign[0]}
+	}
+	return sign
 }
 
 // A scroll container's scrollable overflow in unshifted window coordinates:
@@ -128,8 +129,10 @@ Scroll_Extent :: struct {
 // boxes of every descendant whose nearest clipping box (along clip_parent: the
 // parent for boxes in the flow, the containing block for absolute ones) is
 // that box, so what a clipping child holds stays inside it, and an absolute
-// box counts for its containing block's scroller. The margins of the boxes in
-// its flow count too. One preorder walk, before scroll_pass shifts anything.
+// box counts for its containing block's scroller. Boxes without an area add
+// nothing (as in Chromium). The margins of the boxes in its flow, and its
+// padding past them, are not in it: flow_extent. One preorder walk, before
+// scroll_pass shifts anything.
 @(private)
 scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 	out := make([]Scroll_Extent, len(ui.nodes), context.temp_allocator)
@@ -139,11 +142,11 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 		owner := scope[cp] if cp != 0 else 0
 		if owner != 0 && i != owner && !is_span(ui.nodes[i].kind) { // a span is part of its paragraph's text
 			r := ui.nodes[i].rect
-			m: [4]f32
-			if ui.nodes[i].parent == owner && !out_of_flow(&ui.nodes[i].style) do m = ui.nodes[i].edges[MARGIN]
-			o := &out[owner]
-			o.near = {min(o.near.x, r.x - m[3]), min(o.near.y, r.y - m[0])}
-			o.far = {max(o.far.x, r.x + r.w + m[1]), max(o.far.y, r.y + r.h + m[2])}
+			if r.w > 0 && r.h > 0 {
+				o := &out[owner]
+				o.near = {min(o.near.x, r.x), min(o.near.y, r.y)}
+				o.far = {max(o.far.x, r.x + r.w), max(o.far.y, r.y + r.h)}
+			}
 		}
 		if clips(ui, i) {
 			pb := padding_box(ui, i)
@@ -160,7 +163,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 			b, p := &n.style.border_width, &n.edges[PADDING]
 			o := &out[s]
 			start := r.x + b[3] + p[3] + label_shift(ui, i)
-			o.far.y = max(o.far.y, r.y + b[0] + p[0] + n.text_size.y)
+			o.far.y = max(o.far.y, r.y + b[0] + p[0] + n.text_size.y + (p[2] if s == i else 0))
 			content_w := r.w - b[1] - b[3] - p[1] - p[3] - label_offset(ui, i)
 			if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
 				// Wider than its box: its lines go where they are placed
@@ -180,6 +183,27 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 	return out
 }
 
+// `e`, the scrollable overflow of clipping box `i` (padding box `pb`), grown
+// to hold the margin boxes of the children in its flow, all together, and its
+// padding around them (unless box and children have no area).
+@(private)
+flow_extent :: proc(ui: ^UI, i: u32, pb: Rect, e: Scroll_Extent) -> Scroll_Extent {
+	near, far := [2]f32{max(f32), max(f32)}, [2]f32{min(f32), min(f32)}
+	pad := ui.nodes[i].edges[PADDING]
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if ui.nodes[c].style.display == .None || out_of_flow(&ui.nodes[c].style) || is_span(ui.nodes[c].kind) do continue
+		r, m := ui.nodes[c].rect, ui.nodes[c].edges[MARGIN]
+		if ui.nodes[c].style.position == .Relative { // its place in the flow
+			r.x -= relative_shift(ui, c, 0, max(0, pb.w - pad[1] - pad[3]))
+			r.y -= relative_shift(ui, c, 1, max(0, pb.h - pad[0] - pad[2]))
+		}
+		near = {min(near.x, r.x - m[3]), min(near.y, r.y - m[0])}
+		far = {max(far.x, r.x + r.w + m[1]), max(far.y, r.y + r.h + m[2])}
+	}
+	if near.x == max(f32) || max(far.x, pb.x + pb.w) <= min(near.x, pb.x) || max(far.y, pb.y + pb.h) <= min(near.y, pb.y) do return e
+	return {{min(e.near.x, near.x - pad[3]), min(e.near.y, near.y - pad[0])}, {max(e.far.x, far.x + pad[1]), max(e.far.y, far.y + pad[2])}}
+}
+
 // After arrange: clamps each container's scroll to its content and moves the
 // node by `shift`, the scroll of its clip chain: its parent's for boxes in the
 // flow, its containing block's for absolute ones, none for fixed ones.
@@ -196,7 +220,8 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 		pb := padding_box(ui, i)
 		pad := ui.nodes[i].edges[PADDING]
 		sign := scroll_sign(ui, i)
-		near, far := extents[i].near, extents[i].far
+		extent := flow_extent(ui, i, pb, extents[i])
+		near, far := extent.near, extent.far
 		if ui.nodes[i].kind == .List {
 			list_seek(ui, i)
 			// Exactly its rows' length along its block axis: rows past a
@@ -204,9 +229,9 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 			// stretch it.
 			rows := f32(list_offset(&ui.lists[i], ui.lists[i].count))
 			switch {
-			case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows
-			case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows
-			case:                       far.x = pb.x + pad[3] + rows
+			case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows + pad[2]
+			case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows - pad[3]
+			case:                       far.x = pb.x + pad[3] + rows + pad[1]
 			}
 		}
 		// It overflows only when the content's edge, snapped to whole pixels,
@@ -217,9 +242,9 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 		overflow :: proc(content, edge: f32) -> f32 {
 			return content - edge if math.round(content) > math.round(edge) else 0
 		}
-		limit := [2]f32{overflow(far.x + pad[1], pb.x + pb.w), overflow(far.y + pad[2], pb.y + pb.h)}
-		if sign.x < 0 do limit.x = overflow(pb.x, near.x - pad[3])
-		if sign.y < 0 do limit.y = overflow(pb.y, near.y - pad[0])
+		limit := [2]f32{overflow(far.x, pb.x + pb.w), overflow(far.y, pb.y + pb.h)}
+		if sign.x < 0 do limit.x = overflow(pb.x, near.x)
+		if sign.y < 0 do limit.y = overflow(pb.y, near.y)
 		ui.nodes[i].scroll_max = limit
 		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
 	} else {

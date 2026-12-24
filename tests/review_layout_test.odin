@@ -741,3 +741,36 @@ list_options_change_while_a_row_is_sought :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect(t, sk.child_count(ui, log) > 0)
 }
+
+// How far a box scrolls, as Chromium has it: a negative margin does not hide
+// content, padding follows the boxes in the flow but not what runs out of
+// them, a box without an area adds nothing, a relative box adds where it
+// shows, and lines from the far side (wrap-reverse, rtl in vertical writing)
+// can be scrolled to.
+@(test)
+scroll_extents_match_chromium :: proc(t: ^testing.T) {
+	Extent :: struct {
+		name, css, tree: string,
+		max:             [2]f32,
+	}
+	for c in ([]Extent{
+		{"scroll_negative_margin", "#n{overflow:hidden;width:100px;height:50px} #a{margin:-6px;height:80px}", "r(n(a))", {6, 6}},
+		{"scroll_margins_add", "#n{overflow:hidden;width:100px;height:50px;padding:4px} #a{margin:5px;height:80px;flex:none}", "r(n(a))", {0, 48}},
+		{"scroll_no_padding_past_overflow", "#n{overflow:hidden;width:100px;height:50px;padding:10px} #a{height:20px;flex:none} #b{height:90px;flex:none}", "r(n(a(b\"box\")))", {0, 50}},
+		{"scroll_zero_area", "#n{overflow:hidden;width:100px;height:50px} #a{height:20px} #b{width:200px}", "r(n(a(b)))", {0, 0}},
+		{"scroll_wrap_reverse", "#n{overflow:hidden;width:100px;height:30px;flex-direction:row;flex-wrap:wrap-reverse} #a{width:80px;height:20px} #b{width:80px;height:20px}", "r(n(a b))", {0, 10}},
+		{"scroll_vertical_rtl", "#n{overflow:hidden;width:100px;height:30px;writing-mode:vertical-lr;direction:rtl} #a{width:80px;height:50px}", "r(n(a))", {0, 20}},
+		{"scroll_relative", "#n{overflow:hidden;width:100px;height:50px;padding:10px} #a{position:relative;top:30px;height:20px}", "r(n(a\"box\"))", {0, 10}},
+	}) {
+		ui := new_ui(fmt.tprintf(":root {{ line-height: 20px }} %s", c.css), {780, 600})
+		defer sk.destroy(ui)
+		pos := 0
+		mount_nodes(ui, sk.mount(ui, sk.col(id = "root")), c.tree, &pos)
+		sk.scroll_to(ui, sk.find(ui, "n"), {1e6, 1e6})
+		got := sk.scroll_offset(ui, sk.find(ui, "n"))
+		testing.expectf(t, abs(got.x - c.max.x) < 0.6 && abs(got.y - c.max.y) < 0.6, "%s: scrolls %v, want %v", c.name, got, c.max)
+	}
+	check_boxes(t, {
+		{"relative_rtl_both", "#n{direction:rtl} #a{position:relative;left:5px;right:9px;height:20px}", "r(n(a b\"box\"))", {{"r", {0, 0, 780, 40}}, {"n", {0, 0, 780, 40}}, {"a", {-9, 0, 780, 20}}, {"b", {0, 20, 780, 20}}}},
+	})
+}
