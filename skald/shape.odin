@@ -74,6 +74,7 @@ add_faces :: proc(to: ^[MAX_FONT_LIST - 1]u16, from: [MAX_FONT_LIST - 1]u16) {
 @(private)
 shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
 	if s.lean do return
+	before := shaped_cost(s)
 	delete(s.glyphs, ui.allocator)
 	s.glyphs = nil
 	for &m in s.masks {
@@ -81,6 +82,7 @@ shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
 		m = {}
 	}
 	s.lean = true
+	ui.fonts.shape_bytes += shaped_cost(s) - before
 }
 
 @(private)
@@ -212,13 +214,16 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 	return out[:]
 }
 
-// The shape cache holds at most this many entries, and the break cache this
-// many text bytes, before the next update frees the entries asked for least
-// recently (down to half): never one a recent frame asked for (the last
-// layout's working set stays, so a layout bigger than the cap still hits).
-// `Fonts.shape_limit` and `break_limit` start at these.
+// The shape cache holds at most this many entries and bytes (a long text
+// edited leaves one entry a keystroke, each many times its size), and the
+// break cache this many text bytes, before the next update frees the entries
+// asked for least recently (down to half): never one a recent frame asked
+// for (the last layout's working set stays, so a layout bigger than the cap
+// still hits). `Fonts.shape_limit` and `break_limit` start at these.
 @(private)
 SHAPE_CACHE_MAX :: 4096
+@(private)
+SHAPE_CACHE_BYTES :: 32 << 20
 @(private)
 BREAK_CACHE_BYTES :: 1 << 20
 
@@ -269,8 +274,20 @@ shaper_of :: proc(face: ^Font_Face) -> ^kbts.shape_context {
 	return face.shaper
 }
 
+// The bytes entry `s` holds, its text (one byte per edge but the last)
+// included.
+@(private)
+shaped_cost :: proc(s: ^Shaped) -> int {
+	n := len(s.glyphs) * size_of(Shaped_Glyph) + len(s.edges) * (size_of(f32) + 1) + len(s.rtl)
+	if raw_data(s.carets) != raw_data(s.edges) do n += len(s.carets) * size_of(f32)
+	for m in s.masks do n += len(m.glyphs) * size_of(Line_Mask)
+	return n
+}
+
 @(private)
 shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
+	s := s
+	ui.fonts.shape_bytes -= shaped_cost(&s)
 	delete(key.text, ui.allocator)
 	delete(s.glyphs, ui.allocator)
 	for m in s.masks do delete(m.glyphs, ui.allocator)
@@ -308,12 +325,12 @@ shape_cache_trim :: proc(ui: ^UI) {
 		used: u64,
 		key:  Shape_Key,
 	}
-	if len(f.shaped) > f.shape_limit {
+	if many, heavy := len(f.shaped) > f.shape_limit, f.shape_bytes > SHAPE_CACHE_BYTES; many || heavy {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
 		for key, s in f.shaped do if cache_stale(ui, s.used) do append(&old, Stale{s.used, key})
 		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
 		for e in old {
-			if len(f.shaped) <= f.shape_limit / 2 do break
+			if (!many || len(f.shaped) <= f.shape_limit / 2) && (!heavy || f.shape_bytes <= SHAPE_CACHE_BYTES / 2) do break
 			key, s := delete_key(&f.shaped, e.key)
 			shaped_free(ui, key, s)
 		}
@@ -566,6 +583,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		used += 1
 		if used == len(s.faces) do break
 	}
+	ui.fonts.shape_bytes += shaped_cost(&s)
 	return map_insert(&ui.fonts.shaped, Shape_Key{face.index, clone(text, ui.allocator), opts}, s)
 }
 

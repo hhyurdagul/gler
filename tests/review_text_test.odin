@@ -348,3 +348,43 @@ review_text_transform_keeps_invalid_utf8 :: proc(t: ^testing.T) {
 		testing.expectf(t, x[1] - x[0] >= 14 && abs((x[2] - x[1]) - (x[1] - x[0])) <= 1, "%x: carets at %v around two letters", bad, x)
 	}
 }
+
+// --- Caches ---
+
+// Every keystroke shapes the text anew: what the shape cache keeps of a long
+// one is bounded in bytes, not only in entries (300 letters typed into 20 KB
+// kept 170 MB).
+@(test)
+review_text_typing_in_a_long_input_keeps_memory_bounded :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	context.allocator = mem.tracking_allocator(&track)
+	ui := new_ui(`#i { width: 200px }`)
+	defer sk.destroy(ui)
+	n: sk.Node
+	sk.mount(ui, sk.col(children = {sk.input(strings.repeat("words and ", 2000, context.temp_allocator), id = "i", ref = &n)}))
+	sk.update(ui)
+	sk.focus(ui, n)
+	for k in 0 ..< 300 {
+		sk.text_input(ui, "x")
+		sk.update(ui)
+		free_all(context.temp_allocator)
+	}
+	held := track.current_memory_allocated
+	testing.expectf(t, held < 48 << 20, "%d bytes held", held)
+	// What the cache counts is what it holds.
+	sk.set_text(ui, n, "")
+	sk.add_stylesheet(ui, "f.css", ".none { color: red }")
+	for _ in 0 ..< 3 {
+		ui.dirty += {.Layout}
+		sk.update(ui)
+	}
+	total := 0
+	for key, &s in ui.fonts.shaped {
+		total += len(key.text) + 1 + len(s.edges) * size_of(f32) + len(s.glyphs) * size_of(s.glyphs[0]) + len(s.rtl)
+		if raw_data(s.carets) != raw_data(s.edges) do total += len(s.carets) * size_of(f32)
+		for m in s.masks do total += len(m.glyphs) * size_of(m.glyphs[0])
+	}
+	testing.expect_value(t, ui.fonts.shape_bytes, total)
+}
