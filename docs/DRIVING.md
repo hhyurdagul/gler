@@ -101,7 +101,10 @@ clicked (frame 3)
 $ ./build/counter ctl quit
 ```
 
-Windows has no socket yet (`control_other.odin`): `--headless` and `ctl` do not work there; `run` and `Config.commands` do.
+On Windows (10 version 1803 or later) all of this works the same, also over a
+Unix socket. The default sockets are in `%LOCALAPPDATA%\skald`, which other
+users cannot open; for a `--control PATH` somewhere else, the app checks each
+connection and answers only processes of your user.
 
 With a window open, `size W H` asks the window manager for that size; the
 reply has the size the window really got (a tiling compositor may refuse).

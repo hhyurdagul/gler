@@ -182,10 +182,10 @@ the music example's scenarios.
   - commands: `commands.odin` (`execute`), `command_args.odin` (words,
     numbers, selectors, paths), `command_reply.odin` (pending replies,
     JSON), `expect.odin` (`expect`, `wait`), `target.odin` (`:text()` and
-    the other filters, suggestions), `app_command.odin` (`add_command`); the control socket in `control_posix.odin` (listening, clients),
-    `control_path_posix.odin` (socket directory, discovery, locks, peer
-    checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
-    connection).
+    the other filters, suggestions), `app_command.odin` (`add_command`); the control socket in `control_socket.odin` (listening, clients),
+    `control_path.odin` (discovery, stale sockets) and `control_dial.odin`
+    (`ctl`'s connection), on `socket_posix.odin` and `socket_windows.odin`
+    (sockets, polling, the socket's file, directory, lock and peer checks).
 - `web/` the page, `skald.js` (loader, `window.skald` controller: `run`,
   `destroy`; IME textarea, accessibility mirror DOM, copy/cut/paste events,
   Web Audio output) and the kb_text_shape wasm build.

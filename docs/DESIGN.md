@@ -71,7 +71,7 @@ changes. The pieces:
 | GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
 | Accessibility | `a11y_atspi*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
 | Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
-| Control socket | `control_posix.odin` (+ `control_path_posix.odin`, `control_socket_posix.odin`), `control_other.odin` | `control_*`, `CONTROL_SUPPORTED` (tooling) |
+| Control socket | `socket_posix.odin`, `socket_windows.odin` under the shared `control_socket.odin`, `control_path.odin`, `control_dial.odin` and `fd_watch.odin`; `control_web.odin`, `fd_watch_web.odin` (none) | sockets, polling, the wake pair, the socket's file, its directory and lock; `CONTROL_SUPPORTED` (tooling) |
 
 The core keeps what it needs of a window in `Window` (`ui.window`): `open`,
 `backend` (`Window_Backend`: `Pending`, `Gpu`, `Cpu`), the `Gpu`, the CPU
@@ -901,7 +901,7 @@ been run.
   scale setting); there the window's size, pointer positions, hit tests
   and the IME's area go between pixels and CSS px by that scale
   (`window_sync_size`). The control socket works with the window open: a
-  helper thread, the window's watcher (`fd_watch_posix.odin`), waits on the
+  helper thread, the window's watcher (`fd_watch.odin`), waits on the
   sockets and wakes the event loop; commands run on the main thread. It is
   one thread for every descriptor the app serves (the control socket's
   listener and clients, the accessibility bus), started with the first and
