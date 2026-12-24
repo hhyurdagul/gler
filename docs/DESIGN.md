@@ -93,7 +93,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
-| `window_blit(ui, canvas, rect)` | CPU backend | puts `rect` of the CPU frame on screen |
+| `window_blit(ui, canvas, rect) -> bool` | CPU backend | puts `rect` of the CPU frame on screen (all of it where the screen's own buffer is new); false when it cannot now: the frame is tried again |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |

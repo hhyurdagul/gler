@@ -141,22 +141,26 @@ window_open :: proc(ui: ^UI) -> string {
 	return ""
 }
 
-// Puts `r` (x, y, w, h in px) of the CPU backend's frame on the window. SDL
-// makes the window's surface again when its size changes; a frame is then
-// drawn whole.
+// Puts `r` (x, y, w, h in px) of the CPU backend's frame on the window;
+// false when it cannot now (resized meanwhile: the event is on its way). SDL
+// makes the window's surface again, empty, when its size changes: a surface
+// without our mark gets the whole frame.
 @(private)
-window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) {
+window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) -> bool {
+	MARK :: "skald.drawn"
 	w := &ui.window
 	surface := SDL.GetWindowSurface(w.os.handle)
-	if surface == nil || r[0] + r[2] > int(surface.w) || r[1] + r[3] > int(surface.h) {
-		w.needs_redraw = true // resized meanwhile, or not to be had now
-		return
+	if surface == nil || c.w > int(surface.w) || c.h > int(surface.h) do return false
+	r := r
+	if props := SDL.GetSurfaceProperties(surface); !SDL.GetBooleanProperty(props, MARK, false) {
+		_ = SDL.SetBooleanProperty(props, MARK, true)
+		r = {0, 0, c.w, c.h}
 	}
 	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
 	to := ([^]u8)(surface.pixels)[r[1] * int(surface.pitch) + r[0] * bytes:]
 	_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
 	rect := SDL.Rect{i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3])}
-	_ = SDL.UpdateWindowSurfaceRects(w.os.handle, &rect, 1)
+	return SDL.UpdateWindowSurfaceRects(w.os.handle, &rect, 1)
 }
 
 // Starts the GPU on the window, synchronously: the instance, adapter and
@@ -646,6 +650,9 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		text := string(e.edit.text)
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED:
+		// SDL emptied the surface CPU frames go to, also when the window has
+		// its old size again by now.
+		if w.backend == .Cpu do w.needs_redraw = true
 		window_sync_size(ui)
 		record_size(ui)
 	case .SYSTEM_THEME_CHANGED:

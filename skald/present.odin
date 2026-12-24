@@ -122,6 +122,7 @@ cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
 	if c.w != size.x || c.h != size.y {
 		raster.destroy_canvas(c, ui.allocator)
 		c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
+		if c.w == 0 do return false // no memory for it now
 	}
 	// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
 	// (none: the screen must show the frame again).
@@ -176,11 +177,13 @@ cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
 	draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
 	perf_add(&ui.perf, .Encode, t)
 	t = time.tick_now()
-	for p in parts[:n] do window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]})
+	shown := true
+	for p in parts[:n] do if !window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]}) do shown = false
+	if !shown do w.needs_redraw = true // (the history has this frame: without damage nothing else shows it)
 	perf_add(&ui.perf, .Submit, t)
 	w.gpu.frame.damage = damage
 	perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
-	return true
+	return shown
 }
 
 // Whether every px of the frame `draw` depends only on what is drawn at that
