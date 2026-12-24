@@ -112,14 +112,14 @@ render :: proc(data: []byte, w, h: int, color: [4]u8, allocator: runtime.Allocat
 	ctx.dash_pts = make([dynamic][2]f32, 0, 64, context.temp_allocator)
 	ctx.dash_flags = make([dynamic]bool, 0, 64, context.temp_allocator)
 	// The root's viewport is the image; without a viewBox its natural
-	// size is mapped into it as one would be.
+	// size is stretched over it, as in browsers.
 	natural := natural_size(root)
 	vb, has_vb := view_box(root)
 	if !has_vb {
 		if has_view_box(root) do return pixels, false, "" // a viewBox of no area: nothing drawn
 		vb = {0, 0, natural.x, natural.y}
 	}
-	xf := view_box_transform(vb, {f32(w), f32(h)}, attr_or(root, "preserveAspectRatio"))
+	xf := view_box_transform(vb, {f32(w), f32(h)}, attr_or(root, "preserveAspectRatio") if has_vb else "none")
 	base := initial_style(color)
 	st := element_style(root, &base, {vb[2], vb[3]})
 	if st.display_none do return pixels, false, ""
