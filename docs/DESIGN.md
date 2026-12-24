@@ -1361,9 +1361,9 @@ property: `docs/CSS.md`.
   new interned `.Calc` expression of px and % that layout resolves with
   `resolve` (`calc_px`, against the percentage's basis). Paddings and
   margins keep a linear expression as their px and % parts, anything else in
-  `Style.edge_calc`. The computed expressions are swept with the other
-  style records (`pools_sweep` marks the `.Calc` lengths of styles and
-  records); the parsed ones live as long as the UI. The lists stages
+  `Style.edge_calc`. The expressions, parsed and computed, are swept with
+  the other style records (`pools_sweep` marks the `.Calc` lengths of
+  styles, records, sheets' values, `var()` parses and lists). The lists stages
   evaluate at paint (background positions and sizes, gradient stops,
   clip-path shapes) keep the parsed expression and evaluate it with the
   node's font size (`bg_px`). Transitions interpolate a `px + %` term's

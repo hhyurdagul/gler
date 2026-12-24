@@ -5,6 +5,7 @@ import "core:mem"
 import "core:mem/virtual"
 import "core:testing"
 import sk "../skald"
+import "../skald/raster"
 
 // An allocator (on `data`, a virtual.Arena) that overwrites what it frees
 // and never reuses it, so what is read after it was freed shows.
@@ -132,4 +133,39 @@ review_animation_event_names_outlive_their_sheet :: proc(t: ^testing.T) {
 		testing.expect_value(t, ev.text, "spin")
 	}
 	testing.expect_value(t, heard, 2)
+}
+
+// A calc() over a var() that changes (a progress bar's) parsed to new
+// expressions kept as long as the UI.
+@(test)
+review_calc_expressions_stay_bounded :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: calc(100% - var(--p)); background: linear-gradient(red calc(10% + var(--p)), blue); translate: calc(50% - var(--p)) }
+#s { width: calc(100% - 17px); height: 20px; margin-left: min(5%, 9px); translate: calc(1px + 1%); background: linear-gradient(to right, red calc(50% + 1px), blue calc(50% + 1px)) }
+#g { display: grid; width: 200px; grid-template-columns: calc(10% + 3px) 1fr }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	s := sk.mount(ui, sk.col(id = "s"))
+	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "g1"), sk.col()}))
+	most := 0
+	for k in 0 ..< 3000 {
+		sk.set_var(ui, a, "--p", fmt.tprintf("%d.5px", k))
+		sk.set_class(ui, s, "x", k % 2 == 0)
+		sk.update(ui)
+		most = max(most, len(ui.pools.calcs.exprs))
+	}
+	// At most 1024 var() parses are kept, of an expression or two each.
+	testing.expectf(t, most < 5000, "%d expressions", most)
+	// The expressions that stay are still theirs.
+	sk.add_stylesheet(ui, "again", "")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, s).w, 383)
+	testing.expect_value(t, sk.rect(ui, s).x, 9)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "g1")).w, 23)
+	shown := sk.render(ui)
+	defer raster.destroy_canvas(&shown)
+	y := int(sk.rect(ui, s).y) + 10
+	testing.expect_value(t, raster.pixel(&shown, 190, y), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&shown, 215, y), [4]u8{0, 0, 255, 255})
 }

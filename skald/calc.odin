@@ -26,9 +26,9 @@ import css "css"
 // a percentage or another expression, and only a percentage-dependent
 // expression stays `.Calc` in a computed style, to be resolved at layout
 // against its basis (`resolve`). A computed expression is interned (equal
-// ones share an index, so style comparisons stay cheap) and swept like the
-// other style records (style_pool.odin); the parsed ones live as long as
-// the UI.
+// ones share an index, so style comparisons stay cheap); it and the parsed
+// ones are swept like the other style records (style_pool.odin) once no
+// style, sheet, `var()` parse or list holds them.
 
 // The units an expression sums: the first fourteen in stored expressions, the
 // others while parsing (numbers, degrees and seconds fold away).
@@ -83,9 +83,8 @@ Calc_Node :: struct {
 
 @(private)
 Calc_Expr :: struct {
-	nodes:     []Calc_Node, // the last one is the result
-	nonneg:    bool,        // a negative result is 0 (a size or a padding cannot go below it)
-	permanent: bool,        // parsed from a declaration: never swept
+	nodes:  []Calc_Node, // the last one is the result
+	nonneg: bool,        // a negative result is 0 (a size or a padding cannot go below it)
 }
 
 @(private)
@@ -93,8 +92,13 @@ Calc_Store :: struct {
 	exprs:    [dynamic]Calc_Expr, // index 0 is unused: a Calc length always names one
 	index:    map[u64]u32,        // by `calc_hash`: the first expression that hashed so
 	free:     [dynamic]u32,       // swept slots
-	sweep_at: int,                // computed expressions in use that start a sweep
-	computed: int,                // computed (not permanent) expressions in use
+	sweep_at: int,                // expressions in use that start a sweep
+}
+
+// Expressions in use (and garbage not swept yet).
+@(private)
+calc_live :: #force_inline proc(s: ^Calc_Store) -> int {
+	return len(s.exprs) - 1 - len(s.free)
 }
 
 @(private)
@@ -163,22 +167,16 @@ calc_same :: proc(a, b: []Calc_Node) -> bool {
 // The index of the expression equal to `nodes` (a copy is kept), added
 // when new. Returns 0 when the store is full.
 @(private)
-calc_intern :: proc(ui: ^UI, nodes: []Calc_Node, nonneg, permanent: bool) -> u32 {
+calc_intern :: proc(ui: ^UI, nodes: []Calc_Node, nonneg: bool) -> u32 {
 	s := &ui.pools.calcs
 	h := calc_hash(nodes, nonneg)
 	indexed := true
 	if k, hit := s.index[h]; hit {
 		e := &s.exprs[k]
-		if e.nonneg == nonneg && calc_same(e.nodes, nodes) {
-			if permanent && !e.permanent {
-				e.permanent = true
-				s.computed -= 1
-			}
-			return k
-		}
+		if e.nonneg == nonneg && calc_same(e.nodes, nodes) do return k
 		indexed = false // a collision: this one is not found again, only kept
 	}
-	e := Calc_Expr{nodes = make([]Calc_Node, len(nodes), ui.allocator), nonneg = nonneg, permanent = permanent}
+	e := Calc_Expr{nodes = make([]Calc_Node, len(nodes), ui.allocator), nonneg = nonneg}
 	copy(e.nodes, nodes)
 	idx: u32
 	if n := len(s.free); n > 0 {
@@ -193,7 +191,6 @@ calc_intern :: proc(ui: ^UI, nodes: []Calc_Node, nonneg, permanent: bool) -> u32
 		append(&s.exprs, e)
 	}
 	if indexed do s.index[h] = idx
-	if !permanent do s.computed += 1
 	return idx
 }
 
@@ -262,7 +259,7 @@ calc_from_linear :: proc(ui: ^UI, px, pct: f32, nonneg: bool) -> Length {
 	if a == 0 do return {max(b, 0) if nonneg else b, .Percent}
 	n := Calc_Node{op = .Lin}
 	n.c[Calc_Class.Px], n.c[Calc_Class.Pct] = a, b
-	idx := calc_intern(ui, {n}, nonneg, false)
+	idx := calc_intern(ui, {n}, nonneg)
 	if idx == 0 do return {a, .Px} // the store is full
 	return {f32(idx), .Calc}
 }
@@ -299,44 +296,99 @@ calc_compute :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 	}
 	if !has_pct do return {calc_eval_nodes(nodes, e.nonneg, {}), .Px}
 	if len(nodes) == 1 do return calc_from_linear(ui, nodes[0].c[Calc_Class.Px], nodes[0].c[Calc_Class.Pct], e.nonneg)
-	idx := calc_intern(ui, nodes, e.nonneg, false)
+	idx := calc_intern(ui, nodes, e.nonneg)
 	if idx == 0 do return {calc_eval_nodes(nodes, e.nonneg, {ref = 0}), .Px}
 	return {f32(idx), .Calc}
 }
 
 // --- Sweeping ---
 
-// Marks the computed expressions `l` refers to.
+// Marks the expression `l` refers to.
 @(private)
 calc_mark :: #force_inline proc(marks: []bool, l: Length) {
 	if l.unit == .Calc do marks[int(l.value)] = true
 }
 
-// Frees the computed expressions `marks` leaves unmarked, and rebuilds the
-// index.
+// Marks the expressions a sheet's or a `var()` parse's value holds.
+@(private)
+calc_mark_value :: proc(marks: []bool, v: Value) {
+	#partial switch x in v {
+	case Length:
+		calc_mark(marks, x)
+	case Length_Pair:
+		for l in x do calc_mark(marks, l)
+	case ^Shadow_Specs:
+		for sp in x.items[:x.count] do for l in sp.lengths do calc_mark(marks, l)
+	case ^Transform_List:
+		calc_mark_transform(marks, x)
+	case ^Object_Position:
+		for o in x do calc_mark(marks, o.len)
+	case ^Border_Image_Sides:
+		for l in x.lengths do calc_mark(marks, l)
+	case ^Filter_Specs:
+		for op in x.ops[:x.count] do for l in op.lengths do calc_mark(marks, l)
+	}
+}
+
+@(private)
+calc_mark_transform :: proc(marks: []bool, t: ^Transform_List) {
+	for op in t.ops[:t.count] do if op.kind == .Translate {
+		for a in 0 ..< 2 do calc_mark(marks, {op.v[a], op.units[a]})
+	}
+}
+
+// Marks the expressions sheets, `var()` parses and the lists that keep their
+// parsed lengths until layout or paint hold (a swept list holds none).
+@(private)
+calc_mark_parsed :: proc(ui: ^UI, marks: []bool) {
+	for &s in ui.sheets {
+		for &r in s.rules do for &d in r.decls do for pv in d.values do calc_mark_value(marks, pv.value)
+		for &k in s.keyframes do for &t in k.tracks do for pt in t.points do if pt.value != nil do calc_mark_value(marks, pt.value^)
+	}
+	for _, e in ui.style_index.var_parses do for pv in e.values do calc_mark_value(marks, pv.value)
+	for &l in ui.bg_lists {
+		for sz in l.sizes do for x in ([2]Length{sz.w, sz.h}) do calc_mark(marks, x)
+		for p in l.positions do for o in p do calc_mark(marks, o.len)
+		for &im in l.images {
+			for x in im.radii do calc_mark(marks, x)
+			for o in im.at do calc_mark(marks, o.len)
+			for st in im.stops do calc_mark(marks, st.pos)
+		}
+	}
+	for &l in ui.grid_lists {
+		for t in l.tracks do for b in ([2]Breadth{t.min, t.max}) do calc_mark(marks, b.len)
+		for t in l.auto_tracks do for b in ([2]Breadth{t.min, t.max}) do calc_mark(marks, b.len)
+	}
+	for &sh in ui.clip_shapes {
+		for x in sh.v do calc_mark(marks, x)
+		for c in sh.radius do for x in c do calc_mark(marks, x)
+		for o in sh.at do calc_mark(marks, o.len)
+		for p in sh.points do for x in p do calc_mark(marks, x)
+	}
+}
+
+// Frees the expressions `marks` leaves unmarked, and rebuilds the index.
 @(private)
 calc_sweep :: proc(ui: ^UI, marks: []bool) {
 	s := &ui.pools.calcs
 	clear(&s.free)
 	clear(&s.index)
-	s.computed = 0
 	n := len(s.exprs)
-	for n > 1 && !marks[n - 1] && !s.exprs[n - 1].permanent do n -= 1
+	for n > 1 && !marks[n - 1] do n -= 1
 	for k in n ..< len(s.exprs) do delete(s.exprs[k].nodes, ui.allocator)
 	resize(&s.exprs, n)
 	for k in 1 ..< n {
 		e := &s.exprs[k]
-		if !e.permanent && !marks[k] {
+		if !marks[k] {
 			delete(e.nodes, ui.allocator)
 			e^ = {}
 			append(&s.free, u32(k))
 			continue
 		}
-		if !e.permanent do s.computed += 1
 		h := calc_hash(e.nodes, e.nonneg)
 		if h not_in s.index do s.index[h] = u32(k)
 	}
-	s.sweep_at = max(CALC_SWEEP_MIN, 2 * s.computed)
+	s.sweep_at = max(CALC_SWEEP_MIN, 2 * calc_live(s))
 }
 
 // --- Parsing ---
@@ -821,7 +873,7 @@ fold_calc_tokens :: proc(toks: []css.Token, consts: []Calc_Const = nil) -> ([]cs
 		if b.err != "" do return nil, b.err
 		folded, ok := calc_token(&b, x, t)
 		if !ok {
-			idx := calc_store(&b, x, false, true)
+			idx := calc_store(&b, x, false)
 			if idx == 0 do return nil, fmt.tprintf("more than %d calc() expressions", CALC_MAX_INDEX)
 			folded = t
 			folded.kind, folded.unit, folded.text, folded.num = .Dimension, CALC_UNIT, "", f64(idx)
@@ -835,7 +887,7 @@ fold_calc_tokens :: proc(toks: []css.Token, consts: []Calc_Const = nil) -> ([]cs
 // The expression of `b` rooted at `x`, stored (what the root does not
 // reach is left out).
 @(private)
-calc_store :: proc(b: ^Calc_Builder, x: Cx, nonneg, permanent: bool) -> u32 {
+calc_store :: proc(b: ^Calc_Builder, x: Cx, nonneg: bool) -> u32 {
 	used := make([]bool, len(b.nodes), context.temp_allocator)
 	used[x.node] = true
 	for k := int(x.node); k >= 0; k -= 1 {
@@ -857,7 +909,7 @@ calc_store :: proc(b: ^Calc_Builder, x: Cx, nonneg, permanent: bool) -> u32 {
 		for j in Calc_Class.Cqw ..= Calc_Class.Cqmax do if out.c[j] != 0 do parsing_ui().container_queries.units = true
 		append(&nodes, out)
 	}
-	return calc_intern(parsing_ui(), nodes[:], nonneg, permanent)
+	return calc_intern(parsing_ui(), nodes[:], nonneg)
 }
 
 // The `.Calc` length a CALC_UNIT token `t` is, for property `name` taking
@@ -870,7 +922,7 @@ calc_length :: proc(ui: ^UI, t: css.Token, name: string, allow: Length_Allows) -
 	if .Percent not_in allow && calc_has_pct(ui, l) do return {}, fmt.tprintf("percentages are not supported in '%s'", name)
 	e := ui.pools.calcs.exprs[idx]
 	if nonneg := .Negative not_in allow; nonneg != e.nonneg {
-		idx = calc_intern(ui, e.nodes, nonneg, true)
+		idx = calc_intern(ui, e.nodes, nonneg)
 		if idx == 0 do return {}, fmt.tprintf("more than %d calc() expressions", CALC_MAX_INDEX)
 		l.value = f32(idx)
 	}
