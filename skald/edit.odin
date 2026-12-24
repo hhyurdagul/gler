@@ -343,7 +343,7 @@ set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_lo
 	text := edit_value(ui, i)
 	typing_clear(ui)
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
-	ui.nodes[i].caret = i32(rune_start(text, clamp(caret, 0, len(text))))
+	place_caret(ui, i, rune_start(text, clamp(caret, 0, len(text))))
 	ui.last_edit = .None
 	ui.caret_goal = -1
 	ui.dirty += {.Paint}
@@ -647,7 +647,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			if shift do break
 			typing_clear(ui)
 			ui.nodes[i].anchor = 0
-			ui.nodes[i].caret = i32(len(text))
+			place_caret(ui, i, len(text))
 			ui.last_edit = .None
 			ui.caret_goal = -1 // the caret moved: Up and Down start from where it is
 			ui.dirty += {.Paint}
@@ -696,13 +696,18 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 @(private)
 TYPING_BLOCKERS :: Mods{.Ctrl, .Super} when ODIN_OS == .Darwin else Mods{.Ctrl, .Alt, .Super}
 
+// Sets the caret of node `i` to `to`. An IME composition shows at the caret:
+// moving it moves the composition, so the field's lines change.
+@(private)
+place_caret :: proc(ui: ^UI, i: u32, to: int) {
+	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
+	ui.nodes[i].caret = i32(to)
+}
+
 @(private)
 move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
-	// An IME composition shows at the caret: moving it moves the composition,
-	// so the field's lines change.
-	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
 	typing_clear(ui)
-	ui.nodes[i].caret = i32(to)
+	place_caret(ui, i, to)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
 	ui.caret_goal = -1
@@ -873,7 +878,7 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	switch {
 	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All) || (clicks == 2 && field_opts(ui, i).password):
 		ui.nodes[i].anchor = 0
-		ui.nodes[i].caret = i32(len(text))
+		place_caret(ui, i, len(text))
 	case clicks == 2:
 		bounds := grapheme_bounds(ui, text)
 		lo, hi := at, at
@@ -885,10 +890,10 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 		for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
 		if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
 		ui.nodes[i].anchor = i32(lo)
-		ui.nodes[i].caret = i32(hi)
+		place_caret(ui, i, hi)
 	case:
 		ui.nodes[i].anchor = i32(at)
-		ui.nodes[i].caret = i32(at)
+		place_caret(ui, i, at)
 	}
 	ui.last_edit = .None
 	ui.dirty += {.Paint}
@@ -898,10 +903,10 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 @(private)
 select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	if ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All do return
-	at := i32(offset_at(ui, i, pos))
-	if at == ui.nodes[i].caret do return
+	at := offset_at(ui, i, pos)
+	if i32(at) == ui.nodes[i].caret do return
 	typing_clear(ui)
-	ui.nodes[i].caret = at
+	place_caret(ui, i, at)
 	ui.dirty += {.Paint}
 }
 

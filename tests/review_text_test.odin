@@ -230,3 +230,25 @@ review_text_arrow_keys_pass_a_long_composition :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Moving the caret with set_selection moves the composition shown at it: the
+// lines are laid out again.
+@(test)
+review_text_set_selection_moves_the_composition :: proc(t: ^testing.T) {
+	WORDS :: "aaaa bbbb cccc dddd eeee ffff"
+	draw :: proc(first: int, move: bool) -> raster.Canvas {
+		ui, a := area_ui(AREA_CSS, WORDS)
+		defer sk.destroy(ui)
+		sk.set_selection(ui, a, first, first)
+		sk.set_preedit(ui, "iiiiii mmmmmmmm")
+		sk.update(ui)
+		if move do sk.set_selection(ui, a, 0, 0)
+		return sk.render(ui)
+	}
+	moved, fresh := draw(len(WORDS), true), draw(0, false)
+	defer raster.destroy_canvas(&moved)
+	defer raster.destroy_canvas(&fresh)
+	differ := 0
+	for p, k in moved.pixels do if p != fresh.pixels[k] do differ += 1
+	testing.expect_value(t, differ, 0)
+}
