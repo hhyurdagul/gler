@@ -169,6 +169,38 @@ review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
 }
 
+// Lists inside a list's rows: rows that leave take theirs with them.
+@(test)
+review_system_nested_lists_scroll :: proc(t: ^testing.T) {
+	ui := new_ui("#outer { height: 100px } .in { height: 30px }", {200, 200})
+	defer sk.destroy(ui)
+	list := sk.mount(ui, sk.list(200, 40, id = "outer"))
+	fill :: proc(ui: ^sk.UI) {
+		sk.update(ui)
+		for len(ui.events) > 0 {
+			evs := make([]sk.Event, len(ui.events), context.temp_allocator)
+			copy(evs, ui.events[:])
+			clear(&ui.events)
+			for ev in evs do if ev.kind == .Fill && sk.valid(ui, ev.node) {
+				if p, _ := sk.parent(ui, ev.node); sk.node_id(ui, p) == "outer" {
+					sk.add(ui, ev.node, sk.list(20, 10, class = "in"))
+				} else {
+					sk.add(ui, ev.node, sk.text("x"))
+				}
+			}
+			sk.update(ui)
+		}
+	}
+	fill(ui)
+	for k in 0 ..< 60 {
+		sk.scroll_to_row(ui, list, (k * 37) % 200)
+		fill(ui)
+		if k % 9 == 0 do sk.refresh_list(ui, list)
+		free_all(context.temp_allocator)
+	}
+	testing.expect(t, len(ui.lists) < 20)
+}
+
 // The app takes a span out of the paragraph being edited, or hides one: the
 // caret and the selection stay in the text there is.
 @(test)

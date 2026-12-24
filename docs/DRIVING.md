@@ -87,7 +87,8 @@ A command is a line ending in a newline. A client that closes or stops
 sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still
 gets every command it finished answered (when it can still read), one it left
 half-written is dropped, and the app closes the connection after the last
-reply.
+reply. An app that ends waits up to a second for its clients to take the
+replies they have coming.
 
 Any program can connect and speak the same lines; `ctl` is one such
 client. It prints `tree`/`explain` as text, clicks as their diff and `expect`
