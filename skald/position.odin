@@ -48,7 +48,7 @@ containing_block_width :: proc(ui: ^UI, i: u32) -> f32 {
 	cb := containing_block(ui, i)
 	if cb == 0 do return ui.size.x
 	before, after := borders(lay_box(ui, cb), 0)
-	return max(0, ui.nodes[cb].rect.w - after - before)
+	return max(0, ui.nodes[cb].box.w - after - before)
 }
 
 // The next ancestor whose clipping and scrolling apply to node `i`: the
@@ -113,6 +113,7 @@ stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 // style is stored (a new node's, `finish_style`, generated content).
 @(private)
 stacking_sync :: proc(ui: ^UI, i: u32) {
+	if ui.nodes[i].style.position == .Sticky do ui.has_sticky = true
 	flags := ui.nodes[i].flags - STACKING_FLAGS + stacking_of(ui, i)
 	if flags == ui.nodes[i].flags do return
 	ui.nodes[i].flags = flags
@@ -299,7 +300,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	if cb != 0 {
 		// The containing block's padding box along `axis`.
 		before, after := borders(lay_box(ui, cb), axis)
-		pos, size := axis_span(ui.nodes[cb].rect, axis)
+		pos, size := axis_span(ui.nodes[cb].box, axis)
 		cb_pos, cb_size = pos + before, max(0, size - before - after)
 	}
 	b := lay_box(ui, i)
@@ -326,7 +327,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 		if !auto_b && !auto_a && axis == 0 && ui.nodes[cb if cb != 0 else ui.root].style.text_dir == .Rtl do pos += room - size
 		if auto_b || auto_a do pos += auto_margin_shift(ui, cb, axis, room - size, auto_b, auto_a)
 	}
-	set_span(&ui.nodes[i].rect, axis, pos, size)
+	set_span(&ui.nodes[i].box, axis, pos, size)
 }
 
 // How far auto margins move a box between both insets from its start, with
@@ -357,8 +358,8 @@ relative_shift :: proc(ui: ^UI, i: u32, axis: int, ref: f32) -> f32 {
 offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
 	d := relative_shift(ui, i, axis, ref)
 	if d == 0 do return
-	pos, size := axis_span(ui.nodes[i].rect, axis)
-	set_span(&ui.nodes[i].rect, axis, pos + d, size)
+	pos, size := axis_span(ui.nodes[i].box, axis)
+	set_span(&ui.nodes[i].box, axis, pos + d, size)
 }
 
 // Anchored boxes (a dropdown's popup, a tooltip, popovers and menus) are

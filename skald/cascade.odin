@@ -1507,6 +1507,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// never laid out.
 		if .Styled in n.marks && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
 		mark_layout(ui, i, {.Style})
+		if n.style.display != style.display || n.style.position != style.position || n.style.overflow != style.overflow || n.style.writing_mode != style.writing_mode || !same_containing_block_role(ui, n.style, &style) do ui.scroll_whole = true
 		// Until layout resolves their percentages.
 		n.edges = {style.padding, style.margin}
 	} else if !same_ink(ui, n.style, &style) {

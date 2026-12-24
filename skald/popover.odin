@@ -417,20 +417,22 @@ place_overlays :: proc(ui: ^UI) {
 place_overlay :: proc(ui: ^UI, i: u32, p: Open_Popover) {
 	was := ui.lay_overlay
 	ui.lay_overlay = i
+	at := ui.nodes[i].box
 	for axis in 0 ..< 2 {
-		_, old := axis_span(ui.nodes[i].rect, axis)
+		_, old := axis_span(ui.nodes[i].box, axis)
 		if axis == 1 && !is_vertical(ui.nodes[i].style.writing_mode) do measure(ui, i, 1)
 		if ui.nodes[i].kind == .Tooltip {
 			place_tooltip(ui, i, axis)
 		} else {
 			pos, size := popover_span(ui, p, axis, popover_anchor(ui, p, true))
-			set_span(&ui.nodes[i].rect, axis, pos + scroll_shift(ui, i)[axis], size)
+			set_span(&ui.nodes[i].box, axis, pos + scroll_shift(ui, i)[axis], size)
 		}
-		_, size := axis_span(ui.nodes[i].rect, axis)
+		_, size := axis_span(ui.nodes[i].box, axis)
 		if axis == 0 && !ui.lay_all && (size != old || has_pct_edges(ui.nodes[i].style)) do lay_add(ui, i, {.Width})
 		arrange(ui, i, axis)
 	}
 	ui.lay_overlay = was
+	if !ui.lay_all && !same_rect(at, ui.nodes[i].box) do lay_note(ui, i, at)
 	place_paras(ui)
 }
 
@@ -461,12 +463,11 @@ displayed :: proc(ui: ^UI, i: u32) -> bool {
 popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 	if !valid(ui, p.anchor) do return p.at
 	a := p.anchor.index
-	r := ui.nodes[a].rect
-	if unscroll {
-		sh := scroll_shift(ui, a)
-		r.x -= sh.x
-		r.y -= sh.y
-	}
+	if !unscroll do return ui.nodes[a].rect
+	r := ui.nodes[a].box
+	sh := scroll_shift(ui, a)
+	r.x -= sh.x
+	r.y -= sh.y
 	return r
 }
 

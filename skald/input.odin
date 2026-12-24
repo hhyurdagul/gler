@@ -919,7 +919,7 @@ hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	lo, hi := 0, len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		s, l := axis_span(ui.nodes[kids[mid]].ink, axis)
+		s, l := axis_span(shown_ink(ui, kids[mid]), axis)
 		if q >= s + l {
 			lo = mid + 1
 		} else {
@@ -930,7 +930,7 @@ hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	hi = len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		s, _ := axis_span(ui.nodes[kids[mid]].ink, axis)
+		s, _ := axis_span(shown_ink(ui, kids[mid]), axis)
 		if q < s {
 			hi = mid
 		} else {
@@ -953,7 +953,7 @@ hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 // NaN skips nothing, as paint's culling.)
 @(private = "file")
 misses_ink :: #force_inline proc(ui: ^UI, c: u32, p: [2]f32) -> bool {
-	ink := ui.nodes[c].ink
+	ink := shown_ink(ui, c)
 	return p.x < ink.x || p.y < ink.y || p.x >= ink.x + ink.w || p.y >= ink.y + ink.h
 }
 

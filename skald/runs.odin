@@ -584,18 +584,31 @@ span_boxes :: proc(ui: ^UI, i: u32) -> []Span_Box {
 // content box's start.
 @(private)
 place_spans :: proc(ui: ^UI, i: u32) {
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_span(ui.nodes[c].kind) do ui.nodes[c].rect.w = -1
-	for b in span_boxes(ui, i) {
-		r := &ui.nodes[b.node].rect
+	// (Lines are read off the node's rect, which scrolling moves later.)
+	rect := ui.nodes[i].rect
+	ui.nodes[i].rect = ui.nodes[i].box
+	boxes := span_boxes(ui, i)
+	ui.nodes[i].rect = rect
+	was := make([dynamic]Rect, context.temp_allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_span(ui.nodes[c].kind) {
+		append(&was, ui.nodes[c].box)
+		ui.nodes[c].box.w = -1
+	}
+	for b in boxes {
+		r := &ui.nodes[b.node].box
 		r^ = b.rect if r.w < 0 else union_rect(r^, b.rect)
 	}
 	s := ui.nodes[i].style
 	pad := ui.nodes[i].edges[PADDING]
-	at := ui.nodes[i].rect
+	at := ui.nodes[i].box
 	at.x += s.border_width[3] + pad[3]
 	at.y += s.border_width[0] + pad[0]
+	k := 0
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_span(ui.nodes[c].kind) && ui.nodes[c].rect.w < 0 do ui.nodes[c].rect = {at.x, at.y, 0, 0}
+		if !is_span(ui.nodes[c].kind) do continue
+		if ui.nodes[c].box.w < 0 do ui.nodes[c].box = {at.x, at.y, 0, 0}
+		if !ui.lay_all && !same_rect(was[k], ui.nodes[c].box) do lay_note(ui, c, was[k])
+		k += 1
 	}
 }
 

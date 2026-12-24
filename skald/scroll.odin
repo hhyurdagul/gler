@@ -29,7 +29,12 @@ user_scrollable :: proc(ui: ^UI, i: u32, axis: int) -> bool {
 // Border box minus borders: what a scroll container clips its content to.
 @(private)
 padding_box :: proc(ui: ^UI, i: u32) -> Rect {
-	r := ui.nodes[i].rect
+	return padding_of(ui, i, ui.nodes[i].rect)
+}
+
+// Node `i`'s padding box where its border box is `r`.
+@(private)
+padding_of :: proc(ui: ^UI, i: u32, r: Rect) -> Rect {
 	b := ui.nodes[i].style.border_width
 	return Rect{r.x + b[3], r.y + b[0], max(0, r.w - b[1] - b[3]), max(0, r.h - b[0] - b[2])}
 }
@@ -129,14 +134,14 @@ Scroll_Extent :: struct {
 	near, far: [2]f32,
 }
 
-// Per clipping box, its scrollable overflow, as CSS defines it: the border
+// The scrollable overflow of a clipping box, as CSS defines it: the border
 // boxes of every descendant whose nearest clipping box (along clip_parent: the
 // parent for boxes in the flow, the containing block for absolute ones) is
 // that box, so what a clipping child holds stays inside it, and an absolute
 // box counts for its containing block's scroller. Boxes without an area add
 // nothing (as in Chromium). The margins of the boxes in its flow, and its
-// padding past them, are not in it: flow_extent. One preorder walk, before
-// scroll_pass shifts anything.
+// padding past them, are not in it: flow_extent. Read off the boxes as layout
+// left them (`box`), for every clipping box at once.
 @(private)
 scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 	out := make([]Scroll_Extent, len(ui.nodes), context.temp_allocator)
@@ -144,47 +149,95 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 	walk :: proc(ui: ^UI, i: u32, out: []Scroll_Extent, scope: []u32) {
 		cp := clip_parent(ui, i)
 		owner := scope[cp] if cp != 0 else 0
-		if owner != 0 && i != owner && !is_span(ui.nodes[i].kind) { // a span is part of its paragraph's text
-			r := ui.nodes[i].rect
-			if r.w > 0 && r.h > 0 {
-				o := &out[owner]
-				o.near = {min(o.near.x, r.x), min(o.near.y, r.y)}
-				o.far = {max(o.far.x, r.x + r.w), max(o.far.y, r.y + r.h)}
-			}
-		}
+		if owner != 0 && i != owner do extent_add(ui, i, &out[owner])
 		if clips(ui, i) {
-			pb := padding_box(ui, i)
-			out[i] = Scroll_Extent{near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
+			out[i] = extent_start(ui, i)
 			scope[i] = i
 		} else {
 			scope[i] = owner
 		}
-		// Text that runs past its box (nowrap, a box sized smaller) is
-		// scrollable overflow too; fields scroll their text inside.
-		n := &ui.nodes[i]
-		if s := scope[i]; s != 0 && paints_text(n.kind) && !is_field(n.kind) && !is_span(n.kind) && n.style.display != .None {
-			r := n.rect
-			b, p := &n.style.border_width, &n.edges[PADDING]
-			o := &out[s]
-			start := r.x + b[3] + p[3] + label_shift(ui, i)
-			o.far.y = max(o.far.y, r.y + b[0] + p[0] + n.text_size.y + (p[2] if s == i else 0))
-			content_w := r.w - b[1] - b[3] - p[1] - p[3] - label_offset(ui, i)
-			if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
-				// Wider than its box: its lines go where they are placed
-				// (right-to-left ones to the left, centered ones both ways),
-				// as they paint.
-				lines, _ := text_lines(ui, i)
-				for l in lines do o.near.x, o.far.x = min(o.near.x, l.x), max(o.far.x, l.x + l.width)
-			} else {
-				o.far.x = max(o.far.x, start + n.text_size.x)
-			}
-		}
+		if s := scope[i]; s != 0 do extent_text(ui, i, s, &out[s])
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display != .None do walk(ui, c, out, scope)
 		}
 	}
 	walk(ui, ui.root, out, scope)
 	return out
+}
+
+// scroll_extents for the one clipping box `s`.
+@(private)
+scroll_extent :: proc(ui: ^UI, s: u32) -> Scroll_Extent {
+	walk :: proc(ui: ^UI, p, s: u32, in_scope: bool, o: ^Scroll_Extent) {
+		for c := ui.nodes[p].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			st := ui.nodes[c].style
+			if st.display == .None do continue
+			mine := in_scope
+			if out_of_flow(st) do mine = scroll_owner(ui, c) == s
+			if mine do extent_add(ui, c, o)
+			if clips(ui, c) do mine = false
+			if mine do extent_text(ui, c, s, o)
+			// (Past another clipping box, only what is placed against a box
+			// above it can be of `s`.)
+			if mine || .Out_Below in ui.nodes[c].bits do walk(ui, c, s, mine, o)
+		}
+	}
+	e := extent_start(ui, s)
+	extent_text(ui, s, s, &e)
+	walk(ui, s, s, true, &e)
+	return e
+}
+
+// The clipping box whose scrollable overflow node `i`'s box is part of, 0
+// for none.
+@(private)
+scroll_owner :: proc(ui: ^UI, i: u32) -> u32 {
+	a := clip_parent(ui, i)
+	for a != 0 && !clips(ui, a) do a = clip_parent(ui, a)
+	return a
+}
+
+// The extent of clipping box `i` with nothing in it.
+@(private = "file")
+extent_start :: proc(ui: ^UI, i: u32) -> Scroll_Extent {
+	pb := padding_of(ui, i, ui.nodes[i].box)
+	return {near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
+}
+
+@(private = "file")
+extent_add :: proc(ui: ^UI, i: u32, o: ^Scroll_Extent) {
+	r := ui.nodes[i].box
+	if r.w <= 0 || r.h <= 0 || is_span(ui.nodes[i].kind) do return // (a span is part of its paragraph's text)
+	o.near = {min(o.near.x, r.x), min(o.near.y, r.y)}
+	o.far = {max(o.far.x, r.x + r.w), max(o.far.y, r.y + r.h)}
+}
+
+// Text that runs past its box (nowrap, a box sized smaller) is scrollable
+// overflow of clipping box `s` too; fields scroll their text inside.
+@(private = "file")
+extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
+	n := &ui.nodes[i]
+	if !paints_text(n.kind) || is_field(n.kind) || is_span(n.kind) || n.style.display == .None do return
+	r := n.box
+	b, p := &n.style.border_width, &n.edges[PADDING]
+	start := r.x + b[3] + p[3] + label_shift(ui, i)
+	bottom := r.y + b[0] + p[0] + n.text_size.y + (p[2] if s == i else 0)
+	content_w := r.w - b[1] - b[3] - p[1] - p[3] - label_offset(ui, i)
+	near, far := o.near.x, o.far.x
+	if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
+		// Wider than its box: its lines go where they are placed
+		// (right-to-left ones to the left, centered ones both ways), as
+		// they paint.
+		rect := n.rect
+		n.rect = r
+		lines, _ := text_lines(ui, i)
+		n.rect = rect
+		for l in lines do near, far = min(near, l.x), max(far, l.x + l.width)
+	} else {
+		far = max(far, start + n.text_size.x)
+	}
+	o.near.x, o.far = near, {far, max(o.far.y, bottom)}
+	set_bit(ui, i, .Text_Over, s == i || bottom > r.y + r.h || far > r.x + r.w || near < r.x)
 }
 
 // `e`, the scrollable overflow of clipping box `i` (padding box `pb`), grown
@@ -196,7 +249,7 @@ flow_extent :: proc(ui: ^UI, i: u32, pb: Rect, e: Scroll_Extent) -> Scroll_Exten
 	pad := ui.nodes[i].edges[PADDING]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if ui.nodes[c].style.display == .None || out_of_flow(ui.nodes[c].style) || is_span(ui.nodes[c].kind) do continue
-		r, m := ui.nodes[c].rect, ui.nodes[c].edges[MARGIN]
+		r, m := ui.nodes[c].box, ui.nodes[c].edges[MARGIN]
 		if ui.nodes[c].style.position == .Relative { // its place in the flow
 			r.x -= relative_shift(ui, c, 0, max(0, pb.w - pad[1] - pad[3]))
 			r.y -= relative_shift(ui, c, 1, max(0, pb.h - pad[0] - pad[2]))
@@ -208,60 +261,149 @@ flow_extent :: proc(ui: ^UI, i: u32, pb: Rect, e: Scroll_Extent) -> Scroll_Exten
 	return {{min(e.near.x, near.x - pad[3]), min(e.near.y, near.y - pad[0])}, {max(e.far.x, far.x + pad[1]), max(e.far.y, far.y + pad[2])}}
 }
 
-// After arrange: clamps each container's scroll to its content and moves the
-// node by `shift`, the scroll of its clip chain: its parent's for boxes in the
-// flow, its containing block's for absolute ones, none for fixed ones.
+// After arrange: clamps each container's scroll to its content and moves every
+// node by the scroll of its clip chain: its parent's for boxes in the flow,
+// its containing block's for absolute ones, none for fixed ones.
 @(private)
-scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
-	scroll_walk(ui, i, shift, scroll_extents(ui))
+scroll_pass :: proc(ui: ^UI) {
+	clear(&ui.extents)
+	scroll_walk(ui, ui.root, {}, scroll_extents(ui), true)
 }
 
 @(private)
-scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
-	shift := shift
+scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent, above_shown: bool) {
+	shift, shown := shift, above_shown && ui.nodes[i].style.display != .None
 	if is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
-	if clips(ui, i) {
-		pb := padding_box(ui, i)
-		pad := ui.nodes[i].edges[PADDING]
-		sign := scroll_sign(ui, i)
-		extent := flow_extent(ui, i, pb, extents[i])
-		near, far := extent.near, extent.far
-		if ui.nodes[i].kind == .List {
-			list_seek(ui, i)
-			// Exactly its rows' length along its block axis: rows past a
-			// lowered count still exist until realized away and must not
-			// stretch it.
-			rows := f32(list_offset(&ui.lists[i], ui.lists[i].count))
-			switch {
-			case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows + pad[2]
-			case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows - pad[3]
-			case:                       far.x = pb.x + pad[3] + rows + pad[1]
-			}
-		}
-		// It overflows only when the content's edge, snapped to whole pixels,
-		// passes the padding box's snapped edge (browsers compare snapped
-		// scroll and client sizes): float error in the edges of deep
-		// descendants (6e-5 px on the music example's home page) must not
-		// make a box scroll, nor show a bar that moves nothing.
-		overflow :: proc(content, edge: f32) -> f32 {
-			return content - edge if math.round(content) > math.round(edge) else 0
-		}
-		limit := [2]f32{overflow(far.x, pb.x + pb.w), overflow(far.y, pb.y + pb.h)}
-		if sign.x < 0 do limit.x = overflow(pb.x, near.x)
-		if sign.y < 0 do limit.y = overflow(pb.y, near.y)
-		ui.nodes[i].scroll_max = limit
-		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
-	} else {
-		ui.nodes[i].scroll = {}
-		ui.nodes[i].scroll_max = {}
-	}
-	ui.nodes[i].rect.x -= shift.x
-	ui.nodes[i].rect.y -= shift.y
+	r := ui.nodes[i].box
+	r.x -= shift.x
+	r.y -= shift.y
+	ui.nodes[i].rect = r
 	ui.nodes[i].scrolled = shift
+	scroll_limit(ui, i, extents[i], shown)
 	if c := ui.nodes[i].first_child; c != 0 {
 		flow := content_shift(ui, i)
-		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents)
+		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents, shown)
 	}
+}
+
+// How far node `i`, whose descendants overflow to `e`, scrolls: clamps its
+// offset to it. Nothing scrolls that does not clip or show, but a hidden
+// list keeps its place in its rows.
+@(private)
+scroll_limit :: proc(ui: ^UI, i: u32, e: Scroll_Extent, shown: bool) {
+	if !clips(ui, i) || (!shown && ui.nodes[i].kind != .List) {
+		ui.nodes[i].scroll = {}
+		ui.nodes[i].scroll_max = {}
+		return
+	}
+	pb := padding_of(ui, i, ui.nodes[i].box)
+	pad := ui.nodes[i].edges[PADDING]
+	sign := scroll_sign(ui, i)
+	extent := flow_extent(ui, i, pb, e) if shown else {near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
+	ui.extents[i] = extent
+	near, far := extent.near, extent.far
+	if ui.nodes[i].kind == .List {
+		list_seek(ui, i)
+		// Exactly its rows' length along its block axis: rows past a
+		// lowered count still exist until realized away and must not
+		// stretch it.
+		rows := f32(list_offset(&ui.lists[i], ui.lists[i].count))
+		switch {
+		case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows + pad[2]
+		case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows - pad[3]
+		case:                       far.x = pb.x + pad[3] + rows + pad[1]
+		}
+	}
+	// It overflows only when the content's edge, snapped to whole pixels,
+	// passes the padding box's snapped edge (browsers compare snapped
+	// scroll and client sizes): float error in the edges of deep
+	// descendants (6e-5 px on the music example's home page) must not
+	// make a box scroll, nor show a bar that moves nothing.
+	overflow :: proc(content, edge: f32) -> f32 {
+		return content - edge if math.round(content) > math.round(edge) else 0
+	}
+	limit := [2]f32{overflow(far.x, pb.x + pb.w), overflow(far.y, pb.y + pb.h)}
+	if sign.x < 0 do limit.x = overflow(pb.x, near.x)
+	if sign.y < 0 do limit.y = overflow(pb.y, near.y)
+	ui.nodes[i].scroll_max = limit
+	for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
+}
+
+// scroll_pass after an incremental layout, for what it noted: the nodes
+// marked and the boxes moved. Only a clipping box whose own box, style,
+// children or content's edges changed is measured again; what the others
+// scroll stays. False when it is the whole pass's to do.
+@(private)
+scroll_noted :: proc(ui: ^UI) -> bool {
+	if len(ui.rescrolled) > RESCROLL_MAX do return false
+	again := make([dynamic]u32, context.temp_allocator) // clipping boxes to measure again
+	add :: proc(again: ^[dynamic]u32, i: u32) {
+		for a in again do if a == i do return
+		append(again, i)
+	}
+	for m in ui.lay_moved {
+		i := m.node
+		r := ui.nodes[i].box // (its size is read below, its place set by shift_box)
+		r.x -= ui.nodes[i].scrolled.x
+		r.y -= ui.nodes[i].scrolled.y
+		ui.nodes[i].rect = r
+		if i == ui.root && ui.has_sticky do return false // the window's own sticky boxes
+		if clips(ui, i) do add(&again, i)
+		if o := scroll_owner(ui, i); o != 0 && !extent_keeps(ui, o, i, m.was) do add(&again, o)
+	}
+	for i in ui.lay_marked {
+		f := lay_flags(ui, i)
+		if .Alive not_in ui.nodes[i].flags || f == {} do continue
+		own := f & {.Self, .Style, .Width} != {}
+		if clips(ui, i) && (own || ui.nodes[i].kind == .List) do add(&again, i)
+		if !own do continue
+		if o := scroll_owner(ui, i); o != 0 {
+			restructured := .Style in f || (.Self in f && is_container(ui.nodes[i].kind)) || has_pct_edges(ui.nodes[i].style)
+			if restructured || !extent_keeps(ui, o, i, ui.nodes[i].box) do add(&again, o)
+		}
+	}
+	for li, &st in ui.lists do if st.goto_row != 0 do add(&again, li)
+	for c in ui.rescrolled do if live(ui, c) != 0 do add(&again, c.index)
+	if len(again) > 32 do return false
+	for i in again {
+		shown := true
+		for a := i; a != 0; a = ui.nodes[a].parent do shown &&= ui.nodes[a].style.display != .None
+		scroll_limit(ui, i, scroll_extent(ui, i) if shown && clips(ui, i) else {}, shown)
+	}
+	// Then the shifts: of what these boxes hold, and of what moved.
+	for i in again do shift_children(ui, i, ui.has_sticky)
+	for m in ui.lay_moved {
+		shift_noted(ui, m.node)
+		if ui.has_sticky do for c := ui.nodes[m.node].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_sticky(ui, c) do shift_noted(ui, c)
+	}
+	for i in ui.lay_marked {
+		if .Alive not_in ui.nodes[i].flags || lay_flags(ui, i) & {.Self, .Style, .Ink} == {} do continue
+		shift_noted(ui, i)
+		shift_children(ui, i, ui.has_sticky)
+	}
+	return true
+}
+
+// Whether clipping box `o`'s scrollable overflow stays though node `i`'s box
+// left `was`, or its text changed: neither where it was nor where it is
+// reaches the overflow's edges.
+@(private = "file")
+extent_keeps :: proc(ui: ^UI, o, i: u32, was: Rect) -> bool {
+	if is_span(ui.nodes[i].kind) do return true // part of its paragraph's text
+	e, known := ui.extents[o]
+	if !known || .Text_Over in ui.nodes[i].bits || ui.nodes[i].style.position == .Relative do return false
+	pad: [4]f32 // past it: its margins and the padding of the box it is in the flow of
+	if ui.nodes[i].parent == o && !out_of_flow(ui.nodes[i].style) {
+		for &v, k in pad do v = max(ui.nodes[i].edges[MARGIN][k], 0) + ui.nodes[o].edges[PADDING][k]
+	}
+	if !clips(ui, i) {
+		t := e
+		extent_text(ui, i, o, &t)
+		if t != e || .Text_Over in ui.nodes[i].bits do return false
+	}
+	b := ui.nodes[i].box
+	return was.x - pad[3] > e.near.x && was.y - pad[0] > e.near.y && was.x + was.w + pad[1] < e.far.x && was.y + was.h + pad[2] < e.far.y &&
+		b.x - pad[3] >= e.near.x && b.y - pad[0] >= e.near.y && b.x + b.w + pad[1] <= e.far.x && b.y + b.h + pad[2] <= e.far.y
 }
 
 // position: sticky (CSS Positioned Layout 3). A sticky box is laid out in
@@ -296,17 +438,17 @@ sticky_shift :: proc(ui: ^UI, i: u32, shift: [2]f32) -> [2]f32 {
 	at.x -= shift.x
 	at.y -= shift.y
 	port := sticky_port(ui, i)
-	return shift - sticky_offset(ui, i, at, port, port_content(ui, port, {}), ui.nodes[ui.nodes[i].parent].rect)
+	return shift - sticky_offset(ui, i, at, port, port_content(ui, port, ui.nodes[port].rect), ui.nodes[ui.nodes[i].parent].rect)
 }
 
 // The content box scroll container `port` (0: the window) keeps sticky
-// boxes in, its border box moved by `moved` from where it is.
+// boxes in, its border box being at `at`.
 @(private)
-port_content :: proc(ui: ^UI, port: u32, moved: [2]f32) -> Rect {
+port_content :: proc(ui: ^UI, port: u32, at: Rect) -> Rect {
 	if port == 0 do return {0, 0, ui.size.x, ui.size.y}
-	r := padding_box(ui, port)
+	r := padding_of(ui, port, at)
 	p := ui.nodes[port].edges[PADDING]
-	return {r.x + p[3] + moved.x, r.y + p[0] + moved.y, max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
+	return {r.x + p[3], r.y + p[0], max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
 }
 
 // How far sticky node `i` moves from `at` (its border box, scrolled as
@@ -399,51 +541,47 @@ scroll_moved :: proc(ui: ^UI, i: u32) {
 
 // Only scroll offsets moved (`.Scroll`): measure and arrange never read
 // them, so only the boxes inside each container that scrolled move, to
-// where arrange left them (`box`) less their new shift, and their ink is
-// computed again (`rescroll_subtree`). That is what the whole pass makes of
-// them (`rescroll_whole`, which runs when too many containers moved; under
+// where arrange left them (`box`) less their new shift (`shift_children`;
+// ink is kept in the boxes' space). That is what the whole pass makes of
+// them (`scroll_pass`, which runs when too many containers moved; under
 // CHECKED, after each incremental pass, to compare bit for bit).
 @(private)
 rescroll :: proc(ui: ^UI) {
 	whole := len(ui.rescrolled) == 0 || len(ui.rescrolled) > RESCROLL_MAX
 	for c in ui.rescrolled do whole ||= live(ui, c) == 0 || !clips(ui, c.index) // removed since: the whole pass
 	if whole {
-		rescroll_whole(ui)
+		scroll_pass(ui)
 	} else {
-		for c in ui.rescrolled do rescroll_subtree(ui, c.index)
-		// Ink a style moved without layout (rescroll_whole's pass did it).
-		if len(ui.ink_nodes) > 0 do ink_update(ui)
+		for c in ui.rescrolled {
+			// As the whole pass, within the limits it found (layout did not move).
+			if ui.nodes[c.index].kind == .List do list_seek(ui, c.index)
+			for axis in 0 ..< 2 do ui.nodes[c.index].scroll[axis] = clamp(ui.nodes[c.index].scroll[axis], 0, ui.nodes[c.index].scroll_max[axis])
+			shift_children(ui, c.index)
+		}
 		when CHECKED do rescroll_check(ui)
 	}
 	clear(&ui.rescrolled)
+	if len(ui.ink_nodes) > 0 do ink_update(ui) // ink a style moved without layout
 	ui.rows.gen += 1 // inks moved
 	// A popup or tooltip placed from its anchor reads the scroll offsets.
 	if overlays_stale(ui) do relayout(ui)
 }
 
-// Puts every box back where arrange left it, then shifts and inks the whole
-// tree again. Each rect is computed from its `box` afresh, never by adding
-// its shift back: a box at 0.5 shifted by 1e30 would come back at 0, and
-// boxes would drift a little with every scroll.
+// Moves what is in node `i` to where its scroll offset puts it. (`stuck`: visit
+// everything in it, shift_box.)
 @(private)
-rescroll_whole :: proc(ui: ^UI) {
-	for k in 1 ..< len(ui.nodes) do ui.nodes[k].rect = ui.nodes[k].box
-	scroll_pass(ui, ui.root, {})
-	ink_pass(ui, ui.root)
+shift_children :: proc(ui: ^UI, i: u32, stuck := false) {
+	flow := content_shift(ui, i)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), stuck)
 }
 
-// Scroll container `c`'s offset moved: its content's boxes move. Its own box
-// stays, and with it its ink (it clips its content) and its ancestors'.
-@(private)
-rescroll_subtree :: proc(ui: ^UI, c: u32) {
-	// As the whole pass, within the limits it found (layout did not move).
-	if ui.nodes[c].kind == .List do list_seek(ui, c)
-	for axis in 0 ..< 2 do ui.nodes[c].scroll[axis] = clamp(ui.nodes[c].scroll[axis], 0, ui.nodes[c].scroll_max[axis])
-	// Ink is computed as `ink_pass` does: not below a `display: none` box.
-	shown := true
-	for a := c; a != 0; a = ui.nodes[a].parent do shown &&= ui.nodes[a].style.display != .None
-	flow := content_shift(ui, c)
-	for k := ui.nodes[c].first_child; k != 0; k = ui.nodes[k].next_sibling do shift_box(ui, k, child_shift(ui, c, k, flow), shown)
+// Moves node `i`, whose box layout moved or which changed, to where the
+// scrolling around it puts it.
+@(private = "file")
+shift_noted :: proc(ui: ^UI, i: u32) {
+	p := ui.nodes[i].parent
+	if p == 0 do return // the root, or a node that went
+	shift_box(ui, i, child_shift(ui, p, i, content_shift(ui, p)))
 }
 
 // Moves box `i` to `shift` and its subtree with it. A box whose shift stays
@@ -453,25 +591,19 @@ rescroll_subtree :: proc(ui: ^UI, c: u32) {
 // around it, which moves on (`stuck`: visit all its subtree). Another
 // container that scrolled inside is shifted on its own as well.
 @(private = "file")
-shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool, stuck := false) {
+shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, stuck := false) {
 	shift, stuck := shift, stuck
 	if is_sticky(ui, i) {
 		shift = sticky_shift(ui, i, shift)
 		stuck = true
 	}
-	if ui.nodes[i].scrolled == shift && !stuck do return
-	// As scroll_walk makes it: where arrange left it, shifted.
 	r := ui.nodes[i].box
 	r.x -= shift.x
 	r.y -= shift.y
 	ui.nodes[i].rect = r
+	if ui.nodes[i].scrolled == shift && !stuck do return
 	ui.nodes[i].scrolled = shift
-	if c := ui.nodes[i].first_child; c != 0 {
-		flow := content_shift(ui, i)
-		inner := shown && .Undisplayed not_in ui.nodes[i].flags
-		for ; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), inner, stuck)
-	}
-	if shown do ink_node(ui, i)
+	if ui.nodes[i].first_child != 0 do shift_children(ui, i, stuck)
 }
 
 // Under CHECKED, after an incremental rescroll: the whole pass from the same
@@ -481,27 +613,27 @@ shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool, stuck := false) {
 @(private = "file")
 rescroll_check :: proc(ui: ^UI) {
 	Kept :: struct {
-		rect, ink:                    Rect,
+		rect:                         Rect,
 		scroll, scroll_max, scrolled: [2]f32,
 	}
 	n := len(ui.nodes)
 	kept := make([]Kept, n, context.temp_allocator)
 	for k in 1 ..< n {
-		kept[k] = {ui.nodes[k].rect, ui.nodes[k].ink, ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled}
+		kept[k] = {ui.nodes[k].rect, ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled}
 	}
-	rescroll_whole(ui)
+	scroll_pass(ui)
 	for k in 1 ..< n {
 		if .Alive not_in ui.nodes[k].flags do continue
 		w := kept[k]
-		got := [?]f32{w.rect.x, w.rect.y, w.rect.w, w.rect.h, w.ink.x, w.ink.y, w.ink.w, w.ink.h, w.scroll.x, w.scroll.y, w.scroll_max.x, w.scroll_max.y, w.scrolled.x, w.scrolled.y}
-		r, ink := ui.nodes[k].rect, ui.nodes[k].ink
+		got := [?]f32{w.rect.x, w.rect.y, w.rect.w, w.rect.h, w.scroll.x, w.scroll.y, w.scroll_max.x, w.scroll_max.y, w.scrolled.x, w.scrolled.y}
+		r := ui.nodes[k].rect
 		s, m, d := ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled
-		want := [?]f32{r.x, r.y, r.w, r.h, ink.x, ink.y, ink.w, ink.h, s.x, s.y, m.x, m.y, d.x, d.y}
-		assert(transmute([14]u32)got == transmute([14]u32)want, "skald: an incremental rescroll left a box other than the whole pass")
+		want := [?]f32{r.x, r.y, r.w, r.h, s.x, s.y, m.x, m.y, d.x, d.y}
+		assert(transmute([10]u32)got == transmute([10]u32)want, "skald: an incremental rescroll left a box other than the whole pass")
 	}
 	for k in 1 ..< n {
 		w := kept[k]
-		ui.nodes[k].rect, ui.nodes[k].ink = w.rect, w.ink
+		ui.nodes[k].rect = w.rect
 		ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled = w.scroll, w.scroll_max, w.scrolled
 	}
 }
@@ -512,7 +644,7 @@ rescroll_check :: proc(ui: ^UI) {
 relayout :: proc(ui: ^UI) {
 	layout_update(ui)
 	if overlays_stale(ui) do layout_tree(ui)
-	clear(&ui.rescrolled) // the scroll pass shifted everything
+	clear(&ui.rescrolled) // the layout's scroll pass moved what they hold
 	stacking_changed(ui) // the tree may have changed
 }
 
@@ -535,15 +667,19 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	if is_sticky(ui, i) {
 		// As the pass moves it, from where layout put it and its scroll
 		// container and parent.
-		at := ui.nodes[i].rect
+		at := ui.nodes[i].box
 		at.x -= shift.x
 		at.y -= shift.y
 		port := sticky_port(ui, i)
-		parent := ui.nodes[p].rect
+		port_at := ui.nodes[port].box
+		sh := scroll_shift(ui, port) if port != 0 else [2]f32{}
+		port_at.x -= sh.x
+		port_at.y -= sh.y
+		parent := ui.nodes[p].box
 		ps := above
 		parent.x -= ps.x
 		parent.y -= ps.y
-		shift -= sticky_offset(ui, i, at, port, port_content(ui, port, -scroll_shift(ui, port) if port != 0 else {}), parent)
+		shift -= sticky_offset(ui, i, at, port, port_content(ui, port, port_at), parent)
 	}
 	return shift
 }

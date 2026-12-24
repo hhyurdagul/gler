@@ -570,9 +570,9 @@ arrange_list :: proc(ui: ^UI, i: u32, origin: f32) {
 		if variable {
 			// Its height as measured, else the estimate (an empty row holds its place).
 			before, after := margins(lay_box(ui, c), 1)
-			set_span(&ui.nodes[c].rect, 1, origin + f32(list_offset(st, k) - base) + before, max(list_row_extent(st, k) - before - after, 0))
+			set_span(&ui.nodes[c].box, 1, origin + f32(list_offset(st, k) - base) + before, max(list_row_extent(st, k) - before - after, 0))
 		} else {
-			set_span(&ui.nodes[c].rect, 1, origin + f32(k - st.first) * st.row_height, st.row_height)
+			set_span(&ui.nodes[c].box, 1, origin + f32(k - st.first) * st.row_height, st.row_height)
 		}
 	}
 }

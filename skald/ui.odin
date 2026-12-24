@@ -176,6 +176,11 @@ UI :: struct {
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
+	lay_marked:     [dynamic]u32,       // the nodes marked for the next layout (lay_set); past LAY_NOTED_MAX not all
+	lay_moved:      [dynamic]Lay_Moved, // the boxes the layout running moved or resized (lay_note); likewise
+	extents:        map[u32]Scroll_Extent, // per clipping box, what its content reaches (scroll_limit)
+	scroll_whole:   bool,               // something changed what clips or holds what: the next scroll pass is whole
+	has_sticky:     bool,               // some box is, or was, sticky
 	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
@@ -282,7 +287,6 @@ Loop_State :: struct {
 Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
-	told:            Told,
 	last_diff:       string, // every change the last reply told of, as a JSON array (`diff`)
 	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
 	commands:        [dynamic]App_Command, // the app's own (add_command)
@@ -385,6 +389,9 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.lines = make([dynamic]Line)
 	ui.lay_spans = make([dynamic][2]f32)
 	ui.lay_paras = make([dynamic]u32)
+	ui.lay_marked = make([dynamic]u32)
+	ui.lay_moved = make([dynamic]Lay_Moved)
+	ui.extents = make(map[u32]Scroll_Extent)
 	ui.lay_epoch = 1
 	ui.ink_nodes = make([dynamic]u32)
 	ui.lists = make(map[u32]List_State)
@@ -531,6 +538,9 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.lines)
 	delete(ui.lay_spans)
 	delete(ui.lay_paras)
+	delete(ui.lay_marked)
+	delete(ui.lay_moved)
+	delete(ui.extents)
 	delete(ui.ink_nodes)
 	delete(ui.modals)
 	delete(ui.popovers)

@@ -35,7 +35,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		return
 	}
 	s := ui.nodes[i].style
-	pos, size := axis_span(ui.nodes[i].rect, axis)
+	pos, size := axis_span(ui.nodes[i].box, axis)
 	b := lay_box(ui, i)
 	origin := pos + edge_before(b, axis)
 	avail := max(0, size - edge_along(b, axis))
@@ -52,7 +52,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	base := len(ui.lay_spans)
 	if !ui.lay_all {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			p, z := axis_span(ui.nodes[c].rect, axis)
+			p, z := axis_span(ui.nodes[c].box, axis)
 			append(&ui.lay_spans, [2]f32{p, z})
 		}
 	}
@@ -104,7 +104,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			} else if .Popup not_in ui.nodes[c].flags && !out_of_flow(cs) {
 				mb, _ := margins(lay_box(ui, c), axis)
 				fit, _ := measured_sizes(ui, c, axis)
-				set_span(&ui.nodes[c].rect, axis, origin + mb, fit)
+				set_span(&ui.nodes[c].box, axis, origin + mb, fit)
 			}
 		}
 	}
@@ -139,10 +139,16 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		was := ui.lay_spans[k]
 		k += 1
+		p, z := axis_span(ui.nodes[c].box, axis)
+		moved := p != was[0] || z != was[1]
+		if moved {
+			// (Its other axis is as the last layout left it, or noted.)
+			old := ui.nodes[c].box
+			set_span(&old, axis, was[0], was[1])
+			lay_note(ui, c, old)
+		}
 		if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
 		if ui.nodes[c].kind == .Tooltip && out_of_flow(ui.nodes[c].style) do place_tooltip(ui, c, axis)
-		p, z := axis_span(ui.nodes[c].rect, axis)
-		moved := p != was[0] || z != was[1]
 		// A new width rewraps its text: its height is measured again (also
 		// when percentage paddings, resolved again, may change its content
 		// box).
@@ -178,7 +184,7 @@ mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		n := &ui.nodes[c]
 		if n.style.display == .None || out_of_flow(n.style) do continue
-		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
+		n.box.x = origin + avail - (n.box.x - origin) - n.box.w
 	}
 }
 
@@ -310,7 +316,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 	for it in items {
 		pos += it.before
 		at := origin + avail - (pos - origin) - it.size if rev else pos
-		set_span(&ui.nodes[it.node].rect, axis, at, it.size)
+		set_span(&ui.nodes[it.node].box, axis, at, it.size)
 		pos += it.size + it.after + between
 	}
 }
@@ -421,7 +427,7 @@ place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align
 		}
 	}
 	if (auto_b || auto_a) && size > room do pos = origin + b // no negative free space for auto margins
-	set_span(&ui.nodes[c].rect, axis, pos, size)
+	set_span(&ui.nodes[c].box, axis, pos, size)
 }
 
 // CSS flexible length resolution (flex-grow / flex-shrink with min/max freezing).
@@ -484,7 +490,9 @@ resolve_flexible :: proc(items: []Flex_Item, space: f32) {
 // display: none: the subtree collapses to a point (along `axis`).
 @(private)
 hide_subtree :: proc(ui: ^UI, i: u32, axis: int, at: f32) {
-	set_span(&ui.nodes[i].rect, axis, at, 0)
+	was := ui.nodes[i].box
+	set_span(&ui.nodes[i].box, axis, at, 0)
+	if !ui.lay_all && !same_rect(was, ui.nodes[i].box) do lay_note(ui, i, was)
 	if axis == 1 do ui.nodes[i].line_count = 0 // not laid out: no lines
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do hide_subtree(ui, c, axis, at)
 }

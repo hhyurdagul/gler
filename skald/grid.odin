@@ -552,7 +552,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	// Rows of a height of its content are what the content asks for, though
 	// a maximum cuts the grid short of them (fr and percentage rows are of
 	// what it leaves).
-	cut := axis == 1 && .Height_Definite not_in ui.nodes[i].bits && ui.nodes[i].loose_fit[1] > ui.nodes[i].rect.h + 0.01
+	cut := axis == 1 && .Height_Definite not_in ui.nodes[i].bits && ui.nodes[i].loose_fit[1] > ui.nodes[i].box.h + 0.01
 	for k := 0; cut && k < a.count; k += 1 {
 		tr := axis_track(a, k)
 		for b in ([2]Breadth{tr.min, tr.max}) {

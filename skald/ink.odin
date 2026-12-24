@@ -12,7 +12,9 @@ INK_SLACK :: 2
 // (paint, and hit testing: they hold the boxes too): its border box grown
 // by its outline, text that overflows its content box, and its children's
 // ink. A scroll container clips its children, so its ink is its own; layers
-// (positioned boxes) paint on their own and are left out. `ink_pass` sets
+// (positioned boxes) paint on their own and are left out. So scrolling moves
+// a node with all its ink holds, and it is kept where layout put them
+// (`box`): `shown_ink` is where it shows. `ink_pass` sets
 // it for `i`'s whole subtree, children first.
 @(private)
 ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
@@ -73,7 +75,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		n.ink = {}
 		return {}
 	}
-	r := n.rect
+	r := n.box
 	grow := max(s.outline_width + max(s.outline_offset, -min(r.w, r.h) / 2), 0) + INK_SLACK // (as paint_outline)
 	if s.border_image != 0 {
 		o := bi_outsets(ui, s)
@@ -126,27 +128,47 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		n.ink = {n.ink.x - rf[0], n.ink.y - rf[1], n.ink.w + rf[0] + rf[2], n.ink.h + rf[1] + rf[3]}
 	}
 	// A transform moves all of it (in the parent's space).
-	if is_transformed(ui, s) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
+	if is_transformed(ui, s) do n.ink = xf_bounds(box_matrix(ui, i, r, 1), n.ink)
 	if s.filter != 0 do n.ink = {n.ink.x - INK_SLACK, n.ink.y - INK_SLACK, n.ink.w + 2 * INK_SLACK, n.ink.h + 2 * INK_SLACK}
 	return n.ink
 }
 
-// Ink again where an incremental layout changed it (as ink_pass computes
-// it): for a node whose box moved (`was`: every box before), whose text or
-// style changed, whose ink a style moved, or one of whose children's ink
-// changed. Returns whether node `i`'s ink changed.
+// Ink again after an incremental layout, as ink_pass computes it, for what it
+// noted (nodes marked, boxes moved) and, as long as theirs changes with it,
+// what they are in. Later ones first: a box is noted after its parent, so
+// most parents wait until all their children's ink stands.
 @(private)
-ink_refresh :: proc(ui: ^UI, i: u32, was: []Rect) -> bool {
-	again := lay_flags(ui, i) & {.Self, .Style, .Width, .Ink} != {} || transmute([4]u32)ui.nodes[i].rect != transmute([4]u32)was[i]
-	if ui.nodes[i].style.display != .None {
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			changed := ink_refresh(ui, c, was)
-			// A child whose style changed may have become a layer, or stopped
-			// being one, with the same ink: it leaves or joins this one.
-			again = changed || .Style in lay_flags(ui, c) || again
-		}
+ink_noted :: proc(ui: ^UI) {
+	queue := make([dynamic]u32, 0, len(ui.lay_moved) + len(ui.lay_marked), context.temp_allocator)
+	add :: proc(ui: ^UI, queue: ^[dynamic]u32, i: u32) {
+		if i == 0 || .Ink_Queued in ui.nodes[i].bits do return
+		ui.nodes[i].bits += {.Ink_Queued}
+		append(queue, i)
 	}
-	if !again do return false
-	old := ui.nodes[i].ink
-	return transmute([4]u32)ink_node(ui, i) != transmute([4]u32)old
+	#reverse for i in ui.lay_marked {
+		f := lay_flags(ui, i)
+		if .Alive not_in ui.nodes[i].flags || f & {.Self, .Style, .Width, .Ink} == {} do continue
+		add(ui, &queue, i)
+	}
+	#reverse for m in ui.lay_moved do add(ui, &queue, m.node)
+	// A child whose style changed may have become a layer, or stopped being
+	// one, with the same ink: it leaves or joins its parent's.
+	#reverse for i in ui.lay_marked do if .Alive in ui.nodes[i].flags && .Style in lay_flags(ui, i) do add(ui, &queue, ui.nodes[i].parent)
+	for k := 0; k < len(queue); k += 1 {
+		i := queue[k]
+		ui.nodes[i].bits -= {.Ink_Queued}
+		// (Nothing below a box that is not displayed has ink of its own.)
+		shown := true
+		for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do shown &&= .Undisplayed not_in ui.nodes[a].flags
+		if !shown do continue
+		was := ui.nodes[i].ink
+		if !same_rect(ink_node(ui, i), was) do add(ui, &queue, ui.nodes[i].parent)
+	}
+}
+
+// Node `i`'s ink where scrolling puts it (`ink` is in the space of `box`).
+@(private)
+shown_ink :: #force_inline proc(ui: ^UI, i: u32) -> Rect {
+	r, s := ui.nodes[i].ink, ui.nodes[i].scrolled
+	return {r.x - s.x, r.y - s.y, r.w, r.h}
 }

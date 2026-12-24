@@ -191,12 +191,12 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 @(private)
 place_popup :: proc(ui: ^UI, p: u32, axis: int) {
 	d := ui.nodes[p].parent
-	dr := ui.nodes[d].rect
+	dr := ui.nodes[d].box
 	sh := scroll_shift(ui, d)
 	dr.x -= sh.x
 	dr.y -= sh.y
 	pos, size := popup_span(ui, p, axis, dr)
-	set_span(&ui.nodes[p].rect, axis, pos + scroll_shift(ui, p)[axis], size)
+	set_span(&ui.nodes[p].box, axis, pos + scroll_shift(ui, p)[axis], size)
 }
 
 // The popup `p`'s extent along `axis` for a dropdown at `dr` (window px):

@@ -144,12 +144,12 @@ tooltip_next_ms :: proc(ui: ^UI) -> i64 {
 @(private)
 place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 	o := live(ui, ui.tip_owner)
-	anchor := ui.nodes[o].rect
+	anchor := ui.nodes[o].box
 	sh := scroll_shift(ui, o)
 	anchor.x -= sh.x
 	anchor.y -= sh.y
 	pos, size := tooltip_span(ui, t, axis, anchor)
-	set_span(&ui.nodes[t].rect, axis, pos + scroll_shift(ui, t)[axis], size)
+	set_span(&ui.nodes[t].box, axis, pos + scroll_shift(ui, t)[axis], size)
 }
 
 // The tooltip `t`'s extent along `axis` for an owner at `anchor` (window px).

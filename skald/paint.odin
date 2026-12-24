@@ -254,7 +254,7 @@ clip_cmd :: proc(c: Clip_State) -> Draw_Clip {
 paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, negatives: []u32 = nil) {
 	if ui.nodes[i].style.display == .None do return
 	// Nothing it or its flow paints can show: skip them.
-	if outside_view(xf_bounds(ps.xf, scaled(ui.nodes[i].ink, scale)), paint_view(ui, ps, scale)) {
+	if outside_view(xf_bounds(ps.xf, scaled(shown_ink(ui, i), scale)), paint_view(ui, ps, scale)) {
 		for l in negatives do paint_layer(ui, l, scale, out, ps)
 		return
 	}
@@ -428,7 +428,7 @@ paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd
 	lo, hi := 0, len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		p, s := axis_span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		p, s := axis_span(xf_bounds(ps.xf, scaled(shown_ink(ui, kids[mid]), scale)), axis)
 		if p + s <= v0 {
 			lo = mid + 1
 		} else {
@@ -439,7 +439,7 @@ paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd
 	hi = len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		p, _ := axis_span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		p, _ := axis_span(xf_bounds(ps.xf, scaled(shown_ink(ui, kids[mid]), scale)), axis)
 		if p >= v1 {
 			hi = mid
 		} else {
@@ -447,7 +447,7 @@ paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd
 		}
 	}
 	when CHECKED {
-		for c, k in kids do if k < first || k >= lo do assert(outside_view(xf_bounds(ps.xf, scaled(ui.nodes[c].ink, scale)), view), "skald: bisection skipped a child that paints")
+		for c, k in kids do if k < first || k >= lo do assert(outside_view(xf_bounds(ps.xf, scaled(shown_ink(ui, c), scale)), view), "skald: bisection skipped a child that paints")
 	}
 	for c in kids[first:lo] do paint_node(ui, c, opacity, scale, out, ps)
 }
@@ -576,7 +576,7 @@ row_index_note :: proc(ui: ^UI, i: u32) {
 inks_in_order :: proc(ui: ^UI, kids: []u32, axis: int, scale: f32) -> bool {
 	p0, e0: f32
 	for c, k in kids {
-		r := ui.nodes[c].ink
+		r := shown_ink(ui, c)
 		if scale > 0 do r = xf_bounds(raster.IDENTITY, scaled(r, scale))
 		p, s := axis_span(r, axis)
 		e := p + s

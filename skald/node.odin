@@ -58,7 +58,7 @@ Node_Data :: struct {
 	style:        ^Style, // shared with the nodes styled alike, never written (style_share.odin)
 	edges:        Box_Edges, // used paddings and margins: the style's with percentages resolved (set by layout)
 	rect:         Rect,   // border box in window coordinates
-	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
+	box:          Rect,   // border box as layout arranged it, what layout works on: rect is box less `scrolled`
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
 	loose_fit:    [2]f32, // `fit` before its min and max sizes: what an auto flex-basis flexes from
@@ -96,7 +96,7 @@ Node_Data :: struct {
 	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
 	marks:        Style_Marks, // the style pass's notes on it (Style_Mark)
 	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
-	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling
+	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling, in `box`'s space
 }
 
 // What layout and generated content note on a node, and what the app
@@ -112,10 +112,13 @@ Node_Bit :: enum u8 {
 	Gen_Inline_After,
 	Frame_Final, // an orthogonal root laying out its subtree at its box (vertical.odin: layout_ortho)
 	Tracks_Pointer, // its left presses are Pointer_* events and capture the pointer (set_track_pointer)
+	Text_Over,      // its text may run past its box (extent_text)
+	Moved,          // the layout running noted its box (lay_note)
+	Ink_Queued,     // ink_noted is to compute its ink
 	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
 }
 @(private)
-Node_Bits :: bit_set[Node_Bit; u8]
+Node_Bits :: bit_set[Node_Bit; u16]
 
 @(private)
 set_bit :: #force_inline proc(ui: ^UI, i: u32, b: Node_Bit, on: bool) {
@@ -1252,6 +1255,7 @@ link_child :: proc(ui: ^UI, parent, child, before: u32) {
 		append_child(ui, parent, child)
 		return
 	}
+	lay_set(ui, child, {.Ink})
 	ui.tree_gen += 1
 	prev := ui.nodes[before].prev_sibling
 	ui.nodes[child].parent = parent
@@ -1269,6 +1273,7 @@ link_child :: proc(ui: ^UI, parent, child, before: u32) {
 // box (which stays last).
 @(private)
 append_child :: proc(ui: ^UI, parent, child: u32) {
+	lay_set(ui, child, {.Ink}) // scrolled and inked with its new parent
 	ui.tree_gen += 1
 	if after := node_ext(ui, parent).gen_node[1]; after != 0 && after != child {
 		prev := ui.nodes[after].prev_sibling
@@ -1298,6 +1303,7 @@ append_child :: proc(ui: ^UI, parent, child: u32) {
 // Links `child` as the first child of `parent`.
 @(private)
 prepend_child :: proc(ui: ^UI, parent, child: u32) {
+	lay_set(ui, child, {.Ink})
 	ui.tree_gen += 1
 	first := ui.nodes[parent].first_child
 	ui.nodes[child].parent = parent
@@ -1313,6 +1319,9 @@ prepend_child :: proc(ui: ^UI, parent, child: u32) {
 
 @(private)
 detach :: proc(ui: ^UI, i: u32) {
+	// What scrolls no longer reaches to it, nor to boxes in it that are
+	// placed against one above it.
+	if .Out_Below in ui.nodes[i].bits || out_of_flow(ui.nodes[i].style) do ui.scroll_whole = true
 	ui.tree_gen += 1
 	p := ui.nodes[i].parent
 	prev := ui.nodes[i].prev_sibling
