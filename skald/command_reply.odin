@@ -43,7 +43,7 @@ begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 	arena := new(mem.Dynamic_Arena, ui.allocator)
 	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
 	p := Pending{origin = origin, result = result, arena = arena}
-	p.before = take_snapshot(ui, mem.dynamic_arena_allocator(arena))
+	p.before = snapshot_in(ui, mem.dynamic_arena_allocator(arena))
 	p.events.allocator = mem.dynamic_arena_allocator(arena)
 	append(&ui.pending, p)
 	return &ui.pending[len(ui.pending) - 1]
@@ -139,7 +139,7 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			after = nil
 			if len(ui.events) > 0 do return true
 		}
-		if after == nil do after = take_snapshot(ui, context.temp_allocator)
+		if after == nil do after = snapshot_in(ui, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
 		fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		if p.error == "" {
@@ -258,7 +258,8 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 		if k > 0 do strings.write_byte(b, ',')
 		depth := 0
 		for a := ui.nodes[o.index].parent; a != 0; a = ui.nodes[a].parent do depth += 1
-		write_layout_node(b, snap_one(ui, o.index, node_key(ui, o.index), depth, undisplayed(ui, o.index), context.temp_allocator))
+		keep := Snap_Keep{allocator = context.temp_allocator}
+		write_layout_node(b, snap_one(ui, o.index, node_key(ui, o.index), depth, undisplayed(ui, o.index), &keep))
 	}
 	strings.write_byte(b, ']')
 }

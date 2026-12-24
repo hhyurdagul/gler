@@ -3,6 +3,7 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:strconv"
 import "core:strings"
 import css "css"
@@ -62,40 +63,91 @@ SNAP_STATE_NAMES := [Snap_State]string {
 // default: a snapshot is kept to compare with a later one, and the caller
 // frees it, strings included.
 take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
+	return snapshot_with(ui, {allocator = allocator})
+}
+
+// take_snapshot into an arena: its strings share blocks.
+@(private)
+snapshot_in :: proc(ui: ^UI, arena: runtime.Allocator) -> []Snap_Node {
+	return snapshot_with(ui, {allocator = arena, packed = true})
+}
+
+// Where a snapshot's strings go: one allocation each, which the caller can
+// free one by one, or packed in blocks of an arena (a large tree has tens of
+// thousands of them, twice a command).
+@(private)
+Snap_Keep :: struct {
+	allocator: runtime.Allocator,
+	packed:    bool,
+	rest:      []u8, // of the last block
+}
+
+@(private = "file")
+snap_bytes :: proc(k: ^Snap_Keep, n: int) -> []u8 {
+	BLOCK :: 4096
+	if n > BLOCK / 4 || !k.packed do return make([]u8, n, k.allocator)
+	if n > len(k.rest) do k.rest, _ = mem.alloc_bytes_non_zeroed(BLOCK, align_of(string), k.allocator)
+	out := k.rest[:n]
+	k.rest = k.rest[n:]
+	return out
+}
+
+@(private = "file")
+snap_string :: proc(k: ^Snap_Keep, parts: ..string) -> string {
+	n := 0
+	for p in parts do n += len(p)
+	if n == 0 do return ""
+	out := snap_bytes(k, n)
+	at := 0
+	for p in parts do at += copy(out[at:], p)
+	return string(out)
+}
+
+@(private = "file")
+snap_classes :: proc(k: ^Snap_Keep, classes: []string) -> []string {
+	if len(classes) == 0 do return nil
+	out := make([]string, len(classes), k.allocator)
+	for c, j in classes do out[j] = snap_string(k, c)
+	return out
+}
+
+@(private = "file")
+snapshot_with :: proc(ui: ^UI, keep: Snap_Keep) -> []Snap_Node {
+	keep := keep
 	update(ui)
 	// As many as there are nodes, at most: one array, not every doubling of
 	// it left behind in an arena allocator (a large tree takes megabytes).
-	out := make([dynamic]Snap_Node, 0, len(ui.nodes), allocator)
-	spans := span_memo(ui)
-	defer span_memo_free(&spans)
-	snap_node(ui, ui.root, strings.clone("window", allocator), 0, false, &out, allocator, &spans)
+	out := make([dynamic]Snap_Node, 0, len(ui.nodes), keep.allocator)
+	memo := tree_memo(ui)
+	defer tree_memo_free(&memo)
+	snap_node(ui, ui.root, snap_string(&keep, "window"), 0, false, &out, &keep, &memo)
 	return out[:]
 }
 
 // Node `i` and its subtree, in document order.
 @(private)
-snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, allocator: runtime.Allocator, spans: ^Span_Memo) {
+snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, keep: ^Snap_Keep, memo: ^Tree_Memo) {
 	is_hidden := parent_hidden || ui.nodes[i].style.display == .None
-	append(out, snap_one(ui, i, key, depth, is_hidden, allocator, spans))
+	append(out, snap_one(ui, i, key, depth, is_hidden, keep, memo))
 	counts: [Kind]int
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // part of its element
 		kind := ui.nodes[c].kind
 		child_key: string
 		if ui.nodes[c].id != "" {
-			child_key = strings.concatenate({"#", ui.nodes[c].id}, allocator)
+			child_key = snap_string(keep, "#", ui.nodes[c].id)
 		} else {
 			buf: [20]u8
-			child_key = strings.concatenate({key, "/", KIND_NAMES[kind], "[", strconv.write_int(buf[:], i64(counts[kind]), 10), "]"}, allocator)
+			child_key = snap_string(keep, key, "/", KIND_NAMES[kind], "[", strconv.write_int(buf[:], i64(counts[kind]), 10), "]")
 		}
 		if counts_in_key(ui, c, kind) do counts[kind] += 1
-		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator, spans)
+		snap_node(ui, c, child_key, depth + 1, is_hidden, out, keep, memo)
 	}
 }
 
 // The states of node `i` (`is_hidden`: it does not show, as `hidden` has it).
 @(private)
-node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, spans: ^Span_Memo = nil) -> Snap_States {
+node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, memo: ^Tree_Memo = nil) -> Snap_States {
 	flags := ui.nodes[i].flags
 	states: Snap_States
 	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
@@ -113,7 +165,7 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, spans: ^Span_Memo = nil) -
 	if field_opts(ui, i).read_only do states += {.Read_Only}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
-		if _, shown := aim_point(ui, i, spans); !shown do states += {.Clipped} // as click finds it (transforms too)
+		if _, shown := aim_point(ui, i, memo); !shown do states += {.Clipped} // as click finds it (transforms too)
 	}
 	return states
 }
@@ -121,8 +173,8 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, spans: ^Span_Memo = nil) -
 // Node `i` alone; `is_hidden`: it does not show (display: none on it or an
 // ancestor).
 @(private)
-snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator, spans: ^Span_Memo = nil) -> Snap_Node {
-	states := node_states(ui, i, is_hidden, spans)
+snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, keep: ^Snap_Keep, memo: ^Tree_Memo = nil) -> Snap_Node {
+	states := node_states(ui, i, is_hidden, memo)
 	// A password field's value shows as its mask, here too; an editable
 	// paragraph's is its spans'.
 	opts := field_opts(ui, i)
@@ -130,20 +182,19 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	value := masked(ui, ui.nodes[i].text) if opts.password else content_text(ui, i) if opts.rich else ui.config.title if i == ui.root else ui.nodes[i].text
 	r := ui.nodes[i].rect
 	lr := r
-	lr.x += ancestor_scroll(ui, i).x
-	lr.y += ancestor_scroll(ui, i).y
-	classes := make([]string, len(ui.nodes[i].classes), allocator)
-	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
+	scrolled := ancestor_scroll(ui, i, memo)
+	lr.x += scrolled.x
+	lr.y += scrolled.y
 	caret: string
 	if i == live(ui, ui.focused) && is_editor(ui, i) {
 		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
 		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
-		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
+		caret = fmt.aprintf("caret=%d", c, allocator = keep.allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = keep.allocator)
 	} else if i == live(ui, ui.selected) && ui.nodes[i].caret != ui.nodes[i].anchor {
 		text := content_text(ui, i) // a paragraph's spans' too
 		c := strings.rune_count(text[:min(int(ui.nodes[i].caret), len(text))])
 		a := strings.rune_count(text[:min(int(ui.nodes[i].anchor), len(text))])
-		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
+		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = keep.allocator)
 	}
 	// The kind's detail, then what the app said for assistive technology.
 	info := a11y_info(ui, i)
@@ -151,33 +202,39 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	if ui.nodes[i].kind == .Slider do kind_info = slider_info(ui, i, context.temp_allocator)
 	if ui.nodes[i].kind == .List || .List_Row in flags do kind_info = list_info(ui, i, context.temp_allocator)
 	switch {
-	case kind_info != "" && info != "": info = strings.concatenate({kind_info, " ", info}, allocator)
-	case kind_info != "":               info = strings.clone(kind_info, allocator)
-	case info != "":                    info = strings.clone(info, allocator)
+	case kind_info != "" && info != "": info = snap_string(keep, kind_info, " ", info)
+	case kind_info != "":               info = snap_string(keep, kind_info)
+	case info != "":                    info = snap_string(keep, info)
 	}
 	return Snap_Node {
 		key = key,
 		depth = depth,
 		kind = ui.nodes[i].kind,
-		classes = classes,
-		text = strings.clone(value, allocator),
-		placeholder = strings.clone(node_ext(ui, i).placeholder, allocator),
-		tooltip = strings.clone(ui.nodes[i].tooltip, allocator),
+		classes = snap_classes(keep, ui.nodes[i].classes[:]),
+		text = snap_string(keep, value),
+		placeholder = snap_string(keep, node_ext(ui, i).placeholder),
+		tooltip = snap_string(keep, ui.nodes[i].tooltip),
 		states = states,
-		action = strings.clone(ui.nodes[i].action.name, allocator),
+		action = snap_string(keep, ui.nodes[i].action.name),
 		info = info,
 		caret = caret,
 		rect = round_rect(r),
 		layout_rect = round_rect(lr),
-		scroll = {i32(math.round(ui.nodes[i].scroll.x)), i32(math.round(ui.nodes[i].scroll.y))},
-		scroll_max = {i32(math.round(ui.nodes[i].scroll_max.x)), i32(math.round(ui.nodes[i].scroll_max.y))},
+		scroll = {round_px(ui.nodes[i].scroll.x), round_px(ui.nodes[i].scroll.y)},
+		scroll_max = {round_px(ui.nodes[i].scroll_max.x), round_px(ui.nodes[i].scroll_max.y)},
 		node = handle(ui, i),
 	}
 }
 
 @(private)
 round_rect :: proc(r: Rect) -> [4]i32 {
-	return {i32(math.round(r.x)), i32(math.round(r.y)), i32(math.round(r.w)), i32(math.round(r.h))}
+	return {round_px(r.x), round_px(r.y), round_px(r.w), round_px(r.h)}
+}
+
+@(private = "file")
+round_px :: #force_inline proc(x: f32) -> i32 {
+	n := i32(x)
+	return n if f32(n) == x else i32(math.round(x)) // (most are whole already)
 }
 
 // The snapshot as an indented text tree:
@@ -206,19 +263,19 @@ Tree_Writer :: struct {
 	ui:    ^UI,
 	b:     ^strings.Builder,
 	path:  [dynamic]u8, // ends in the key of the node being written
-	spans: Span_Memo,
+	memo:  Tree_Memo,
 	json:  bool, // `dump`: an object a node, not a line
 }
 
 @(private)
 tree_writer :: proc(ui: ^UI, b: ^strings.Builder, json := false) -> Tree_Writer {
-	return {ui = ui, b = b, path = make([dynamic]u8, ui.allocator), spans = span_memo(ui), json = json}
+	return {ui = ui, b = b, path = make([dynamic]u8, ui.allocator), memo = tree_memo(ui), json = json}
 }
 
 @(private)
 tree_writer_free :: proc(w: ^Tree_Writer) {
 	delete(w.path)
-	span_memo_free(&w.spans)
+	tree_memo_free(&w.memo)
 }
 
 // Node `i`, whose key is `path[at:]`, and what is under it, a line each,
@@ -234,7 +291,8 @@ write_subtree :: proc(w: ^Tree_Writer, i: u32, at, level, left: int, is_hidden: 
 	}
 	{
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = w.b.buf.allocator == context.temp_allocator)
-		n := snap_one(w.ui, i, string(w.path[at:]), level, is_hidden, context.temp_allocator, &w.spans)
+		keep := Snap_Keep{allocator = context.temp_allocator}
+		n := snap_one(w.ui, i, string(w.path[at:]), level, is_hidden, &keep, &w.memo)
 		if w.json do write_layout_node(w.b, n)
 		else do write_snap_line(w.b, n)
 	}
@@ -366,7 +424,8 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 @(private)
 node_line :: proc(ui: ^UI, i: u32) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	write_snap_line(&b, snap_one(ui, i, node_key(ui, i), 0, hidden(ui, i), context.temp_allocator))
+	keep := Snap_Keep{allocator = context.temp_allocator}
+	write_snap_line(&b, snap_one(ui, i, node_key(ui, i), 0, hidden(ui, i), &keep))
 	return strings.to_string(b)
 }
 
@@ -406,13 +465,24 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 // `allocator` (`context.allocator` by default: the caller frees them).
 diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocator) -> []string {
 	out := make([dynamic]string, allocator)
+	// Mostly the tree is as it was: only between the first and the last node
+	// that is not is there anything to look up.
+	least := min(len(before), len(after))
+	first, last := 0, 0 // how many match from the start and from the end
+	for first < least && before[first].key == after[first].key do first += 1
+	for last < least - first && before[len(before) - 1 - last].key == after[len(after) - 1 - last].key do last += 1
 	old := make(map[string]int, context.temp_allocator)
-	for n, i in before do old[n.key] = i
+	for n, i in before[first:len(before) - last] do old[n.key] = first + i
 	seen := make(map[string]struct{}, context.temp_allocator)
 
-	for n in after {
-		seen[n.key] = {}
-		i, existed := old[n.key]
+	for n, k in after {
+		i, existed := k, true
+		if k >= len(after) - last {
+			i += len(before) - len(after)
+		} else if k >= first {
+			seen[n.key] = {}
+			i, existed = old[n.key]
+		}
 		if !existed {
 			b := strings.builder_make(allocator)
 			strings.write_string(&b, "added ")
@@ -437,7 +507,7 @@ diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocato
 			append(&out, fmt.aprintf("%s rect [%v,%v %vx%v] → [%v,%v %vx%v]", n.key, o.rect[0], o.rect[1], o.rect[2], o.rect[3], n.rect[0], n.rect[1], n.rect[2], n.rect[3], allocator = allocator))
 		}
 	}
-	for n in before {
+	for n in before[first:len(before) - last] {
 		if n.key not_in seen do append(&out, fmt.aprintf("removed %s", n.key, allocator = allocator))
 	}
 	return out[:]

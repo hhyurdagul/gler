@@ -79,17 +79,22 @@ union_rect :: proc(a, b: Rect) -> Rect {
 // How far scrolling moved node `i`: rect + this = where it would be without
 // scrolling.
 @(private)
-ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
+ancestor_scroll :: proc(ui: ^UI, i: u32, memo: ^Tree_Memo = nil) -> [2]f32 {
 	s := ui.nodes[i].scrolled
-	for a := i; a != 0; a = ui.nodes[a].parent {
-		// Inside a list row: what the rows' placement left out (list_row_shift).
-		if .List_Row in ui.nodes[a].flags {
-			l := ui.nodes[a].parent
-			s[list_axis(ui, l)] += scroll_sign(ui, l)[list_axis(ui, l)] * f32(list_offset(&ui.lists[l], ui.lists[l].first))
-			break
-		}
+	if above := memo_above(ui, memo, i); len(above) > 0 {
+		return s + (row_scroll(ui, i) if .List_Row in ui.nodes[i].flags else above[len(above) - 1].row)
 	}
+	for a := i; a != 0; a = ui.nodes[a].parent do if .List_Row in ui.nodes[a].flags do return s + row_scroll(ui, a)
 	return s
+}
+
+// What list row `row`'s placement left out of its scrolling (list_row_shift).
+@(private)
+row_scroll :: proc(ui: ^UI, row: u32) -> (s: [2]f32) {
+	l := ui.nodes[row].parent
+	axis := list_axis(ui, l)
+	s[axis] = scroll_sign(ui, l)[axis] * f32(list_offset(&ui.lists[l], ui.lists[l].first))
+	return
 }
 
 // Per physical axis, which way node `i`'s scroll offset moves its content

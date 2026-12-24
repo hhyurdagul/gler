@@ -649,12 +649,15 @@ click_point :: proc(ui: ^UI, node: Node) -> (center: [2]f32, result: Click_Resul
 // False when no part of it is in the window. `click`, `hover` and what the
 // tree and `check` say is clipped all go by it.
 @(private)
-aim_point :: proc(ui: ^UI, i: u32, spans: ^Span_Memo = nil) -> (center: [2]f32, ok: bool) {
+aim_point :: proc(ui: ^UI, i: u32, memo: ^Tree_Memo = nil) -> (center: [2]f32, ok: bool) {
 	window := Rect{0, 0, ui.size.x, ui.size.y}
-	v := aim_rect(ui, i, spans)
-	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
+	v := aim_rect(ui, i, memo)
+	m := raster.IDENTITY
+	if under_transform(ui, i, memo) do m = full_xf(ui, i, 1)
+	if m == raster.IDENTITY do v = intersect(v, window)
 	if v.w <= 0 || v.h <= 0 do return
-	center = to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
+	center = {v.x + v.w / 2, v.y + v.h / 2}
+	if m != raster.IDENTITY do center = raster.affine_apply(m, center.x, center.y)
 	return center, inside(window, center)
 }
 
@@ -667,21 +670,43 @@ clipped_rect :: proc(ui: ^UI, i: u32) -> Rect {
 
 // Rect `r` of node `i` cut by `i`'s clipping ancestors.
 @(private = "file")
-clip_by_ancestors :: proc(ui: ^UI, i: u32, r: Rect) -> Rect {
-	r := r
-	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
-		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
+clip_by_ancestors :: proc(ui: ^UI, i: u32, r: Rect, memo: ^Tree_Memo = nil) -> Rect {
+	e := cut_edges(edges_of(r), clip_edges(ui, clip_parent(ui, i), memo_above(ui, memo, i)))
+	return r if e == edges_of(r) else Rect{e[0], e[1], max(0, e[2] - e[0]), max(0, e[3] - e[1])}
+}
+
+@(private = "file")
+Edges :: [4]f32 // x0, y0, x1, y1
+
+@(private = "file")
+edges_of :: proc(r: Rect) -> Edges {
+	return {r.x, r.y, r.x + r.w, r.y + r.h}
+}
+
+@(private = "file")
+cut_edges :: proc(a, b: Edges) -> Edges {
+	return {max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])}
+}
+
+// What box `a` and the ones that clip it leave of what is in it (`above`:
+// those already worked out).
+@(private = "file")
+clip_edges :: proc(ui: ^UI, a: u32, above: []Above) -> Edges {
+	e := Edges{min(f32), min(f32), max(f32), max(f32)}
+	for a := a; a != 0; a = clip_parent(ui, a) {
+		#reverse for up in above do if up.node == a do return cut_edges(e, up.clip)
+		if clips(ui, a) do e = cut_edges(e, edges_of(padding_box(ui, a)))
 	}
-	return r
+	return e
 }
 
 // What a click on node `i` aims at the center of: its clipped_rect, or a
 // span's first box that shows (a wrapped span's bounds hold other text).
-// `spans` keeps the boxes from one span of a paragraph to the next.
+// `memo` keeps the boxes from one span of a paragraph to the next.
 @(private)
-aim_rect :: proc(ui: ^UI, i: u32, spans: ^Span_Memo = nil) -> Rect {
-	if !is_span(ui.nodes[i].kind) do return clipped_rect(ui, i)
-	if spans == nil {
+aim_rect :: proc(ui: ^UI, i: u32, memo: ^Tree_Memo = nil) -> Rect {
+	if !is_span(ui.nodes[i].kind) do return clip_by_ancestors(ui, i, ui.nodes[i].rect, memo)
+	if memo == nil {
 		for b in span_boxes(ui, ui.nodes[i].parent) {
 			if b.node != i do continue
 			v := clip_by_ancestors(ui, i, b.rect)
@@ -689,37 +714,78 @@ aim_rect :: proc(ui: ^UI, i: u32, spans: ^Span_Memo = nil) -> Rect {
 		}
 		return {}
 	}
-	for k := memo_first(ui, spans, i); k >= 0; k = spans.boxes[k].next {
-		v := clip_by_ancestors(ui, i, spans.boxes[k].rect)
+	for k := memo_first(ui, memo, i); k >= 0; k = memo.boxes[k].next {
+		v := clip_by_ancestors(ui, i, memo.boxes[k].rect, memo)
 		if v.w > 0 && v.h > 0 do return v
 	}
 	return {}
 }
 
-// The first of span `i`'s boxes in `spans`, -1 when it has none.
+// The first of span `i`'s boxes in `memo`, -1 when it has none.
 @(private)
-memo_first :: proc(ui: ^UI, spans: ^Span_Memo, i: u32) -> int {
-	if spans.para != ui.nodes[i].parent {
-		spans.para = ui.nodes[i].parent
-		clear(&spans.boxes)
-		if spans.first == nil do spans.first = make([]i32, len(ui.nodes), ui.allocator)
-		for c := ui.nodes[spans.para].first_child; c != 0; c = ui.nodes[c].next_sibling do spans.first[c] = 0
-		for b in span_boxes(ui, spans.para) do append(&spans.boxes, Memo_Box{b, -1})
-		#reverse for &b, k in spans.boxes {
-			b.next = int(spans.first[b.node]) - 1
-			spans.first[b.node] = i32(k + 1)
+memo_first :: proc(ui: ^UI, memo: ^Tree_Memo, i: u32) -> int {
+	if memo.para != ui.nodes[i].parent {
+		memo.para = ui.nodes[i].parent
+		clear(&memo.boxes)
+		if memo.first == nil do memo.first = make([]i32, len(ui.nodes), ui.allocator)
+		for c := ui.nodes[memo.para].first_child; c != 0; c = ui.nodes[c].next_sibling do memo.first[c] = 0
+		for b in span_boxes(ui, memo.para) do append(&memo.boxes, Memo_Box{b, -1})
+		#reverse for &b, k in memo.boxes {
+			b.next = int(memo.first[b.node]) - 1
+			memo.first[b.node] = i32(k + 1)
 		}
 	}
-	return int(spans.first[i]) - 1
+	return int(memo.first[i]) - 1
 }
 
-// The boxes of the paragraph whose spans are being looked at one after
-// another (a snapshot): found once, not once a span.
+// What a walk down the tree (a snapshot) found for the nodes it is under and
+// for the paragraph it is in, so that it looks up the tree once a parent,
+// not once a node, and for a paragraph's boxes once, not once a span. The
+// tree must not change during the walk.
 @(private)
-Span_Memo :: struct {
+Tree_Memo :: struct {
 	para:  u32,
 	boxes: [dynamic]Memo_Box, // in reading order
 	first: []i32,             // each span's first, plus one, by node index
+	above: [dynamic]Above,    // the parent of the node last asked about, under its ancestors
+}
+
+// What node `node` and its ancestors do to what is in it.
+@(private)
+Above :: struct {
+	node:  u32,
+	moved: bool,   // one is transformed
+	clip:  [4]f32, // what they leave of it: x0, y0, x1, y1
+	row:   [2]f32, // the shift of the list row it is in (list_row_shift)
+}
+
+// The ancestors of node `i`, none without a memo.
+@(private)
+memo_above :: proc(ui: ^UI, memo: ^Tree_Memo, i: u32) -> []Above {
+	if memo == nil || ui.nodes[i].parent == 0 do return nil
+	p := ui.nodes[i].parent
+	#reverse for up, k in memo.above do if up.node == p {
+		resize(&memo.above, k + 1)
+		return memo.above[:]
+	}
+	above := memo_above(ui, memo, p)
+	if above == nil do clear(&memo.above)
+	it := above[len(above) - 1] if len(above) > 0 else Above{}
+	it.node = p
+	it.moved ||= is_transformed(ui, ui.nodes[p].style)
+	it.clip = clip_edges(ui, p, above)
+	if .List_Row in ui.nodes[p].flags do it.row = row_scroll(ui, p)
+	append(&memo.above, it)
+	return memo.above[:]
+}
+
+// Whether node `i` or an ancestor is transformed; without a memo, whether
+// one could be.
+@(private = "file")
+under_transform :: proc(ui: ^UI, i: u32, memo: ^Tree_Memo) -> bool {
+	if memo == nil do return true
+	above := memo_above(ui, memo, i)
+	return (len(above) > 0 && above[len(above) - 1].moved) || is_transformed(ui, ui.nodes[i].style)
 }
 
 @(private)
@@ -729,14 +795,15 @@ Memo_Box :: struct {
 }
 
 @(private)
-span_memo :: proc(ui: ^UI) -> Span_Memo {
-	return {boxes = make([dynamic]Memo_Box, ui.allocator)}
+tree_memo :: proc(ui: ^UI) -> Tree_Memo {
+	return {boxes = make([dynamic]Memo_Box, ui.allocator), above = make([dynamic]Above, ui.allocator)}
 }
 
 @(private)
-span_memo_free :: proc(m: ^Span_Memo) {
+tree_memo_free :: proc(m: ^Tree_Memo) {
 	delete(m.first, m.boxes.allocator)
 	delete(m.boxes)
+	delete(m.above)
 }
 
 // The node drawn at window point `pos` (what a click there would press).

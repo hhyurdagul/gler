@@ -53,12 +53,12 @@ check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, all
 		out       = &out,
 		allocator = allocator,
 		modal     = top_modal(ui),
-		spans     = span_memo(ui),
+		memo      = tree_memo(ui),
 		xf        = make([]Affine, len(ui.nodes), context.temp_allocator),
 		clip      = make([][4]f32, len(ui.nodes), context.temp_allocator),
 		scroller  = make([]bool, len(ui.nodes), context.temp_allocator),
 	}
-	defer span_memo_free(&w.spans)
+	defer tree_memo_free(&w.memo)
 
 	// What the walk carries down, for the ancestors of a scoped check's top.
 	path := make([dynamic]u32, context.temp_allocator)
@@ -89,7 +89,7 @@ Check_Walk :: struct {
 	xf:             []Affine, // a node's box to window coordinates (full_xf)
 	clip:           [][4]f32, // what a node and its clipping ancestors cut its clip children to (left, top, right, bottom; layout space)
 	scroller:       []bool,   // the node or one of its clipping ancestors clips (inside_scroller of its clip children)
-	spans:          Span_Memo, // the boxes of the paragraph looked at
+	memo:           Tree_Memo, // the boxes of the paragraph looked at
 }
 
 @(private = "file")
@@ -128,8 +128,8 @@ check_aim :: proc(ui: ^UI, w: ^Check_Walk, i: u32) -> (center: [2]f32, ok: bool)
 	if !is_span(ui.nodes[i].kind) {
 		v = check_clip(ui, w, i, ui.nodes[i].rect)
 	} else {
-		for k := memo_first(ui, &w.spans, i); k >= 0; k = w.spans.boxes[k].next {
-			v = check_clip(ui, w, i, w.spans.boxes[k].rect)
+		for k := memo_first(ui, &w.memo, i); k >= 0; k = w.memo.boxes[k].next {
+			v = check_clip(ui, w, i, w.memo.boxes[k].rect)
 			if v.w > 0 && v.h > 0 do break
 			v = {}
 		}

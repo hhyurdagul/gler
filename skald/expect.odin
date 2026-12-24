@@ -140,7 +140,7 @@ begin_waiting :: proc(ui: ^UI, origin: Origin, e: Expectation) {
 	w := Waiting{origin = origin, expect = e, since = time.tick_now(), arena = arena}
 	w.expect.sel = clone(e.sel, keep)
 	if text, has := e.text.?; has do w.expect.text = clone(text, keep)
-	w.before = take_snapshot(ui, keep)
+	w.before = snapshot_in(ui, keep)
 	append(&ui.waiting, w)
 }
 
@@ -183,7 +183,7 @@ finish_waiting :: proc(ui: ^UI) {
 				reply.error = fmt.tprintf("%s (waited %v s%s)", unmet, time.duration_seconds(w.expect.timeout), hint)
 			}
 		}
-		write_diff(ui, &b, w.before, take_snapshot(ui, context.temp_allocator))
+		write_diff(ui, &b, w.before, snapshot_in(ui, context.temp_allocator))
 		if reply.ok do reply.body = strings.to_string(b)
 		else do reply.extra = strings.to_string(b)
 		ordered_remove(&ui.waiting, k)
