@@ -581,3 +581,27 @@ review_steps_wait_for_their_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, width(ui, "a"), 90)
 	testing.expect_value(t, width(ui, "b"), 10)
 }
+
+// `.z a a a a` with no `.z` tried every choice of ancestors (and siblings)
+// for the `a`s: 9 s for 150 nodes, 30 deep.
+@(test)
+review_failing_combinators_do_not_backtrack :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.z col col col col col col col { width: 1px }
+.z ~ col ~ col col ~ col ~ col col ~ col { width: 1px }
+.y > col ~ col col > col ~ col { width: 2px }
+`)
+	defer sk.destroy(ui)
+	p := sk.mount(ui, sk.col(class = "y"))
+	last: sk.Node
+	for _ in 0 ..< 30 {
+		for _ in 0 ..< 3 do sk.add(ui, p, sk.col())
+		p = sk.add(ui, p, sk.col())
+		last = p
+	}
+	t0 := time.tick_now()
+	sk.update(ui)
+	took := time.tick_since(t0)
+	testing.expectf(t, took < time.Second, "styling took %v", took)
+	testing.expect_value(t, ui.nodes[last.index].style.width, sk.Length{2, .Px})
+}

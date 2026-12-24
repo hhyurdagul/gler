@@ -664,33 +664,51 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector, note: bool) -> 
 // (`note_siblings_read`); `select` only asks and leaves the tree as it is.
 @(private)
 match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32 = 0) -> bool {
+	return match_compounds(ui, i, compounds, note, anchor) == .Matches
+}
+
+// How a selector fails on a node, so the loops around it stop trying nodes
+// that fail alike: `.z a a a a` would try every choice of ancestors for the
+// `a`s when there is no `.z`.
+@(private)
+Match_Result :: enum u8 {
+	Matches,
+	Fails_Here,
+	Fails_Siblings, // on the node's earlier siblings too
+	Fails_Above,    // on those and on its ancestors too
+}
+
+@(private)
+match_compounds :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32) -> Match_Result {
 	last := len(compounds) - 1
-	if !match_compound(ui, i, &compounds[last], note) do return false
-	if last == 0 do return anchor == 0 || relates(ui, i, anchor, compounds[0].combinator)
+	if !match_compound(ui, i, &compounds[last], note) do return .Fails_Here
+	if last == 0 do return .Matches if anchor == 0 || relates(ui, i, anchor, compounds[0].combinator) else .Fails_Here
 	rest := compounds[:last]
 	switch compounds[last].combinator {
 	case .Child:
 		p := ui.nodes[i].parent
-		return p != 0 && match_selector(ui, p, rest, note, anchor)
+		if p == 0 do return .Fails_Above
+		r := match_compounds(ui, p, rest, note, anchor)
+		return .Fails_Siblings if r == .Fails_Here else r // (siblings have the same parent)
 	case .Descendant:
 		for p := ui.nodes[i].parent; p != 0; p = ui.nodes[p].parent {
-			if match_selector(ui, p, rest, note, anchor) do return true
+			if r := match_compounds(ui, p, rest, note, anchor); r == .Matches || r == .Fails_Above do return r
 		}
-		return false
+		return .Fails_Above
 	case .Next_Sibling:
 		if note do note_siblings_read(ui, i, positions = true, states = true)
 		s := sibling(ui, i, false)
-		return s != 0 && match_selector(ui, s, rest, note, anchor)
+		return match_compounds(ui, s, rest, note, anchor) if s != 0 else .Fails_Siblings
 	case .Subsequent_Sibling:
 		if note do note_siblings_read(ui, i, positions = true, states = true)
 		for s := sibling(ui, i, false); s != 0; s = sibling(ui, s, false) {
-			if match_selector(ui, s, rest, note, anchor) do return true
+			if r := match_compounds(ui, s, rest, note, anchor); r != .Fails_Here do return r
 		}
-		return false
+		return .Fails_Siblings
 	case .None:
-		return true
+		return .Matches
 	}
-	return false
+	return .Fails_Here
 }
 
 // Whether `x` stands in relation `comb` to `anchor` (x is its child,
