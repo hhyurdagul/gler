@@ -391,7 +391,9 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 	if room < 0 {
 		from: Size_From
 		room, from = own_content_size(lay_box(ui, i), axis)
-		if from == SIZE_NONE do return 1
+		// (Columns repeat to fill the width when it is arranged; what the
+		// content needs at least does not follow from it.)
+		if from == SIZE_NONE || (from == SIZE_OWN && axis == 0) do return 1
 		fill = from == SIZE_MIN
 	}
 	gap := gap_along(ui, s, axis, room)

@@ -469,6 +469,7 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 		// min-content inline size (flex_minimum).
 		rec.inline_min = n.content_fit[0]
 		n.fit = {block, inline}
+		n.loose_fit = n.fit
 		n.content_fit = {contribution, inline}
 	}
 	if ui.lay_records != nil do ui.lay_records^[r] = rec

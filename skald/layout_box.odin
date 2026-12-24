@@ -248,17 +248,41 @@ clamp_size :: #force_inline proc(b: Lay_Box, axis: int, ref, size: f32) -> f32 {
 // instead of overflowing).
 @(private)
 fit_content :: #force_inline proc(ui: ^UI, i: u32, axis: int, room: f32) -> f32 {
-	return min(ui.nodes[i].fit[axis], max(ui.nodes[i].content_fit[axis], room))
+	fit, least := measured_sizes(ui, i, axis)
+	return min(fit, max(least, room))
+}
+
+// Node `i`'s preferred size along `axis` (to be clamped) and its content's
+// minimum, with its percentage paddings, which measuring widths left out
+// (its parent resolved them since).
+@(private)
+measured_sizes :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> (fit, least: f32) {
+	s := &ui.nodes[i].style
+	if axis == 0 && (s.padding_pct != {} || (^[4]u32)(&s.edge_calc)^ != {}) do return padded_sizes(ui, i, axis)
+	return ui.nodes[i].fit[axis], ui.nodes[i].content_fit[axis]
+}
+
+@(private, optimization_mode = "favor_size")
+padded_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (fit, least: f32) {
+	b := lay_box(ui, i)
+	fit, least = ui.nodes[i].fit[axis], ui.nodes[i].content_fit[axis]
+	if axis != 0 || aspect_of(b) > 0 && ui.nodes[i].kind != .Image do return
+	px := Box_Edges{b.s.padding, b.s.margin}
+	unpadded := b
+	unpadded.e = &px
+	more := edge_along(b, axis) - edge_along(unpadded, axis)
+	return ui.nodes[i].loose_fit[axis] + more, least + more
 }
 
 // Node `i`'s size along `axis` in `room`: its definite size, else the room
 // when it `stretch`es, else its fit-content size; within its min- and max-
-// size (percentages of `ref`). An intrinsic size keyword never stretches.
+// size (percentages of `ref`). An intrinsic size keyword never stretches,
+// nor does a percentage of an unknown `ref`.
 @(private)
 used_size :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int, room, ref: f32, stretch: bool) -> f32 {
 	if v, ok := definite_size(b, axis, ref); ok do return clamp_size(b, axis, ref, v)
 	if k := intrinsic(size_prop(b, axis)); k != 0 do return clamp_size(b, axis, ref, intrinsic_size(ui, i, axis, k, room))
-	return clamp_size(b, axis, ref, room if stretch else fit_content(ui, i, axis, room))
+	return clamp_size(b, axis, ref, room if stretch && size_prop(b, axis).unit == .Auto else fit_content(ui, i, axis, room))
 }
 
 // The intrinsic size keywords of width, height and flex-basis, held as an
@@ -287,7 +311,8 @@ intrinsic :: #force_inline proc(l: Length) -> int {
 @(private, optimization_mode = "favor_size")
 intrinsic_size :: proc(ui: ^UI, i: u32, axis, k: int, room: f32) -> f32 {
 	if k == INTRINSIC_FIT && axis == 0 do return fit_content(ui, i, axis, room)
-	return ui.nodes[i].fit[axis]
+	fit, _ := measured_sizes(ui, i, axis)
+	return fit
 }
 
 // Where a content size along an axis comes from when a box's own style
@@ -316,5 +341,6 @@ own_content_size :: proc(b: Lay_Box, axis: int) -> (f32, Size_From) {
 		from = SIZE_MIN
 	}
 	if !ok do return 0, SIZE_NONE
+	if from == SIZE_OWN || from == SIZE_MAX do v = clamp_size(b, axis, -1, v)
 	return max(0, v - edge_along(b, axis)), from
 }

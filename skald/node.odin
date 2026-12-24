@@ -61,6 +61,7 @@ Node_Data :: struct {
 	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
+	loose_fit:    [2]f32, // `fit` before its min and max sizes: what an auto flex-basis flexes from
 	text_size:    [2]f32, // laid-out text: widest line, lines × line height
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,

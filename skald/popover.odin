@@ -455,7 +455,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	i := live(ui, p.node)
 	s := &ui.nodes[i].style
 	win := layout_window(ui)
-	size = ui.nodes[i].fit[axis]
+	size, _ = measured_sizes(ui, i, axis)
 	b := lay_box(ui, i)
 	if v, ok := definite_size(b, axis, win[axis]); ok do size = v
 	size = max(min(clamp_size(b, axis, win[axis], size), win[axis]), edge_along(b, axis))

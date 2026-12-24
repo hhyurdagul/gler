@@ -547,7 +547,7 @@ parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, prop
 @(private)
 parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 	grow, shrink: f32 = 1, 1
-	basis := Length{0, .Px}
+	basis := Length{0, .Percent} // as browsers: 0% is the content's height in a column of auto height
 	if len(comps) == 1 && comps[0].tok.kind == .Ident {
 		switch comps[0].tok.text {
 		case "none": grow, shrink, basis = 0, 0, {}

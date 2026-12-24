@@ -65,7 +65,8 @@ align_content_spreads_lines :: proc(t: ^testing.T) {
 		{"#box { height: 200px; align-content: space-between }", 0, 180},
 		{"#box { height: 200px; align-content: space-around }", 37.5, 142.5},
 		{"#box { height: 200px; align-content: space-evenly }", 50, 130},
-		{"#box { height: 200px; align-content: start; flex-wrap: wrap-reverse }", 180, 150},
+		{"#box { height: 200px; align-content: flex-start; flex-wrap: wrap-reverse }", 180, 150},
+		{"#box { height: 200px; align-content: start; flex-wrap: wrap-reverse }", 30, 0}, // the writing mode's start (Chromium)
 	}
 	for c in cases {
 		ui := new_ui(strings.concatenate({WRAP_BASE, c.css}, context.temp_allocator), {400, 300})

@@ -168,7 +168,7 @@ backdrop_press :: proc(ui: ^UI, hit: u32, pos: [2]f32) -> bool {
 @(private)
 place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	avail := layout_window(ui)[axis]
-	size := ui.nodes[i].fit[axis]
+	size, _ := measured_sizes(ui, i, axis)
 	b := lay_box(ui, i)
 	if v, ok := definite_size(b, axis, avail); ok do size = v
 	size = max(min(clamp_size(b, axis, avail, size), avail), edge_along(b, axis))

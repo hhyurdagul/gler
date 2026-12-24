@@ -1,0 +1,222 @@
+package skald_tests
+
+import "core:fmt"
+import "core:math"
+import "core:testing"
+import sk "../skald"
+
+// The layout part of the review before v1: each test failed before the fix
+// it came with. The boxes checked against Chromium are laid out as in
+// layout_oracle_test.odin, text 14px on lines of 20px.
+
+@(private = "file")
+Box :: struct {
+	id: string,
+	r:  [4]f32,
+}
+
+@(private = "file")
+Case :: struct {
+	name, css, tree: string,
+	want:            []Box,
+}
+
+// Mounts `src` in `parent`: `id ["text"] [( children )]`, a text node when it
+// has text, else a column.
+@(private = "file")
+mount_nodes :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
+	for pos^ < len(src) {
+		if src[pos^] == ' ' {
+			pos^ += 1
+			continue
+		}
+		if src[pos^] == ')' do return
+		start := pos^
+		for pos^ < len(src) {
+			c := src[pos^]
+			if c == ' ' || c == '(' || c == ')' || c == '"' do break
+			pos^ += 1
+		}
+		id := src[start:pos^]
+		if pos^ < len(src) && src[pos^] == '"' {
+			text := pos^ + 1
+			for pos^ += 1; src[pos^] != '"'; pos^ += 1 {}
+			sk.add(ui, parent, sk.text(src[text:pos^], id = id))
+			pos^ += 1
+			continue
+		}
+		n := sk.add(ui, parent, sk.col(id = id))
+		if pos^ < len(src) && src[pos^] == '(' {
+			pos^ += 1
+			mount_nodes(ui, n, src, pos)
+			pos^ += 1
+		}
+	}
+}
+
+@(private = "file")
+check_boxes :: proc(t: ^testing.T, cases: []Case, loc := #caller_location) {
+	for c in cases {
+		ui := new_ui(fmt.tprintf(":root {{ line-height: 20px }} %s", c.css), {780, 600})
+		defer sk.destroy(ui)
+		pos := 0
+		mount_nodes(ui, sk.mount(ui, sk.col(id = "root")), c.tree, &pos)
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui), loc = loc)
+		for w in c.want {
+			r := sk.rect(ui, sk.find(ui, w.id))
+			got := [4]f32{r.x, r.y, r.w, r.h}
+			ok := true
+			for k in 0 ..< 4 do ok &&= math.abs(got[k] - w.r[k]) <= 0.6
+			testing.expectf(t, ok, "%s #%s: got %v, want %v", c.name, w.id, got, w.r, loc = loc)
+		}
+	}
+}
+
+// `flex: 1` flexes from 0%, which in a column of auto height is the item's
+// content (whatever its own height), as every percentage basis there.
+@(test)
+flex_one_matches_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"auto_column", "#c{width:200px} #a{flex:1} #b{height:30px}", "c(a\"One\" b)", {{"c", {0, 0, 200, 50}}, {"a", {0, 0, 200, 20}}, {"b", {0, 20, 200, 30}}}},
+		{"two", "#r{flex-direction:row;align-items:flex-start} #a{flex:1} #b{flex:1} #h{height:60px}", "r(c(a(h) b\"to\"))", {{"r", {0, 0, 780, 80}}, {"c", {0, 0, 12.844, 80}}, {"a", {0, 0, 12.844, 60}}, {"h", {0, 0, 12.844, 60}}, {"b", {0, 60, 12.844, 20}}}},
+		{"own_height", "#n{flex:1;height:119px} #k{height:130px}", "n(k)", {{"n", {0, 0, 780, 130}}, {"k", {0, 0, 780, 130}}}},
+		{"min_height", "#n{flex:1;min-height:80px} #m{flex:1}", "n m\"box\"", {{"n", {0, 0, 780, 80}}, {"m", {0, 80, 780, 20}}}},
+		{"zero_min", "#n{flex:1;min-height:0} #k{height:40px}", "n(k)", {{"n", {0, 0, 780, 40}}, {"k", {0, 0, 780, 40}}}},
+		{"clipped", "#r{flex-direction:row;align-items:flex-start} #n{flex:1;overflow:hidden} #k{height:40px} #b{height:10px}", "r(c(n(k) b))", {{"r", {0, 0, 780, 50}}, {"c", {0, 0, 0, 50}}, {"n", {0, 0, 0, 40}}, {"k", {0, 0, 0, 40}}, {"b", {0, 40, 0, 10}}}},
+		{"calc_basis", "#r{flex-direction:row;align-items:flex-start} #n{flex:1 1 calc(10% + 5px)} #k{height:40px} #m{flex:1 1 50%}", "r(c(n(k) m\"box\"))", {{"r", {0, 0, 780, 60}}, {"c", {0, 0, 24.297, 60}}, {"n", {0, 0, 24.297, 40}}, {"k", {0, 0, 24.297, 40}}, {"m", {0, 40, 24.297, 20}}}},
+		{"definite", "#c{height:200px} #a{flex:1} #b{flex:3}", "c(a\"One\" b\"Two\")", {{"c", {0, 0, 780, 200}}, {"a", {0, 0, 780, 50}}, {"b", {0, 50, 780, 150}}}},
+		{"row", "#c{flex-direction:row;width:300px} #a{flex:1} #b{flex:2}", "c(a\"One\" b\"Two\")", {{"c", {0, 0, 300, 20}}, {"a", {0, 0, 100, 20}}, {"b", {100, 0, 200, 20}}}},
+		{"fit_row", "#o{align-items:flex-start} #c{flex-direction:row} #a{flex:1} #b{flex:2}", "o(c(a\"One\" b\"Two and more\"))", {{"o", {0, 0, 780, 40}}, {"c", {0, 0, 121.344, 40}}, {"a", {0, 0, 40.453, 40}}, {"b", {40.453, 0, 80.891, 40}}}},
+		{"nested_definite", "#c{height:200px} #a{flex:1} #x{flex:1} #y{height:30px}", "c(a(x y))", {{"c", {0, 0, 780, 200}}, {"a", {0, 0, 780, 200}}, {"x", {0, 0, 780, 170}}, {"y", {0, 170, 780, 30}}}},
+		{"ratio", "#c{width:100px} #a{flex:1;aspect-ratio:2}", "c(a)", {{"c", {0, 0, 100, 50}}, {"a", {0, 0, 100, 50}}}},
+		{"px_zero", "#r{flex-direction:row;align-items:flex-start} #n{flex:1 1 0px;overflow:hidden} #k{height:40px} #b{height:10px}", "r(c(n(k) b))", {{"r", {0, 0, 780, 10}}, {"c", {0, 0, 0, 10}}, {"n", {0, 0, 0, 0}}, {"k", {0, 0, 0, 0}}, {"b", {0, 0, 0, 10}}}},
+		{"wrapping", "#r{flex-direction:row;align-items:flex-start} #c{flex-wrap:wrap} #a{flex:1} #b{height:30px}", "r(c(a\"One\" b))", {{"r", {0, 0, 780, 50}}, {"c", {0, 0, 27.141, 50}}, {"a", {0, 0, 27.141, 20}}, {"b", {0, 20, 27.141, 30}}}},
+	})
+}
+
+// Percentages of a height that is not definite count as auto (gaps as 0), and
+// such a height does not stretch; one of a definite height resolves.
+@(test)
+percent_heights_of_an_auto_height_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"pct_height_auto_column", "#r{flex-direction:row;align-items:flex-start} #a{height:50%} #b{height:30px}", "r(w(a\"One\" b))", {{"r", {0, 0, 780, 50}}, {"w", {0, 0, 27.141, 50}}, {"a", {0, 0, 27.141, 20}}, {"b", {0, 20, 27.141, 30}}}},
+		{"pct_height_auto_row", "#o{flex-direction:row;align-items:flex-start} #a{height:50%} #b{height:60px}", "o(w(r(a\"One\" b)))", {{"o", {0, 0, 780, 80}}, {"w", {0, 0, 27.141, 80}}, {"r", {0, 0, 27.141, 80}}, {"a", {0, 0, 27.141, 20}}, {"b", {0, 20, 27.141, 60}}}},
+		{"pct_height_not_stretched", "#o{flex-direction:row;align-items:flex-start} #r{flex-direction:row} #a{height:50%} #b{height:60px}", "o(r(a\"One\" b))", {{"o", {0, 0, 780, 60}}, {"r", {0, 0, 27.141, 60}}, {"a", {0, 0, 27.141, 20}}, {"b", {27.141, 0, 0, 60}}}},
+		{"pct_max_height", "#r{flex-direction:row;align-items:flex-start} #a{height:57px;max-height:40%}", "r(w(a))", {{"r", {0, 0, 780, 57}}, {"w", {0, 0, 0, 57}}, {"a", {0, 0, 0, 57}}}},
+		{"pct_min_height", "#r{flex-direction:row;align-items:flex-start} #a{min-height:80%} #b{height:50px}", "r(w(a\"One\" b))", {{"r", {0, 0, 780, 70}}, {"w", {0, 0, 27.141, 70}}, {"a", {0, 0, 27.141, 20}}, {"b", {0, 20, 27.141, 50}}}},
+		{"pct_gap", "#r{flex-direction:row;align-items:flex-start} #w{gap:10%}", "r(w(a\"One\" b\"Two\"))", {{"r", {0, 0, 780, 40}}, {"w", {0, 0, 27.766, 40}}, {"a", {0, 0, 27.766, 20}}, {"b", {0, 20, 27.766, 20}}}},
+		{"pct_height_definite", "#w{height:200px} #a{height:50%} #b{max-height:10%;height:90px}", "w(a\"One\" b)", {{"w", {0, 0, 780, 200}}, {"a", {0, 0, 780, 100}}, {"b", {0, 100, 780, 20}}}},
+		{"pct_of_px_basis", "#r{flex-direction:row;align-items:flex-start} #n{flex:0 0 100px} #k{height:30%}", "r(w(n(k)))", {{"r", {0, 0, 780, 100}}, {"w", {0, 0, 0, 100}}, {"n", {0, 0, 0, 100}}, {"k", {0, 0, 0, 30}}}},
+	})
+}
+
+// Items flex from their size before min- and max-, and shrink by their content
+// box.
+@(test)
+flex_base_sizes_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"shrink_by_content_box", "#r{flex-direction:row;width:100px} #a{width:100px;padding:0 40px} #b{width:100px}", "r(a b)", {{"r", {0, 0, 100, 0}}, {"a", {0, 0, 83.328, 0}}, {"b", {83.328, 0, 16.672, 0}}}},
+		{"base_before_min", "#c{height:209px} #a{flex:1 1 auto;min-height:50px} #b{flex:1 1 100px}", "c(a b)", {{"c", {0, 0, 780, 209}}, {"a", {0, 0, 780, 54.5}}, {"b", {0, 54.5, 780, 154.5}}}},
+		{"base_before_max", "#r{flex-direction:row;width:60px} #a{max-width:50px} #b{width:40px} #k{width:200px;flex-shrink:0}", "r(a(k) b)", {{"r", {0, 0, 60, 0}}, {"a", {0, 0, 50, 0}}, {"k", {0, 0, 200, 0}}, {"b", {50, 0, 10, 0}}}},
+	})
+}
+
+// What an item adds to its container's minimum: the size it flexes from down a
+// column, its height whatever its min-height, its content however small its
+// min-width.
+@(test)
+minimum_contributions_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"column_basis_holds_ancestors", "#n{flex:0 0 30px} #k{flex:0 1 50px}", "n(k\"box\")", {{"n", {0, 0, 780, 50}}, {"k", {0, 0, 780, 50}}}},
+		{"height_over_min_height", "#n{flex:1 1 0px} #k{height:249px;min-height:64px}", "n(k)", {{"n", {0, 0, 780, 249}}, {"k", {0, 0, 780, 249}}}},
+		{"min_height_keeps_content", "#n{flex:0 0 30px} #a{min-height:9px}", "n(a\"One\" b\"Two\")", {{"n", {0, 0, 780, 40}}, {"a", {0, 0, 780, 20}}, {"b", {0, 20, 780, 20}}}},
+		{"min_width_keeps_content", "#r{flex-direction:row;width:98px} #a{min-width:10px}", "r(n(a\"a to incremental\") b\"wraps\")", {{"r", {0, 0, 98, 40}}, {"n", {0, 0, 77.469, 40}}, {"a", {0, 0, 77.469, 40}}, {"b", {77.469, 0, 40.562, 40}}}},
+		{"min_content_of_min_width", "#n{width:min-content} #a{min-width:41px} #b{min-width:196px}", "n(a(b\"a\"))", {{"n", {0, 0, 196, 20}}, {"a", {0, 0, 196, 20}}, {"b", {0, 0, 196, 20}}}},
+		{"no_shrink_basis", "#n{width:min-content} #r{flex-direction:row-reverse} #a{flex:0 0 30px}", "n(r(a))", {{"n", {0, 0, 30, 0}}, {"r", {0, 0, 30, 0}}, {"a", {0, 0, 30, 0}}}},
+		{"max_under_padding", "#o{align-items:flex-end} #a{max-width:11px;padding:3px 9px}", "o(w(a))", {{"o", {0, 0, 780, 6}}, {"w", {762, 0, 18, 6}}, {"a", {762, 0, 18, 6}}}},
+		{"negative_margins_and_gap", "#n{gap:5px} #b{margin:-6px}", "n(a b) z\"z\"", {{"n", {0, 0, 780, 0}}, {"a", {0, 0, 780, 0}}, {"b", {-6, -1, 792, 0}}, {"z", {0, 0, 780, 20}}}},
+	})
+}
+
+// In wrap-reverse the cross start is the end; space-around and -evenly that do
+// not fit fall back to the writing mode's start.
+@(test)
+reversed_lines_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"around_overflow", "#r{flex-direction:row-reverse;width:50px;justify-content:space-around;height:10px} #a{width:40px;flex-shrink:0} #b{width:40px;flex-shrink:0}", "r(a b)", {{"r", {0, 0, 50, 10}}, {"a", {40, 0, 40, 10}}, {"b", {0, 0, 40, 10}}}},
+		{"evenly_overflow", "#r{flex-direction:column-reverse;height:50px;justify-content:space-evenly} #a{height:40px;flex-shrink:0} #b{height:40px;flex-shrink:0}", "r(a b)", {{"r", {0, 0, 780, 50}}, {"a", {0, 40, 780, 40}}, {"b", {0, 0, 780, 40}}}},
+		{"wrap_reverse_items", "#r{flex-direction:row;flex-wrap:wrap-reverse;width:100px;height:100px;align-items:flex-start} #a{width:30px;height:20px} #b{width:30px;height:50px} #c{width:30px;height:10px;align-self:start}", "r(a b c)", {{"r", {0, 0, 100, 100}}, {"a", {0, 80, 30, 20}}, {"b", {30, 50, 30, 50}}, {"c", {60, 0, 30, 10}}}},
+		{"wrap_reverse_end", "#r{flex-direction:row;flex-wrap:wrap-reverse;width:100px;height:100px;align-items:flex-end} #a{width:30px;height:20px} #b{width:30px;height:50px}", "r(a b)", {{"r", {0, 0, 100, 100}}, {"a", {0, 0, 30, 20}}, {"b", {30, 0, 30, 50}}}},
+		{"wrap_reverse_stretch", "#r{flex-direction:row;flex-wrap:wrap-reverse;width:100px;height:100px} #a{width:30px;height:20px} #b{width:30px}", "r(a b)", {{"r", {0, 0, 100, 100}}, {"a", {0, 80, 30, 20}}, {"b", {30, 0, 30, 100}}}},
+		{"wrap_reverse_lines_start", "#r{flex-direction:row;flex-wrap:wrap-reverse;width:50px;height:100px;align-content:start} #a{width:40px;height:20px} #b{width:40px;height:30px}", "r(a b)", {{"r", {0, 0, 50, 100}}, {"a", {0, 30, 40, 20}}, {"b", {0, 0, 40, 30}}}},
+		{"wrap_reverse_lines_around", "#r{flex-direction:row;flex-wrap:wrap-reverse;width:50px;height:30px;align-content:space-around} #a{width:40px;height:25px} #b{width:40px;height:25px}", "r(a b)", {{"r", {0, 0, 50, 30}}, {"a", {0, 25, 40, 25}}, {"b", {0, 0, 40, 25}}}},
+	})
+}
+
+// A wrapping column fits its items to its width, is as tall as its lines at
+// least, and breaks them against its height within max-height, no item shorter
+// than its content.
+@(test)
+wrapping_columns_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"wrap_column_text", "#c{flex-wrap:wrap;width:109px}", "c(a\"incremental wraps wraps to box\")", {{"c", {0, 0, 109, 60}}, {"a", {0, 0, 109, 60}}}},
+		{"wrap_column_minimum", "#n{flex:0 0 30px} #c{flex-wrap:wrap}", "n(c(a\"One\" b\"Two\"))", {{"n", {0, 0, 780, 40}}, {"c", {0, 0, 780, 40}}, {"a", {0, 0, 780, 20}}, {"b", {0, 20, 780, 20}}}},
+		{"wrap_column_max_height", "#c{flex-wrap:wrap;height:194px;max-height:23px;width:200px}", "c(a\"One\" b\"Two\")", {{"c", {0, 0, 200, 23}}, {"a", {0, 0, 99.688, 20}}, {"b", {99.688, 0, 100.312, 20}}}},
+		{"wrap_column_automatic_minimum", "#c{flex-wrap:wrap;height:29px;width:200px} #a{height:13px} #b{flex:2}", "c(a b\"Two\")", {{"c", {0, 0, 200, 29}}, {"a", {0, 0, 86.125, 13}}, {"b", {86.125, 0, 113.875, 29}}}},
+		{"wrap_column_in_its_width", "#c{flex-wrap:wrap;height:70px;width:80px}", "c(a\"wraps to box to box\" b\"One\")", {{"c", {0, 0, 80, 70}}, {"a", {0, 0, 80, 40}}, {"b", {0, 40, 80, 20}}}},
+	})
+}
+
+// Percentage paddings add to a box sized by its content instead of taking the
+// content's room.
+@(test)
+percent_paddings_widen_fit_content_boxes :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"pct_padding_text", "#o{align-items:flex-start;width:400px} #a{padding:5%}", "o(a\"wraps\")", {{"o", {0, 0, 400, 60}}, {"a", {0, 0, 80.562, 60}}}},
+		{"pct_padding_row", "#r{flex-direction:row;width:400px} #a{padding:5%} #m{width:fit-content;padding:0 calc(5% - 3px)}", "r(a(b\"box\") m\"to\")", {{"r", {0, 0, 400, 60}}, {"a", {0, 0, 64.297, 60}}, {"b", {20, 20, 24.297, 20}}, {"m", {64.297, 0, 46.844, 60}}}},
+		{"pct_padding_max_content", "#o{width:400px} #a{padding:5%;width:max-content}", "o(a\"wraps\")", {{"o", {0, 0, 400, 60}}, {"a", {0, 0, 80.562, 60}}}},
+		{"pct_padding_absolute", "#o{position:relative;width:400px;height:90px} #a{padding:5%;position:absolute;left:9px;top:3px}", "o(a\"wraps\")", {{"o", {0, 0, 400, 90}}, {"a", {9, 3, 80.562, 60}}}},
+	})
+}
+
+// In right-to-left containers auto margins stay on their physical sides, and
+// between both insets the right one holds.
+@(test)
+rtl_margins_and_insets_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"rtl_auto_left", "#o{direction:rtl;width:300px} #a{margin-left:auto} #b{margin-right:auto} #c{width:50px;margin:0 5px 0 auto}", "o(a\"One\" b\"Two\" c)", {{"o", {0, 0, 300, 40}}, {"a", {272.859, 0, 27.141, 20}}, {"b", {0, 20, 27.766, 20}}, {"c", {245, 40, 50, 0}}}},
+		{"rtl_row_auto", "#o{direction:rtl;width:300px;flex-direction:row} #a{margin-right:auto} #b{margin-left:7px}", "o(a\"One\" b\"Two\" c\"Three\")", {{"o", {0, 0, 300, 20}}, {"a", {73.453, 0, 27.141, 20}}, {"b", {45.688, 0, 27.766, 20}}, {"c", {0, 0, 38.688, 20}}}},
+		{"rtl_both_insets", "#o{direction:rtl;width:300px;height:50px;position:relative} #a{position:absolute;left:10px;right:20px;width:100px;top:0}", "o(a\"One\")", {{"o", {0, 0, 300, 50}}, {"a", {180, 0, 100, 20}}}},
+	})
+}
+
+// A grid's own minimums: whole tracks along its height, no fr share in its
+// min-content width, nothing for an item that clips; percentage paddings and
+// margins of its items are of their areas.
+@(test)
+grid_minimums_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"grid_minimum_height", "#n{height:26px} #g{display:grid;grid-template-rows:50px minmax(min-content,90px)}", "n(g)", {{"n", {0, 0, 780, 26}}, {"g", {0, 0, 780, 140}}}},
+		{"grid_min_content_fr", "#g{display:grid;width:min-content;grid-template-columns:minmax(20px,1fr) 50px}", "g(a\"incremental\")", {{"g", {0, 0, 70, 20}}, {"a", {0, 0, 20, 20}}}},
+		{"grid_auto_fit_shrinks", "#n{align-items:flex-end;width:20px} #g{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}", "n(g(a\"incremental\"))", {{"n", {0, 0, 20, 20}}, {"g", {-40, 0, 60, 20}}, {"a", {-40, 0, 60, 20}}}},
+		{"grid_clipped_minimum", "#g{display:grid;width:50px} #a{overflow:hidden}", "g(a\"incremental\")", {{"g", {0, 0, 50, 20}}, {"a", {0, 0, 50, 20}}}},
+		{"grid_auto_fill_shrinks", "#r{flex-direction:row;width:123px} #g{display:grid;grid-template-columns:repeat(auto-fill,40px);width:209px}", "r(g(a b c d))", {{"r", {0, 0, 123, 0}}, {"g", {0, 0, 123, 0}}, {"a", {0, 0, 40, 0}}, {"b", {40, 0, 40, 0}}, {"c", {80, 0, 40, 0}}, {"d", {0, 0, 40, 0}}}},
+		{"grid_area_padding", "#g{display:grid;width:400px;grid-template-columns:100px 1fr} #a{padding:10%} #b{margin:10%}", "g(a b\"One\")", {{"g", {0, 0, 400, 80}}, {"a", {0, 0, 100, 80}}, {"b", {130, 30, 240, 20}}}},
+		{"grid_pct_min_width", "#g{display:grid;grid-template-columns:fit-content(60px)} #a{min-width:40%}", "g(a\"incremental\")", {{"g", {0, 0, 780, 20}}, {"a", {0, 0, 60, 20}}}},
+	})
+}
+
+// A reversed container's baseline is its item nearest the start's; auto margins
+// leave the baseline group; text may overflow below; wrap-reverse groups keep
+// to the line's end.
+@(test)
+baselines_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"baseline_row_reverse", "#g{flex-direction:row;align-items:baseline} #n{flex-direction:row-reverse;align-items:flex-start} #a{padding:9px} #b{padding:2px} #z{padding:30px}", "g(n(a\"box\" b\"to\") z\"z\")", {{"g", {0, 0, 780, 80}}, {"n", {0, 28, 59.141, 38}}, {"a", {16.844, 28, 42.297, 38}}, {"b", {0, 28, 16.844, 24}}, {"z", {59.141, 0, 67.734, 80}}}},
+		{"baseline_column_reverse", "#g{flex-direction:row;align-items:baseline} #n{flex-direction:column-reverse;align-items:flex-start} #a{padding:9px} #b{padding:2px} #z{padding:30px}", "g(n(a\"box\" b\"to\") z\"z\")", {{"g", {0, 0, 780, 90}}, {"n", {0, 28, 42.297, 62}}, {"a", {0, 52, 42.297, 38}}, {"b", {0, 28, 16.844, 24}}, {"z", {42.297, 0, 67.734, 80}}}},
+		{"baseline_auto_margin", "#g{flex-direction:row;align-items:baseline;height:60px} #a{margin:auto 0}", "g(a\"One\" b)", {{"g", {0, 0, 780, 60}}, {"a", {0, 20, 27.141, 20}}, {"b", {27.141, 0, 0, 0}}}},
+		{"baseline_overflowing", "#g{flex-direction:row;align-items:baseline} #a{height:0}", "g(a\"One\") z\"z\"", {{"g", {0, 0, 780, 0}}, {"a", {0, 0, 27.141, 0}}, {"z", {0, 0, 780, 20}}}},
+		{"baseline_wrap_reverse", "#g{flex-direction:row;flex-wrap:wrap-reverse;align-items:baseline;height:100px;width:200px} #a{padding:9px} #b{padding:2px}", "g(a\"box\" b\"to\")", {{"g", {0, 0, 200, 100}}, {"a", {0, 62, 42.297, 38}}, {"b", {42.297, 69, 16.844, 24}}}},
+	})
+}

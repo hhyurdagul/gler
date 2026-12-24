@@ -320,7 +320,11 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	case:           pos = parent_origin + mb
 	}
 	if stretch {
-		if auto_b, auto_a := margin_autos(b, axis); auto_b || auto_a do pos += auto_margin_shift(ui, cb, axis, room - size, auto_b, auto_a)
+		auto_b, auto_a := margin_autos(b, axis)
+		// Both insets and a size: the inset at the containing block's end
+		// side gives way (CSS 2.1 10.3.7).
+		if !auto_b && !auto_a && axis == 0 && ui.nodes[cb if cb != 0 else ui.root].style.text_dir == .Rtl do pos += room - size
+		if auto_b || auto_a do pos += auto_margin_shift(ui, cb, axis, room - size, auto_b, auto_a)
 	}
 	set_span(&ui.nodes[i].rect, axis, pos, size)
 }
