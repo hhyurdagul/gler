@@ -218,3 +218,19 @@ review_reply_many_spans :: proc(t: ^testing.T) {
 	testing.expectf(t, last.text == "w2999 " && .Clipped in last.states, "%v", last)
 	testing.expect(t, strings.contains(text, `span #code/span[0] "w0 " [0,`), text[:min(len(text), 300)])
 }
+
+// A window's title bar does not count among the rows its nodes' keys number,
+// in the tree as in what takes a key.
+@(test)
+review_reply_keys_skip_the_title_bar :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	ui.titlebar = sk.mount(ui, sk.row(id = "bar"))
+	mine := sk.mount(ui, sk.row(children = {sk.text("Mine")}))
+	nodes := sk.take_snapshot(ui, context.temp_allocator)
+	for n in nodes do if n.node == mine {
+		testing.expect_value(t, n.key, "window/row[0]")
+		return
+	}
+	testing.expect(t, false, "no such row")
+}

@@ -88,7 +88,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 			buf: [20]u8
 			child_key = strings.concatenate({key, "/", KIND_NAMES[kind], "[", strconv.write_int(buf[:], i64(counts[kind]), 10), "]"}, allocator)
 		}
-		counts[kind] += 1
+		if counts_in_key(ui, c, kind) do counts[kind] += 1
 		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator, spans)
 	}
 }
@@ -272,7 +272,7 @@ write_children :: proc(w: ^Tree_Writer, i: u32, at, level, left: int, is_hidden:
 			append(&w.path, strconv.write_int(buf[:], i64(counts[kind]), 10))
 			append(&w.path, "]")
 		}
-		counts[kind] += 1
+		if counts_in_key(ui, c, kind) do counts[kind] += 1
 		write_subtree(w, c, start, level, left, is_hidden || ui.nodes[c].style.display == .None)
 		resize(&w.path, end)
 	}
