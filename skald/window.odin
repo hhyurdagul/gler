@@ -144,15 +144,22 @@ window_open :: proc(ui: ^UI) -> string {
 // Puts `parts` (x, y, w, h in px) of the CPU backend's frame on the window;
 // false when that cannot be done now. On Wayland through shared memory
 // (window_shm_linux.odin), elsewhere through SDL, which makes the window's
-// surface again when its size changes.
+// surface again, empty, when its size changes: one without our mark gets the
+// whole frame.
 @(private)
 window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
+	MARK :: "skald.drawn"
 	w := &ui.window
 	if SDL.GetCurrentVideoDriver() == "wayland" {
 		if shown, handled := shm_blit(ui, c, parts); handled do return shown
 	}
 	surface := SDL.GetWindowSurface(w.os.handle)
 	if surface == nil || int(surface.w) < c.w || int(surface.h) < c.h do return false // resized meanwhile
+	parts, whole := parts, [1][4]int{{0, 0, c.w, c.h}}
+	if props := SDL.GetSurfaceProperties(surface); !SDL.GetBooleanProperty(props, MARK, false) {
+		_ = SDL.SetBooleanProperty(props, MARK, true)
+		parts = whole[:]
+	}
 	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
 	rects: [MAX_DAMAGE_RECTS + 1]SDL.Rect
 	for r, k in parts {
@@ -518,9 +525,10 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
 			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
 		case:
+			had := len(ui.events) // (posts and timers held back for this turn, next_events)
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
-			if len(ui.events) > 0 { // the app handles them before the next event acts
+			if len(ui.events) > had { // the app handles them before the next event acts
 				next: SDL.Event
 				if !ui.altgr || SDL.PeepEvents(&next, 1, .PEEKEVENT, .FIRST, .LAST) != 1 || next.type != .TEXT_INPUT do break drain
 			}
@@ -640,6 +648,9 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		text := string(e.edit.text)
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED:
+		// SDL emptied the surface CPU frames go to, also when the window has
+		// its old size again by now.
+		if w.backend == .Cpu do w.needs_redraw = true
 		window_sync_size(ui)
 		record_size(ui)
 	case .SYSTEM_THEME_CHANGED:

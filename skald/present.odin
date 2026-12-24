@@ -122,6 +122,7 @@ cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
 	if c.w != size.x || c.h != size.y {
 		raster.destroy_canvas(c, ui.allocator)
 		c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
+		if c.w == 0 do return false // no memory for it now
 	}
 	// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
 	// (none: the screen must show the frame again).

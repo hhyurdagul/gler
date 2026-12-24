@@ -176,15 +176,13 @@ poly :: proc(ctx: ^Ctx, pts: [][2]f32, xf: raster.Affine) {
 // of no length or one too fine for the line: more than MAX_DASHES.
 @(private)
 dash_polyline :: proc(ctx: ^Ctx, pts: [][2]f32, corners: []bool, closed: bool, st: ^Style, hw: f32, xf: raster.Affine, tol: f32) -> bool {
-	pattern := st.dash
-	if len(pattern) % 2 == 1 {
-		p := make([]f32, 2 * len(pattern), context.temp_allocator)
-		copy(p, pattern)
-		copy(p[len(pattern):], pattern)
-		pattern = p
+	// One with an odd number of lengths goes round twice before it repeats.
+	at :: #force_inline proc(dash: []f32, k: int) -> f32 {
+		return dash[k if k < len(dash) else k - len(dash)]
 	}
+	count := len(st.dash) * (1 + len(st.dash) % 2)
 	sum: f32
-	for x in pattern do sum += x
+	for k in 0 ..< count do sum += at(st.dash, k)
 	if !(sum > 0) do return false
 	n := len(pts)
 	segs := n if closed else n - 1
@@ -193,20 +191,21 @@ dash_polyline :: proc(ctx: ^Ctx, pts: [][2]f32, corners: []bool, closed: bool, s
 		d := pts[(k + 1) % n] - pts[k]
 		total += math.sqrt(d.x * d.x + d.y * d.y)
 	}
-	if !(total / sum * f32(len(pattern)) < MAX_DASHES) do return false
+	if !(total / sum * f32(count) < MAX_DASHES) do return false
 	phase := st.dash_offset - sum * math.floor(st.dash_offset / sum)
 	idx := 0
-	for phase >= pattern[idx] {
-		phase -= pattern[idx]
-		idx = (idx + 1) % len(pattern)
+	for phase > 0 && phase >= at(st.dash, idx) { // (at 0 a dash of no length is a dot)
+		phase -= at(st.dash, idx)
+		idx = (idx + 1) % count
 	}
-	rem := pattern[idx] - phase
+	rem := at(st.dash, idx) - phase
 	on := idx % 2 == 0
-	dash := make([dynamic][2]f32, 0, 8, context.temp_allocator)
-	flags := make([dynamic]bool, 0, 8, context.temp_allocator)
+	dash, flags := &ctx.dash_pts, &ctx.dash_flags
+	clear(dash)
+	clear(flags)
 	if on {
-		append(&dash, pts[0])
-		append(&flags, true)
+		append(dash, pts[0])
+		append(flags, true)
 	}
 	emit :: proc(ctx: ^Ctx, dash: ^[dynamic][2]f32, flags: ^[dynamic]bool, st: ^Style, hw: f32, xf: raster.Affine, tol: f32, dir: [2]f32) {
 		// Points in a row may meet where a dash ends at a vertex.
@@ -229,25 +228,22 @@ dash_polyline :: proc(ctx: ^Ctx, pts: [][2]f32, corners: []bool, closed: bool, s
 		for l - pos > rem {
 			pos += rem
 			p := a + dir * pos
-			if on {
-				append(&dash, p)
-				append(&flags, false)
-				emit(ctx, &dash, &flags, st, hw, xf, tol, dir)
-			} else {
-				append(&dash, p)
-				append(&flags, false)
-			}
+			append(dash, p)
+			append(flags, false)
+			if on do emit(ctx, dash, flags, st, hw, xf, tol, dir)
+			ctx.dashes += 1
+			if ctx.dashes > MAX_ALL_DASHES do ctx.stopped = true
 			if ctx.stopped do return true
 			on = !on
-			idx = (idx + 1) % len(pattern)
-			rem = pattern[idx]
+			idx = (idx + 1) % count
+			rem = at(st.dash, idx)
 		}
 		rem -= l - pos
 		if on {
-			append(&dash, b)
-			append(&flags, corners[(k + 1) % n])
+			append(dash, b)
+			append(flags, corners[(k + 1) % n])
 		}
 	}
-	if on && len(dash) > 0 do emit(ctx, &dash, &flags, st, hw, xf, tol, unit(pts[segs % n] - pts[segs - 1]))
+	if on && len(dash) > 0 do emit(ctx, dash, flags, st, hw, xf, tol, unit(pts[segs % n] - pts[segs - 1]))
 	return true
 }

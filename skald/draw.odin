@@ -259,8 +259,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 			b := f.bounds
 			if f.filters != nil && b.w > 0 {
 				// The filters' reach: blurs and shadows go past what was drawn.
-				r := raster.filter_reach(f.filters)
-				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
+				b = reached(b, raster.filter_reach(f.filters), Rect{0, 0, f32(w), f32(h)})
 			}
 			if raster.is_mask_op(f.blend) && len(frames) > 0 {
 				// It changes what is under it everywhere that was drawn.
@@ -290,6 +289,16 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 			raster.fill_polygon(canvas, d.edges, d.evenodd, d.color, d.opacity)
 		}
 	}
+}
+
+// `r` grown by `reach` (left, top, right, bottom) within `within`: by its
+// edges, not its size, which a huge reach on one side (a drop-shadow far
+// off) would round the other side's edge into.
+@(private)
+reached :: proc(r: Rect, reach: [4]f32, within: Rect) -> Rect {
+	x0, y0 := max(r.x - reach[0], within.x), max(r.y - reach[1], within.y)
+	x1, y1 := min(r.x + r.w + reach[2], within.x + within.w), min(r.y + r.h + reach[3], within.y + within.h)
+	return Rect{x0, y0, max(0, x1 - x0), max(0, y1 - y0)}
 }
 
 // The window pixels a drawing command can touch through transform `xf`,

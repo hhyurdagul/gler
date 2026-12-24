@@ -436,6 +436,7 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for o, k in p.positions.items do if m.positions[k] do for off in o do calc_mark(calcs, off.len)
 	calc_mark_parsed(ui, calcs)
+	calcs_mark_lists(ui, calcs)
 	calc_sweep(ui, calcs)
 	pool_sweep(&p.filters, m.filters, ui.allocator)
 	pool_sweep(&p.transforms, m.transforms, ui.allocator)
@@ -444,6 +445,36 @@ pools_sweep :: proc(ui: ^UI) {
 	pool_sweep(&p.decorations, m.decorations, ui.allocator)
 	pool_sweep(&p.radii, m.radii, ui.allocator)
 	pool_sweep(&p.positions, m.positions, ui.allocator)
+}
+
+// Marks the computed expressions in the UI's lists: those with container
+// units (cq_bg_list and the like) hold what they came to. Every list's, in
+// use or not: one not swept yet is found again by its contents.
+@(private)
+calcs_mark_lists :: proc(ui: ^UI, calcs: []bool) {
+	if !ui.container_queries.units do return
+	for l in ui.bg_lists {
+		for sz in l.sizes {
+			calc_mark(calcs, sz.w)
+			calc_mark(calcs, sz.h)
+		}
+		for pos in l.positions do for o in pos do calc_mark(calcs, o.len)
+		for im in l.images {
+			for r in im.radii do calc_mark(calcs, r)
+			for o in im.at do calc_mark(calcs, o.len)
+			for st in im.stops do calc_mark(calcs, st.pos)
+		}
+	}
+	for sh in ui.clip_shapes {
+		for l in sh.v do calc_mark(calcs, l)
+		for c in sh.radius do for l in c do calc_mark(calcs, l)
+		for o in sh.at do calc_mark(calcs, o.len)
+		for pt in sh.points do for l in pt do calc_mark(calcs, l)
+	}
+	for l in ui.grid_lists do for tracks in ([][]Grid_Track{l.tracks, l.auto_tracks}) do for tr in tracks {
+		calc_mark(calcs, tr.min.len)
+		calc_mark(calcs, tr.max.len)
+	}
 }
 
 // Records in use in the UI's pools (garbage not swept yet included), for

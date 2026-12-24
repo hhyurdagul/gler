@@ -220,7 +220,7 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	im := bg_images(ui, s.border_image)[0]
 	o := bi_outsets(ui, s) * scale
 	sizes := style_border_image(ui, s)
-	area := Rect{r.x - o[3], r.y - o[0], r.w + o[1] + o[3], r.h + o[0] + o[2]}
+	area := snap(Rect{r.x - o[3], r.y - o[0], r.w + o[1] + o[3], r.h + o[0] + o[2]})
 	if area.w <= 0 || area.h <= 0 do return true
 	// The image's own space: a url image's pixels, a gradient over the area.
 	img: ^raster.Image
@@ -256,13 +256,20 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 
 	sx := [4]f32{0, slice[3], size.x - slice[1], size.x}
 	sy := [4]f32{0, slice[0], size.y - slice[2], size.y}
-	dx := [4]f32{area.x, area.x + w[3], area.x + area.w - w[1], area.x + area.w}
-	dy := [4]f32{area.y, area.y + w[0], area.y + area.h - w[2], area.y + area.h}
+	// The pieces meet on whole px, as Chromium snaps them (down, from 64ths; two edges
+	// anti-aliased on one pixel would leave a seam of what is below).
+	cuts :: proc(at, span, before, after: f32) -> [4]f32 {
+		b, a := math.floor(before + 1.0 / 128), math.floor(after + 1.0 / 128)
+		if before + after >= span do return {at, at + min(b, span), at + min(b, span), at + span}
+		return {at, at + b, at + span - a, at + span}
+	}
+	dx, dy := cuts(area.x, area.w, w[3], w[1]), cuts(area.y, area.h, w[0], w[2])
 	ratio :: proc(a, b: f32) -> f32 {return a / b if b > 0 else 0}
 	// An edge's tiles keep the slice's aspect at the edge's width; the
 	// middle scales by the top (else bottom) and left (else right) edges.
-	kx_mid := ratio(w[0], slice[0]) if ratio(w[0], slice[0]) > 0 else ratio(w[2], slice[2])
-	ky_mid := ratio(w[3], slice[3]) if ratio(w[3], slice[3]) > 0 else ratio(w[1], slice[1])
+	kx_mid, ky_mid := ratio(dy[1] - dy[0], slice[0]), ratio(dx[1] - dx[0], slice[3])
+	if kx_mid <= 0 do kx_mid = ratio(dy[3] - dy[2], slice[2])
+	if ky_mid <= 0 do ky_mid = ratio(dx[3] - dx[2], slice[1])
 	rep := s.border_image_repeat
 	for cy in 0 ..< 3 do for cx in 0 ..< 3 {
 		if cx == 1 && cy == 1 && !sizes.slice.fill do continue
@@ -303,10 +310,15 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 			}
 			// The gradient maps onto the tile by p' = e + k p; the visible
 			// part is the mask, in destination space (no transform: an
-			// anisotropic one would blur the edges' anti-aliasing).
+			// anisotropic one would blur the edges' anti-aliasing), its
+			// sides on whole px so tiles that touch meet without a seam.
 			k := [2]f32{t.w / src.w, t.h / src.h}
 			e := [2]f32{t.x - src.x * k.x, t.y - src.y * k.y}
 			whole := Rect{e.x, e.y, size.x * k.x, size.y * k.y}
+			whole_px := snap(vis)
+			if modes.x != .Space do vis.x, vis.w = whole_px.x, whole_px.w
+			if modes.y != .Space do vis.y, vis.h = whole_px.y, whole_px.h
+			if vis.w <= 0 || vis.h <= 0 do continue
 			from := len(out)
 			paint_gradient(ui, s, im, {0, 0, size.x, size.y}, vis, {}, {}, opacity, scale, out)
 			// Its geometry is tile-relative: centers scale by k, directions

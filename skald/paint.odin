@@ -50,25 +50,31 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	layers := scope_layers(ui, c)
 	backdrop := s.backdrop_filter != 0 && s.visibility == .Visible
 	masked := s.clip_path != 0 || has_mask(ui, s)
-	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked
-	if c != ui.root do for l in layers do group ||= ui.nodes[l].style.blend != .Normal
+	blends := false
+	if c != ui.root do for l in layers do blends ||= ui.nodes[l].style.blend != .Normal
+	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked || blends
 	at := len(out)
-	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale)})
 	prev := ps.xf
+	own := raster.affine_mul(prev, node_matrix(ui, c, scale)) if is_transformed(ui, s) else prev
+	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale, own)})
 	if backdrop {
 		// The backdrop, filtered, under the box (under its transform).
-		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		set_xf(out, ps, own)
 		lr := ui.nodes[c].rect
-		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale)})
+		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale, own)})
 		set_xf(out, ps, prev)
 	}
+	// (What blends inside does so with the content, not the filtered backdrop.)
+	content := len(out)
+	if backdrop && blends do append(out, Draw_Group{opacity = 1})
 	neg := negative_layers(ui, layers)
 	paint_node(ui, c, 1, scale, out, ps, layers[:neg])
 	for l in layers[neg:] do paint_layer(ui, l, scale, out, ps)
+	if backdrop && blends do end_group(out, content)
 	if masked {
 		// The mask the group's content is multiplied by (under the box's transform).
 		append(out, Draw_Mask{})
-		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		set_xf(out, ps, own)
 		paint_mask(ui, c, s, scale, out)
 		set_xf(out, ps, prev)
 	}
@@ -283,11 +289,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if border_image do has_border = false
 	if seen && s.shadows != 0 do paint_shadows(ui, s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
-	// with the fill when there are no images, the color fills the border box
+	// with the fill when there are none, the color fills the border box
 	// and the border covers its whole ring, so they meet without a seam).
 	images := seen && has_bg_images(ui, s)
 	color_box := bg_color_box(ui, s)
-	split := images || color_box != .Border_Box || (s.background[3] > 0 && has_border && !hides_fill(border, s.border_colors, styles))
+	split := images || border_image || color_box != .Border_Box || (s.background[3] > 0 && has_border && !hides_fill(border, s.border_colors, styles))
 	if seen && !split && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, fill = s.background, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
@@ -371,10 +377,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 paint_outline :: proc(s: ^Style, r: Rect, radii: raster.Radii, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.outline_width <= 0 || s.outline_color[3] == 0 do return
 	w := max(1, math.floor(s.outline_width * scale))
-	grow := s.outline_offset * scale + w
-	ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
+	// (A negative offset leaves both lines, twice the width, on each axis.)
+	grow := [2]f32{max(s.outline_offset * scale + w, w - r.w / 2), max(s.outline_offset * scale + w, w - r.h / 2)}
+	ring := snap(Rect{r.x - grow.x, r.y - grow.y, r.w + 2 * grow.x, r.h + 2 * grow.y})
 	ring_radii: raster.Radii
-	for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow)
+	for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow[a])
 	ls := line_style(s.outline_style)
 	append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 }
@@ -601,7 +608,9 @@ hides_fill :: proc(border: [4]f32, colors: [4]Color, styles: [4]raster.Line_Styl
 }
 
 // The border radii of a box w × h (logical px) styled `s`: % of the width
-// for x, of the height for y.
+// for x, of the height for y, scaled down where corners would overlap. (Here
+// only: the radii of a box inside it can be longer than its sides, their
+// ellipses cut by the side across.)
 @(private)
 box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
 	if s.radius == 0 do return {}
@@ -610,7 +619,7 @@ box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
 		out[k].x, _ = resolve(ui, c[0], w)
 		out[k].y, _ = resolve(ui, c[1], h)
 	}
-	return out
+	return raster.clamp_radii(out, w, h)
 }
 
 // The outer (`inset` false: under the background) or inset (over it, inside
@@ -632,11 +641,11 @@ paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: 
 		if inset {
 			d.box, d.box_radii = pad, pad_radii
 			d.shape = Rect{pad.x + off.x + spread, pad.y + off.y + spread, pad.w - 2 * spread, pad.h - 2 * spread}
-			for c, j in pad_radii do for v, a in c do d.radii[j][a] = max(0, v - spread)
+			d.radii = raster.outset_radii(pad_radii, -spread)
 		} else {
 			d.box, d.box_radii = r, radii
 			d.shape = Rect{r.x + off.x - spread, r.y + off.y - spread, r.w + 2 * spread, r.h + 2 * spread}
-			for c, j in radii do for v, a in c do d.radii[j][a] = max(0, v + spread) if v > 0 else 0
+			d.radii = raster.outset_radii(radii, spread)
 		}
 		append(out, d)
 	}

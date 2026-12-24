@@ -969,7 +969,7 @@ bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, box: Bg_Box) -> (r: R
 	if box == .Margin_Box {
 		m := e[MARGIN]
 		r = Rect{r.x - m[3], r.y - m[0], r.w + m[1] + m[3], r.h + m[0] + m[2]}
-		radii = raster.inset_radii(radii, -m)
+		radii = raster.outset_radii(radii, m)
 		return
 	}
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
@@ -1030,8 +1030,14 @@ paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, r: Rect, rad
 paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, default_origin: Bg_Box, out: ^[dynamic]Draw_Cmd) {
 	im := bg_images(ui, s.bg_image)[k]
 	if im.kind == .None do return
-	area, _ := bg_box(ui, lr, s, e, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
-	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
+	origin_box := list_at(bg_boxes(ui, s.bg_origin, default_origin), k)
+	area, _ := bg_box(ui, lr, s, e, origin_box)
+	painted, _ := paint_box(r, radii, border, e[PADDING], scale, origin_box) // `area` as painted: on whole px
+	// (Under a transform `fixed` is `scroll`: CSS Transforms 1, section 3.)
+	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed && ui.paint_ps.xf == raster.IDENTITY {
+		area = Rect{0, 0, ui.size.x, ui.size.y}
+		painted = scaled(area, scale)
+	}
 	clip, clip_radii := paint_box(r, radii, border, e[PADDING], scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 	if clip.w <= 0 || clip.h <= 0 do return
 	img: ^raster.Image
@@ -1081,6 +1087,10 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	if counts[0] * counts[1] > 4096 do return // (each count is at most 4096: no overflow)
 	for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
 		t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
+		// A tile as large as its box is painted as the box is: where that
+		// was rounded up, the next tile's start would show at its edge.
+		if tile.x == area.w && origin.x == area.x do t.x, t.w = painted.x, painted.w
+		if tile.y == area.h && origin.y == area.y do t.y, t.h = painted.y, painted.h
 		if im.kind == .Url {
 			append(out, Draw_Image{image = drawn_image(ui, img, t, s), dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
 		} else {
@@ -1111,6 +1121,10 @@ bg_tile_size :: proc(ui: ^UI, s: ^Style, sz: Bg_Size, area: Rect, natural: [2]f3
 	}
 	return {}
 }
+
+// The radius (px) a radial gradient of no size is drawn with.
+@(private)
+TINY_RADIUS :: 1.0 / 65536
 
 // A gradient in tile `t` (physical px): geometry and stops resolved.
 @(private)
@@ -1156,7 +1170,18 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 		} else if im.extent == .Closest_Corner || im.extent == .Farthest_Corner {
 			r *= math.SQRT_TWO // an ellipse through the corner, the sides' ratio
 		}
-		if r.x <= 0 || r.y <= 0 do return
+		// A shape of no width or height is a tiny one, as tall or wide as can
+		// be when only one side is nothing (CSS Images 3): the last color all
+		// over, but for stops at lengths. (The center moves a hair off any
+		// pixel's, where the first color would show.)
+		if !(r.x > 0) || !(r.y > 0) {
+			switch {
+			case r.x <= 0 && (r.y <= 0 || im.circle): r = {TINY_RADIUS, TINY_RADIUS}
+			case r.x <= 0:                            r = {TINY_RADIUS, 1e30}
+			case:                                     r = {1e30, TINY_RADIUS}
+			}
+			center += 1.0 / 4096
+		}
 		length = r.x
 		geom = {center.x, center.y, 1 / r.x, 1 / r.y}
 	case .Conic:
@@ -1167,8 +1192,21 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	}
 	stops := resolve_stops(ui, s, im, length, scale)
 	if len(stops) < 2 do return
+	repeating := im.repeating
+	first, last := stops[0], stops[len(stops) - 1]
+	if period := last.pos - first.pos; repeating && (period <= 0 || (im.kind != .Conic && period * length < 1.0 / 16)) {
+		// Nothing to repeat is the last color all over; a period too fine to
+		// draw is the average (CSS Images 3).
+		repeating = false
+		color := last.color
+		if period > 0 {
+			color = 0
+			for st, k in stops[1:] do color += (st.color + stops[k].color) / 2 * ((st.pos - stops[k].pos) / period)
+		}
+		for &st in stops do st.color = color
+	}
 	kinds := [Bg_Image_Kind]raster.Gradient_Kind{.None = .Linear, .Url = .Linear, .Linear = .Linear, .Radial = .Radial, .Conic = .Conic}
-	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = im.repeating, opacity = opacity, space = im.space})
+	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = repeating, opacity = opacity, space = im.space})
 }
 
 // The color spaces (color.odin) of raster.Gradient_Space.
@@ -1284,13 +1322,23 @@ resolve_stops :: proc(ui: ^UI, s: ^Style, im: Bg_Image, length, scale: f32) -> [
 		p0, p1 := pos[prev], pos[k]
 		if len(out) == 0 || out[len(out) - 1] != {x, p0} do append(&out, raster.Gradient_Stop{x, p0})
 		if k - prev == 2 && p1 > p0 {
-			// A hint at hh between them: the color is halfway at hh, on the
-			// curve t^(log 0.5 / log hh), approximated by 7 inner stops.
-			hh := clamp((pos[k - 1] - p0) / (p1 - p0), 0.001, 0.999)
-			e := math.ln(f32(0.5)) / math.ln(hh)
-			for m in 1 ..= 7 {
-				t := f32(m) / 8
-				append(&out, raster.Gradient_Stop{x + (y - x) * math.pow(t, e), p0 + (p1 - p0) * t})
+			// A hint between them: the color is halfway at it, on the curve
+			// t^(log 0.5 / log hint). Nine inner stops, closer together on
+			// the longer side, where the curve turns; at an end, a sharp edge.
+			to_hint := clamp((pos[k - 1] - p0) / (p1 - p0), 0, 1)
+			if to_hint == 0 || to_hint == 1 {
+				append(&out, raster.Gradient_Stop{y if to_hint == 0 else x, p0 if to_hint == 0 else p1})
+			} else {
+				e := math.ln(f32(0.5)) / math.ln(to_hint)
+				for m in 0 ..< 9 {
+					t: f32
+					if to_hint > 0.5 {
+						t = to_hint * f32(7 + m) / 13 if m < 7 else to_hint + (1 - to_hint) * f32(m - 6) / 3
+					} else {
+						t = to_hint * f32(m + 1) / 3 if m < 2 else to_hint + (1 - to_hint) * f32(m - 2) / 13
+					}
+					append(&out, raster.Gradient_Stop{x + (y - x) * math.pow(t, e), p0 + (p1 - p0) * t})
+				}
 			}
 		}
 		append(&out, raster.Gradient_Stop{y, p1})

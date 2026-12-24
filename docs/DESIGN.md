@@ -93,7 +93,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
-| `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen, false when it cannot now (the frame is shown whole later) |
+| `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen (all of it where the screen's own buffer is new); false when it cannot now: the frame is shown whole later |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
@@ -555,17 +555,17 @@ been run.
   `raster.vector_raster`: the SVG drawn again at that size, its viewBox
   mapped by preserveAspectRatio, with the node's CSS `color` as
   `currentColor` (Chromium's `<img>` paints it black; the natural raster
-  is drawn black too). Sizes go in buckets, exact up to 64 px and past
-  that rounded up to 16 steps per doubling (drawn at most 1/16 smaller,
+  is drawn black too). The longer side goes in buckets, exact up to 64 px
+  and past that rounded up to 16 steps per doubling, the other keeping
+  the shape (drawn at most 1/16 smaller,
   bilinearly, below the mip bias: no mip chain), so a size that animates
-  draws the SVG again every 1/16. Each image keeps up to 4 rasters
-  (`VECTOR_RASTERS`, by size and, for an SVG that paints with
-  `currentColor`, color), each a `raster.Image` of its own (its own
-  version and GPU slot or texture) made with the UI's allocator; one is
-  replaced only when neither this paint nor the one before drew it (the
-  last draw list may point to it; `UI.paints` counts paints), and with
-  none free the image shows its natural raster, scaled. Under a CSS
-  transform that shrinks it, a raster is sampled from its own mip chain.
+  draws the SVG again every 1/16. Each image keeps a raster per size (and,
+  for an SVG that paints with `currentColor`, color) it shows at, each a
+  `raster.Image` of its own (its own version and GPU slot or texture) made
+  with the UI's allocator; one goes for a new one only when neither this
+  paint nor the one before drew it (the last draw list may point to it;
+  `UI.paints` counts paints), and at most 4 (`VECTOR_RASTERS`) stay with
+  such ones among them. Under a CSS transform that shrinks it, a raster is sampled from its own mip chain.
   The drawing: an XML reader (elements and attributes; malformed XML is an
   error, as in a browser; entities other than the predefined ones are not
   expanded), properties from presentation attributes and the `style`
@@ -2210,8 +2210,8 @@ size. Outlines are border-only rects painted after the node's children.
   dots, double lines and the 3D styles with Chromium's geometry and colors;
   uniform solid borders keep the plain path.
 - Shadows: a rounded box blurred by a Gaussian, computed per pixel in
-  closed form (erf across, 4 samples down within 3 sigma, the quadrant's
-  corner radius: Evan Wallace's approximation), the same code in
+  closed form (erf across between the box's edges, 4 samples down within
+  3 sigma, after Evan Wallace), the same code in
   `raster.blurred_box` and the shader. Outer shadows multiply by one minus
   the border box's coverage, inset ones by the padding box's; the ink rect
   grows by a shadow's reach so culling keeps it.

@@ -15,18 +15,22 @@ import raster "../../raster"
 // drawn (a `use` draws what it references again), `use` nested
 // MAX_USE_DEPTH deep (one that references itself is not drawn), MAX_LAYERS
 // layers open at once (deeper groups multiply their opacity into what they
-// draw), MAX_EDGES edges, MAX_FILL_PX px filled and MAX_EDGE_WORK px of
-// edges (the rows and columns each spans) in all; past a limit the rest is
-// not drawn. A detailed illustration (600 elements, 14,000 edges) drawn at
-// 2048 px fills a fifth of MAX_FILL_PX and does a 50th of the edge work.
+// draw), MAX_READ bytes of attributes read (a `use` reads those of what it
+// draws again), MAX_EDGES edges, MAX_ALL_DASHES dashes, MAX_FILL_PX px filled
+// and MAX_EDGE_WORK px of edges (the rows and columns each spans) in all;
+// past a limit the rest is not drawn. A detailed illustration (600 elements,
+// 14,000 edges) drawn at 2048 px fills a fifth of MAX_FILL_PX and does a
+// 50th of the edge work.
 
 MAX_DRAWN :: 1 << 16
 MAX_USE_DEPTH :: 16
 MAX_LAYERS :: 8
+MAX_READ :: 1 << 26
 MAX_EDGES :: 1 << 22
 MAX_FILL_PX :: 1 << 27
 MAX_EDGE_WORK :: 1 << 24
-MAX_DASHES :: 1 << 16
+MAX_DASHES :: 1 << 16 // of one subpath
+MAX_ALL_DASHES :: 1 << 21
 MAX_GRADIENT_LINKS :: 16
 
 // How far from the image (device px) a shape's points are kept.
@@ -45,6 +49,8 @@ Ctx :: struct {
 	color:      [4]u8,
 	uses_color: bool,
 	drawn:      int,
+	read:       int, // bytes of attributes (read_attrs)
+	dashes:     int,
 	edges:      int,
 	fill_px:    int,
 	edge_work:  int,
@@ -59,6 +65,22 @@ Ctx :: struct {
 	pts:        [dynamic][2]f32,
 	corners:    [dynamic]bool,
 	poly:       [dynamic][2]f32,
+	dash_pts:   [dynamic][2]f32,
+	dash_flags: [dynamic]bool,
+	shape:      Shape,
+}
+
+// Counts element `e`'s attributes as read once more. Every path of the
+// drawing that parses them does first: what a small file can repeat (a `use`
+// of a long path, shapes sharing a gradient) is bounded by them. False past
+// MAX_READ (the drawing stops).
+@(private)
+read_attrs :: proc(ctx: ^Ctx, e: ^Element) -> bool {
+	n := 16
+	for a in e.attrs do n += 16 + len(a.name) + len(a.value)
+	ctx.read += n
+	if ctx.read > MAX_READ do ctx.stopped = true
+	return !ctx.stopped
 }
 
 // Elements drawn only through a reference, or not at all (out of scope:
@@ -141,7 +163,7 @@ draw_element :: proc(ctx: ^Ctx, i: i32, parent: ^Style, xf: raster.Affine, vp: [
 		return
 	}
 	e := &ctx.doc.elements[i]
-	if is_skipped(e.name) do return
+	if is_skipped(e.name) || !read_attrs(ctx, e) do return
 	st := element_style(e, parent, vp)
 	if st.display_none do return
 	m := xf
@@ -158,19 +180,20 @@ draw_element :: proc(ctx: ^Ctx, i: i32, parent: ^Style, xf: raster.Affine, vp: [
 	case "use":
 		draw_use(ctx, i, &st, m, vp)
 	case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
-		if st.hidden do return
-		sh := shape_of(e, vp)
-		if len(sh.segs) == 0 do return
 		painted := int(st.fill.kind != .None) + int(st.stroke.kind != .None && st.stroke_width > 0)
+		if st.hidden || painted == 0 do return
+		sh := &ctx.shape
+		shape_of(sh, e, vp)
+		if len(sh.segs) == 0 do return
 		// One paint cannot overlap itself: its opacity goes into it.
 		if painted <= 1 {
 			saved := ctx.alpha
 			ctx.alpha *= st.opacity
-			draw_shape(ctx, &sh, &st, m, vp)
+			draw_shape(ctx, sh, &st, m, vp)
 			ctx.alpha = saved
 		} else {
 			g := begin_group(ctx, st.opacity)
-			draw_shape(ctx, &sh, &st, m, vp)
+			draw_shape(ctx, sh, &st, m, vp)
 			end_group(ctx, g, st.opacity)
 		}
 	}
@@ -291,6 +314,7 @@ draw_use :: proc(ctx: ^Ctx, i: i32, st: ^Style, xf: raster.Affine, vp: [2]f32) {
 	t := &ctx.doc.elements[target]
 	if t.name == "symbol" || t.name == "svg" {
 		ctx.drawn += 1
+		if !read_attrs(ctx, t) do return
 		tst := element_style(t, st, vp)
 		if tst.display_none do return
 		// The use's width and height, else the symbol's, else 100%.
@@ -308,10 +332,11 @@ draw_use :: proc(ctx: ^Ctx, i: i32, st: ^Style, xf: raster.Affine, vp: [2]f32) {
 	end_group(ctx, g, st.opacity)
 }
 
-// The geometry of a basic shape or path element, in user units.
+// The geometry of a basic shape or path element, in user units, into `sh`
+// (what it held goes).
 @(private)
-shape_of :: proc(e: ^Element, vp: [2]f32) -> Shape {
-	sh := shape_make()
+shape_of :: proc(sh: ^Shape, e: ^Element, vp: [2]f32) {
+	shape_clear(sh)
 	num :: proc(e: ^Element, name: string, ref: f32) -> (l: f32, ok: bool) {
 		v := attr(e, name) or_return
 		return parse_length(v, ref)
@@ -323,11 +348,11 @@ shape_of :: proc(e: ^Element, vp: [2]f32) -> Shape {
 	diag := diagonal(vp)
 	switch e.name {
 	case "path":
-		if d, ok := attr(e, "d"); ok do parse_path_data(&sh, d)
+		if d, ok := attr(e, "d"); ok do parse_path_data(sh, d)
 	case "rect":
 		x, y := get(e, "x", vp.x), get(e, "y", vp.y)
 		w, h := get(e, "width", vp.x), get(e, "height", vp.y)
-		if !(w > 0) || !(h > 0) do return sh
+		if !(w > 0) || !(h > 0) do return
 		rx, has_rx := num(e, "rx", vp.x)
 		ry, has_ry := num(e, "ry", vp.y)
 		if !has_rx || rx < 0 do has_rx, rx = false, 0
@@ -336,22 +361,22 @@ shape_of :: proc(e: ^Element, vp: [2]f32) -> Shape {
 		if !has_ry do ry = rx
 		rx, ry = min(rx, w / 2), min(ry, h / 2)
 		if rx > 0 && ry > 0 {
-			move_to(&sh, {x + rx, y})
-			line_to(&sh, {x + w - rx, y})
-			arc_to(&sh, {x + w, y + ry}, rx, ry, 0, false, true)
-			line_to(&sh, {x + w, y + h - ry})
-			arc_to(&sh, {x + w - rx, y + h}, rx, ry, 0, false, true)
-			line_to(&sh, {x + rx, y + h})
-			arc_to(&sh, {x, y + h - ry}, rx, ry, 0, false, true)
-			line_to(&sh, {x, y + ry})
-			arc_to(&sh, {x + rx, y}, rx, ry, 0, false, true)
+			move_to(sh, {x + rx, y})
+			line_to(sh, {x + w - rx, y})
+			arc_to(sh, {x + w, y + ry}, rx, ry, 0, false, true)
+			line_to(sh, {x + w, y + h - ry})
+			arc_to(sh, {x + w - rx, y + h}, rx, ry, 0, false, true)
+			line_to(sh, {x + rx, y + h})
+			arc_to(sh, {x, y + h - ry}, rx, ry, 0, false, true)
+			line_to(sh, {x, y + ry})
+			arc_to(sh, {x + rx, y}, rx, ry, 0, false, true)
 		} else {
-			move_to(&sh, {x, y})
-			line_to(&sh, {x + w, y})
-			line_to(&sh, {x + w, y + h})
-			line_to(&sh, {x, y + h})
+			move_to(sh, {x, y})
+			line_to(sh, {x + w, y})
+			line_to(sh, {x + w, y + h})
+			line_to(sh, {x, y + h})
 		}
-		close_path(&sh)
+		close_path(sh)
 	case "circle", "ellipse":
 		cx, cy := get(e, "cx", vp.x), get(e, "cy", vp.y)
 		rx, ry: f32
@@ -365,16 +390,16 @@ shape_of :: proc(e: ^Element, vp: [2]f32) -> Shape {
 			if !has_rx do rx = ry
 			if !has_ry do ry = rx
 		}
-		if !(rx > 0) || !(ry > 0) do return sh
-		move_to(&sh, {cx + rx, cy})
-		arc_to(&sh, {cx, cy + ry}, rx, ry, 0, false, true)
-		arc_to(&sh, {cx - rx, cy}, rx, ry, 0, false, true)
-		arc_to(&sh, {cx, cy - ry}, rx, ry, 0, false, true)
-		arc_to(&sh, {cx + rx, cy}, rx, ry, 0, false, true)
-		close_path(&sh)
+		if !(rx > 0) || !(ry > 0) do return
+		move_to(sh, {cx + rx, cy})
+		arc_to(sh, {cx, cy + ry}, rx, ry, 0, false, true)
+		arc_to(sh, {cx - rx, cy}, rx, ry, 0, false, true)
+		arc_to(sh, {cx, cy - ry}, rx, ry, 0, false, true)
+		arc_to(sh, {cx + rx, cy}, rx, ry, 0, false, true)
+		close_path(sh)
 	case "line":
-		move_to(&sh, {get(e, "x1", vp.x), get(e, "y1", vp.y)})
-		line_to(&sh, {get(e, "x2", vp.x), get(e, "y2", vp.y)})
+		move_to(sh, {get(e, "x1", vp.x), get(e, "y1", vp.y)})
+		line_to(sh, {get(e, "x2", vp.x), get(e, "y2", vp.y)})
 	case "polyline", "polygon":
 		v, _ := attr(e, "points")
 		// Up to the first error; an odd number drops the last.
@@ -387,14 +412,13 @@ shape_of :: proc(e: ^Element, vp: [2]f32) -> Shape {
 			skip_space(&s)
 			y, ok2 := scan_number(&s)
 			if !ok2 do break
-			if first do move_to(&sh, {x, y})
-			else do line_to(&sh, {x, y})
+			if first do move_to(sh, {x, y})
+			else do line_to(sh, {x, y})
 			first = false
 			if sh.full do break
 		}
-		if e.name == "polygon" && !first do close_path(&sh)
+		if e.name == "polygon" && !first do close_path(sh)
 	}
-	return sh
 }
 
 // Fills and strokes shape `sh` under `xf`.

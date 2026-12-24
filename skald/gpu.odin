@@ -381,7 +381,7 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 	if key.shaped {
 		cinv = invert(key.cxf)
 		shape = {key.shape.x, key.shape.y, key.shape.w, key.shape.h}
-		radii = pack_radii(raster.clamp_radii(key.radii, key.shape.w, key.shape.h))
+		radii = pack_radii(key.radii)
 		outer = key.outer
 	}
 	link := at + GPU_STATE_TEXELS if len(outer) > 0 else 0
@@ -402,7 +402,7 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 		next := u32(len(data)) + GPU_OUTER_TEXELS if n + 1 < len(outer) else 0
 		ob := float_bits({oinv.e, oinv.f, 0, 0})
 		ob.w = next
-		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(raster.clamp_radii(o.radii, o.rect.w, o.rect.h)))
+		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(o.radii))
 	}
 	return at
 }
@@ -769,8 +769,10 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 				break
 			}
 			t1, t2, dst := pick_scratch(&taken, region), pick_scratch(&taken, region), pick_scratch(&taken, region)
-			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, shift.x, shift.y, 0}})
-			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = color})
+			// Each pass moves along its axis: what the other moves out of the
+			// box still blurs into it.
+			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, shift.x, 0, 0}})
+			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, shift.y, 0}, fill = color})
 			filter_pass(fr, box, mirror_edges, .Over, cur, t2, dst, {})
 			cur = dst
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
@@ -995,11 +997,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			under := surfaces[len(surfaces) - 1]
 			b := g.bounds
 			if g.group.filters != nil && b.w > 0 {
-				r := raster.filter_reach(g.group.filters)
-				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
 				// What the filters spread past the clip the group was drawn
 				// in is cut by it (raster.clip_region).
-				b = intersect(b, Rect{g.clip.x, g.clip.y, g.clip.z - g.clip.x, g.clip.w - g.clip.y})
+				cut := intersect(frame, Rect{g.clip.x, g.clip.y, g.clip.z - g.clip.x, g.clip.w - g.clip.y})
+				b = reached(b, raster.filter_reach(g.group.filters), cut)
 			}
 			if raster.is_mask_op(g.group.blend) && len(groups) > 0 {
 				// It changes what is under it everywhere it was drawn.
@@ -1050,11 +1051,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Copy, src = surfaces[len(surfaces) - 2], dst = backdrop, bounds = box})
 			src := filter_chain(d.filters, backdrop, region, true, fr)
 			append(ops, Gpu_Op{kind = .Open, dst = surfaces[len(surfaces) - 1]}, Gpu_Op{kind = .Composite, first = len(out), src = src})
-			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, radii = d.radii})
 			so := origin_of(fr.regions[:], src)
 			append(out, Gpu_Instance {
 				rect = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
-				radii = pack_radii(geo.outer_radii),
+				radii = pack_radii(d.radii),
 				inner = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
 				inner_radii = {so.x, so.y, 0, 0},
 				fill = {1, 0, 0, 0},
@@ -1212,14 +1212,13 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				}
 				if !fits do big = big_image(&fr.big, key, img, mipped)
 			}
-			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, radii = d.radii})
 			o := clamp(d.opacity, 0, 1)
 			// An image with a texture of its own is drawn by itself, with that
 			// texture bound as the images.
 			if big != 0 do flush(ops, out, &run)
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = pack_radii(geo.outer_radii),
+				radii = pack_radii(d.radii),
 				inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
 				inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
 				fill = {lod, 0, 0, o},
@@ -1244,7 +1243,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			for s, k in d.stops do fr.data[at + n + k / 4][k % 4] = transmute(u32)s.pos
 			append(out, Gpu_Instance {
 				rect = {d.area.x, d.area.y, d.area.w, d.area.h},
-				radii = pack_radii(raster.clamp_radii(d.radii, d.area.w, d.area.h)),
+				radii = pack_radii(d.radii),
 				inner = d.geom,
 				inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 				fill = {d.opacity, 0, 0, 0},
@@ -1266,14 +1265,14 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			// params), stroke.x = sigma.
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = pack_radii(raster.clamp_radii(d.radii, max(d.shape.w, 0), max(d.shape.h, 0))),
+				radii = pack_radii(d.radii),
 				inner = {d.shape.x, d.shape.y, d.shape.w, d.shape.h},
 				inner_radii = float_bits({d.box.x, d.box.y, d.box.w, d.box.h}),
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {d.sigma, 0, 0, 0},
 				kind = GPU_KIND_SHADOW,
 				has_border = GPU_SHADOW_INSET if d.inset else 0,
-				params = pack_radii(raster.clamp_radii(d.box_radii, d.box.w, d.box.h)),
+				params = pack_radii(d.box_radii),
 			})
 		}
 	}

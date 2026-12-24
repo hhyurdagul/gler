@@ -1,0 +1,125 @@
+#+build !js
+package skald_tests
+
+import "base:runtime"
+import "core:os"
+import "core:sync"
+import "core:testing"
+import "core:time"
+import SDL "vendor:sdl3"
+import sk "../skald"
+import raster "../skald/raster"
+
+// A window without a screen (SDL's dummy driver keeps its surface in
+// memory), drawn by the CPU backend: what it shows is read back and compared
+// with a screenshot.
+
+// Set before the test threads start; a hint overrides it where a test wants
+// another driver (try_create_reports_instead_of_exiting).
+@(init)
+review_render_dummy_video :: proc "contextless" () {
+	context = runtime.default_context()
+	_ = os.set_env("SDL_VIDEO_DRIVER", "dummy")
+}
+
+@(private = "file")
+Turn :: enum {
+	Go,
+}
+
+@(private = "file")
+one_window: sync.Mutex // SDL is the process's: SDL.Quit takes every window
+
+@(private = "file")
+cpu_window :: proc(t: ^testing.T, css: string) -> ^sk.UI {
+	sync.mutex_lock(&one_window)
+	err: string
+	for _ in 0 ..< 200 { // (another test may hold the driver hint for a moment)
+		ui: ^sk.UI
+		ui, err = sk.try_create({size = {200, 150}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, titlebar = .System, gpu = .Off, a11y_bus = "unix:path=/nonexistent/skald"})
+		if ui != nil {
+			sk.add_stylesheet(ui, "test.css", css)
+			return ui
+		}
+		time.sleep(10 * time.Millisecond)
+	}
+	testing.expect(t, false, err)
+	sync.mutex_unlock(&one_window)
+	return nil
+}
+
+@(private = "file")
+close_window :: proc(ui: ^sk.UI) {
+	sk.destroy(ui)
+	sync.mutex_unlock(&one_window)
+}
+
+// Turns of the app's loop, each with a post waiting, until the window's
+// events are handled.
+@(private = "file")
+turns :: proc(ui: ^sk.UI, n := 12) {
+	for _ in 0 ..< n {
+		sk.post(ui, Turn.Go)
+		sk.wait(ui)
+	}
+}
+
+// The px of the window that differ from a screenshot's.
+@(private = "file")
+window_differs :: proc(ui: ^sk.UI) -> (n: int) {
+	s := SDL.GetWindowSurface(ui.window.os.handle)
+	c := sk.render(ui, context.temp_allocator)
+	if s == nil || int(s.w) != c.w || int(s.h) != c.h do return max(int)
+	for y in 0 ..< c.h do for x in 0 ..< c.w {
+		r, g, b, a: u8
+		_ = SDL.ReadSurfacePixel(s, i32(x), i32(y), &r, &g, &b, &a)
+		if ([3]u8{r, g, b}) != raster.pixel(&c, x, y).rgb do n += 1
+	}
+	return
+}
+
+// SDL empties a window's surface whenever the window is resized. One that
+// is resized and has its old size back before the app looks still shows the
+// whole frame.
+@(test)
+review_render_cpu_window_resized_and_back :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `:root { background: #fff } #a { width: 50px; height: 50px; margin: 10px; background: #f00 } #a.on { background: #00f }`)
+	if ui == nil do return
+	defer close_window(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	turns(ui)
+	testing.expect_value(t, window_differs(ui), 0)
+	there_and_back :: proc(ui: ^sk.UI) {
+		_ = SDL.SetWindowSize(ui.window.os.handle, 120, 100)
+		_ = SDL.GetWindowSurface(ui.window.os.handle)
+		_ = SDL.SetWindowSize(ui.window.os.handle, 200, 150)
+	}
+	there_and_back(ui)
+	turns(ui)
+	testing.expect_value(t, window_differs(ui), 0)
+	// With a change that alone would draw a part of it.
+	there_and_back(ui)
+	sk.set_class(ui, sk.find(ui, "a"), "on", true)
+	turns(ui)
+	testing.expect_value(t, window_differs(ui), 0)
+	// A frame drawn for a size the window no longer has.
+	_ = SDL.SetWindowSize(ui.window.os.handle, 90, 80)
+	sk.set_class(ui, sk.find(ui, "a"), "on", false)
+	turns(ui)
+	testing.expect_value(t, window_differs(ui), 0)
+}
+
+// The window's events are handled as they come while a thread posts
+// without a pause: a turn that starts with a post for the app took one of
+// them, its own wake-up, and input and resizes waited behind the others.
+@(test)
+review_render_posts_do_not_hold_back_the_window :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `:root { background: #fff }`)
+	if ui == nil do return
+	defer close_window(ui)
+	turns(ui, 40)
+	_ = SDL.SetWindowSize(ui.window.os.handle, 240, 120)
+	turns(ui, 4)
+	testing.expect_value(t, ui.size, [2]f32{240, 120})
+	testing.expect_value(t, window_differs(ui), 0)
+}

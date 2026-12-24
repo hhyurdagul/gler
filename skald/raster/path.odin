@@ -94,8 +94,9 @@ flatten_segment :: proc(out: ^[dynamic][2]f32, s: Path_Seg, tolerance: f32) {
 		b, c, rad := s.p[1], s.p[2], s.p[3]
 		r := max(rad.x, rad.y)
 		dt := f64(s.arc[2])
-		step := 2 * math.acos(f64(max(1 - tol / r, -1)))
-		n := lines_for(f32(abs(dt) / step) if step > 0 else 1)
+		// (In f64: in f32 the cosine of a radius past 2 million px is 1.)
+		step := 2 * math.acos(max(1 - f64(tol) / f64(r), -1))
+		n := lines_for(f32(abs(dt) / step) if step > 0 else PATH_MAX_LINES)
 		cs, sn := math.cos(f64(s.arc[0])), math.sin(f64(s.arc[0]))
 		for k in 1 ..= n {
 			t := f64(s.arc[1]) + dt * f64(k) / f64(n)

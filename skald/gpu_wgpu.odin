@@ -417,11 +417,14 @@ GPU_IDLE_FRAMES :: 30
 @(private)
 GPU_LAYER_GRAIN :: 128
 
-// The size of the texture for a group that needs `need` px of a `frame`.
+// The size of the texture for a group that needs `need` px of a `frame`:
+// no more than the frame, but for the levels of a large blur's pyramid
+// (they reach past the box, and in a small window past the frame).
 @(private)
 layer_alloc :: proc(need, frame: [2]u32) -> [2]u32 {
 	round :: proc(v, cap: u32) -> u32 {
-		return min((v + GPU_LAYER_GRAIN - 1) / GPU_LAYER_GRAIN * GPU_LAYER_GRAIN, cap)
+		r := (v + GPU_LAYER_GRAIN - 1) / GPU_LAYER_GRAIN * GPU_LAYER_GRAIN
+		return r if v > cap else min(r, cap)
 	}
 	return {round(need.x, frame.x), round(need.y, frame.y)}
 }

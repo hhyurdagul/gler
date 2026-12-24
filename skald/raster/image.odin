@@ -272,6 +272,7 @@ decode_vector :: proc(data: []byte, format: Image_Format, max_side: int, allocat
 	if rerr != "" do return {}, rerr
 	vec := new(Vector_Image, allocator)
 	vec^ = {data = make([]u8, len(data), allocator), render = format.render, uses_color = uses_color, allocator = allocator}
+	vec.rasters.allocator = allocator
 	copy(vec.data, data)
 	v := next_image_version()
 	return Image{w = w, h = h, pixels = pixels, version = v, serial = v, vector = vec}, ""
@@ -289,33 +290,36 @@ vector_fit :: proc(w, h, max_side: int) -> (int, int) {
 }
 
 // A vector image's file and what it was drawn at besides its natural size:
-// up to VECTOR_RASTERS sizes (and colors, for an image that paints with
-// the color it is given), each kept while a paint draws it.
+// each size (and color, for an image that paints with the color it is
+// given) paints draw it at.
 Vector_Image :: struct {
 	data:       []u8, // the file
 	render:     Vector_Render,
 	uses_color: bool, // it paints with the color it is given: drawn per color too
 	allocator:  runtime.Allocator, // what the file and the rasters are made with
-	rasters:    [VECTOR_RASTERS]struct {
-		image: Image,
-		color: [4]u8,
-		used:  u64, // the paint that last drew it
-	},
+	rasters:    [dynamic]^Vector_Raster, // (pointers: draw lists point to their images)
 }
 
+Vector_Raster :: struct {
+	image: Image,
+	color: [4]u8,
+	used:  u64, // the paint that last drew it
+}
+
+// The rasters a vector image keeps that no recent paint drew.
 VECTOR_RASTERS :: 4
 
 // The image `img` as drawn over `size` device px in paint number `paint`
 // (counting up), with `color` its currentColor: itself for an image of
 // pixels, else a raster of its vector image at that size (made the first
 // time, kept while paints draw it), so a vector image stays sharp at any
-// size. Sizes are taken in buckets: exact up to 64 px, past that rounded
-// up to 16 steps per doubling (at most 1/16 larger, sampled down to the
+// size. The longer side is taken in buckets: exact up to 64 px, past that
+// rounded up to 16 steps per doubling, the other in proportion (at most 1/16 larger, sampled down to the
 // size; a size that animates draws again every 1/16), at most `max_side`
-// (an image drawn larger is scaled up from that). A raster is dropped for
-// another only when neither this paint nor the one before drew it (a draw
-// list holds it until the next one is made); with none free the image
-// shows its natural raster, scaled.
+// (an image drawn larger is scaled up from that). Every raster this paint
+// or the one before drew stays (a draw list holds it until the next one is
+// made), however many; the one drawn longest ago of the others goes for a
+// new one, and those past VECTOR_RASTERS with it.
 vector_raster :: proc(img: ^Image, size: [2]f32, color: [4]u8, paint: u64, max_side: int) -> ^Image {
 	vec := img.vector
 	if vec == nil || !(size.x > 0) || !(size.y > 0) do return img
@@ -326,27 +330,36 @@ vector_raster :: proc(img: ^Image, size: [2]f32, color: [4]u8, paint: u64, max_s
 		for m := n; m >= 32; m >>= 1 do step <<= 1
 		return (n + step - 1) / step * step
 	}
-	w, h := bucket(size.x), bucket(size.y)
+	// The longer side's; the other keeps the shape, which preserveAspectRatio
+	// would fit a smaller drawing into.
+	long := max(size.x, size.y)
+	scale := f64(bucket(long)) / f64(long)
+	w, h := max(int(math.round(f64(size.x) * scale)), 1), max(int(math.round(f64(size.y) * scale)), 1)
 	if w > max_side || h > max_side do w, h = vector_fit(w, h, max_side)
 	key := color if vec.uses_color else BLACK
 	if w == img.w && h == img.h && key == BLACK do return img
-	slot := -1 // an empty one, else the one drawn longest ago that may go
-	for &r, k in vec.rasters {
-		if r.image.w == w && r.image.h == h && r.color == key {
-			r.used = paint
-			return &r.image
+	r: ^Vector_Raster // the one drawn longest ago that may go
+	for x in vec.rasters {
+		if x.image.w == w && x.image.h == h && x.color == key {
+			x.used = paint
+			return &x.image
 		}
-		if r.image.w == 0 {
-			if slot < 0 || vec.rasters[slot].image.w != 0 do slot = k
-		} else if r.used + 1 < paint && (slot < 0 || (vec.rasters[slot].image.w != 0 && r.used < vec.rasters[slot].used)) {
-			slot = k
-		}
+		if x.used + 1 < paint && (r == nil || x.used < r.used) do r = x
 	}
-	if slot < 0 do return img
 	pixels, _, err := vec.render(vec.data, w, h, key, vec.allocator)
 	if err != "" do return img
-	r := &vec.rasters[slot]
+	if r == nil {
+		r = new(Vector_Raster, vec.allocator)
+		append(&vec.rasters, r)
+	}
 	delete_image(&r.image, vec.allocator)
+	for k := len(vec.rasters) - 1; k >= 0 && len(vec.rasters) > VECTOR_RASTERS; k -= 1 {
+		x := vec.rasters[k]
+		if x == r || x.used + 1 >= paint do continue
+		delete_image(&x.image, vec.allocator)
+		free(x, vec.allocator)
+		unordered_remove(&vec.rasters, k)
+	}
 	v := next_image_version()
 	r.image = Image{w = w, h = h, pixels = pixels, version = v, serial = v, mip_allocator = vec.allocator}
 	r.color, r.used = key, paint
@@ -386,7 +399,11 @@ delete_image :: proc(img: ^Image, allocator := context.allocator) {
 	if img.mips != nil do delete(img.mips, img.mip_allocator)
 	if img.changes != nil do free(img.changes, img.mip_allocator)
 	if vec := img.vector; vec != nil {
-		for &r in vec.rasters do delete_image(&r.image, vec.allocator)
+		for r in vec.rasters {
+			delete_image(&r.image, vec.allocator)
+			free(r, vec.allocator)
+		}
+		delete(vec.rasters)
 		delete(vec.data, vec.allocator)
 		free(vec, vec.allocator)
 	}

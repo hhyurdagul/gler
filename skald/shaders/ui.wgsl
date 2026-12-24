@@ -161,14 +161,15 @@ fn vs_main(v: In) -> Out {
 	// A transformed quad grows by a pixel across each edge for its
 	// anti-aliasing ramp (the local units a px spans across an edge of
 	// normal x, and of normal y: raster.ramp_reach); so does a box's (a
-	// fill or border, KIND_BOX and KIND_BORDER) whose edges fall between
-	// pixel centers: the half-covered pixel past a fractional edge (a
-	// decoration starting mid-pixel) is drawn, as on the CPU.
+	// fill or border, KIND_BOX and KIND_BORDER) or gradient's whose edges
+	// fall between pixel centers: the half-covered pixel past a fractional
+	// edge (a decoration starting mid-pixel, a content box after a
+	// fractional padding) is drawn, as on the CPU.
 	var margin = vec2f(0.0);
 	if (moved) {
 		let inv = bitcast<vec4f>(data_at(s + 3u));
 		margin = vec2f(length(inv.xz), length(inv.yw));
-	} else if (v.kind == KIND_BOX || v.kind == KIND_BORDER) {
+	} else if (v.kind == KIND_BOX || (v.kind >= KIND_LINEAR && v.kind <= KIND_BORDER)) {
 		margin = vec2f(1.0);
 	}
 	let local = v.rect.xy - margin + corners[v.vi] * (v.rect.zw + 2.0 * margin);
@@ -204,13 +205,14 @@ fn ramp(d: f32, n: vec2f, m: mat2x2f) -> f32 {
 	return clamp(0.5 - d / l, 0.0, 1.0);
 }
 
-// Coverage of a rounded box at sample point p with corner radii `rad` (x,
-// y) for p's quadrant: the signed distance in window px (raster.rounded_px:
+// Coverage of a rounded box at sample point p with the corner radii `rad`
+// (x, y) of `corners`: the signed distance in window px (raster.rounded_px:
 // across a side, the local distance over the px its normal spans under m,
 // the window → local linear map; past a square corner, to the corner or the
 // line of the side it faces in px; on an elliptical corner, to first order
-// but no nearer than the sides' lines) mapped to a 1px anti-aliasing ramp.
-fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
+// but no nearer than the sides' lines; a corner beside p's quadrant counts
+// where it reaches past the middle) mapped to a 1px anti-aliasing ramp.
+fn coverage_at(r: vec4f, rad: mat3x2f, p: vec2f, m: mat2x2f) -> f32 {
 	let half = r.zw * 0.5;
 	let q = p - (r.xy + half);
 	let sg = select(vec2f(1.0), vec2f(-1.0), q < vec2f(0.0));
@@ -221,12 +223,10 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 		return 0.0;
 	}
 	let h = dd / nn;
-	let e = dd + rad;
-	var d: f32;
-	if (e.x > 0.0 && e.y > 0.0 && rad.x > 0.0 && rad.y > 0.0) {
-		let u = e / rad;
-		let l = length(u);
-		d = max((l - 1.0) * l / length(t * (sg * u / rad)), max(h.x, h.y));
+	let e = dd + rad[0];
+	var d = max(h.x, h.y);
+	if (e.x > 0.0 && e.y > 0.0 && rad[0].x > 0.0 && rad[0].y > 0.0) {
+		d = max(ellipse_px(e / rad[0], rad[0], sg, t), d);
 	} else if (dd.x > 0.0 && dd.y > 0.0) {
 		// From the corner to p and along its sides, in px (times det m).
 		let mv = vec4f(m[0], m[1]); // a, b, c, d
@@ -239,23 +239,37 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 		} else {
 			d = length(v) / abs(mv.x * mv.w - mv.y * mv.z);
 		}
-	} else {
-		d = max(h.x, h.y);
+	}
+	let ex = vec2f(rad[1].x - half.x - abs(q.x), dd.y + rad[1].y);
+	if (ex.x > 0.0 && ex.y > 0.0 && rad[1].y > 0.0) {
+		d = max(ellipse_px(ex / rad[1], rad[1], vec2f(-sg.x, sg.y), t), d);
+	}
+	let ey = vec2f(dd.x + rad[2].x, rad[2].y - half.y - abs(q.y));
+	if (ey.x > 0.0 && ey.y > 0.0 && rad[2].x > 0.0) {
+		d = max(ellipse_px(ey / rad[2], rad[2], vec2f(sg.x, -sg.y), t), d);
 	}
 	return clamp(0.5 - d, 0.0, 1.0);
 }
 
+// The distance in px, to first order, from the ellipse of radii rad to the
+// point u (over the radii) of the quarter towards sg.
+fn ellipse_px(u: vec2f, rad: vec2f, sg: vec2f, t: mat2x2f) -> f32 {
+	let l = length(u);
+	return (l - 1.0) * l / length(t * (sg * u / rad));
+}
+
 // The packed radii (top-left, top-right, bottom-right, bottom-left) of the
-// corner whose quadrant offset q falls in.
-fn corner(radii: vec4u, q: vec2f) -> vec2f {
-	if (q.x < 0.0) {
-		return unpack2x16float(select(radii.w, radii.x, q.y < 0.0));
-	}
-	return unpack2x16float(select(radii.z, radii.y, q.y < 0.0));
+// corner whose quadrant offset q falls in, of the one beside it across x and
+// of the one across y.
+fn corners(radii: vec4u, q: vec2f) -> mat3x2f {
+	let left = select(radii.yz, radii.xw, q.x < 0.0); // (top, bottom) on q's side
+	let right = select(radii.xw, radii.yz, q.x < 0.0);
+	let own = select(left.yx, left.xy, q.y < 0.0);
+	return mat3x2f(unpack2x16float(own.x), unpack2x16float(select(right.y, right.x, q.y < 0.0)), unpack2x16float(own.y));
 }
 
 fn coverage(r: vec4f, radii: vec4u, p: vec2f, m: mat2x2f) -> f32 {
-	return coverage_at(r, corner(radii, p - (r.xy + r.zw * 0.5)), p, m);
+	return coverage_at(r, corners(radii, p - (r.xy + r.zw * 0.5)), p, m);
 }
 
 // erf to about 5e-4 (the CPU rasterizer uses the same approximation).
@@ -271,16 +285,18 @@ fn gaussian(x: f32, sigma: f32) -> f32 {
 	return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
 }
 
-fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: vec2f) -> f32 {
-	let delta = min(half.y - corner - abs(y), 0.0);
-	let curved = half.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
-	let k = sqrt(0.5) / sigma;
-	return 0.5 * (erf((x + curved) * k) - erf((x - curved) * k));
+// How much a corner of radii rad takes off the row y in from its side.
+fn corner_cut(rad: vec2f, y: f32) -> f32 {
+	if (y >= rad.y) {
+		return 0.0;
+	}
+	let v = 1.0 - y / rad.y;
+	return rad.x * (1.0 - sqrt(max(0.0, 1.0 - v * v)));
 }
 
-// Coverage of rounded box r blurred by a Gaussian of sigma: exact along x,
-// 4 samples within 3 sigma along y, the corner radius of the point's
-// quadrant (as raster.blurred_box).
+// Coverage of rounded box r blurred by a Gaussian of sigma: exact along x
+// between the box's edges, 4 samples within 3 sigma along y (as
+// raster.blurred_box).
 fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 {
 	if (r.z <= 0.0 || r.w <= 0.0) {
 		return 0.0;
@@ -288,18 +304,24 @@ fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 
 	if (sigma < 0.01) {
 		return coverage(r, radii, p, m);
 	}
-	let half = r.zw * 0.5;
-	let q = p - (r.xy + half);
-	let rad = corner(radii, q);
-	let corner_r = min(sqrt(rad.x * rad.y), min(half.x, half.y));
-	let lo = clamp(-3.0 * sigma, q.y - half.y, q.y + half.y);
-	let hi = clamp(3.0 * sigma, q.y - half.y, q.y + half.y);
+	let tl = unpack2x16float(radii.x);
+	let tr = unpack2x16float(radii.y);
+	let br = unpack2x16float(radii.z);
+	let bl = unpack2x16float(radii.w);
+	let q = p - r.xy;
+	let lo = clamp(q.y - 3.0 * sigma, 0.0, r.w);
+	let hi = clamp(q.y + 3.0 * sigma, 0.0, r.w);
 	let step = (hi - lo) / 4.0;
-	var y = lo + step * 0.5;
+	let k = sqrt(0.5) / sigma;
+	var at = lo + step * 0.5;
 	var value = 0.0;
 	for (var i = 0; i < 4; i++) {
-		value += shadow_x(q.x, q.y - y, sigma, corner_r, half) * gaussian(y, sigma) * step;
-		y += step;
+		let left = max(corner_cut(tl, at), corner_cut(bl, r.w - at));
+		let right = r.z - max(corner_cut(tr, at), corner_cut(br, r.w - at));
+		if (left < right) {
+			value += 0.5 * (erf((q.x - left) * k) - erf((q.x - right) * k)) * gaussian(q.y - at, sigma) * step;
+		}
+		at += step;
 	}
 	return clamp(value, 0.0, 1.0);
 }
@@ -311,13 +333,11 @@ fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 
 fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, m: mat2x2f) -> f32 {
 	let s = vec4f(r.x + d.w, r.y + d.x, r.z - d.y - d.w, r.w - d.x - d.z);
 	let q = p - (s.xy + s.zw * 0.5);
-	var rad: vec2f;
-	if (q.x < 0.0) {
-		rad = select(unpack2x16float(outer.w) - vec2f(d.w, d.z), unpack2x16float(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
-	} else {
-		rad = select(unpack2x16float(outer.z) - vec2f(d.y, d.z), unpack2x16float(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
-	}
-	return coverage_at(s, max(rad, vec2f(0.0)), p, m);
+	let x = select(d.yw, d.wy, q.x < 0.0); // the insets on q's side, on the other
+	let y = select(d.zx, d.xz, q.y < 0.0);
+	let rad = corners(outer, q) - mat3x2f(x.x, y.x, x.y, y.x, x.x, y.y);
+	let none = vec2f(0.0);
+	return coverage_at(s, mat3x2f(max(rad[0], none), max(rad[1], none), max(rad[2], none)), p, m);
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -377,17 +397,26 @@ fn dash_pattern(style: u32, w: f32, len: f32) -> vec4f {
 	if (w <= 0.0) {
 		return vec4f(0.0);
 	}
-	var n = floor((len + gap) / (dash + gap) + 0.5);
-	loop {
-		if (n < 2.0 || n * dash <= len) {
-			break;
+	if (style == STYLE_DASHED) {
+		if (len <= 2.0 * dash) {
+			return vec4f(0.0);
 		}
-		n -= 1.0;
+		if (len <= 2.0 * dash + gap) {
+			let fit = len / (2.0 * dash + gap);
+			return vec4f(dash * fit, (dash + gap) * fit, 2.0, 0.0);
+		}
 	}
-	if (n < 2.0) {
-		return vec4f(0.0);
+	let round_dots = select(0.0, 1.0, style == STYLE_DOTTED && w > 3.0);
+	if (len < 2.0 * dash) {
+		return vec4f(dash, 2.0 * dash, 1.0, round_dots);
 	}
-	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, select(0.0, 1.0, style == STYLE_DOTTED && w > 3.0));
+	var n = floor((len + gap) / (dash + gap));
+	let less = len - n * dash;
+	let more = less - dash;
+	if (more >= 0.0 && (n < 2.0 || abs(less / (n - 1.0) - gap) >= abs(more / n - gap))) {
+		n += 1.0;
+	}
+	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, round_dots);
 }
 
 // Side i's premultiplied color at p, `depth` px in from its outer edge,
@@ -409,10 +438,12 @@ fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, m: mat2x2f, cov_out: f32, co
 		let c2 = min(inset_coverage(f.rect, f.radii, ws - thirds, p, m), cov_out);
 		return premul(c, op) * (cov_out - c1 + max(c2 - cov_in, 0.0));
 	}
-	if (style == STYLE_GROOVE || style == STYLE_RIDGE) {
+	if ((style == STYLE_GROOVE || style == STYLE_RIDGE) && w >= 2.0) {
 		let b = bevel(c);
 		let outer_dark = top_left == (style == STYLE_GROOVE);
-		let mid = clamp(inset_coverage(f.rect, f.radii, ws * 0.5, p, m), cov_in, cov_out);
+		let lower = floor(ws * 0.5);
+		let halves = select(vec4f(ceil(ws.x * 0.5), lower.yz, ceil(ws.w * 0.5)), lower, any(f.radii != vec4u(0u)));
+		let mid = clamp(inset_coverage(f.rect, f.radii, halves, p, m), cov_in, cov_out);
 		return premul(select(b[1], b[0], outer_dark), op) * (cov_out - mid) + premul(select(b[0], b[1], outer_dark), op) * (mid - cov_in);
 	}
 	if (style == STYLE_DOTTED || style == STYLE_DASHED) {
@@ -555,8 +586,12 @@ fn set_lum(c: vec3f, l: f32) -> vec3f {
 	let m = lum(o);
 	let n = min(o.r, min(o.g, o.b));
 	let x = max(o.r, max(o.g, o.b));
-	if (n < 0.0) { o = m + (o - m) * m / (m - n); }
-	if (x > 1.0) { o = m + (o - m) * (1.0 - m) / (x - m); }
+	if (n < 0.0) {
+		if (m != n) { o = m + (o - m) * m / (m - n); } else { o = vec3f(0.0); }
+	}
+	if (x > 1.0) {
+		if (x != m) { o = m + (o - m) * (1.0 - m) / (x - m); } else { o = vec3f(1.0); }
+	}
 	return o;
 }
 
@@ -781,6 +816,29 @@ fn tile_reach(m: mat2x2f) -> vec2f {
 	return max(vec2f(1.0), vec2f(length(t[0]), length(t[1])));
 }
 
+// The box that clips a pattern of tiles in area: a tile's own edges, but past
+// the area's where the pattern repeats (bits: REPEAT_X, REPEAT_Y) or the tile
+// reaches them, for the area alone to cut (raster.pattern_box; edges closer
+// than TILE_NEAR, 1/64, are one).
+fn pattern_box(tile: vec4f, area: vec4f, bits: u32, m: mat2x2f) -> vec4f {
+	let e = tile_reach(m);
+	let repeats = (vec2u(bits) & vec2u(REPEAT_X, REPEAT_Y)) != vec2u(0u);
+	let lo = select(tile.xy, area.xy - e, repeats | (tile.xy <= area.xy + 0.015625));
+	let end = tile.xy + tile.zw;
+	let area_end = area.xy + area.zw;
+	let hi = select(end, area_end + e, repeats | (end >= area_end - 0.015625));
+	return vec4f(lo, hi - lo);
+}
+
+// Where in its tile a pattern shows at local point p, one outside the area
+// (an edge pixel's center) taken just inside it (raster.tile_point).
+fn tile_point(p: vec2f, tile: vec4f, area: vec4f, bits: u32) -> vec2f {
+	let inside = min(vec2f(0.015625), area.zw * 0.5);
+	let q = clamp(p, area.xy + inside, area.xy + area.zw - inside) - tile.xy;
+	let wrapped = q - floor(q / tile.zw) * tile.zw;
+	return select(p - tile.xy, wrapped, (vec2u(bits) & vec2u(REPEAT_X, REPEAT_Y)) != vec2u(0u));
+}
+
 // The shaped clip's cover of window px p (a rounded or rotated scroll
 // container), 1 without one: the product of its coverage and those of the
 // shaped clips around it, from the frame's data (each: its inverse, its
@@ -880,20 +938,9 @@ fn image_level(f: Out, t: vec2f, sub: vec4f, l: u32) -> vec4f {
 // opacity. Bilinear between pixel centers, clamped to the image's own
 // texels (like raster.draw_image).
 fn image_paint(f: Out, lp: vec2f, m: mat2x2f) -> vec4f {
-	var db = bitcast<vec4f>(f.inner_radii);
-	let dest = db;
-	var q = lp - dest.xy;
-	let e = tile_reach(m);
-	if ((f.info.y & REPEAT_X) != 0u) {
-		db.x = f.inner.x - e.x;
-		db.z = f.inner.z + 2.0 * e.x;
-		q.x = q.x - floor(q.x / dest.z) * dest.z;
-	}
-	if ((f.info.y & REPEAT_Y) != 0u) {
-		db.y = f.inner.y - e.y;
-		db.w = f.inner.w + 2.0 * e.y;
-		q.y = q.y - floor(q.y / dest.w) * dest.w;
-	}
+	let dest = bitcast<vec4f>(f.inner_radii);
+	let db = pattern_box(dest, f.inner, f.info.y, m);
+	let q = tile_point(lp, dest, f.inner, f.info.y);
 	let cov = coverage(f.inner, f.radii, lp, m) * coverage(db, vec4u(0u), lp, m);
 	let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
 	let t = q / dest.zw * sub.zw;
@@ -969,7 +1016,7 @@ fn fs_layer(f: Out) -> @location(0) vec4f {
 // A filter pass (KIND_FILTER; gpu.odin Filter_Pass in has_border below
 // FILTER_MIRROR: mirror at the box in params): a color matrix (rows in fill, stroke,
 // inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
-// along x or y (of the alpha moved by stroke.yz for a shadow, then
+// along x or y (of the alpha moved by stroke.yz, along that axis, for a shadow, then
 // colored fill), or the image over its shadow.
 @fragment
 fn fs_filter(f: Out) -> @location(0) vec4f {
@@ -1070,7 +1117,7 @@ fn fs_filter(f: Out) -> @location(0) vec4f {
 		dir = vec2i(1, 0);
 	}
 	var shift = vec2i(0);
-	if (which == FILTER_SHADOW_X) {
+	if (which == FILTER_SHADOW_X || which == FILTER_SHADOW_Y) {
 		shift = vec2i(f.stroke.yz);
 	}
 	var acc = vec4f(0.0);
@@ -1205,19 +1252,8 @@ fn fs_paint(f: Out) -> @location(0) vec4f {
 		// position and the stops' span; has_border bits: REPEAT_X, REPEAT_Y,
 		// REPEATING.
 		let tile = bitcast<vec4f>(f.inner_radii);
-		var tb = tile;
-		var q = lp - tile.xy;
-		let e = tile_reach(m);
-		if ((hb & REPEAT_X) != 0u) {
-			tb.x = f.rect.x - e.x;
-			tb.z = f.rect.z + 2.0 * e.x;
-			q.x = q.x - floor(q.x / tile.z) * tile.z;
-		}
-		if ((hb & REPEAT_Y) != 0u) {
-			tb.y = f.rect.y - e.y;
-			tb.w = f.rect.w + 2.0 * e.y;
-			q.y = q.y - floor(q.y / tile.w) * tile.w;
-		}
+		let tb = pattern_box(tile, f.rect, hb, m);
+		let q = tile_point(lp, tile, f.rect, hb);
 		let d = q - f.inner.xy;
 		var t: f32;
 		if (kind == KIND_LINEAR) {

@@ -49,6 +49,7 @@ gradient_of :: proc(ctx: ^Ctx, id: i32, bbox: raster.Rect, xf: raster.Affine, vp
 		chain[n] = at
 		n += 1
 		e := &ctx.doc.elements[at]
+		if !read_attrs(ctx, e) do return
 		href, has := attr(e, "href")
 		if !has do href, has = attr(e, "xlink:href")
 		href = strings.trim_space(href)
@@ -187,12 +188,16 @@ gradient_at :: proc(g: ^Gradient, p: [2]f32) -> [4]f32 {
 	col := s[len(s) - 1].color
 	if t <= s[0].offset {
 		col = s[0].color
-	} else {
-		for k in 1 ..< len(s) do if t < s[k].offset {
-			a, b := s[k - 1], s[k]
-			col = a.color + (b.color - a.color) * ((t - a.offset) / (b.offset - a.offset))
-			break
+	} else if t < s[len(s) - 1].offset {
+		// The first stop past t, by bisection: there can be MAX_STOPS.
+		lo, hi := 1, len(s) - 1
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if t < s[mid].offset do hi = mid
+			else do lo = mid + 1
 		}
+		a, b := s[lo - 1], s[lo]
+		col = a.color + (b.color - a.color) * ((t - a.offset) / (b.offset - a.offset))
 	}
 	return {col[0] * col[3], col[1] * col[3], col[2] * col[3], col[3]}
 }
@@ -209,6 +214,7 @@ gradient_stops :: proc(ctx: ^Ctx, id: i32, chain: []i32, vp: [2]f32) -> []Stop {
 		for s := ctx.doc.elements[c].first; s >= 0 && len(stops) < MAX_STOPS; s = ctx.doc.elements[s].next {
 			se := &ctx.doc.elements[s]
 			if se.name != "stop" do continue
+			if !read_attrs(ctx, se) do break
 			sst := element_style(se, &gst, vp)
 			off: f32
 			if o, ok := attr(se, "offset"); ok {
