@@ -498,7 +498,6 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != ""
 		case .Checked:           ok = .Checked in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
-			if ui.nodes[i].parent == 0 do return false
 			if note do note_siblings_read(ui, i, positions = true)
 			#partial switch p {
 			case .First_Child:   ok = sibling(ui, i, false) == 0
@@ -523,7 +522,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Is, .Where: ok = any_selector(ui, i, fn.args, note)
 		case .Has:       ok = has_relative(ui, i, fn.args, note)
 		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
-			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args, note)) do return false
+			if len(fn.args) > 0 && !any_selector(ui, i, fn.args, note) do return false
 			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
 			n: i32 = 1
@@ -569,6 +568,7 @@ Child_Positions :: struct {
 
 @(private)
 child_position :: proc(ui: ^UI, i: u32, from_end: bool, of_type := false) -> i32 {
+	if ui.nodes[i].parent == 0 do return 1 // the root has no siblings
 	m := &ui.positions
 	if m.at.allocator.procedure == nil do m.at = make(map[u32][4]i32, ui.allocator)
 	if m.gen != ui.tree_gen {

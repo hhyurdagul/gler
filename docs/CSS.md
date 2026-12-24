@@ -55,7 +55,7 @@ names are not.
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `sk.set_read_only`); every other node, read-only and disabled fields included |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
-| `:first-child`, `:last-child`, `:only-child` | Position among siblings |
+| `:first-child`, `:last-child`, `:only-child` | Position among siblings (the window is an only child) |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
 | `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |
 | `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)` | The n-th sibling of the same kind |

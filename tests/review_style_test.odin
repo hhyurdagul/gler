@@ -453,3 +453,25 @@ review_deeply_nested_layer_names_are_an_error :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(errs), 1)
 	sk.update(ui)
 }
+
+// The root has no siblings: it is a first, last and only child (Selectors 4,
+// Chromium), which the structural pseudo-classes denied it.
+@(test)
+review_the_root_is_an_only_child :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root:first-child { width: 11px }
+:root:only-of-type { height: 12px }
+:root:nth-last-child(1) .a { order: 1 }
+.a:not(:nth-of-type(2n + 1) > *) { order: 2 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a", class = "a"))
+	sk.update(ui)
+	root := sk.computed_style(ui, sk.root(ui))
+	testing.expect_value(t, root.width, sk.Length{11, .Px})
+	testing.expect_value(t, root.height, sk.Length{12, .Px})
+	testing.expect_value(t, style_of(ui, "a").order, 1)
+	found, err := sk.select(ui, "window:nth-child(2)")
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(found), 0)
+}
