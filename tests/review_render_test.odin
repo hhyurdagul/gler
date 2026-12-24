@@ -678,3 +678,14 @@ review_render_border_image_has_no_seams :: proc(t: ^testing.T) {
 		testing.expectf(t, seams == 0, "border-image %s: %d px not covered", v, seams)
 	}
 }
+
+// A border image over a background color replaces the border's own style:
+// that was drawn under it, where the image is translucent or has gaps.
+@(test)
+review_render_border_image_over_a_color :: proc(t: ^testing.T) {
+	c := render_of(t, "background: white; border: 9px solid blue; border-image: linear-gradient(90deg, red 50%, transparent 50%) 20%")
+	testing.expect_value(t, raster.pixel(&c, 35, 50), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 105, 50), [4]u8{255, 255, 255, 255})
+	c = render_of(t, "background: lime; border: 9px solid; border-image: linear-gradient(transparent, transparent) 20%")
+	testing.expect_value(t, raster.pixel(&c, 35, 50), [4]u8{0, 255, 0, 255})
+}

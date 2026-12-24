@@ -283,11 +283,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if border_image do has_border = false
 	if seen && s.shadows != 0 do paint_shadows(ui, s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
-	// with the fill when there are no images, the color fills the border box
+	// with the fill when there are none, the color fills the border box
 	// and the border covers its whole ring, so they meet without a seam).
 	images := seen && has_bg_images(ui, s)
 	color_box := bg_color_box(ui, s)
-	split := images || color_box != .Border_Box || (s.background[3] > 0 && has_border && !hides_fill(border, s.border_colors, styles))
+	split := images || border_image || color_box != .Border_Box || (s.background[3] > 0 && has_border && !hides_fill(border, s.border_colors, styles))
 	if seen && !split && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, fill = s.background, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
