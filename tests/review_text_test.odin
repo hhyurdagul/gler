@@ -273,3 +273,55 @@ review_text_typing_after_its_history_was_dropped_can_be_undone :: proc(t: ^testi
 	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
 	testing.expect_value(t, sk.get_text(ui, a), "one")
 }
+
+// --- Invalid UTF-8 ---
+
+// The caret stands where the characters show after bytes that are no UTF-8
+// too (a lone surrogate, an overlong form, a code past U+10FFFF: one
+// character to the shaper, one per byte to the core library).
+@(test)
+review_text_carets_after_invalid_utf8 :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #i { width: 300px; font-size: 16px }`)
+	defer sk.destroy(ui)
+	n: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("", id = "i", ref = &n)}))
+	sk.update(ui)
+	sk.focus(ui, n)
+	caret_x :: proc(ui: ^sk.UI, n: sk.Node, at: int) -> i32 {
+		sk.set_selection(ui, n, at, at)
+		sk.update(ui)
+		area, _ := sk.ime_area(ui)
+		return area[4]
+	}
+	sk.set_text(ui, n, "wwwwww")
+	w := caret_x(ui, n, 6) / 6
+	for bad in ([?]string{"\xed\xa0\x80", "\xc0\x80", "\xf4\x90\x80\x80", "\xf8\x88\x80\x80\x80", "\xff", "\xe4\xb8", "\x80"}) {
+		text := strings.concatenate({bad, "wwwwww"}, context.temp_allocator)
+		sk.set_text(ui, n, text)
+		end := caret_x(ui, n, len(text))
+		for k in 1 ..= 5 {
+			x := caret_x(ui, n, len(text) - k)
+			testing.expectf(t, abs(end - x - i32(k) * w) <= i32(k) + 1, "%x: %d letters before the end the caret is %d px from it, a letter is %d wide", bad, k, end - x, w)
+		}
+	}
+}
+
+// text-transform keeps every byte's offset, those that are no UTF-8 too (a
+// caret after one was as many bytes off as U+FFFD is longer).
+@(test)
+review_text_transform_keeps_invalid_utf8 :: proc(t: ^testing.T) {
+	for bad in ([?]string{"\xff", "\xef\xbf", "\uFFFD"}) {
+		ui := new_ui(RICH_CSS + `#ed { text-transform: uppercase }`)
+		defer sk.destroy(ui)
+		p := rich_para(ui, {sk.span(strings.concatenate({bad, "ww"}, context.temp_allocator))})
+		x: [3]i32
+		n := len(sk.rich_text(ui, p))
+		for &v, k in x {
+			sk.set_selection(ui, p, n - 2 + k, n - 2 + k)
+			sk.update(ui)
+			area, _ := sk.ime_area(ui)
+			v = area[4]
+		}
+		testing.expectf(t, x[1] - x[0] >= 14 && abs((x[2] - x[1]) - (x[1] - x[0])) <= 1, "%x: carets at %v around two letters", bad, x)
+	}
+}

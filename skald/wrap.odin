@@ -226,13 +226,19 @@ text_indent_px :: proc(ui: ^UI, s: ^Style, width: f32) -> f32 {
 
 // `text` with text-transform applied rune by rune, each rune keeping its
 // UTF-8 length (so byte offsets stay valid; a case mapping that would change
-// it leaves the rune as written). Temp-allocated.
+// it leaves the rune as written, as a byte that is no UTF-8 is).
+// Temp-allocated.
 @(private)
 transform_text :: proc(text: string, mode: Text_Transform) -> string {
 	if mode == .None do return text
 	b := strings.builder_make(0, len(text), context.temp_allocator)
 	word_start := true
-	for cp in text {
+	for cp, at in text {
+		if cp == utf8.RUNE_ERROR && !strings.has_prefix(text[at:], "\uFFFD") {
+			strings.write_byte(&b, text[at])
+			word_start = true
+			continue
+		}
 		to := cp
 		switch mode {
 		case .None:

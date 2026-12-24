@@ -627,10 +627,22 @@ Kb_Run :: struct {
 shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, features: []Feature, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph, runs: ^[dynamic]Kb_Run) {
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
-	for _, off in sub do append(&starts, i32(base + off))
+	invalid := false
+	for cp, off in sub {
+		append(&starts, i32(base + off))
+		invalid ||= cp == utf8.RUNE_ERROR
+	}
+	text := sub
+	if invalid {
+		// Bytes that are no UTF-8 show as U+FFFD, each (kb_text_shape drops
+		// them, and takes some for characters: its indices would not be ours).
+		b := strings.builder_make(0, len(sub) + 64, context.temp_allocator)
+		for cp in sub do strings.write_rune(&b, cp)
+		text = strings.to_string(b)
+	}
 	k := run_face.em_scale / face.em_scale
 	ctx := shaper_of(run_face)
-	kb_shape(ctx, sub, features, rtl)
+	kb_shape(ctx, text, features, rtl)
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		from := len(glyphs)
@@ -678,34 +690,9 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 	kb_break_begin(&state)
 	pos := 0
 	for pos < len(text) {
-		// kbts.DecodeUtf8 (which kb_text_shape shapes with): lax, an invalid
-		// sequence is the codepoint 0 and one byte.
-		cp, size, valid := rune(0), 1, false
-		first := text[pos]
-		follow := 0
-		switch first >> 4 {
-		case 0 ..= 7:  cp, valid = rune(first & 0x7F), true
-		case 0xC, 0xD: cp, follow, valid = rune(first & 0x1F), 1, true
-		case 0xE:      cp, follow, valid = rune(first & 0xF), 2, true
-		case 0xF:      cp, follow, valid = rune(first & 7), 3, true
-		}
-		if valid && len(text) - pos > follow {
-			for k in 1 ..= follow {
-				c := text[pos + k]
-				if c & 0xC0 != 0x80 {
-					valid = false
-					break
-				}
-				cp = cp << 6 | rune(c & 0x3F)
-			}
-		} else {
-			valid = false
-		}
-		if valid {
-			size = follow + 1
-		} else {
-			cp = 0
-		}
+		// As shape_segment reads it: a byte that is no UTF-8 is U+FFFD.
+		cp, size := rune(text[pos]), 1
+		if cp >= utf8.RUNE_SELF do cp, size = utf8.decode_rune_in_string(text[pos:])
 		pos += size
 		kb_break_add(&state, cp, size, pos >= len(text))
 		b: kbts.break_type
