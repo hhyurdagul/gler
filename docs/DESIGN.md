@@ -2201,9 +2201,9 @@ size. Outlines are border-only rects painted after the node's children.
   the corner of its group's box: one whose box changed damages all of it, a
   change in one spreads by the copy's texels too (`raster.filters_resample`),
   and the GPU blurs the whole box in a partial frame as well. So a partial
-  frame equals a whole one: to the bit on the CPU, within 1/255 next to
-  filters on the GPU (its textures sample a little differently in a box of
-  another size). A backdrop-filter that is drawn again reads what is under its
+  frame equals a whole one: to the bit on the CPU, within 2/255 next to
+  filters on the GPU (a small blur works in a smaller box there, whose
+  textures sample a little differently). A backdrop-filter that is drawn again reads what is under its
   whole box, so the box joins the damage, spread by the filters of the
   groups around it like its own px (until no other backdrop is reached).
   Two commands draw alike when their field values are equal (not their
