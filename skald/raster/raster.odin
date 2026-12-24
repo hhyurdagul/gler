@@ -461,6 +461,8 @@ text_coverage :: #force_inline proc(g: Text_Gamma, raw: f32) -> f32 {
 @(private)
 text_tables: [8][256]u8
 @(private)
+text_gammas: [8]Text_Gamma
+@(private)
 text_tables_made: sync.Once
 
 // The table of `level`: the coverage each mask value blends with.
@@ -468,10 +470,17 @@ text_table :: proc(level: int) -> ^[256]u8 {
 	sync.once_do(&text_tables_made, proc() {
 		for &t, l in text_tables {
 			g := text_gamma(l)
+			text_gammas[l] = g
 			for &v, i in t do v = u8(clamp(math.round(255 * text_coverage(g, f32(i) / 255)), 0, 255))
 		}
 	})
 	return &text_tables[level]
+}
+
+// text_gamma, looked up.
+text_gamma_of :: proc(level: int) -> Text_Gamma {
+	_ = text_table(level)
+	return text_gammas[level]
 }
 
 // Composites an 8-bit alpha mask tinted with `color` at integer local

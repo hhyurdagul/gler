@@ -1159,7 +1159,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				append(uploads, Atlas_Upload{pos.x, pos.y, d.w, d.h, d.alpha})
 			}
 			g: raster.Text_Gamma
-			if !d.blurred do g = raster.text_gamma(raster.text_level(d.color))
+			if !d.blurred do g = raster.text_gamma_of(raster.text_level(d.color))
 			append(out, Gpu_Instance {
 				rect = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)},
 				inner = {f32(slot.x), f32(slot.y), 0, 0},
