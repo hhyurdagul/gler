@@ -2790,7 +2790,8 @@ backend stops; a connection that broke the protocol stays open (`Broken`)
 until then.
 The client keeps to limits: the handshake's lines are at most 4 KiB, a turn
 reads at most 1 MiB, a message (header and body together) at most 64 MiB,
-and a connection whose unsent output passes 8 MiB is dropped; type 0
+and a connection whose unsent output passes 8 MiB (plus its biggest answer:
+the cache of a big tree) is dropped; type 0
 messages and lengths that do not fit are malformed (the connection goes).
 Method calls with a body that does not hold their arguments are answered with
 InvalidArgs, `Properties` takes an empty interface name for all of them, and

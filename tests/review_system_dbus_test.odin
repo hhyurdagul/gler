@@ -177,3 +177,19 @@ review_system_dbus_root_of_an_undisplayed_window :: proc(t: ^testing.T) {
 		testing.expectf(t, b.answered == 2, "%s: %d", b.member, b.answered)
 	}
 }
+
+// The cache of a big tree is one answer of more than 8 MiB: the client gets
+// it, slow as it is to read.
+@(test)
+review_system_dbus_cache_of_a_big_tree :: proc(t: ^testing.T) {
+	b := Bus{member = "GetItems", object = "/org/a11y/atspi/cache", interface = "org.a11y.atspi.Cache", slow_ms = 300}
+	ask(t, &b, proc(ui: ^sk.UI) {
+		for _ in 0 ..< 60 {
+			rows := make([]sk.Desc, 600, context.temp_allocator)
+			for &r in rows do r = sk.text("a row of text")
+			sk.mount(ui, sk.col(children = rows))
+			free_all(context.temp_allocator)
+		}
+	})
+	testing.expectf(t, b.answered == 2 && b.size > 9 << 20, "%d, %d bytes", b.answered, b.size)
+}

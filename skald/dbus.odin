@@ -46,6 +46,7 @@ Dbus_Conn :: struct {
 	name:      string, // our unique name, once Ready
 	inbuf:     [dynamic]u8,
 	outbuf:    [dynamic]u8,
+	batch:     int, // the most bytes put in outbuf at once (one answer, one update's events) since it was empty (dbus_batch)
 	consumed:  int, // bytes at the start of inbuf already taken by messages; dropped by the next dbus_read, once for all of them
 	allocator: mem.Allocator,
 }
@@ -111,8 +112,9 @@ DBUS_AUTH_MAX :: 4096
 @(private)
 DBUS_TURN_READ :: 1024 * 1024
 
-// The output buffer's ceiling: a peer that asks for more than this (calls
-// with big answers, never reading them) is cut off.
+// The output buffer's ceiling, on top of the biggest thing in it (`batch`:
+// the cache of a big tree is one answer of more than this): a peer that asks
+// for more (calls with big answers, never reading them) is cut off.
 @(private)
 DBUS_MAX_OUT :: 8 * 1024 * 1024
 
@@ -227,7 +229,7 @@ dbus_close :: proc(conn: ^Dbus_Conn) {
 }
 
 // Writes what the socket takes now; false when the connection broke or the
-// peer lets more than DBUS_MAX_OUT pile up unread.
+// peer lets more than DBUS_MAX_OUT pile up unread (dbus_piled_up).
 @(private)
 dbus_flush :: proc(conn: ^Dbus_Conn) -> bool {
 	sent := 0
@@ -245,11 +247,23 @@ dbus_flush :: proc(conn: ^Dbus_Conn) -> bool {
 	// What was not taken moves to the front once, not after every send.
 	if sent == len(conn.outbuf) {
 		clear(&conn.outbuf)
+		conn.batch = 0
 		if cap(conn.outbuf) > DBUS_KEEP do shrink(&conn.outbuf)
 	} else if sent > 0 {
 		remove_range(&conn.outbuf, 0, sent)
 	}
-	return ok && len(conn.outbuf) <= DBUS_MAX_OUT
+	return ok && !dbus_piled_up(conn)
+}
+
+// What was written since the output buffer held `had` bytes belongs together.
+@(private)
+dbus_batch :: proc(conn: ^Dbus_Conn, had: int) {
+	conn.batch = max(conn.batch, len(conn.outbuf) - had)
+}
+
+@(private)
+dbus_piled_up :: proc(conn: ^Dbus_Conn) -> bool {
+	return len(conn.outbuf) > DBUS_MAX_OUT + conn.batch
 }
 
 // Reads what arrived, up to DBUS_TURN_READ (what the handshake allows, while

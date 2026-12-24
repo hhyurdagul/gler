@@ -99,9 +99,11 @@ a11y_backend_sync :: proc(ui: ^UI) {
 			_ = a11y_take_announcements(ui) // nobody hears them
 			return
 		}
+		had := len(b.bus.outbuf)
 		a11y_refresh(ui)
 		a11y_window_events(ui)
 		a11y_announce_events(ui)
+		dbus_batch(&b.bus, had)
 		if !dbus_flush(&b.bus) {
 			a11y_stop(ui)
 			return
@@ -262,6 +264,7 @@ a11y_poll_bus :: proc(ui: ^UI) {
 	}
 	m: Dbus_Message
 	for b.link != .Disabled && dbus_next(c, &m) {
+		had := len(c.outbuf)
 		switch m.type {
 		case .Method_Call:                 a11y_call(ui, &m)
 		case .Method_Return, .Error:       a11y_reply(ui, &m)
@@ -270,7 +273,8 @@ a11y_poll_bus :: proc(ui: ^UI) {
 		}
 		// Answers a peer asked for and does not read pile up: past the
 		// ceiling the connection goes (dbus_flush says so).
-		if len(c.outbuf) > DBUS_MAX_OUT && !dbus_flush(c) {
+		dbus_batch(c, had)
+		if dbus_piled_up(c) && !dbus_flush(c) {
 			a11y_stop(ui)
 			return
 		}
