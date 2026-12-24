@@ -597,3 +597,17 @@ list_grown_by_a_container_query_builds_its_rows :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect(t, sk.child_count(ui, sk.find(ui, "log")) >= 12)
 }
+
+// Dense placement starts at the first row with a free cell, not at the first
+// row for every item: 40,000 items took 15 s.
+@(test)
+dense_grid_of_many_items :: proc(t: ^testing.T) {
+	ui := new_ui("#g { display: grid; grid-template-columns: repeat(4, 10px); grid-auto-rows: 10px; grid-auto-flow: dense } .w { grid-column: span 3 }", {200, 300})
+	defer sk.destroy(ui)
+	testing.set_fail_timeout(t, 10 * time.Second)
+	g := sk.mount(ui, sk.col(id = "g"))
+	last: sk.Node
+	for k in 0 ..< 40_000 do last = sk.add(ui, g, sk.col(class = "w" if k % 2 == 0 else ""))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, last), sk.Rect{30, 199_990, 10, 10})
+}

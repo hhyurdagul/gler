@@ -242,8 +242,10 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 	Grid_Cells :: struct {
 		width: int,
 		rows:  [dynamic][dynamic][2]i32,
+		taken: [dynamic]int, // per line, its occupied cells (at least: an item over others does not count)
+		open:  int,          // the first line that may have a free cell
 	}
-	cells := Grid_Cells{width = width, rows = make([dynamic][dynamic][2]i32, context.temp_allocator)}
+	cells := Grid_Cells{width = width, rows = make([dynamic][dynamic][2]i32, context.temp_allocator), taken = make([dynamic]int, context.temp_allocator)}
 	// The cross cells [c0, c1) of lines [a0, a1) are free, or hit: the end of
 	// the furthest run they overlap (no start before it fits) and the last
 	// line it is on (no start line up to there fits).
@@ -259,8 +261,19 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 		return
 	}
 	mark :: proc(g: ^Grid_Cells, a0, a1, c0, c1: int) {
-		for len(g.rows) < a1 do append(&g.rows, make([dynamic][2]i32, context.temp_allocator))
-		for a in a0 ..< a1 do append(&g.rows[a], [2]i32{i32(c0), i32(c1)})
+		_, _, over := blocked(g, a0, a1, c0, c1)
+		for len(g.rows) < a1 {
+			append(&g.rows, make([dynamic][2]i32, context.temp_allocator))
+			append(&g.taken, 0)
+		}
+		for a in a0 ..< a1 {
+			append(&g.rows[a], [2]i32{i32(c0), i32(c1)})
+			if !over do g.taken[a] += c1 - c0
+		}
+	}
+	// Past the lines without a free cell (once no item widens them).
+	skip_full :: proc(g: ^Grid_Cells) {
+		for g.open < len(g.rows) && g.taken[g.open] >= g.width do g.open += 1
 	}
 	// 0-based track index on each axis.
 	idx :: proc(axes: ^[2]Grid_Axis, axis, line: int) -> int {return line - 1 + axes[axis].before}
@@ -301,10 +314,11 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 	cur_a, cur_c := 0, 0
 	for &it, k in items do if !placed[k] {
 		a_span := it.sp[along].span
+		if dense do skip_full(&cells)
 		if it.sp[cross].definite {
 			c0, c1 := idx(&axes, cross, it.sp[cross].start), idx(&axes, cross, it.sp[cross].end)
 			if dense {
-				cur_a = 0
+				cur_a = cells.open
 			} else if c0 < cur_c {
 				cur_a += 1
 			}
@@ -318,7 +332,7 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 			cur_c = c0 // the cursor stays at the item's start column
 		} else {
 			c_span := it.sp[cross].span
-			if dense do cur_a, cur_c = 0, 0
+			if dense do cur_a, cur_c = cells.open, 0
 			for {
 				if cur_c + c_span > cells.width {
 					cur_a += 1
