@@ -35,10 +35,7 @@ import css "css"
 // size container's content box along an axis (cqi and cqb: the element's
 // inline and block axes; cqmin and cqmax: the smaller and the larger),
 // else of the window. They resolve to px when a style is computed, as the
-// cascade measured the container (`cq_px`); values Skald otherwise keeps
-// with their units until layout or paint (backgrounds, masks, clip-path,
-// object-position, grid tracks) are copied with them resolved
-// (`cq_bg_list` and the like). A container whose units some element read
+// cascade measured the container (`cq_px`). A container whose units some element read
 // restyles its subtree when its content box changes along the axes it
 // contains, in the same rounds as queries.
 
@@ -61,7 +58,7 @@ Container_Queries :: struct {
 	name_index: List_Index,
 	sizes:      map[u32]Container_Size, // containers the cascade measured, by node (container_measure)
 	rules:      bool,                   // some sheet has @container rules (index_sheets)
-	units:      bool,                   // some value or query parsed has container units: pooled values are searched for them
+	units:      bool,                   // some value or query parsed has container units
 }
 
 // What the cascade measured a container at: its content box, and what
@@ -646,11 +643,6 @@ cq_unit :: proc(name: string) -> (Length_Unit, bool) {
 	return {}, false
 }
 
-@(private)
-is_cq_unit :: #force_inline proc(u: Length_Unit) -> bool {
-	return u >= .Cqw && u <= .Cqmax
-}
-
 // Starts computing the style of an element whose container units find
 // their containers from node `from` up (its parent; its own node for one
 // of its pseudo-elements).
@@ -698,58 +690,65 @@ cq_size :: proc(ui: ^UI, axis: int) -> f32 {
 	return u.cq_size[axis]
 }
 
-// Whether `l` has container units (a calc() holding some included).
+// --- lists' lengths -------------------------------------------------------------
+//
+// Backgrounds, masks, clip-path shapes and grid tracks are parsed into lists
+// styles share. One whose lengths are relative to the element (em, rem, the
+// viewport and container units) computes to a copy with them in px, so a
+// change of what they resolve against is a change of the style.
+
+// Whether `l` has a unit relative to something but a percentage's basis (a
+// calc() holding some included).
 @(private)
-cq_has :: proc(ui: ^UI, l: Length) -> bool {
-	if is_cq_unit(l.unit) do return true
-	if l.unit != .Calc do return false
-	for n in ui.pools.calcs.exprs[int(l.value)].nodes do if n.op == .Lin {
-		for k in Calc_Class.Cqw ..= Calc_Class.Cqmax do if n.c[k] != 0 do return true
+is_relative :: proc(ui: ^UI, l: Length) -> bool {
+	#partial switch l.unit {
+	case .Auto, .Px, .Percent: return false
+	case .Calc:
+		for n in ui.pools.calcs.exprs[int(l.value)].nodes do if n.op == .Lin {
+			for k in Calc_Class.Em ..= Calc_Class.Cqmax do if n.c[k] != 0 do return true
+		}
+		return false
 	}
-	return false
+	return true
 }
 
-// `l` with container units resolved (a calc() holding some computed
-// whole, `fs` its em), else as it is.
+// `l` with its relative units resolved, `fs` its em.
 @(private)
-cq_length :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
-	if is_cq_unit(l.unit) do return {cq_px(ui, l.value, l.unit), .Px}
-	if l.unit == .Calc && cq_has(ui, l) do return calc_compute(ui, l, fs)
-	return l
+computed_length :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
+	if !is_relative(ui, l) do return l
+	if l.unit == .Em do return {em_px(l.value, fs), .Px}
+	return resolve_units(ui, l, fs)
 }
 
-// An object-position with its container units resolved.
 @(private)
-cq_position :: proc(ui: ^UI, o: [2]Bg_Offset, fs: f32) -> [2]Bg_Offset {
-	if !ui.container_queries.units do return o
+computed_position :: proc(ui: ^UI, o: [2]Bg_Offset, fs: f32) -> [2]Bg_Offset {
 	o := o
-	for &x in o do x.len = cq_length(ui, x.len, fs)
+	for &x in o do x.len = computed_length(ui, x.len, fs)
 	return o
 }
 
-// The background or mask list `ref` with its container units resolved:
-// itself when it has none, else a copy (font size `fs` for the em of an
-// expression that holds both).
+// The background or mask list `ref` computed for an element of font size
+// `fs`: itself when none of its lengths is relative, else a copy.
 @(private)
-cq_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
-	if !ui.container_queries.units || ref == 0 do return ref
+computed_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
+	if ref == 0 do return ref
 	l := ui.bg_lists[ref - 1]
 	found := false
 	scan: {
-		for sz in l.sizes do if cq_has(ui, sz.w) || cq_has(ui, sz.h) {
+		for sz in l.sizes do if is_relative(ui, sz.w) || is_relative(ui, sz.h) {
 			found = true
 			break scan
 		}
-		for p in l.positions do if cq_has(ui, p[0].len) || cq_has(ui, p[1].len) {
+		for p in l.positions do if is_relative(ui, p[0].len) || is_relative(ui, p[1].len) {
 			found = true
 			break scan
 		}
 		for im in l.images {
-			if cq_has(ui, im.radii[0]) || cq_has(ui, im.radii[1]) || cq_has(ui, im.at[0].len) || cq_has(ui, im.at[1].len) {
+			if is_relative(ui, im.radii[0]) || is_relative(ui, im.radii[1]) || is_relative(ui, im.at[0].len) || is_relative(ui, im.at[1].len) {
 				found = true
 				break scan
 			}
-			for st in im.stops do if cq_has(ui, st.pos) {
+			for st in im.stops do if is_relative(ui, st.pos) {
 				found = true
 				break scan
 			}
@@ -760,50 +759,50 @@ cq_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
 	c.sizes = clone_slice(l.sizes, context.temp_allocator)
 	c.positions = clone_slice(l.positions, context.temp_allocator)
 	c.images = clone_slice(l.images, context.temp_allocator)
-	for &sz in c.sizes do sz.w, sz.h = cq_length(ui, sz.w, fs), cq_length(ui, sz.h, fs)
-	for &p in c.positions do for &o in p do o.len = cq_length(ui, o.len, fs)
+	for &sz in c.sizes do sz.w, sz.h = computed_length(ui, sz.w, fs), computed_length(ui, sz.h, fs)
+	for &p in c.positions do for &o in p do o.len = computed_length(ui, o.len, fs)
 	for &im in c.images {
-		for &r in im.radii do r = cq_length(ui, r, fs)
-		for &o in im.at do o.len = cq_length(ui, o.len, fs)
+		for &r in im.radii do r = computed_length(ui, r, fs)
+		for &o in im.at do o.len = computed_length(ui, o.len, fs)
 		im.stops = clone_slice(im.stops, context.temp_allocator)
-		for &st in im.stops do st.pos = cq_length(ui, st.pos, fs)
+		for &st in im.stops do st.pos = computed_length(ui, st.pos, fs)
 	}
 	c.transient = true
 	return new_bg_list(ui, c)
 }
 
-// The grid track list `ref` with its container units resolved.
+// The same for the grid track list `ref`.
 @(private)
-cq_grid_list :: proc(ui: ^UI, ref: Grid_Ref, fs: f32) -> Grid_Ref {
-	if !ui.container_queries.units || ref == 0 do return ref
+computed_grid_list :: proc(ui: ^UI, ref: Grid_Ref, fs: f32) -> Grid_Ref {
+	if ref == 0 do return ref
 	l := grid_list(ui, ref)^
 	found := false
-	for t in l.tracks do if cq_has(ui, t.min.len) || cq_has(ui, t.max.len) do found = true
-	for t in l.auto_tracks do if cq_has(ui, t.min.len) || cq_has(ui, t.max.len) do found = true
+	for t in l.tracks do if is_relative(ui, t.min.len) || is_relative(ui, t.max.len) do found = true
+	for t in l.auto_tracks do if is_relative(ui, t.min.len) || is_relative(ui, t.max.len) do found = true
 	if !found do return ref
 	l.tracks = clone_slice(l.tracks, context.temp_allocator)
 	l.auto_tracks = clone_slice(l.auto_tracks, context.temp_allocator)
-	for &t in l.tracks do t.min.len, t.max.len = cq_length(ui, t.min.len, fs), cq_length(ui, t.max.len, fs)
-	for &t in l.auto_tracks do t.min.len, t.max.len = cq_length(ui, t.min.len, fs), cq_length(ui, t.max.len, fs)
+	for &t in l.tracks do t.min.len, t.max.len = computed_length(ui, t.min.len, fs), computed_length(ui, t.max.len, fs)
+	for &t in l.auto_tracks do t.min.len, t.max.len = computed_length(ui, t.min.len, fs), computed_length(ui, t.max.len, fs)
 	return new_grid_list(ui, l)
 }
 
-// The clip-path shape `ref` with its container units resolved.
+// The same for the clip-path shape `ref`.
 @(private)
-cq_clip_shape :: proc(ui: ^UI, ref: Clip_Ref, fs: f32) -> Clip_Ref {
-	if !ui.container_queries.units || ref == 0 do return ref
+computed_clip_shape :: proc(ui: ^UI, ref: Clip_Ref, fs: f32) -> Clip_Ref {
+	if ref == 0 do return ref
 	sh := ui.clip_shapes[ref - 1]
 	found := false
-	for l in sh.v do if cq_has(ui, l) do found = true
-	for c in sh.radius do for l in c do if cq_has(ui, l) do found = true
-	for o in sh.at do if cq_has(ui, o.len) do found = true
-	for p in sh.points do for l in p do if cq_has(ui, l) do found = true
+	for l in sh.v do if is_relative(ui, l) do found = true
+	for c in sh.radius do for l in c do if is_relative(ui, l) do found = true
+	for o in sh.at do if is_relative(ui, o.len) do found = true
+	for p in sh.points do for l in p do if is_relative(ui, l) do found = true
 	if !found do return ref
-	for &l in sh.v do l = cq_length(ui, l, fs)
-	for &c in sh.radius do for &l in c do l = cq_length(ui, l, fs)
-	for &o in sh.at do o.len = cq_length(ui, o.len, fs)
+	for &l in sh.v do l = computed_length(ui, l, fs)
+	for &c in sh.radius do for &l in c do l = computed_length(ui, l, fs)
+	for &o in sh.at do o.len = computed_length(ui, o.len, fs)
 	sh.points = clone_slice(sh.points, context.temp_allocator)
-	for &p in sh.points do for &l in p do l = cq_length(ui, l, fs)
+	for &p in sh.points do for &l in p do l = computed_length(ui, l, fs)
 	sh.transient = true
 	return intern_clip_shape(ui, sh)
 }

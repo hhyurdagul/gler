@@ -362,3 +362,61 @@ review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, style_of(ui, "a").width, sk.Length{2, .Px})
 }
+
+// Grid tracks in viewport units or rem resolved at layout, which nothing
+// ran again for a grid the window's size or the root's font reached only
+// through them.
+@(test)
+review_grid_tracks_follow_the_window_and_the_root_font :: proc(t: ^testing.T) {
+	build :: proc(size: [2]int, class: string) -> ^sk.UI {
+		ui := new_ui(`
+:root.big { font-size: 20px }
+#o { width: 300px; height: 100px; font-size: 10px }
+#g { display: grid; grid-template-columns: 10vw calc(2rem + 5px) 1fr; grid-auto-rows: 1rem }
+`, size)
+		sk.mount(ui, sk.row(id = "o", children = {sk.col(id = "g", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c"), sk.col(id = "d")})}))
+		if class != "" do sk.set_class(ui, sk.root(ui), class, true)
+		sk.update(ui)
+		return ui
+	}
+	same :: proc(t: ^testing.T, ui, fresh: ^sk.UI) {
+		for id in ([]string{"a", "b", "c", "d"}) do testing.expect_value(t, sk.rect(ui, sk.find(ui, id)), sk.rect(fresh, sk.find(fresh, id)))
+	}
+	ui := build({400, 300}, "")
+	defer sk.destroy(ui)
+	sk.set_window_size(ui, {600, 300})
+	sk.update(ui)
+	wide := build({600, 300}, "")
+	defer sk.destroy(wide)
+	same(t, ui, wide)
+	sk.set_class(ui, sk.root(ui), "big", true)
+	sk.update(ui)
+	big := build({600, 300}, "big")
+	defer sk.destroy(big)
+	same(t, ui, big)
+}
+
+// Lengths in em, rem or viewport units inside the lists styles share compute
+// to px like any other: they transition, and `inherit` takes the px.
+@(test)
+review_relative_lengths_in_lists_compute_to_px :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: 100px; height: 100px; font-size: 10px; transition: all 1s linear; background: linear-gradient(red, blue) 0 0 / 1em 1em; clip-path: circle(1em); object-position: 0 0 }
+#a.x { background-position: 2em 1rem; background-size: 3em 2em; clip-path: circle(3em); object-position: 1em 0 }
+#p { font-size: 10px; background-size: 2em 2em } #c { font-size: 20px; background-size: inherit }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "c")}))
+	sk.update(ui)
+	sk.set_class(ui, a, "x", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, a), 4)
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	s := style_of(ui, "a")
+	testing.expect_value(t, ui.bg_lists[s.bg_position - 1].positions[0][0].len, sk.Length{10, .Px})
+	testing.expect_value(t, ui.bg_lists[s.bg_size - 1].sizes[0].w, sk.Length{20, .Px})
+	testing.expect_value(t, ui.clip_shapes[s.clip_path - 1].v[0], sk.Length{20, .Px})
+	testing.expect_value(t, ui.bg_lists[style_of(ui, "c").bg_size - 1].sizes[0].w, sk.Length{20, .Px})
+}

@@ -268,7 +268,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Aspect_Ratio:
 		r := v.(f32)
 		s.aspect_ratio, s.aspect_auto = abs(r), r < 0
-	case .Object_Position:            s.object_position = intern_position(ui, cq_position(ui, ([2]Bg_Offset)(v.(^Object_Position)^), fs))
+	case .Object_Position:            s.object_position = intern_position(ui, computed_position(ui, ([2]Bg_Offset)(v.(^Object_Position)^), fs))
 	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
 	case .Isolation:                  s.isolate = v.(Keyword) == 1
 	case .Mix_Blend_Mode:             s.blend = raster.Blend_Mode(v.(Keyword))
@@ -279,18 +279,18 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		ref := intern_filters(ui, filters_px(specs, fs, s.color))
 		if prop == .Filter do s.filter = ref
 		else do s.backdrop_filter = ref
-	case .Clip_Path:                  s.clip_path = cq_clip_shape(ui, v.(Clip_Ref), fs)
-	case .Mask_Image:                 s.mask_image = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Clip_Path:                  s.clip_path = computed_clip_shape(ui, v.(Clip_Ref), fs)
+	case .Mask_Image:                 s.mask_image = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Mask_Mode:                  s.mask_mode = v.(Bg_Ref)
 	case .Mask_Repeat:                s.mask_repeat = v.(Bg_Ref)
-	case .Mask_Position:              s.mask_position = cq_bg_list(ui, v.(Bg_Ref), fs)
-	case .Mask_Size:                  s.mask_size = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Mask_Position:              s.mask_position = computed_bg_list(ui, v.(Bg_Ref), fs)
+	case .Mask_Size:                  s.mask_size = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Mask_Origin:                s.mask_origin = v.(Bg_Ref)
 	case .Mask_Clip:                  s.mask_clip = v.(Bg_Ref)
 	case .Mask_Composite:             s.mask_composite = v.(Bg_Ref)
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
-	case .Border_Image_Source:        s.border_image = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Border_Image_Source:        s.border_image = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
 		b := style_border_image(ui, s)^
 		sides := v.(^Border_Image_Sides)^
@@ -304,10 +304,10 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Border_Image_Repeat:
 		k := u8(v.(Keyword))
 		s.border_image_repeat = {Image_Repeat(k & 15), Image_Repeat(k >> 4)}
-	case .Grid_Template_Columns:      s.grid_template[0] = cq_grid_list(ui, v.(Grid_Ref), fs)
-	case .Grid_Template_Rows:         s.grid_template[1] = cq_grid_list(ui, v.(Grid_Ref), fs)
-	case .Grid_Auto_Columns:          s.grid_auto[0] = cq_grid_list(ui, v.(Grid_Ref), fs)
-	case .Grid_Auto_Rows:             s.grid_auto[1] = cq_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Template_Columns:      s.grid_template[0] = computed_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Template_Rows:         s.grid_template[1] = computed_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Auto_Columns:          s.grid_auto[0] = computed_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Auto_Rows:             s.grid_auto[1] = computed_grid_list(ui, v.(Grid_Ref), fs)
 	case .Grid_Template_Areas:        s.grid_areas = v.(Grid_Ref)
 	case .Grid_Auto_Flow:             s.grid_flow = transmute(Grid_Flows)u8(v.(Keyword))
 	case .Grid_Column_Start:          s.grid_lines[0][0] = v.(Grid_Line)
@@ -369,9 +369,9 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Animation_Direction:        s.animation_direction = v.(Anim_Ref)
 	case .Animation_Fill_Mode:        s.animation_fill = v.(Anim_Ref)
 	case .Animation_Play_State:       s.animation_state = v.(Anim_Ref)
-	case .Background_Image:           s.bg_image = cq_bg_list(ui, v.(Bg_Ref), fs)
-	case .Background_Size:            s.bg_size = cq_bg_list(ui, v.(Bg_Ref), fs)
-	case .Background_Position:        s.bg_position = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Background_Image:           s.bg_image = computed_bg_list(ui, v.(Bg_Ref), fs)
+	case .Background_Size:            s.bg_size = computed_bg_list(ui, v.(Bg_Ref), fs)
+	case .Background_Position:        s.bg_position = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Background_Repeat:          s.bg_repeat = v.(Bg_Ref)
 	case .Background_Origin:          s.bg_origin = v.(Bg_Ref)
 	case .Background_Clip:            s.bg_clip = v.(Bg_Ref)

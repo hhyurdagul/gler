@@ -128,7 +128,7 @@ Bg_List :: struct {
 	boxes:       []Bg_Box,
 	attachments: []Bg_Attachment,
 	modes:       []u8, // mask-mode, mask-composite
-	transient:   bool, // made by a transition or animation (position and size lists only), or with container units resolved (cq_bg_list): swept when no style holds it
+	transient:   bool, // made by a transition or animation (position and size lists only), or with relative units resolved (computed_bg_list): swept when no style holds it
 }
 
 // --- Lists ---
@@ -947,7 +947,7 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 	case .Vmin:    return clamp_length(l.value * min(ui.size.x, ui.size.y) / 100)
 	case .Vmax:    return clamp_length(l.value * max(ui.size.x, ui.size.y) / 100)
 	case .Calc:    return calc_value(ui, l, {ref = ref, fs = fs, root = ui.units.root_font, viewport = ui.size})
-	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // px once computed (cq_bg_list)
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // px once computed (computed_bg_list)
 	}
 	return 0
 }
