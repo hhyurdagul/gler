@@ -678,3 +678,12 @@ review_tiny_fonts_keep_widths_finite :: proc(t: ^testing.T) {
 		testing.expectf(t, w >= 0, "#%s's text is %v wide", id, w)
 	}
 }
+
+// A string among the line names, and no row of areas: read as areas, of
+// which there were none (a read past the end).
+@(test)
+review_strings_as_line_names_are_an_error :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { grid-template: ["a"] / 1fr } #b { grid: ["a" 1fr] }`)
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 2)
+}

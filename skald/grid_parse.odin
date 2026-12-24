@@ -711,6 +711,7 @@ parse_grid_template :: proc(ui: ^UI, t: []css.Token, prop: string, out: ^[dynami
 			}
 			return fmt.tprintf("unexpected %s in '%s'", css.token_string(p[k]), prop)
 		}
+		if len(cells) == 0 do return fmt.tprintf("line names in '%s' are identifiers, not strings", prop)
 		ref, err := areas_from_rows(ui, cells[:])
 		if err != "" do return err
 		areas_ref = ref
