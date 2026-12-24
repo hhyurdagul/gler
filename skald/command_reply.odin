@@ -45,7 +45,11 @@ begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 	if ui.told.arena != nil && ui.told.frame == ui.frame {
 		p.before, p.arena = ui.told.nodes, ui.told.arena
 		ui.told = {}
-		when CHECKED do assert(same_snapshots(p.before, snapshot_in(ui, context.temp_allocator)), "the tree changed without a new frame")
+		when CHECKED {
+			frame := ui.frame
+			now := snapshot_in(ui, context.temp_allocator) // (updates: an animation may have moved on since)
+			assert(ui.frame != frame || same_snapshots(p.before, now), "the tree changed without a new frame")
+		}
 	} else {
 		p.before, p.arena = snapshot_new(ui)
 	}

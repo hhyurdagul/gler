@@ -234,3 +234,20 @@ review_reply_keys_skip_the_title_bar :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, false, "no such row")
 }
+
+// Commands back to back while something animates: the clock moves on between
+// two looks at the tree, which is no change without a frame (a debug build
+// asserts there is none).
+@(test)
+review_reply_commands_during_an_animation :: proc(t: ^testing.T) {
+	lines := strings.builder_make(context.temp_allocator)
+	strings.write_string(&lines, "clock run\n")
+	for k in 0 ..< 3000 do fmt.sbprintf(&lines, "move %d 5\n", 1 + k % 2)
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = strings.to_string(lines)})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", "#grow { height: 20px; animation: grow 1s linear infinite } @keyframes grow { from { width: 0 } to { width: 100000px } }")
+	sk.mount(ui, sk.row(id = "grow"))
+	for sk.wait(ui) {}
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, ui.run.commands, 3001)
+}
