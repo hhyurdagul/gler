@@ -45,6 +45,7 @@ Draw_Info :: struct {
 	clip:    i32, // the Draw_Clip in effect (its index), -1 for none
 	xf:      i32, // the Draw_Transform in effect, -1 for none (identity)
 	end:     i32, // a Draw_Group: the index of its Draw_Group_End
+	same:    bool, // the command at this index in the frame before draws the same, through the same clip and transform
 }
 
 // The part of the window a frame draws: all of it (`full`), or `count` rects
@@ -101,37 +102,38 @@ draw_history_destroy :: proc(h: ^Draw_History) {
 // info, which `build_instances` culls by.
 @(private)
 draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32) -> Damage {
-	draw_info(draw, size, &h.next, &h.backdrops)
 	h.next_size, h.next_scale = size, scale
 	d: Damage
 	if !h.valid || h.size != size || h.scale != scale {
+		draw_info(draw, size, &h.next, &h.backdrops)
 		d.full = true
 		return d
 	}
 	d.limit = DAMAGE_FULL_SHARE * f32(size.x) * f32(size.y)
 	old, new := h.draw[:], draw
-	oi, ni := h.info[:], h.next[:]
-	n := min(len(old), len(new))
-	// Same start, same end (a command there also needs the same clip and
-	// transform: one in between may have changed them).
-	p := 0
-	for p < n && same_cmd(&old[p], &new[p], &oi[p], &ni[p]) do p += 1
-	s := 0
-	for s < n - p {
-		i, j := len(old) - 1 - s, len(new) - 1 - s
-		if !same_cmd(&old[i], &new[j], &oi[i], &ni[j]) || !same_state(old, &oi[i], new, &ni[j], p) do break
-		s += 1
-	}
+	oi := h.info[:]
+	draw_info(draw, size, &h.next, &h.backdrops, old, oi)
+	ni := h.next[:]
 	if len(old) == len(new) {
 		// The same number of commands (an animation, a hover, a caret): the
 		// ones that differ in place.
-		for k in p ..< len(new) - s {
+		for &inf, k in ni do if !inf.same {
 			if d.full do return d
-			if same_cmd(&old[k], &new[k], &oi[k], &ni[k]) && same_state(old, &oi[k], new, &ni[k], p) do continue
 			damage_add(&d, oi[k].bounds)
-			damage_add(&d, ni[k].bounds)
+			damage_add(&d, inf.bounds)
 		}
 	} else {
+		// Same start, same end (a command there also needs the same clip and
+		// transform: one in between may have changed them).
+		n := min(len(old), len(new))
+		p := 0
+		for p < n && ni[p].same do p += 1
+		s := 0
+		for s < n - p {
+			i, j := len(old) - 1 - s, len(new) - 1 - s
+			if oi[i].version != ni[j].version || !same_cmd(&old[i], &new[j]) || !same_state(old, &oi[i], new, &ni[j], p) do break
+			s += 1
+		}
 		for k in p ..< len(old) - s {
 			if d.full do return d
 			damage_add(&d, oi[k].bounds)
@@ -175,9 +177,12 @@ draw_history_keep :: proc(h: ^Draw_History, draw: ^[dynamic]Draw_Cmd, arena: ^me
 
 // The info of each command of `draw` (into `out`), and which of them are
 // backdrop-filters. Groups as build_pass draws them: what is drawn grows the
-// open group's box, which its filters spread and the window cuts.
+// open group's box, which its filters spread and the window cuts. With the
+// frame before (`old`, its info `oi`, of the same size), each command is
+// compared with its (Draw_Info.same); one outside any group that draws the
+// same has the same info.
 @(private)
-draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, backdrops: ^[dynamic]int) {
+draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, backdrops: ^[dynamic]int, old: []Draw_Cmd = nil, oi: []Draw_Info = nil) {
 	resize(out, len(draw))
 	clear(backdrops)
 	frame := Rect{0, 0, f32(size.x), f32(size.y)}
@@ -186,19 +191,35 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 	clip := frame
 	xf := raster.IDENTITY
 	clip_at, xf_at := i32(-1), i32(-1)
-	for cmd, k in draw {
+	clip_same, xf_same := true, true // whether those are the ones at their index before
+	for &cmd, k in draw {
 		inf := &out[k]
-		inf^ = {clip = clip_at, xf = xf_at, end = -1}
-		switch d in cmd {
+		cmd_same := k < len(old) && same_cmd(&old[k], &cmd)
+		if img, is_image := cmd.(Draw_Image); is_image && cmd_same do cmd_same = oi[k].version == img.image.version
+		same := cmd_same
+		if same && !(oi[k].clip == clip_at && oi[k].xf == xf_at && clip_same && xf_same) do same = same_state(old, &oi[k], draw, &{clip = clip_at, xf = xf_at}, 0)
+		if same && len(open) == 0 {
+			#partial switch _ in cmd {
+			case Draw_Clip, Draw_Transform, Draw_Group:
+			case:
+				inf^ = oi[k]
+				inf.same, inf.clip, inf.xf = true, clip_at, xf_at
+				continue
+			}
+		}
+		inf^ = {clip = clip_at, xf = xf_at, end = -1, same = same}
+		switch &d in cmd {
 		case Draw_Clip:
 			c, _ := clip_of(d)
 			clip = intersect(frame, Rect{c.x, c.y, c.z - c.x, c.w - c.y})
 			// Ending the clip is no clip: a list that never clipped and one
 			// that clipped and stopped draw alike (same_state).
 			clip_at = i32(k) if d.on else -1
+			clip_same = cmd_same || !d.on
 			continue
 		case Draw_Transform:
 			xf, xf_at = d.m, i32(k) if d.m != raster.IDENTITY else -1
+			xf_same = cmd_same || xf_at < 0
 			continue
 		case Draw_Group:
 			r: [4]f32
@@ -287,11 +308,12 @@ clip_of :: proc(d: Draw_Clip) -> ([4]f32, Draw_Clip) {
 	return c, d if d.shaped else {}
 }
 
-// Whether two commands draw the same: the same values (what they point to
-// in the paint arenas compared by contents, not address) and image versions.
+// Whether two commands draw the same, but for an image's version: the same
+// values (what they point to in the paint arenas compared by contents, not
+// address).
 @(private = "file")
-same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
-	if ai.version != bi.version do return false
+same_cmd :: proc(a, b: ^Draw_Cmd) -> bool {
+	if _, is_glyph := a.(Draw_Glyph); is_glyph do return same_values(a, b) // (most are)
 	// The same bytes are the same values; other bytes may still be (the
 	// paint arena's addresses move when an earlier command takes more or
 	// less of it, -0 and +0 differ, and a struct's padding holds whatever
