@@ -686,7 +686,9 @@ been run.
   behind it, without acting on it;
   closing gives focus back as it was, and closing a dialog under the top one
   leaves focus alone and hands its return point to the dialog above. Escape closes the top dialog and reports a `Close` event
-  (the app's own `close_dialog` reports none). Open dialogs form a stack,
+  (the app's own `close_dialog` reports none), and so does a press outside
+  one made with `light_dismiss = true` (`backdrop_press`; a popup or popover
+  open over it goes first, and the release acts on nothing). Open dialogs form a stack,
   and paint in its order: among layers of one z-index an open dialog paints
   above the rest, and open dialogs in the order they opened, whatever their
   order in the tree, so the dialog on top on screen is the one that has

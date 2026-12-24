@@ -236,6 +236,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// An editable paragraph's span or link is its text: the press is the
 	// paragraph's.
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
+	if backdrop_press(ui, target, pos) do return
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
@@ -313,6 +314,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return
 	hit := hit_test(ui, pos)
 	if hit == 0 || in_titlebar(ui, hit) do return // window chrome
+	if backdrop_press(ui, hit, pos) do return
 	// Any button outside an open dropdown, popover or menu (and its anchor)
 	// closes it, as a left press does.
 	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, hit) do close_dropdown(ui)

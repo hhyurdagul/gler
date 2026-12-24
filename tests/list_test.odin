@@ -716,3 +716,20 @@ variable_list_count_and_options_changes :: proc(t: ^testing.T) {
 		testing.expect_value(t, sk.rect(ui, row).h, var_height(idx))
 	}
 }
+
+// Scrolling to a row of a list that does not show yet (in a dialog about to
+// open) puts it at the top, not a row's height off.
+@(test)
+scroll_to_row_in_a_hidden_list :: proc(t: ^testing.T) {
+	ui := new_ui("#l { height: 100px } .off { display: none }")
+	defer sk.destroy(ui)
+	list: sk.Node
+	box := sk.mount(ui, sk.col(class = "off", children = {sk.list(50, 20, id = "l", ref = &list)}))
+	for want in ([]struct {row: int, y: f32} {{0, 0}, {10, 200}, {49, 900}}) {
+		sk.set_class(ui, box, "off", true)
+		sk.scroll_to_row(ui, list, want.row)
+		sk.set_class(ui, box, "off", false)
+		sk.update(ui)
+		testing.expect_value(t, sk.scroll_offset(ui, list).y, want.y)
+	}
+}

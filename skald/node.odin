@@ -143,6 +143,7 @@ Node_Ext :: struct {
 	// Dropdowns, radio groups, tabs.
 	options:      []string,
 	selected:     i32,      // index of the current option
+	light_dismiss: bool,    // a dialog that a press outside closes (backdrop_press)
 	// What the app says about its accessibility (a11y.odin).
 	a11y:         A11y_Props,
 	// Fields (inputs, textareas).
@@ -1161,6 +1162,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
 	} else if desc.kind == .Radio_Group {
 		make_ext(ui, i).selected = -1 // no options: none chosen
+	}
+	if desc.light_dismiss {
+		assert(desc.kind == .Dialog, "skald: light_dismiss is for dialogs (popovers have it)")
+		make_ext(ui, i).light_dismiss = true
 	}
 	if desc.kind == .Slider {
 		x := make_ext(ui, i)
