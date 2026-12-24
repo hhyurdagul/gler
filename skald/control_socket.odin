@@ -22,12 +22,21 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 			return false
 		}
 	}
-	lock, locked := lock_path(path, LOCK_MS)
+	lock, locked := lock_path(path, 0)
 	if !locked {
-		fmt.eprintfln("skald: cannot lock %s.lock (another app opening it? is the directory writable?)", path)
-		return false
+		// Its app's, or that of one that is coming, going or looking.
+		if other, res, _ := dial(path, PROBE_MS); res == .Connected {
+			socket_close(other)
+			fmt.eprintfln("skald: another app is already controlled through %s (pass --control PATH)", path)
+			return false
+		}
+		if lock, locked = lock_path(path, LOCK_MS); !locked {
+			if path_locked(path) do fmt.eprintfln("skald: %s belongs to an app that does not answer; not replacing it (pass --control PATH)", path)
+			else do fmt.eprintfln("skald: cannot lock %s.lock (is the directory writable?)", path)
+			return false
+		}
 	}
-	defer unlock_path(&lock)
+	defer if !ui.control.active do unlock_path(&lock, path)
 	if err := clear_stale_socket(path); err != "" {
 		fmt.eprintfln("skald: %s", err)
 		return false
@@ -58,7 +67,7 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		return false
 	}
 	if err := close_socket_file_to_others(path, id); err != "" do return fail(fd, path, id, err)
-	if !socket_listen(fd, 8) do return fail(fd, path, id, socket_error_text(socket_error()))
+	if !socket_listen(fd, 64) do return fail(fd, path, id, socket_error_text(socket_error()))
 
 	s := &ui.control
 	if !window_is_open(ui) { // a window wakes by its event queue (window_wake)
@@ -68,6 +77,7 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		s.wakes = true
 	}
 	s.active = true
+	s.lock = lock
 	s.fd = fd
 	s.path = clone(path, ui.allocator)
 	s.file = id
@@ -87,7 +97,7 @@ clear_stale_socket :: proc(path: string) -> string {
 	case .Foreign: return fmt.tprintf("%s is a socket of another user; refusing to replace it", path)
 	case .Socket:
 	}
-	fd, res, err := dial(path, PROBE_MS)
+	fd, res, err := dial(path, PROBE_MS, mine = true)
 	switch res {
 	case .Connected:
 		socket_close(fd)
@@ -109,13 +119,9 @@ control_close :: proc(ui: ^UI) {
 	if !s.active do return
 	control_drain(s)
 	for &cl in s.clients do close_client(&cl)
-	// Unlink under the path's lock and while still listening, so nobody can
-	// have taken the path for a dead socket; and only if it is still our file.
-	if lock, locked := lock_path(s.path, LOCK_MS); locked {
-		unlink_if_same(s.path, s.file)
-		unlock_path(&lock)
-	}
+	unlink_if_same(s.path, s.file) // only if it is still our file
 	socket_close(s.fd)
+	unlock_path(&s.lock, s.path)
 	if s.wakes do for end in s.wake_pair do if end != NO_SOCKET do socket_close(end)
 	delete(s.clients)
 	delete(s.path, ui.allocator)
@@ -212,17 +218,6 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 
 @(private)
 MAX_ACCEPT :: 16
-
-// What the control socket waits on: the listener, then each client
-// (`client_pollfd`), in order.
-@(private)
-control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]Poll_Fd) {
-	s := &ui.control
-	if !s.active do return
-	append(fds, poll_fd(s.fd, s.accept_at == 0, false))
-	for cl in s.clients do append(fds, client_pollfd(cl))
-}
-
 @(private)
 ACCEPT_RETRY_MS :: 250
 @(private = "file")
@@ -241,6 +236,17 @@ control_make_room :: proc(ui: ^UI) -> bool {
 	control_reap(ui)
 	return true
 }
+
+// What the control socket waits on: the listener, then each client
+// (`client_pollfd`), in order.
+@(private)
+control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]Poll_Fd) {
+	s := &ui.control
+	if !s.active do return
+	append(fds, poll_fd(s.fd, s.accept_at == 0, false))
+	for cl in s.clients do append(fds, client_pollfd(cl))
+}
+
 // Reads what the client has sent, up to MAX_INBUF unread bytes (the rest
 // stays in the kernel's buffer, which holds the peer back). A line over
 // MAX_LINE drops the client.
@@ -269,12 +275,6 @@ client_read :: proc(cl: ^Client) {
 	}
 }
 
-// What to wait for on a client: replies it can take, and commands while it is
-// still sending. One that is done sending and has nothing queued is polled
-// only for having closed for good (`HANGUP_IS_GONE`), once: elsewhere its
-// hangup would be reported again and again. One whose unread commands fill
-// its buffer is not read until they ran.
-@(private)
 // The peer is done sending: the lines it finished still run, a half-written
 // last one never will.
 @(private)
@@ -299,7 +299,14 @@ client_gone :: proc(cl: ^Client) {
 	clear(&cl.outbuf)
 }
 
+// What to wait for on a client: replies it can take, and commands while it is
+// still sending. One that is done sending and has nothing queued is polled
+// only for having closed for good (`HANGUP_IS_GONE`), once: elsewhere its
+// hangup would be reported again and again. One whose unread commands fill
+// its buffer is not read until they ran.
+@(private)
 client_pollfd :: proc(cl: Client) -> Poll_Fd {
+	when HANGUP_IS_GONE do if cl.eof && !cl.mute && !cl.closed && len(cl.outbuf) == 0 do return {fd = cl.fd}
 	return poll_fd(cl.fd, read = !cl.eof && !cl.closed && len(cl.inbuf) < MAX_INBUF, write = len(cl.outbuf) > 0 && !cl.closed)
 }
 
@@ -307,7 +314,6 @@ client_pollfd :: proc(cl: Client) -> Poll_Fd {
 // ones whose peer is done sending once every command it sent has run and its
 // replies (also deferred ones, see `finish_pending`) were written, unless
 // nobody is there to read those. Replies
-	when HANGUP_IS_GONE do if cl.eof && !cl.mute && !cl.closed && len(cl.outbuf) == 0 do return {fd = cl.fd}
 // find their client by id, so one retired early just loses them; what it
 // waited for (`wait`) is dropped with it. The window's watcher is held out of
 // poll() while their sockets close.
@@ -349,6 +355,7 @@ control_next_ms :: proc(ui: ^UI) -> i64 {
 	stall := s.stall_ms if s.stall_ms != 0 else STALL_MS
 	now := monotonic_ms()
 	next: i64 = -1
+	if s.accept_at != 0 do next = max(s.accept_at - now, 1)
 	for cl in s.clients {
 		if cl.stalled == 0 || cl.closed do continue
 		left := max(cl.stalled + stall - now + 1, 1)
@@ -376,7 +383,6 @@ client_flush :: proc(cl: ^Client) {
 	}
 	cl.stalled = 0
 }
-	if s.accept_at != 0 do next = max(s.accept_at - now, 1)
 
 @(private)
 close_client :: proc(cl: ^Client) {

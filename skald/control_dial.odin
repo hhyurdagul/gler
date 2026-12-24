@@ -31,14 +31,16 @@ wait_socket :: proc(s: Socket, read, write: bool, deadline: i64) -> bool {
 
 Dial_Result :: enum u8 {
 	Connected, // a connection (non-blocking)
-	Refused,   // the socket exists and nothing listens: stale
-	Timeout,   // it listens but did not accept in time (backlog full, app stuck)
+	Refused,   // the socket exists and no app has it: stale
+	Timeout,   // an app has it but did not accept in time (backlog full, app stuck)
 	Gone,      // nothing is at the path
 	Failed,    // anything else (permissions, ...): says nothing about liveness
 }
 
-// Connects to the socket at `path`, waiting up to `timeout_ms`.
-dial :: proc(path: string, timeout_ms: int) -> (s: Socket, res: Dial_Result, err: Socket_Error) {
+// Connects to the socket at `path`, waiting up to `timeout_ms`. A socket that
+// refuses while its lock is held is an app's all the same (Path_Lock), unless
+// it is the caller who holds the lock (`mine`).
+dial :: proc(path: string, timeout_ms: int, mine := false) -> (s: Socket, res: Dial_Result, err: Socket_Error) {
 	s = socket_open()
 	if s == NO_SOCKET do return s, .Failed, socket_error()
 	deadline := monotonic_ms() + i64(timeout_ms)
@@ -48,6 +50,11 @@ dial :: proc(path: string, timeout_ms: int) -> (s: Socket, res: Dial_Result, err
 		if connected == .Pending {
 			if !wait_socket(s, false, true, deadline) do break
 			connected, err = socket_connect_result(s, path)
+		}
+		if connected == .Refused && !mine && path_locked(path) {
+			connected = .Busy
+			socket_close(s) // what a refused one can still do differs
+			if s = socket_open(); s == NO_SOCKET do return s, .Failed, socket_error()
 		}
 		// Busy, a full backlog: the app has not accepted yet.
 		if connected != .Busy || monotonic_ms() >= deadline do break

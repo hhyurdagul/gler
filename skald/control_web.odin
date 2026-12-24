@@ -44,12 +44,12 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {}
 control_wake :: proc(ui: ^UI) {}
 
 @(private)
-control_reap :: proc(ui: ^UI) {}
-@(private)
 monotonic_ms :: proc() -> i64 {
 	return 0
 }
 
+@(private)
+control_reap :: proc(ui: ^UI) {}
 
 @(private)
 control_next_ms :: proc(ui: ^UI) -> i64 {
