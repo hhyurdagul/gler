@@ -507,7 +507,7 @@ rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, 
 		}
 		if focused do ui.last_edit, ui.caret_goal = kind, -1
 	}
-	typing_clear(ui)
+	typing_spend(ui, i)
 	rich_apply(ui, i, segs[:])
 	ui.dirty += {.Paint}
 	if user do append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
@@ -596,7 +596,7 @@ rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 // Puts undo step `step`'s spans back into paragraph `i` (undo, redo).
 @(private)
 rich_restore :: proc(ui: ^UI, i: u32, segs: []Rich_Seg) {
-	typing_clear(ui)
+	typing_spend(ui, i)
 	rich_apply(ui, i, segs)
 }
 
@@ -608,12 +608,19 @@ rich_set_plain :: proc(ui: ^UI, i: u32, text: string) {
 	for s in rich_segs(ui, i) do if !s.shown do append(&segs, s)
 	if text != "" do inject_at(&segs, 0, Rich_Seg{text = text, kind = .Span, shown = true})
 	rich_apply(ui, i, segs[:])
-	typing_clear(ui) // after `segs` were copied: it may free what they borrow
+	typing_spend(ui, i) // after `segs` were copied: it may free what they borrow
 	ui.nodes[i].caret = i32(len(text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	history_clear(ui, i)
 	if i == live(ui, ui.focused) do end_preedit(ui)
 	ui.dirty += {.Paint}
+}
+
+// Spends the pending typing style when it is paragraph `i`'s: the app may
+// change another one while it waits.
+@(private)
+typing_spend :: proc(ui: ^UI, i: u32) {
+	if live(ui, ui.typing.para) == i do typing_clear(ui)
 }
 
 // Spends the pending typing style.

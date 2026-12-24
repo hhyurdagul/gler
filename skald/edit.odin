@@ -341,7 +341,7 @@ selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (caret, ancho
 set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	text := edit_value(ui, i)
-	typing_clear(ui)
+	typing_spend(ui, i)
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
 	place_caret(ui, i, rune_start(text, clamp(caret, 0, len(text))))
 	ui.last_edit = .None

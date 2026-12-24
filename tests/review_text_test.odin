@@ -428,3 +428,29 @@ review_text_drop_on_a_full_field_shows_the_caret :: proc(t: ^testing.T) {
 	testing.expect(t, caret < 10)
 	testing.expect(t, sk.update(ui), "the caret moved, and nothing is drawn")
 }
+
+// A style waiting at the caret of one paragraph stays while the app changes
+// another.
+@(test)
+review_text_pending_style_survives_another_paragraph :: proc(t: ^testing.T) {
+	for change in 0 ..< 3 {
+		ui := new_ui(RICH_CSS)
+		defer sk.destroy(ui)
+		a, b: sk.Node
+		sk.mount(ui, sk.col(id = "root", children = {
+			sk.para(editable = true, children = {sk.span("one")}, ref = &a),
+			sk.para(editable = true, children = {sk.span("two")}, ref = &b),
+		}))
+		sk.update(ui)
+		sk.focus(ui, a)
+		sk.set_selection(ui, a, 3, 3)
+		sk.rich_set_class(ui, a, 3, 3, "b", true)
+		switch change {
+		case 0: sk.set_text(ui, b, "new")
+		case 1: sk.set_selection(ui, b, 1, 1)
+		case 2: sk.rich_set_class(ui, b, 0, 3, "b", true)
+		}
+		sk.text_input(ui, "x")
+		testing.expectf(t, sk.rich_has_class(ui, a, 3, 4, "b"), "change %d", change)
+	}
+}
