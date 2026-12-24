@@ -2,7 +2,9 @@ package skald_tests
 
 import "base:runtime"
 import "core:mem"
+import "core:strings"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 import raster "../skald/raster"
 import woff2 "../skald/formats/woff2"
@@ -414,4 +416,122 @@ review_text_gvar_work_is_bounded :: proc(t: ^testing.T) {
 		got := sk.rect(ui, sk.find(ui, "t")).w
 		testing.expectf(t, abs(got - c.width) < 0.1, "%d tuples: %v px wide", c.tuples, got)
 	}
+}
+
+// A 'GSUB' or 'GPOS' of version 1.1 up to its lookups: one feature, `tag`,
+// with lookup 0 when `on`, the table's feature variations at byte 72.
+@(private = "file")
+layout_table :: proc(tag: string, on: bool) -> [dynamic]byte {
+	b := synthetic_buf(256)
+	put(&b, 1, 1, 14, 34, 48) // version 1.1; scripts, features and lookups at 14, 34, 48
+	synthetic_put32(&b, 72)
+	put(&b, 1)
+	append(&b, 'D', 'F', 'L', 'T')
+	put(&b, 8, 4, 0) // Script: default LangSys 4 on
+	put(&b, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	put(&b, 1)
+	append(&b, ..transmute([]byte)tag)
+	put(&b, 8, 0, 1 if on else 0, 0)
+	return b
+}
+
+// A font's features may vary with its axes. The variation of the default
+// instance applies as in browsers: the first one whose conditions all hold
+// (the shaper alone takes any of them for enough, and the last).
+@(test)
+review_text_feature_variations_of_the_default_instance :: proc(t: ^testing.T) {
+	Range :: [2]int // of an axis, 2.14
+	OFF :: Range{0x2000, 0x4000}
+	ON :: Range{0xC000, 0x2000}
+	for c in ([?]struct {
+		conditions: []Range,
+		applies:    bool,
+	}{{{ON}, true}, {{OFF}, false}, {{ON, OFF}, false}, {{ON, ON}, true}, {{}, true}}) {
+		b := layout_table("ccmp", false)
+		put(&b, 1, 4) // LookupList: lookup at 4
+		put(&b, 1, 0, 1, 8) // Lookup: single substitution, subtable 8 on
+		put(&b, 1, 6, 0xFFFF) // SingleSubst format 1: the glyph before (0, which draws nothing)
+		put(&b, 1, 1, 1) // coverage: glyph 1
+		testing.expect_value(t, len(b), 72)
+		conditions := len(c.conditions)
+		put(&b, 1, 0)
+		synthetic_put32(&b, 1)
+		synthetic_put32(&b, 16) // its conditions...
+		synthetic_put32(&b, 16 + 2 + 12 * conditions) // ...and features
+		put(&b, conditions)
+		for k in 0 ..< conditions do synthetic_put32(&b, 2 + 4 * conditions + 8 * k)
+		for r in c.conditions do put(&b, 1, 0, r[0], r[1])
+		put(&b, 1, 0, 1, 0) // feature 0...
+		synthetic_put32(&b, 12)
+		put(&b, 0, 1, 0) // ...has lookup 0
+		dark, loaded := dark_pixels(synthetic_glyf_font_with(0x41, {"fvar", "GSUB"}, {fvar_of(1), b[:]}), "A")
+		testing.expect(t, loaded)
+		testing.expectf(t, dark == (0 if c.applies else SQUARE), "%v: %d dark pixels", c.conditions, dark)
+	}
+}
+
+// Kerning and marks that vary have their own values at the default instance:
+// none of the deltas of their other instances.
+@(test)
+review_text_varied_kerning_at_the_default_instance :: proc(t: ^testing.T) {
+	b := layout_table("kern", true)
+	b[10], b[11], b[12], b[13] = 0, 0, 0, 0
+	put(&b, 1, 4) // LookupList: lookup at 4
+	put(&b, 1, 0, 1, 8) // Lookup: single adjustment, subtable 8 on
+	put(&b, 1, 10, 0x44, 100, 16) // SinglePos format 1: advance + 100, varied by the index at 16
+	put(&b, 1, 1, 1) // coverage: glyph 1
+	put(&b, 0, 0, 0x8000)
+	AXES :: 32
+	REGIONS :: 2 * AXES // each axis on either side of its default
+	gdef := synthetic_buf(16 << 10)
+	put(&gdef, 1, 3, 0, 0, 0, 0, 0)
+	synthetic_put32(&gdef, 18) // ItemVariationStore
+	put(&gdef, 1)
+	synthetic_put32(&gdef, 12)
+	put(&gdef, 1)
+	synthetic_put32(&gdef, 12 + 4 + REGIONS * AXES * 6)
+	put(&gdef, AXES, REGIONS)
+	for r in 0 ..< REGIONS do for a in 0 ..< AXES {
+		if a != r / 2 do put(&gdef, 0, 0, 0)
+		else if r % 2 == 0 do put(&gdef, 0, 1, 0x7FFF)
+		else do put(&gdef, 0x8000, 0xFFFF, 0)
+	}
+	put(&gdef, 1, REGIONS, REGIONS) // one item: + 200 in each
+	for r in 0 ..< REGIONS do put(&gdef, r)
+	for _ in 0 ..< REGIONS do put(&gdef, 200)
+	ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"fvar", "GDEF", "GPOS"}, {fvar_of(1), gdef[:], b[:]})))
+	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("", id = "t")}))
+	for n in 1 ..= 9 {
+		sk.set_text(ui, sk.find(ui, "t"), strings.repeat("A", n, context.temp_allocator))
+		sk.update(ui)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "t")).w, f32(70 * n))
+	}
+}
+
+// The shaper sorts a feature's lookups in the square of their number: 60,000
+// of them (a font of 120 KB) took seconds to load.
+@(test)
+review_text_feature_of_many_lookups_loads_fast :: proc(t: ^testing.T) {
+	b := synthetic_buf(120100)
+	put(&b, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	put(&b, 1)
+	append(&b, 'D', 'F', 'L', 'T')
+	put(&b, 8, 4, 0) // Script: default LangSys 4 on
+	put(&b, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	put(&b, 1)
+	append(&b, 'c', 'c', 'm', 'p')
+	put(&b, 34, 0, 0, 0) // Feature at 64
+	put(&b, 1, 4) // LookupList: lookup at 4
+	put(&b, 1, 0, 1, 8) // Lookup: single substitution, subtable 8 on
+	put(&b, 1, 6, 0, 0) // SingleSubst format 1
+	put(&b, 0, 60000)
+	for _ in 0 ..< 60000 do put(&b, 0)
+	start := time.tick_now()
+	dark, loaded := dark_pixels(synthetic_glyf_font_with(0x41, {"GSUB"}, {b[:]}), "A")
+	testing.expect(t, loaded)
+	testing.expect_value(t, dark, SQUARE)
+	testing.expect(t, time.tick_since(start) < 400 * time.Millisecond)
 }
