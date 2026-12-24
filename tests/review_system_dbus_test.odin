@@ -25,6 +25,9 @@ Bus :: struct {
 	signature: string,
 	body:      []u8,
 	slow_ms:   int, // before it reads the answer
+	listens:   bool, // assistive technology is attached, for all events
+	frames:    int,  // how many frames the UI had
+	trees:     int,  // ...and how many of them the accessibility tree was taken of
 	answered:  u8,  // the reply's type: 2 return, 3 error, 0: the app hung up
 	size:      int, // ...and its size
 	done:      bool, // atomic
@@ -122,8 +125,12 @@ run_bus :: proc(b: ^Bus) {
 			put_str(&body, "/org/a11y/atspi/accessible/root")
 			send_msg(b, 2, serial, "", "", "", "(so)", body[:])
 		case strings.contains(text, "GetRegisteredEvents"):
+			put_u32(&body, 24 if b.listens else 0)
 			put_u32(&body, 0)
-			put_u32(&body, 0)
+			if b.listens {
+				put_str(&body, ":1.77")
+				put_str(&body, "object:")
+			}
 			send_msg(b, 2, serial, "", "", "", "a(ss)", body[:])
 			send_msg(b, 1, 0, b.object, b.interface, b.member, b.signature, b.body)
 			called = true
@@ -150,8 +157,14 @@ ask :: proc(t: ^testing.T, b: ^Bus, build: proc(ui: ^sk.UI)) {
 	defer sk.destroy(ui)
 	build(ui)
 	start := time.tick_now()
+	taken: u64
 	for !sync.atomic_load(&b.done) && time.tick_since(start) < 20 * time.Second {
 		_ = sk.wait(ui)
+		if ui.a11y_backend.frame != taken {
+			taken = ui.a11y_backend.frame
+			b.trees += 1
+		}
+		b.frames = int(ui.frame)
 		time.sleep(200 * time.Microsecond)
 	}
 	thread.join(th)
@@ -192,3 +205,21 @@ review_system_dbus_cache_of_a_big_tree :: proc(t: ^testing.T) {
 	})
 	testing.expectf(t, b.answered == 2 && b.size > 9 << 20, "%d, %d bytes", b.answered, b.size)
 }
+
+// An animation is nothing assistive technology asks to hear of frame by
+// frame: the tree is not built for each.
+@(test)
+review_system_dbus_animation_builds_no_trees :: proc(t: ^testing.T) {
+	b := Bus{object = "/org/a11y/atspi/accessible/root", interface = "org.a11y.atspi.Accessible", member = "GetChildren", slow_ms = 400, listens = true}
+	ask(t, &b, proc(ui: ^sk.UI) {
+		sk.add_stylesheet(ui, "a.css", "#spin { width: 20px; height: 20px; animation: spin 1s linear infinite } @keyframes spin { to { transform: rotate(360deg) } }")
+		sk.run_clock(ui) // as in a window
+		sk.mount(ui, sk.row(children = {sk.button("Spin", Act.One, id = "spin")}))
+	})
+	testing.expect_value(t, b.answered, 2)
+	testing.expectf(t, b.frames > 20, "%d frames", b.frames)
+	testing.expectf(t, b.trees > 0 && b.trees < 8, "%d trees in %d frames", b.trees, b.frames)
+}
+
+@(private = "file")
+Act :: enum {One}

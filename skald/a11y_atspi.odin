@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
+import "core:time"
 
 // The AT-SPI2 backend (a11y.odin): screen readers and other assistive
 // technology on Linux talk to apps over the accessibility bus, a D-Bus bus
@@ -42,7 +43,8 @@ A11y_Backend :: struct {
 	tree:      []Accessible,
 	at:        []i32, // tree index of each node, by node index (a11y_indices)
 	built:     bool,
-	frame:     u64, // the UI frame the tree is from
+	frame:     u64, // the UI frame the tree is from...
+	taken:     time.Tick, // ...and when it was looked at
 	focused:   u32,
 	active:    bool, // the window has input focus, as last announced
 }
@@ -100,7 +102,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 			return
 		}
 		had := len(b.bus.outbuf)
-		a11y_refresh(ui)
+		if !a11y_waits(ui, b.taken) do a11y_refresh(ui)
 		a11y_window_events(ui)
 		a11y_announce_events(ui)
 		dbus_batch(&b.bus, had)
@@ -504,6 +506,8 @@ a11y_wanted :: proc(b: ^A11y_Backend, class, type: string) -> bool {
 a11y_refresh :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
 	if b.built && b.frame == ui.frame && b.focused == live(ui, ui.focused) do return
+	b.taken = time.tick_now()
+	ui.a11y_due = false
 	cur := accessibility_tree(ui)
 	cur_at := a11y_indices(cur, context.temp_allocator)
 	if b.built {

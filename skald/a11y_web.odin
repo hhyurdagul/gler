@@ -3,6 +3,7 @@ package skald
 
 import "base:runtime"
 import "core:mem"
+import "core:time"
 
 // The browser's accessibility backend (a11y.odin): web/skald.js keeps a
 // mirror DOM over the canvas, one invisible element per Accessible with its
@@ -31,6 +32,7 @@ import "core:mem"
 A11y_Backend :: struct {
 	tree:   []Accessible, // the tree last published (in arenas[side])
 	frame:  u64,          // the ui.frame it was built at
+	taken:  time.Tick,    // ...and when
 	arenas: [2]mem.Dynamic_Arena, // one holds `tree`, the other takes the next
 	side:   int,
 	batch:  [dynamic]byte,
@@ -41,8 +43,10 @@ A11y_Backend :: struct {
 @(private)
 a11y_backend_sync :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	if b.tree != nil && b.frame == ui.frame do return
+	if b.tree != nil && (b.frame == ui.frame || a11y_waits(ui, b.taken)) do return
 	b.frame = ui.frame
+	b.taken = time.tick_now()
+	ui.a11y_due = false
 	tree := accessibility_tree(ui)
 	changes := a11y_diff(b.tree, tree)
 	announcements := a11y_take_announcements(ui)

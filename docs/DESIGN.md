@@ -2800,7 +2800,9 @@ whole is about 55 ns a node (13 µs for 250 nodes, a screen of music's size)
 and nothing in the UI says which nodes' names, states or bounds a change
 reached (a name reads other nodes through `labelled_by`; focus, dialogs and
 popovers move states of nodes far from them), so it is rebuilt whole and
-diffed, not patched. While a
+diffed, not patched. Frames that only animate leave it for up to 500 ms, or
+until the animations end (`a11y_waits`, the browser's mirror too); a request
+gets the tree of its frame. While a
 window sleeps in SDL_WaitEvent the window's watcher waits on the bus socket
 too, beside the control socket's (one thread); a headless app polls the bus
 in `control_io`. The watcher only ever polls a descriptor that is open: it
