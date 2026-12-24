@@ -335,7 +335,7 @@ been run.
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path, canvases and SVG images fill with, `region_mask` that coverage over a rect at once); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
-| `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
+| `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), turned the way up their Exif orientation says, registered by importing it: `import _ "skald/formats/jpeg"` |
 | `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
 | `skald/formats/svg/` | `skald_svg` | Opt-in SVG images: an XML reader, a static subset of SVG drawn on the CPU with `skald/raster` at the size each image shows at; `import _ "skald/formats/svg"` |
 | `skald/formats/woff/` | `skald_woff` | Opt-in WOFF 1.0 fonts: zlib-inflated tables (`core:compress`), laid out in the file's order (the original font back) |
