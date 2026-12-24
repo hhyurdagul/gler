@@ -32,3 +32,35 @@ div { width: 100px; height: 40px }
 	testing.expect_value(t, red(&c, sk.rect(ui, sk.find(ui, "a"))), [4]int{60, 0, 80, 20})
 	testing.expect_value(t, red(&c, sk.rect(ui, sk.find(ui, "b"))), [4]int{70, 55, 90, 75})
 }
+
+// Container units mixed with a percentage leave a computed calc() in the
+// lists of backgrounds, clip shapes and grids: a sweep of the expressions
+// (a container that is resized makes a new one per size) keeps those.
+@(test)
+review_render_container_calcs_in_lists_survive_a_sweep :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#box { container-type: inline-size; width: 100% }
+#still { container-type: inline-size; width: 200px }
+#bg { height: 20px; background: linear-gradient(#f00, #f00) calc(50% + 10cqw) 0px / 20px 20px no-repeat }
+#clip { height: 20px; background: #f00; clip-path: inset(0px calc(10% + 10cqw) 0px 0px) }
+#grid { grid-template-columns: calc(10% + 10cqw) 1fr; display: grid }
+.cell { height: 20px; background: #00f }
+.w { height: 1px; width: calc(10% + 1cqw); min-width: calc(1% + 1cqw); margin-left: calc(2% + 1cqw) }
+`, {400, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "still", children = {sk.col(id = "bg"), sk.col(id = "clip"), sk.col(id = "grid", children = {sk.col(id = "c0", class = "cell"), sk.col(class = "cell")})}),
+		sk.col(id = "box", children = {sk.col(class = "w")}),
+	}))
+	first := sk.render(ui, context.temp_allocator)
+	for k in 0 ..< 400 {
+		sk.set_window_size(ui, {401 + f32(k), 200})
+		sk.update(ui)
+	}
+	sk.set_window_size(ui, {400, 200})
+	last := sk.render(ui, context.temp_allocator)
+	worst, at := max_diff(&first, &last)
+	testing.expectf(t, worst == 0, "(%d,%d): %v, then %v", at % first.w, at / first.w, first.pixels[at], last.pixels[at])
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c0")).w, 40)
+}
