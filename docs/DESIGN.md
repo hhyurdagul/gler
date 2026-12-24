@@ -2169,7 +2169,8 @@ size. Outlines are border-only rects painted after the node's children.
   commands that differ in place, else all in between. The damage is the
   union of the px of the commands that differ, old and new, kept as up to
   four disjoint rects (`MAX_DAMAGE_RECTS`; overlapping ones merge, one too
-  many merges the pair whose union adds least). A group changed in its
+  many merges the pair whose union adds least; changes one after another
+  that lie together, as a line's glyphs, go in as one: `damage_gather`). A group changed in its
   start, end or mask damages its whole box (a child that blends as a mask:
   also what its parent drew so far, which it changes); a change inside a
   group damages its own px only, spread by the reach of the filters around
