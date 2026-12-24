@@ -194,6 +194,23 @@ calc_intern :: proc(ui: ^UI, nodes: []Calc_Node, nonneg: bool) -> u32 {
 	return idx
 }
 
+// The `.Calc` length `-l`; false when the expression would be too long, or
+// the store is full.
+@(private)
+calc_negate :: proc(ui: ^UI, l: Length) -> (Length, bool) {
+	e := ui.pools.calcs.exprs[int(l.value)]
+	nodes := make([dynamic]Calc_Node, context.temp_allocator)
+	append(&nodes, ..e.nodes)
+	if last := &nodes[len(nodes) - 1]; last.op == .Lin {
+		for &c in last.c do c = -c + 0
+	} else {
+		if len(nodes) == CALC_NODES_MAX do return {}, false
+		append(&nodes, Calc_Node{op = .Scale, a = u8(len(nodes) - 1), k = -1})
+	}
+	idx := calc_intern(ui, nodes[:], false)
+	return {f32(idx), .Calc}, idx != 0
+}
+
 // --- Evaluating ---
 
 @(private)

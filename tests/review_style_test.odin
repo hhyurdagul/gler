@@ -504,3 +504,27 @@ review_shorthand_and_integer_values_match_chromium :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.order, 1000000)
 	testing.expect_value(t, c.line_clamp, 1)
 }
+
+// `right calc(...)`: counting back from the far edge negated the index of
+// the stored expression, which read out of the store's bounds.
+@(test)
+review_calc_offsets_from_the_far_edge :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: 100px; height: 100px; background: linear-gradient(#ff0000, #ff0000) right calc(10% + 5px) bottom min(20%, 7px) / 20px 20px no-repeat }
+#b { width: 100px; height: 100px; clip-path: circle(10px at right calc(1em + 4px) bottom calc(10% - 2px)); object-position: right calc(10% + 5px) top }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.mount(ui, sk.col(id = "b"))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	// x = 80 - (8 + 5), y = 80 - 7.
+	shown := sk.render(ui)
+	defer raster.destroy_canvas(&shown)
+	at := sk.rect(ui, a)
+	for p in ([][3]int{{67, 73, 1}, {86, 92, 1}, {66, 80, 0}, {87, 80, 0}, {70, 72, 0}, {70, 93, 0}}) {
+		red := raster.pixel(&shown, int(at.x) + p.x, int(at.y) + p.y) == [4]u8{255, 0, 0, 255}
+		testing.expectf(t, red == (p[2] == 1), "pixel %v", p.xy)
+	}
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "b")).object_position[0], sk.Bg_Offset{90, {-5, .Px}})
+}

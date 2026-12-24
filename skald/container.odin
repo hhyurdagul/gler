@@ -723,12 +723,30 @@ computed_length :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 @(private)
 computed_position :: proc(ui: ^UI, o: [2]Bg_Offset, fs: f32) -> [2]Bg_Offset {
 	o := o
-	for &x in o do x.len = computed_length(ui, x.len, fs)
+	for &x in o do x = computed_offset(ui, x, fs)
 	return o
 }
 
+// Whether `computed_offset` changes `o`.
+@(private)
+offset_differs :: #force_inline proc(o: Bg_Offset) -> bool {
+	return o.len.unit != .Px && o.len.unit != .Auto
+}
+
+// A position along one axis: `px + %` in its own two parts, so it
+// interpolates with any other.
+@(private)
+computed_offset :: proc(ui: ^UI, o: Bg_Offset, fs: f32) -> Bg_Offset {
+	l := computed_length(ui, o.len, fs)
+	#partial switch l.unit {
+	case .Percent: return {o.pct + l.value, {}}
+	case .Calc:    if px, pct, ok := calc_linear(ui, l); ok do return {o.pct + pct, {px, .Px}}
+	}
+	return {o.pct, l}
+}
+
 // The background or mask list `ref` computed for an element of font size
-// `fs`: itself when none of its lengths is relative, else a copy.
+// `fs`: itself when none of its lengths changes, else a copy.
 @(private)
 computed_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
 	if ref == 0 do return ref
@@ -739,12 +757,12 @@ computed_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
 			found = true
 			break scan
 		}
-		for p in l.positions do if is_relative(ui, p[0].len) || is_relative(ui, p[1].len) {
+		for p in l.positions do if offset_differs(p[0]) || offset_differs(p[1]) {
 			found = true
 			break scan
 		}
 		for im in l.images {
-			if is_relative(ui, im.radii[0]) || is_relative(ui, im.radii[1]) || is_relative(ui, im.at[0].len) || is_relative(ui, im.at[1].len) {
+			if is_relative(ui, im.radii[0]) || is_relative(ui, im.radii[1]) || offset_differs(im.at[0]) || offset_differs(im.at[1]) {
 				found = true
 				break scan
 			}
@@ -760,10 +778,10 @@ computed_bg_list :: proc(ui: ^UI, ref: Bg_Ref, fs: f32) -> Bg_Ref {
 	c.positions = clone_slice(l.positions, context.temp_allocator)
 	c.images = clone_slice(l.images, context.temp_allocator)
 	for &sz in c.sizes do sz.w, sz.h = computed_length(ui, sz.w, fs), computed_length(ui, sz.h, fs)
-	for &p in c.positions do for &o in p do o.len = computed_length(ui, o.len, fs)
+	for &p in c.positions do for &o in p do o = computed_offset(ui, o, fs)
 	for &im in c.images {
 		for &r in im.radii do r = computed_length(ui, r, fs)
-		for &o in im.at do o.len = computed_length(ui, o.len, fs)
+		for &o in im.at do o = computed_offset(ui, o, fs)
 		im.stops = clone_slice(im.stops, context.temp_allocator)
 		for &st in im.stops do st.pos = computed_length(ui, st.pos, fs)
 	}
@@ -795,12 +813,12 @@ computed_clip_shape :: proc(ui: ^UI, ref: Clip_Ref, fs: f32) -> Clip_Ref {
 	found := false
 	for l in sh.v do if is_relative(ui, l) do found = true
 	for c in sh.radius do for l in c do if is_relative(ui, l) do found = true
-	for o in sh.at do if is_relative(ui, o.len) do found = true
+	for o in sh.at do if offset_differs(o) do found = true
 	for p in sh.points do for l in p do if is_relative(ui, l) do found = true
 	if !found do return ref
 	for &l in sh.v do l = computed_length(ui, l, fs)
 	for &c in sh.radius do for &l in c do l = computed_length(ui, l, fs)
-	for &o in sh.at do o.len = computed_length(ui, o.len, fs)
+	for &o in sh.at do o = computed_offset(ui, o, fs)
 	sh.points = clone_slice(sh.points, context.temp_allocator)
 	for &p in sh.points do for &l in p do l = computed_length(ui, l, fs)
 	sh.transient = true
