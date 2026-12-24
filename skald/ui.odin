@@ -259,6 +259,7 @@ Loop_State :: struct {
 	file_request: File_Request,  // the file dialog the app waits for (file_dialog.odin)
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
+	closing:     bool, // a Close_Request event is on its way to the app, or being handled, and not refused (close_settle)
 	early_batch: bool, // the last `wait` returned events `update` raised, before servicing the loop
 }
 

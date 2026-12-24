@@ -61,8 +61,9 @@ app_quit :: proc(ui: ^UI) {
 // Brings the UI up to date, draws the window, runs commands (from a commands
 // file or pipe, or the control socket), and blocks until there are events for
 // the app or the app should exit. Returns false to exit: after `quit`,
-// `request_quit`, closing the window, the end of the commands, or when nothing
-// could ever happen (no window and no commands).
+// `request_quit`, closing the window (which the app may refuse: the
+// Close_Request event), the end of the commands, or when nothing could ever
+// happen (no window and no commands).
 //
 // The events it returns true for are the batch `poll` hands the app; the
 // batch does not change while the app handles it. Events raised since the
@@ -77,6 +78,7 @@ app_quit :: proc(ui: ^UI) {
 //	}
 wait :: proc(ui: ^UI) -> (more: bool) {
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
+	close_settle(ui)
 	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
 	for next_events(ui) do if take_batch(ui) do return true
 	when SKALD_TOOLING do finish_waiting(ui) // the app ends: no `wait` goes unanswered
@@ -233,7 +235,7 @@ take_batch :: proc(ui: ^UI) -> bool {
 	return true
 }
 
-// Makes the next `wait` return false.
+// Makes the next `wait` return false: the app ends, without a Close_Request.
 request_quit :: proc(ui: ^UI) {
 	ui.quit = true
 }

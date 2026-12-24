@@ -311,13 +311,15 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `sk.MAX_WINDOW_SIDE`) |
+| `window close` | `frame`, `result`, `diff` | Asks the app to close the window, as its close button and the system do (a Close_Request event). Result `closing` (the app ends, as after `quit`), or `refused` when the app keeps it open (`refuse_close`), with what it shows instead in `diff` |
+| `window focus` \| `window blur` | `frame`, `result`, `diff` | Tells the app that the window took the keyboard's focus, or lost it (Window_Focus, Window_Blur), as going to another window and back does |
 | `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
 | `media FEATURE VALUE` | as `media` | Emulates a preference, like devtools: `prefers-color-scheme` light/dark, `prefers-reduced-motion` and `prefers-reduced-transparency` no-preference/reduce, `prefers-contrast` no-preference/more/less/custom, `forced-colors` none/active, `hover` none/hover, `pointer` none/coarse/fine; VALUE `auto` returns to the system's. Matching rules restyle at once |
 | `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |
 | `perf` | `frame`, `perf` | Where the time of updates and frames went since the last reset, and what the frames did (see Profiling) |
 | `perf reset` | `frame` | Starts the times and counters over |
 | `perf frames on [SCALE]` \| `perf frames off` | `frame` | Without a window: the frame the commands before changed is drawn before the next command runs (and before a `--headless` app waits), as a window shows it, doing a window frame's CPU side at SCALE px per CSS px (default 1), so `perf` times its paint, damage and encode stages; the updates a command makes on its way (a click's hover, press and release) are not drawn each, as a window does not draw them; `on` first draws the current frame. Off by default; fails in an app with a window (its frames are timed anyway) |
-| `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
+| `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing). The app is not asked; `window close` asks it |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not). Fails when the file could not be written or closed completely (a full disk), with the path and how many whole lines made it; `commands` counts only lines that were written |
 | `clock` | `clock`, `paused`, `transitions`, `animations` | The UI clock in ms, whether it is paused and how many CSS transitions and animations run |

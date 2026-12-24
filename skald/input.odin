@@ -29,6 +29,10 @@ Event_Kind :: enum u8 {
 	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
 	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
+	// About the window (`node`: the root).
+	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
+	Window_Blur,   // ...another window has it now
+	Close_Request, // the user asked to close it (its close button, the system's; in a browser, the page is about to go). It closes once the app handled this event, unless the app calls `refuse_close` meanwhile
 }
 
 // Where an Action event comes from, besides a node's own click or key and a

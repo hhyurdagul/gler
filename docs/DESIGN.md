@@ -97,6 +97,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_blit(ui, canvas, rect)` | CPU backend (`WINDOW_CPU`) | puts `rect` of the CPU frame on screen |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
+| `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_picked` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
@@ -117,7 +118,11 @@ sideways on the desktop, where browsers do it themselves), `pointer_drop`
 and end), sizes
 (`set_window_size`, after setting `scale` and `pixel_size` and configuring
 the GPU when the pixels changed; `media_sync` for the theme, density and
-media preferences in `ui.media_system`), `ui.quit`, `watcher_woken` after a
+media preferences in `ui.media_system`), `close_request` (the user or the
+system wants the window closed: a Close_Request event for the app, then
+`close_settle` sets `ui.quit` once the app handled it and did not call
+`refuse_close`), `window_focus_moved` (after a focus loss's
+`pointer_cancel`), `watcher_woken` after a
 wake-up, and the lifecycle procedures in `platform.odin`. A platform hands
 on input events until one makes events for the app, and leaves the rest for
 after the app handled them (SDL's queue, the browser's next DOM event), so a
@@ -957,7 +962,9 @@ been run.
   where it fell instead, focused and selected, with a Change event:
   `drop_text`) and `Transition_End` (`prop`: a transition of the node
   ran to its end; see `docs/CSS.md`, "Transitions"), `Animation_Iteration`
-  and `Animation_End` (`text`: the animation's name; "Animations"). Pointer events name the node under the pointer, or
+  and `Animation_End` (`text`: the animation's name; "Animations"),
+  `Window_Focus` and `Window_Blur` (the window took or lost the keyboard's
+  focus) and `Close_Request` (the user asked to close it). Pointer events name the node under the pointer, or
   the control or clickable box it is in (`event_target`), and carry `pos`
   and `mods`. A `Drop` event's files and text belong to the UI until the
   batch holding it is handled (`clear_events` lets them go, from `wait`,
@@ -1225,7 +1232,7 @@ with each round's events and destroys the UI when the app ends. It runs on
 the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
 returns; skald.js calls back in on input and on the animation frames the UI
 asks for). An optional `on_quit` runs once as the app ends (the window
-closed, `request_quit`, a `quit` command, the end of the commands), before
+closed, which the app can refuse in its Close_Request event, `request_quit`, a `quit` command, the end of the commands), before
 the UI is destroyed, so it can read the nodes and save the app's state; in
 a browser also when the page goes away (`pagehide`), where the page may
 come back from the back/forward cache and go on:

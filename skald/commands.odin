@@ -83,6 +83,8 @@ when it has spaces):
   css NAME                 remove stylesheet NAME
   errors                   every stylesheet error
   size W H                 resize the window
+  window close             ask the app to close the window, as its close button does (it may refuse; quit does not ask)
+  window focus | blur      tell the app the window took the keyboard's focus, or lost it
   media                    what @media queries read: size, resolution, preferences
   media FEATURE VALUE      emulate a preference (prefers-color-scheme dark, ...; VALUE auto: the system's)
   matches QUERY            whether a media query list matches now
@@ -850,6 +852,22 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		case:
 			return failed("usage: perf | perf reset | perf frames on [SCALE] | perf frames off"), false
 		}
+
+	case "window":
+		what := args[0] if len(args) == 1 else ""
+		p: ^Pending
+		switch what {
+		case "close":
+			p = begin_pending(ui, origin, "closing")
+			p.close = true
+			close_request(ui)
+		case "focus", "blur":
+			begin_pending(ui, origin, "done")
+			window_focus_moved(ui, what == "focus")
+		case:
+			return failed("usage: window close | window focus | window blur"), false
+		}
+		return {}, true
 
 	case "quit":
 		ui.quit = true

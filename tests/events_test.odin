@@ -52,7 +52,7 @@ expect "#l text" "Item 0"
 				// The focus call announced rows; the app's batch is as it was.
 				testing.expect_value(t, len(sk.poll(ui)), len(batch))
 				testing.expect(t, raw_data(sk.poll(ui)) == raw_data(batch))
-			case .Key, .Change, .Submit, .Close, .Focus, .Blur, .Double_Click, .Context_Menu, .Aux_Click, .Drop, .Transition_End, .Animation_Iteration, .Animation_End, .Pointer_Down, .Pointer_Move, .Pointer_Up, .Pointer_Cancel:
+			case .Key, .Change, .Submit, .Close, .Focus, .Blur, .Double_Click, .Context_Menu, .Aux_Click, .Drop, .Transition_End, .Animation_Iteration, .Animation_End, .Pointer_Down, .Pointer_Move, .Pointer_Up, .Pointer_Cancel, .Window_Focus, .Window_Blur, .Close_Request:
 			}
 		}
 	}
@@ -468,4 +468,61 @@ resize_drag_of_a_rotated_box_follows_the_pointer :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.w, 100)
 	testing.expect_value(t, r.h, 60)
 	sk.pointer_up(ui, start)
+}
+
+// Closing the window asks the app: one that does not answer ends, one that
+// refuses goes on, can be asked again, and closes itself when it is ready.
+@(test)
+closing_asks_the_app :: proc(t: ^testing.T) {
+	App :: struct {
+		asked:  int,
+		unsaved: bool,
+	}
+	run :: proc(t: ^testing.T, app: ^App, commands: string, loc := #caller_location) -> (moves: string) {
+		ui := sk.create({title = "One", size = {200, 100}, quiet = true, ignore_args = true, no_window = true, commands_name = "close.txt", commands = commands})
+		defer sk.destroy(ui)
+		label := sk.mount(ui, sk.text("", id = "said"))
+		b := strings.builder_make(context.temp_allocator)
+		for sk.wait(ui) {
+			for ev in sk.poll(ui) {
+				#partial switch ev.kind {
+				case .Window_Focus: strings.write_string(&b, "focus ")
+				case .Window_Blur:  strings.write_string(&b, "blur ")
+				case .Close_Request:
+					app.asked += 1
+					testing.expect_value(t, ev.node, sk.root(ui), loc = loc)
+					if app.unsaved {
+						sk.refuse_close(ui)
+						sk.set_text(ui, label, "unsaved")
+						sk.set_title(ui, "Two *")
+						app.unsaved = false
+					}
+				}
+			}
+		}
+		testing.expect_value(t, sk.run_failure(ui), "", loc = loc)
+		return strings.to_string(b)
+	}
+
+	// What comes after the window closed never runs, as after `quit`.
+	app: App
+	run(t, &app, "window close\nexpect #said never")
+	testing.expect_value(t, app.asked, 1)
+
+	app = {unsaved = true}
+	moves := run(t, &app, `expect window One
+window blur
+window focus
+window close
+expect window "Two *"
+expect #said unsaved
+window close
+expect #said never`)
+	testing.expect_value(t, app.asked, 2)
+	testing.expect_value(t, moves, "blur focus ")
+
+	// `quit` does not ask.
+	app = {unsaved = true}
+	run(t, &app, "quit")
+	testing.expect_value(t, app.asked, 0)
 }

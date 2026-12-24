@@ -79,6 +79,9 @@ window_open :: proc(ui: ^UI) -> string {
 	// builds that load libdecor at run time; one linked against it, as on
 	// NixOS, ignores the hint.)
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
+	// Else SDL follows a close request with a QUIT of its own: the app would
+	// be asked twice, the second time after it refused.
+	SDL.SetHint(SDL.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
 	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
@@ -92,7 +95,7 @@ window_open :: proc(ui: ^UI) -> string {
 		gpu_release_instance(first)
 		return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	}
-	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
+	title := strings.clone_to_cstring(window_title(ui), context.temp_allocator)
 	flags: SDL.WindowFlags = {.HIGH_PIXEL_DENSITY, .HIDDEN}
 	if !ui.config.fixed_size do flags += {.RESIZABLE}
 	if ui.config.maximized && !ui.config.fixed_size do flags += {.MAXIMIZED}
@@ -518,8 +521,8 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		return
 	}
 	#partial switch e.type {
-	case .QUIT, .WINDOW_CLOSE_REQUESTED:
-		ui.quit = true
+	case .QUIT, .WINDOW_CLOSE_REQUESTED: // QUIT: the menu's Quit on macOS, SIGINT, SIGTERM
+		close_request(ui)
 	case .FINGER_DOWN:
 		// One finger of a touch screen scrolls or taps (touch_down).
 		if w.os.finger == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
@@ -602,6 +605,9 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			w.os.pressed, w.os.left = false, false
 			pointer_cancel(ui)
 		}
+		window_focus_moved(ui, false)
+	case .WINDOW_FOCUS_GAINED:
+		window_focus_moved(ui, true)
 	case .KEY_DOWN:
 		mods := sdl_mods(e.key.mod)
 		key := sdl_key(e.key.key)
@@ -766,6 +772,11 @@ window_position :: proc(ui: ^UI) -> (pos: [2]f32, ok: bool) {
 @(private)
 window_focused :: proc(ui: ^UI) -> bool {
 	return window_is_open(ui) && .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.os.handle)
+}
+
+@(private)
+window_set_title :: proc(ui: ^UI, title: string) {
+	_ = SDL.SetWindowTitle(ui.window.os.handle, strings.clone_to_cstring(title, context.temp_allocator))
 }
 
 @(private)
