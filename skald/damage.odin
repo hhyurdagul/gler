@@ -114,13 +114,14 @@ draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32
 	oi := h.info[:]
 	draw_info(draw, size, &h.next, &h.backdrops, old, oi)
 	ni := h.next[:]
+	was, now: Rect // the changes gathered so far, on each side
 	if len(old) == len(new) {
 		// The same number of commands (an animation, a hover, a caret): the
 		// ones that differ in place.
 		for &inf, k in ni do if !inf.same {
 			if d.full do return d
-			damage_add(&d, oi[k].bounds)
-			damage_add(&d, inf.bounds)
+			damage_gather(&d, &was, oi[k].bounds)
+			damage_gather(&d, &now, inf.bounds)
 		}
 	} else {
 		// Same start, same end (a command there also needs the same clip and
@@ -136,13 +137,15 @@ draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32
 		}
 		for k in p ..< len(old) - s {
 			if d.full do return d
-			damage_add(&d, oi[k].bounds)
+			damage_gather(&d, &was, oi[k].bounds)
 		}
 		for k in p ..< len(new) - s {
 			if d.full do return d
-			damage_add(&d, ni[k].bounds)
+			damage_gather(&d, &now, ni[k].bounds)
 		}
 	}
+	damage_add(&d, was)
+	damage_add(&d, now)
 	// A backdrop-filter drawn again reads what is under its whole box: that
 	// must be drawn again too (what the texture holds there is the finished
 	// frame, the backdrop's own group and what is over it included), and so
@@ -367,6 +370,24 @@ same_state :: proc(old: []Draw_Cmd, oi: ^Draw_Info, new: []Draw_Cmd, ni: ^Draw_I
 		return runtime.memory_equal(&old[i], &new[j], size_of(Draw_Cmd)) || same_values(&old[i], &new[j])
 	}
 	return equal(old, oi.clip, new, ni.clip, same) && equal(old, oi.xf, new, ni.xf, same)
+}
+
+// Adds `r` to `gathered`, the changes one after another that lie together (a
+// line's glyphs: joining them wastes next to nothing), or adds those to the
+// damage and starts again from `r`: damage_add takes much longer.
+@(private = "file")
+damage_gather :: proc(d: ^Damage, gathered: ^Rect, r: Rect) {
+	WASTE :: 128 // px
+	if r.w <= 0 || r.h <= 0 do return
+	if gathered.w > 0 {
+		u := union_rect(gathered^, r)
+		if u.w * u.h <= gathered.w * gathered.h + r.w * r.h + WASTE {
+			gathered^ = u
+			return
+		}
+		damage_add(d, gathered^)
+	}
+	gathered^ = r
 }
 
 // Adds `r` (whole px) to the damage, keeping its rects disjoint and at most
