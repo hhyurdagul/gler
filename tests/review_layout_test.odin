@@ -506,3 +506,21 @@ editable_paragraph_keeps_its_caret_inside :: proc(t: ^testing.T) {
 		sk.update(ui)
 	}
 }
+
+// A row scroll_to_row put at the view's bottom stays there when the view
+// changes its height before the rows around it are measured.
+@(test)
+variable_list_keeps_a_sought_row_as_the_view_resizes :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(500, 20, id = "log", options = {.Variable}))
+	fill_inputs(ui)
+	sk.scroll_to_row(ui, log, 200)
+	sk.set_window_size(ui, {300, 220})
+	sk.update(ui)
+	top, height, _ := sk.list_row_span(ui, log, 200)
+	testing.expect_value(t, f64(sk.scroll_offset(ui, log).y), top + height - 220)
+	fill_inputs(ui)
+	top, height, _ = sk.list_row_span(ui, log, 200)
+	testing.expectf(t, abs(f64(sk.scroll_offset(ui, log).y) - (top + height - 220)) < 1, "the row ends at %v, the view at %v", top + height, sk.scroll_offset(ui, log).y + 220)
+}

@@ -198,6 +198,7 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 		sign := scroll_sign(ui, i)
 		near, far := extents[i].near, extents[i].far
 		if ui.nodes[i].kind == .List {
+			list_seek(ui, i)
 			// Exactly its rows' length along its block axis: rows past a
 			// lowered count still exist until realized away and must not
 			// stretch it.

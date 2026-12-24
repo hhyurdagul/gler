@@ -502,11 +502,9 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 	scroll := f64(ui.nodes[i].scroll[saxis])
 	// The first row in view is the anchor: its place in the view stays as the
 	// rows above it change height. (A row asked for by scroll_to_row stays at
-	// the edge it was put at, until the rows around it are measured.)
-	if st.goto_row != 0 {
-		expect := min(st.goto_at, f64(ui.nodes[i].scroll_max[saxis]))
-		if abs(scroll - st.goto_at) > 0.5 && abs(scroll - expect) > 0.5 do st.goto_row = 0 // the user moved it
-	}
+	// the edge it was put at, until the rows around it are measured:
+	// list_seek, once the view's height is known.)
+	seeking := list_seeking(ui, i, st)
 	anchor := min(row_find(st, scroll), max(st.count - 1, 0))
 	inside := scroll - list_offset(st, anchor)
 	any := false
@@ -518,26 +516,41 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 		before, after := margins(lay_box(ui, c), 1)
 		any |= list_set_measured(st, k, ui.nodes[c].fit[1] + before + after)
 	}
-	if any || st.goto_row != 0 {
-		want := list_offset(st, anchor) + inside
-		if st.goto_row != 0 {
-			want = f64(list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge))
-			st.goto_at = want
-			// Settled once the rows around it are built and measured.
-			done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last
-			for k in st.first ..< min(st.last, st.count) do done &&= st.measured[k] >= 0
-			if done do st.goto_row = 0
-		}
-		if d := want - scroll; abs(d) > 0.001 {
-			ui.nodes[i].scroll[saxis] = f32(want)
-			for &m in ui.smooth do if m.node.index == i {
-				m.from[saxis] += f32(d)
-				m.to[saxis] += f32(d)
-			}
-			ui.dirty += {.Scroll}
+	if want := list_offset(st, anchor) + inside; any && !seeking && abs(want - scroll) > 0.001 {
+		ui.nodes[i].scroll[saxis] = f32(want)
+		for &m in ui.smooth do if m.node.index == i {
+			m.from[saxis] += f32(want - scroll)
+			m.to[saxis] += f32(want - scroll)
 		}
 	}
 	return f32(list_offset(st, st.count))
+}
+
+// Whether list `i` still keeps the row scroll_to_row asked for at its edge:
+// not once the user moved it.
+@(private)
+list_seeking :: proc(ui: ^UI, i: u32, st: ^List_State) -> bool {
+	if st.goto_row == 0 do return false
+	axis := list_axis(ui, i)
+	scroll := f64(ui.nodes[i].scroll[axis])
+	expect := min(st.goto_at, f64(ui.nodes[i].scroll_max[axis]))
+	if abs(scroll - st.goto_at) > 0.5 && abs(scroll - expect) > 0.5 do st.goto_row = 0
+	return st.goto_row != 0
+}
+
+// The scroll pass puts list `i`, laid out, where the row scroll_to_row asked
+// for is at its edge of the view, until the rows around it are measured.
+@(private)
+list_seek :: proc(ui: ^UI, i: u32) {
+	st := &ui.lists[i]
+	if !list_seeking(ui, i, st) do return
+	want := list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge)
+	st.goto_at = f64(want)
+	ui.nodes[i].scroll[list_axis(ui, i)] = want
+	// Settled once the rows around it are built and measured.
+	done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last
+	for k in st.first ..< min(st.last, st.count) do done &&= st.measured[k] >= 0
+	if done do st.goto_row = 0
 }
 
 // The main axis of a list: each row `row_height` tall (a variable list's:
