@@ -38,6 +38,7 @@ when it has spaces):
                            or when a command made the app ask); alone: which it is
   clipboard                the clipboard's text
   clipboard set TEXT       put TEXT on the clipboard
+  clipboard image PATH     put the image file at PATH (or the app's image of that name) on the clipboard
   hover SEL                move the pointer to the center of SEL's first match
   move X Y                 move the pointer
   down [X Y]               press the button (moving there first)
@@ -384,11 +385,17 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		case len(args) == 0:
 		case len(args) == 2 && args[0] == "set":
 			set_clipboard(ui, args[1])
+		case len(args) == 2 && args[0] == "image":
+			if err := set_clipboard_image(ui, args[1]); err != "" do return failed("%s: %s", args[1], err), false
 		case:
-			return failed(`usage: clipboard | clipboard set TEXT (quote text with spaces)`), false
+			return failed(`usage: clipboard | clipboard set TEXT | clipboard image PATH (quote text with spaces)`), false
 		}
 		strings.write_string(&b, `,"clipboard":`)
 		write_json_string(&b, clipboard(ui))
+		if png, err := clipboard_image(ui, context.temp_allocator); err == "" {
+			size := png_size(png)
+			fmt.sbprintf(&b, `,"image":[%d,%d]`, size.x, size.y)
+		}
 
 	case "hover":
 		if len(args) != 1 do return failed("usage: hover SEL"), false

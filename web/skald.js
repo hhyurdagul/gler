@@ -966,6 +966,11 @@ async function runSkald(wasm, options = {}) {
 				if (on) canvas.requestFullscreen?.().catch(() => {});
 				else if (document.fullscreenElement === canvas) document.exitFullscreen().catch(() => {});
 			},
+			// (Needs a secure page and something the user did a moment ago.)
+			skald_copy_image: (ptr, len) => {
+				const png = new Blob([new Uint8Array(memory.buffer, ptr, len).slice()], { type: "image/png" });
+				try { navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).catch(() => {}); } catch {}
+			},
 			skald_open_url: (ptr, len) => {
 				const opened = window.open(decoder.decode(new Uint8Array(memory.buffer, ptr, len)), "_blank");
 				if (opened) opened.opener = null;
@@ -1004,7 +1009,10 @@ async function runSkald(wasm, options = {}) {
 
 	// Copies `text` into the module's input buffer; returns its length.
 	function put(text) {
-		const bytes = encoder.encode(text);
+		return putBytes(encoder.encode(text));
+	}
+
+	function putBytes(bytes) {
 		const ptr = exports.skald_input(bytes.length);
 		new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
 		return bytes.length;
@@ -1095,7 +1103,10 @@ async function runSkald(wasm, options = {}) {
 		if (!exports || !ours(e.target)) return; // the app quit; the page's own input
 		e.preventDefault();
 		flush();
-		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
+		const text = e.clipboardData?.getData("text") ?? "";
+		const image = text ? null : [...(e.clipboardData?.files ?? [])].find((f) => f.type === "image/png");
+		if (image) image.arrayBuffer().then((data) => { if (exports) exports.skald_paste_image(putBytes(new Uint8Array(data))); });
+		else exports.skald_paste(put(text));
 	}, { signal });
 	for (const type of ["copy", "cut"]) {
 		document.addEventListener(type, (e) => {

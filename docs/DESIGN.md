@@ -101,6 +101,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
+| `window_clipboard_has_image() -> bool`, `window_clipboard_image(allocator) -> (png, err)`, `window_clipboard_set_image(png, img) -> err` | pasting, `clipboard_image`, `set_clipboard_image` while a window is open | the image on it, as PNG; on Windows, whose clipboard has bitmaps, made from one and into one (`decode_bmp`, `encode_bmp`) |
 | `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI and UI Automation backends (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
 
@@ -1062,7 +1063,9 @@ been run.
   together 8 MiB, the fields edited longest ago losing theirs first; the
   app's `replace_text` is a step too, focused or not), copy,
   cut, paste (system clipboard with a window, an in-memory one without;
-  the app's own through `clipboard` and `set_clipboard`).
+  the app's own through `clipboard` and `set_clipboard`; an image there and
+  no text makes `primary+v` a Paste event instead, wherever the focus is, and
+  `clipboard_image` gives it as PNG: `clipboard_image.odin`),
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed (it ends when the value changes
   under it: an edit, an undo, `set_text`; a click while composing maps to
@@ -2688,6 +2691,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   a secure context and the page's permission, and fails silently without.
   Reading is the page's paste events' only: `clipboard` returns the text
   Skald last copied or the paste event's, not what other apps copied since.
+  A paste of a PNG without text comes through `skald_paste_image`.
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
   `skald.js` keeps over the canvas (the element with a `data-skald-a11y`
   attribute; its id, like the options' in it, the announcer's and the style sheet's selectors,

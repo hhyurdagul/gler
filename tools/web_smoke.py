@@ -660,7 +660,23 @@ def run_clipboard(chromium, profile, url):
         events = evaluate('window.__events')
         if events != [{'type': 'copy', 'prevented': True, 'text': 'Bo'}]:
             return f'a real Ctrl+C: {events}'
-        # A paste of what it copied goes into the field as before.
+        # A pasted image is on Skald's clipboard, for the app's Paste event; the
+        # field stays as it is, and text pasted after it takes its place.
+        evaluate('''(async () => {
+            const c = document.createElement("canvas"); c.width = 5; c.height = 3; c.getContext("2d").fillRect(0, 0, 5, 3);
+            const png = await new Promise((done) => c.toBlob(done, "image/png"));
+            const dt = new DataTransfer(); dt.items.add(new File([png], "shot.png", { type: "image/png" }));
+            document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        })()''')
+        time.sleep(0.4)
+        got = evaluate('window.skald.run("clipboard")')
+        if got.get('image') != [5, 3] or page.value('#name') != 'Bo':
+            return f'a pasted image: {got}, {page.line("#name")}'
+        evaluate('(() => { const dt = new DataTransfer(); dt.setData("text/plain", "Cy"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); })()')
+        time.sleep(0.2)
+        got = evaluate('window.skald.run("clipboard")')
+        if 'image' in got or page.value('#name') != 'Cy':
+            return f'text pasted after an image: {got}, {page.line("#name")}'
         errors = evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:

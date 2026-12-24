@@ -899,6 +899,68 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
+@(private)
+window_clipboard_has_image :: proc() -> bool {
+	return SDL.HasClipboardData("image/png") || SDL.HasClipboardData("image/bmp")
+}
+
+// The system clipboard's image as PNG: as it is there, or made from the BMP
+// Windows has.
+@(private)
+window_clipboard_image :: proc(allocator: runtime.Allocator) -> (png: []byte, err: string) {
+	for type in ([]cstring{"image/png", "image/bmp"}) {
+		size: uint
+		p := SDL.GetClipboardData(type, &size)
+		if p == nil do continue
+		defer SDL.free(p)
+		data := ([^]byte)(p)[:size]
+		if size == 0 do continue
+		if type == "image/png" do return clone_slice(data, allocator), ""
+		c, berr := decode_bmp(data, context.temp_allocator)
+		if berr != "" do return nil, berr
+		ok: bool
+		if png, ok = raster.encode_png(&c, allocator); !ok do return nil, "the image on the clipboard cannot be written as PNG"
+		return png, ""
+	}
+	return nil, NO_CLIPBOARD_IMAGE
+}
+
+// The image SDL hands to who asks for it, until other data takes its place.
+@(private)
+Clip_Image :: struct {
+	png, bmp: []byte, // on the default allocator, as this
+}
+
+@(private)
+window_clipboard_set_image :: proc(png: []byte, img: ^raster.Image) -> string {
+	a := runtime.default_allocator()
+	held := new(Clip_Image, a)
+	held.png = clone_slice(png, a)
+	types := []cstring{"image/png"}
+	when ODIN_OS == .Windows {
+		c := raster.Canvas{w = img.w, h = img.h, pixels = img.pixels[:img.w * img.h]}
+		held.bmp = encode_bmp(&c, a)
+		types = {"image/bmp", "image/png"}
+	}
+	give :: proc "c" (data: rawptr, type: cstring, size: ^uint) -> rawptr {
+		h := (^Clip_Image)(data)
+		if h == nil || type == nil do return nil
+		bytes := h.bmp if type == "image/bmp" else h.png
+		size^ = uint(len(bytes))
+		return raw_data(bytes)
+	}
+	forget :: proc "c" (data: rawptr) {
+		context = runtime.default_context()
+		h := (^Clip_Image)(data)
+		if h == nil do return
+		delete(h.png)
+		delete(h.bmp)
+		free(h)
+	}
+	if !SDL.SetClipboardData(give, forget, held, raw_data(types), uint(len(types))) do return fmt.tprintf("the system did not take the image: %s", SDL.GetError())
+	return ""
+}
+
 // Wakes `window_wait` from another thread (one that called `post`, or the
 // window's watcher, which waits on the control socket and the accessibility
 // bus; `data` is the UI). The event can fail to queue (SDL's queue is full):

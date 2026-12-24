@@ -252,6 +252,7 @@ Edit_State :: struct {
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
 	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
 	clipboard:      string,    // used when no window is open (deterministic runs)
+	clip_png:       []byte,    // ...an image on it instead (clipboard_image.odin)
 	histories:      [dynamic]Undo_History, // the fields' undo and redo steps, the last edited one's last (history_push)
 	last_edit:      Edit_Kind,
 	altgr:          bool,      // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
@@ -560,6 +561,7 @@ destroy :: proc(ui: ^UI) {
 	for a in ui.a11y_announcements do delete(a.text)
 	delete(ui.a11y_announcements)
 	delete(ui.clipboard)
+	delete(ui.clip_png)
 	ui.preedit_span = {} // its nodes are gone
 	typing_clear(ui)
 	rich_clip_clear(ui)

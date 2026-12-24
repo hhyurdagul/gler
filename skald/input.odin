@@ -17,6 +17,7 @@ Event_Kind :: enum u8 {
 	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
+	Paste,  // the user pasted (Primary+V) an image, and no text: `clipboard_image` has it; `node` is the focused node or the root. (Pasted text goes into the focused field)
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
 	Animation_Iteration, // a CSS animation of `node` (`text`: its @keyframes name) began another iteration after the first, `index` (1 for the second); one event per update, with the latest, when several passed at once
 	Animation_End, // a CSS animation of `node` (`text`: its @keyframes name) ran through its last iteration: not for an endless one, a paused one, one that was removed or hidden (`display: none`), and not again while it stays ended
@@ -517,6 +518,10 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	dismiss_tooltip(ui)
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
+	if key == .V && mods == {PRIMARY_MOD} && pastes_image(ui) {
+		append(&ui.events, Event{kind = .Paste, node = handle(ui, f if f != 0 else ui.root), mods = mods})
+		return
+	}
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) {
 		if is_rich(ui, f) do bring_into_view(ui, f, caret = true) // a paragraph scrolls in its container
 		return

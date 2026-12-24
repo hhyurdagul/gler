@@ -1535,6 +1535,7 @@ set_clipboard :: proc(ui: ^UI, text: string) {
 		return
 	}
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
+	clipboard_take_png(ui, nil)
 	delete(ui.main.clipboard, ui.allocator)
 	ui.main.clipboard = next
 }

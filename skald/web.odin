@@ -88,6 +88,8 @@ foreign skald_js {
 	skald_download :: proc(name: string, data: []byte) ---
 	// Makes the canvas fill the screen, or ends that.
 	skald_fullscreen :: proc(on: bool) ---
+	// Puts a PNG on the system's clipboard (navigator.clipboard).
+	skald_copy_image :: proc(png: []byte) ---
 	// document.title
 	skald_set_title :: proc(title: string) ---
 	// window.open in a new tab; false when the browser blocked it.
@@ -126,6 +128,9 @@ web_ui: ^UI
 
 @(private)
 web_clipboard: string
+
+@(private)
+web_clip_png: []byte // an image on it instead
 
 // A copy or cut event is being handled (skald_copy): the text goes into the
 // event's clipboardData, not through navigator.clipboard (which needs a
@@ -527,6 +532,8 @@ window_clipboard_get :: proc() -> string {
 
 @(private)
 window_clipboard_set :: proc(text: string) {
+	delete(web_clip_png)
+	web_clip_png = nil
 	delete(web_clipboard)
 	web_clipboard = strings.clone(text)
 	web_copied = true
@@ -1281,8 +1288,48 @@ skald_paste :: proc "c" (n: i32) {
 	if ui == nil || !ok do return
 	delete(web_clipboard)
 	web_clipboard = strings.clone(text)
+	delete(web_clip_png)
+	web_clip_png = nil
 	key_down(ui, .V, {PRIMARY_MOD})
 	web_handle_events(ui)
+}
+
+// The page's paste event with an image and no text: its PNG in the input
+// buffer (`n` bytes), pasted like Primary+V.
+@(export)
+skald_paste_image :: proc "c" (n: i32) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	png, ok := bridge_text(n)
+	if ui == nil || !ok do return
+	delete(web_clipboard)
+	web_clipboard = ""
+	delete(web_clip_png)
+	web_clip_png = clone_slice(transmute([]byte)png)
+	key_down(ui, .V, {PRIMARY_MOD})
+	web_handle_events(ui)
+}
+
+@(private)
+window_clipboard_has_image :: proc() -> bool {
+	return web_clip_png != nil
+}
+
+@(private)
+window_clipboard_image :: proc(allocator: runtime.Allocator) -> (png: []byte, err: string) {
+	if web_clip_png == nil do return nil, NO_CLIPBOARD_IMAGE
+	return clone_slice(web_clip_png, allocator), ""
+}
+
+@(private)
+window_clipboard_set_image :: proc(png: []byte, img: ^raster.Image) -> string {
+	delete(web_clipboard)
+	web_clipboard = ""
+	delete(web_clip_png)
+	web_clip_png = clone_slice(png)
+	skald_copy_image(png)
+	return ""
 }
 
 // The page's copy or cut event (`cut`): runs the app's copy or cut (Primary+C

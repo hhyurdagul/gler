@@ -61,6 +61,7 @@ test_app_starts :: proc "contextless" () {
 	case "window":     console_app(true)
 	case "windowless": console_app(false)
 	case "shell":      console_shell()
+	case "clipboard":  clipboard_app()
 	}
 	os.exit(0)
 }
