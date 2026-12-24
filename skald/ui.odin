@@ -254,6 +254,7 @@ Loop_State :: struct {
 	app_size:    int,
 	app_handle:  App_Handler,
 	app_quit:    App_Quit, // `loop`'s `on_quit`, nil for none
+	app_args:    []string, // its own command-line arguments (app_args)
 	events:      [dynamic]Event, // raised, not handed to the app yet (loop.odin)
 	posts:       Posts,          // what threads posted, not in `events` yet (post.odin)
 	file_request: File_Request,  // the file dialog the app waits for (file_dialog.odin)
@@ -310,6 +311,15 @@ try_create :: proc(config: Config, allocator := context.allocator) -> (ui: ^UI, 
 	return
 }
 
+// The app's own command-line arguments, in order: those `create` did not take
+// as Skald's options (all of them with `Config.ignore_args`). What follows
+// `--` is the app's whatever it looks like, and with `run` and `--headless`
+// it goes there: `notes ~/notes`, `notes run check.txt -- ~/notes`. They stay
+// valid while the UI does. None in a browser.
+app_args :: proc(ui: ^UI) -> []string {
+	return ui.app_args
+}
+
 // `create` and `try_create`: the UI, or what went wrong and the exit status
 // `create` exits with for it.
 @(private)
@@ -317,19 +327,23 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	context.allocator = allocator
 	cfg := config
 	mode := Tool_Mode.None
+	args := sys_args()
+	if len(args) > 0 do args = args[1:]
 	when SKALD_TOOLING {
-		if !cfg.ignore_args do mode = apply_tool_args(&cfg)
+		if !cfg.ignore_args do mode, args = apply_tool_args(&cfg)
 		if cfg.headless && cfg.no_control {
 			return nil, "headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)", 2
 		}
 	} else {
 		cfg.headless, cfg.control, cfg.commands = false, "", "" // nothing drives the app: these have no meaning
+		if !cfg.ignore_args && len(args) > 0 && args[0] == "--" do args = args[1:]
 	}
 	exit_on_failure := mode == .Run
 
 	ui := new(UI)
 	ui.allocator = allocator
 	ui.exit_on_failure = exit_on_failure
+	ui.app_args = clone_slice(args, allocator)
 	ui.config = cfg
 	ui.config.title = clone(cfg.title, allocator)
 	ui.config.control = clone(cfg.control, allocator)
@@ -508,6 +522,7 @@ destroy :: proc(ui: ^UI) {
 	scroll_input_destroy(ui)
 	delete(ui.timers)
 	delete(ui.label_refs)
+	delete(ui.app_args)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)

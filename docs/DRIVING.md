@@ -18,8 +18,11 @@ not valid UTF-8 come back as U+FFFD.
 | `APP help`, `APP --help`, `APP -h`, `APP ctl help` | Options and commands, without starting the app. |
 
 Without options the app opens its window and its socket. `sk.create` reads
-these options from the command line; set `Config.ignore_args` to keep
-`os.args` to yourself. Programs and tests can set `Config.headless`,
+these options from the command line and `sk.app_args(ui)` has the rest, the
+app's own: `notes ~/notes`. After `--` everything is the app's, which is
+also how the other ways to run it take arguments for the app: `notes run
+check.txt -- ~/notes`, `notes --headless -- ~/notes`. Set
+`Config.ignore_args` to keep the whole command line to yourself. Programs and tests can set `Config.headless`,
 `Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`,
 `Config.gpu`, `Config.titlebar` or `Config.no_system_fonts` (text with characters
 the bundled font lacks then never takes a system font: the same metrics on

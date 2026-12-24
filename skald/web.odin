@@ -139,8 +139,8 @@ web_clip_event, web_copied: bool
 DOUBLE_CLICK_MS :: 500
 
 @(private)
-apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
-	return .None
+apply_tool_args :: proc(cfg: ^Config) -> (Tool_Mode, []string) {
+	return .None, nil
 }
 
 // Which window the asynchronous WebGPU setup (adapter, then device) and the
