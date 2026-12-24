@@ -373,10 +373,10 @@ pointer_batch_merges_motion :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 12})
 }
 
-// An edit made through the accessibility API in a field that is not focused
-// is not an undo step of the focused one: Ctrl+Z there undoes its own typing.
+// Each field undoes its own edits, whoever made them and wherever the focus
+// went meanwhile.
 @(test)
-undo_history_belongs_to_the_focused_field :: proc(t: ^testing.T) {
+undo_history_belongs_to_its_field :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.input("one", id = "a"), sk.input("two", id = "b")}))
@@ -395,6 +395,141 @@ undo_history_belongs_to_the_focused_field :: proc(t: ^testing.T) {
 	testing.expect(t, sk.a11y_set_text(ui, a, "uno"))
 	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
 	testing.expect_value(t, sk.get_text(ui, a), "one")
+
+	// Typing in another field and coming back (a search field, a dialog's)
+	// loses nothing, redo included.
+	sk.text_input(ui, "!")
+	sk.focus(ui, b)
+	sk.text_input(ui, "?")
+	sk.focus(ui, a)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, a), "one")
+	sk.focus(ui, b)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // the accessibility API's edit above
+	testing.expect_value(t, sk.get_text(ui, b), "two")
+	sk.focus(ui, a)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
+	testing.expect_value(t, sk.get_text(ui, a), "one!")
+}
+
+// An app that shows another record in its editor while something else has
+// the focus (a list's row): undo must not bring the record before into it,
+// from where the app would save it over the new one.
+@(test)
+set_text_leaves_nothing_to_undo :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	editor, para, button: sk.Node
+	sk.mount(ui, sk.col(children = {
+		sk.textarea("first note", ref = &editor),
+		sk.para(editable = true, children = {sk.span("first note")}, ref = &para),
+		sk.button("Next", Msg.Inc, ref = &button),
+	}))
+	for field in ([]sk.Node{editor, para}) {
+		text :: proc(ui: ^sk.UI, field: sk.Node) -> string {
+			return sk.get_text(ui, field) if sk.node_kind(ui, field) == .Textarea else sk.rich_text(ui, field)
+		}
+		sk.focus(ui, field)
+		sk.text_input(ui, "typed")
+		sk.focus(ui, button)
+		sk.set_text(ui, field, "second note")
+		sk.focus(ui, field)
+		for shift in ([]sk.Mods{{}, {.Shift}}) {
+			sk.key_down(ui, .Z, {sk.PRIMARY_MOD} + shift)
+			testing.expect_value(t, text(ui, field), "second note")
+		}
+		// Its own edits are undone back to it.
+		sk.text_input(ui, "!")
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		testing.expect_value(t, text(ui, field), "second note")
+	}
+}
+
+// The app reads and sets how far a textarea's text is scrolled, to come back
+// to the same place in it; the caret takes over once it moves.
+@(test)
+scroll_to_moves_a_textareas_text :: proc(t: ^testing.T) {
+	ui := new_ui(`textarea { height: 100px; padding: 10px; border: none; line-height: 20px } .v { writing-mode: vertical-rl; width: 100px }`)
+	defer sk.destroy(ui)
+	a, v: sk.Node
+	lines := strings.repeat("line\n", 19, context.temp_allocator) // 20 lines, 80px of them in view
+	sk.mount(ui, sk.col(children = {sk.textarea(lines, ref = &a), sk.textarea(lines, class = "v", ref = &v)}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
+	testing.expect(t, sk.scroll_to(ui, a, {50, 90}))
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 90})
+	testing.expect(t, !sk.scroll_to(ui, a, {0, 90}))
+	testing.expect(t, sk.scroll_to(ui, a, {0, 9999}))
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 320})
+	sk.scroll_to(ui, v, {60, 10})
+	testing.expect_value(t, sk.scroll_offset(ui, v), [2]f32{60, 0}) // its lines stack from the right
+
+	// With the focus: put back after the caret was placed, it stays.
+	sk.focus(ui, a)
+	sk.set_selection(ui, a, 0, 0)
+	sk.scroll_to(ui, a, {0, 200})
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 200})
+	sk.key_down(ui, .Right)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
+}
+
+// The app edits a field in place: one undo step each time, also while
+// something else has the focus, no Change event, and the caret and the
+// selection stay with their text.
+@(test)
+replace_text_is_an_undo_step :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	area, other: sk.Node
+	sk.mount(ui, sk.col(children = {sk.textarea("- [ ] çay al", ref = &area, max_length = 12), sk.input(ref = &other)}))
+	check :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, text: string, caret, anchor: int, loc := #caller_location) {
+		testing.expect_value(t, sk.get_text(ui, node), text, loc = loc)
+		c, a := sk.selection(ui, node)
+		testing.expect(t, c == caret && a == anchor, loc = loc)
+	}
+	sk.focus(ui, area)
+	sk.set_selection(ui, area, 6, 10) // "çay"
+	sk.focus(ui, other)
+	clear_events(ui)
+	sk.replace_text(ui, area, 3, 4, "x") // a task ticked, the caret after it
+	check(t, ui, area, "- [x] çay al", 10, 6)
+	sk.replace_text(ui, area, 0, 6, "") // before the selection
+	check(t, ui, area, "çay al", 4, 0)
+	sk.replace_text(ui, area, 5, 99, "ver") // after it, clamped
+	check(t, ui, area, "çay ver", 4, 0)
+	sk.replace_text(ui, area, 4, 0, "**çay**") // over it, past the max length; the offsets in any order
+	check(t, ui, area, "**çay** ver", 8, 8)
+	sk.replace_text(ui, area, 3, 4, "ç") // inside ç: moved back to its start, nothing to replace
+	sk.replace_text(ui, area, 0, 2, "**") // the same text: no step
+	testing.expect_value(t, len(ui.events), 0)
+
+	sk.focus(ui, area)
+	sk.text_input(ui, "") // (no edit)
+	texts := []string{"çay ver", "çay al", "- [x] çay al", "- [ ] çay al"}
+	for want in texts {
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		testing.expect_value(t, sk.get_text(ui, area), want)
+	}
+	check(t, ui, area, "- [ ] çay al", 10, 6)
+	#reverse for want in texts[:3] {
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
+		testing.expect_value(t, sk.get_text(ui, area), want)
+	}
+
+	// Typing on is an edit of its own, and a placeholder comes and goes.
+	sk.set_text(ui, other, "a")
+	sk.focus(ui, other)
+	sk.text_input(ui, "b")
+	sk.replace_text(ui, other, 2, 2, "!")
+	sk.text_input(ui, "c")
+	check(t, ui, other, "ab!c", 4, 4)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	check(t, ui, other, "ab!", 3, 3)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	check(t, ui, other, "ab", 2, 2)
 }
 
 // The undo history keeps the latest steps within a bound, not every
@@ -406,7 +541,7 @@ undo_history_is_capped :: proc(t: ^testing.T) {
 	field := sk.mount(ui, sk.input(id = "f"))
 	testing.expect(t, sk.focus(ui, field))
 	for k in 0 ..< 300 do testing.expect(t, sk.a11y_set_text(ui, field, strings.repeat("x", k + 1, context.temp_allocator)))
-	steps := len(ui.undo)
+	steps := len(ui.histories[0].undo)
 	testing.expectf(t, steps > 1 && steps <= 256, "%d undo steps", steps)
 	for _ in 0 ..< steps do sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
 	n := len(sk.get_text(ui, field))
@@ -417,7 +552,27 @@ undo_history_is_capped :: proc(t: ^testing.T) {
 	area := sk.mount(ui, sk.textarea(id = "area"))
 	testing.expect(t, sk.focus(ui, area))
 	for k in 0 ..< 10 do testing.expect(t, sk.a11y_set_text(ui, area, strings.concatenate({big, strings.repeat("z", k, context.temp_allocator)}, context.temp_allocator)))
-	testing.expectf(t, len(ui.undo) >= 1 && len(ui.undo) <= 8, "%d undo steps of 1 MiB", len(ui.undo))
+	big_steps := len(ui.histories[1].undo)
+	testing.expectf(t, big_steps >= 1 && big_steps <= 8, "%d undo steps of 1 MiB", big_steps)
+
+	// ...of all fields together: the last edited ones keep theirs, each
+	// at least one step while it is edited, and a removed field none.
+	areas: [12]sk.Node
+	for &a in areas {
+		a = sk.mount(ui, sk.textarea(big))
+		testing.expect(t, sk.focus(ui, a))
+		sk.text_input(ui, "!")
+	}
+	held := 0
+	for h in ui.histories do held += h.bytes
+	testing.expectf(t, held <= 8 << 20, "%d bytes of undo steps", held)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect(t, sk.get_text(ui, areas[11]) == big)
+	testing.expect(t, sk.focus(ui, areas[8]))
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect(t, sk.get_text(ui, areas[8]) == big)
+	for a in areas do sk.remove(ui, a)
+	testing.expect_value(t, len(ui.histories), 2)
 }
 
 // A composition ends when the value changes under it; its cursor sits on a

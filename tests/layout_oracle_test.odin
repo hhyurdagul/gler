@@ -128,6 +128,33 @@ flex_reverse_matches_chromium :: proc(t: ^testing.T) {
 	})
 }
 
+// What an item's flex adds to the size of a container sized by its content: a
+// row takes the item's own width, whatever it flexes from, unless that is
+// more than its basis and it cannot grow, or less and it cannot shrink; a
+// column its basis; never less than its automatic minimum.
+@(test)
+flex_items_in_content_sizes_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"grows", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 110, 10}}, {"a1", {0, 0, 90, 10}}, {"a2", {90, 0, 20, 10}}}},
+		{"grows_clipped", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1;overflow:hidden}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 110, 10}}, {"a1", {0, 0, 90, 10}}, {"a2", {90, 0, 20, 10}}}},
+		{"grows_width", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1;width:120px;height:60px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 140, 60}}, {"a1", {0, 0, 120, 60}}, {"a2", {120, 0, 20, 60}}}},
+		{"grows_max", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1;max-width:60px;max-height:25px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 80, 20}}, {"a1", {0, 0, 60, 20}}, {"a2", {60, 0, 20, 20}}}},
+		{"grows_padding", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1;padding:3px;margin:2px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 120, 20}}, {"a1", {2, 2, 96, 16}}, {"a2", {100, 0, 20, 20}}}},
+		{"stays_below_basis", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 1 200px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 110, 10}}, {"a1", {0, 0, 90, 10}}, {"a2", {90, 0, 20, 10}}}},
+		{"basis_caps", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 1 50px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 70, 30}}, {"a1", {0, 0, 50, 30}}, {"a2", {50, 0, 20, 30}}}},
+		{"basis_caps_min_content", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 0 0px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 50, 30}}, {"a1", {0, 0, 30, 30}}, {"a2", {30, 0, 20, 30}}}},
+		{"basis_caps_clipped", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 0 0px;overflow:hidden}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 20, 30}}, {"a1", {0, 0, 0, 30}}, {"a2", {0, 0, 20, 30}}}},
+		{"basis_holds", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 0 200px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 220, 10}}, {"a1", {0, 0, 200, 10}}, {"a2", {200, 0, 20, 10}}}},
+		{"grows_from_a_floor", "#root{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1 0 200px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 220, 10}}, {"a1", {0, 0, 200, 10}}, {"a2", {200, 0, 20, 10}}}},
+		{"column_basis_floor", "#root{align-items:flex-start} #b{flex-direction:column} #a1,#a2{} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:2 1 0px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 30, 40}}, {"a1", {0, 0, 30, 30}}, {"a2", {0, 30, 30, 10}}}},
+		{"column_basis_clipped", "#root{align-items:flex-start} #b{flex-direction:column} #a1,#a2{} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:2 1 0px;overflow:hidden}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 30, 10}}, {"a1", {0, 0, 30, 0}}, {"a2", {0, 0, 30, 10}}}},
+		{"column_basis", "#root{align-items:flex-start} #b{flex-direction:column} #a1,#a2{} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 1 50px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 30, 60}}, {"a1", {0, 0, 30, 50}}, {"a2", {0, 50, 30, 10}}}},
+		{"grid_max_content", "#g{display:grid;grid-template-columns:max-content 1fr;width:400px} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1}", "g(b(a1(k1 k2 k3) a2(m1)) z)", {{"b", {0, 0, 110, 10}}, {"a1", {0, 0, 90, 10}}, {"a2", {90, 0, 20, 10}}}},
+		{"narrow", "#root{width:100px} #o{align-items:flex-start} #b{flex-direction:row} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:1}", "o(b(a1(k1 k2 k3) a2(m1)))", {{"b", {0, 0, 100, 20}}, {"a1", {0, 0, 80, 20}}, {"a2", {80, 0, 20, 20}}}},
+		{"wrapping", "#root{align-items:flex-start} #b{flex-direction:row;flex-wrap:wrap} #a1,#a2{flex-direction:row;flex-wrap:wrap} #k1,#k2,#k3{width:30px;height:10px} #m1{width:20px;height:10px} #a1{flex:0 0 50px}", "b(a1(k1 k2 k3) a2(m1))", {{"b", {0, 0, 70, 30}}, {"a1", {0, 0, 50, 30}}, {"a2", {50, 0, 20, 30}}}},
+	})
+}
+
 // Percentage gaps: of the content box as laid out, 0 in intrinsic sizes
 // (so a fit-content box's items shrink to make room for them, as Chromium's).
 @(test)

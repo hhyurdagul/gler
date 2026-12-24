@@ -108,7 +108,67 @@ window_present :: proc(ui: ^UI) {
 	window_shown(ui)
 }
 
+// Changes the window's title (`Config.title` until then; "" is "Skald"): in
+// its title bar, the system's window list and for assistive technology; in a
+// browser, the page's title. Without a window `tree` shows it.
+set_title :: proc(ui: ^UI, title: string) {
+	if ui.config.title == title do return
+	next := clone(title, ui.allocator) // before the old one goes: `title` may be a slice of it
+	delete(ui.config.title, ui.allocator)
+	ui.config.title = next
+	ui.dirty += {.Paint}
+	if bar := live(ui, ui.titlebar); bar != 0 do set_node_text(ui, ui.nodes[bar].first_child, window_title(ui))
+	if window_is_open(ui) do window_set_title(ui, window_title(ui))
+}
+
+@(private)
+window_title :: proc(ui: ^UI) -> string {
+	return ui.config.title if ui.config.title != "" else "Skald"
+}
+
+// Keeps the window open: the app's answer to a Close_Request event, given
+// while it handles the batch the event is in. It closes the window itself
+// later with `request_quit` (after its question about unsaved work, say). In a
+// browser the user is asked whether to leave the page. Does nothing at other
+// times. (`request_quit`, a `quit` command and the end of a commands file
+// close without asking the app.)
+//
+//	case .Close_Request:
+//		if app.unsaved {
+//			sk.refuse_close(ui)
+//			sk.open_dialog(ui, app.unsaved_dialog)
+//		}
+refuse_close :: proc(ui: ^UI) {
+	ui.closing = false
+}
+
+// The user asked to close the window: the app hears of it first.
+@(private)
+close_request :: proc(ui: ^UI) {
+	if ui.closing || ui.quit do return
+	ui.closing = true
+	append(&ui.events, Event{kind = .Close_Request, node = handle(ui, ui.root)})
+}
+
+// The app handled the batch it was given: a close request in it that it did
+// not refuse ends the app. Called before the batch is cleared.
+@(private)
+close_settle :: proc(ui: ^UI) {
+	if !ui.closing do return
+	for ev in ui.batch do if ev.kind == .Close_Request {
+		ui.closing = false
+		ui.quit = true
+		return
+	}
+}
+
 // --- Lifecycle: the platform reports these ---
+
+// The window took the keyboard's focus, or lost it.
+@(private)
+window_focus_moved :: proc(ui: ^UI, has: bool) {
+	append(&ui.events, Event{kind = .Window_Focus if has else .Window_Blur, node = handle(ui, ui.root)})
+}
 
 // The window's contents were lost (exposed again, the compositor dropped
 // its buffer): the frame is shown again.

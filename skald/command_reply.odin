@@ -26,6 +26,7 @@ Pending :: struct {
 	next:   int,         // ...and the first not pressed yet (press_pending_keys)
 	events: [dynamic]string, // the events it made, as the reply lists them (log_event; in `arena`)...
 	raised: int,             // ...and how many there were
+	close:  bool,        // `window close`: whether the app refused is the result
 	app:    bool,        // a command of the app's (add_command)...
 	reply:  string,      // ...what it answered (reply_command, in `arena`)
 	error:  string,      // ...or why it failed (fail_command)
@@ -139,7 +140,7 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 		fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		if p.error == "" {
 			strings.write_string(&b, `,"result":`)
-			write_json_string(&b, p.result)
+			write_json_string(&b, "refused" if p.close && !ui.quit else p.result)
 		}
 		if p.reply != "" {
 			strings.write_string(&b, `,"reply":`)

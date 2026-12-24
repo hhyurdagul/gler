@@ -560,3 +560,73 @@ wheel_turns_add_up_however_they_are_batched :: proc(t: ^testing.T) {
 		sk.destroy(replay)
 	}
 }
+
+// Text with nothing to focus in it scrolls from the keyboard: the largest
+// container, or the one last pressed in; with a control focused the arrows
+// stay the app's, and so does a key that has nothing left to scroll.
+@(test)
+keys_scroll_a_page_without_controls :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { flex-direction: row; flex: 1 }
+#side { width: 100px; overflow: auto }
+#page { flex: 1; overflow: auto }
+.tall { height: 1000px; flex: none }
+.off { display: none }
+`, {400, 300})
+	defer sk.destroy(ui)
+	side, page, button, dialog: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "side", ref = &side, children = {sk.button("Go", Msg.Inc, ref = &button), sk.col(class = "tall")}),
+		sk.col(id = "page", ref = &page, children = {sk.text("Text"), sk.col(class = "tall")}),
+		sk.col(id = "gone", class = "off", children = {sk.col(class = "tall")}),
+	}))
+	sk.mount(ui, sk.dialog(ref = &dialog, children = {sk.text("A question")}))
+	sk.update(ui)
+	at :: proc(ui: ^sk.UI, n: sk.Node) -> f32 {return sk.scroll_offset(ui, n).y}
+	keys :: proc(ui: ^sk.UI) -> (n: int) {
+		for ev in ui.events do if ev.kind == .Key do n += 1
+		clear(&ui.events)
+		return
+	}
+	end := 1000 + sk.rect(ui, sk.children(ui, page)[0]).h - 300
+
+	sk.pointer_move(ui, {20, 200}) // where the pointer rests does not matter
+	sk.key_down(ui, .Down)
+	testing.expect_value(t, at(ui, page), 40)
+	sk.key_down(ui, .Page_Down)
+	testing.expect_value(t, at(ui, page), 310)
+	sk.key_down(ui, .End)
+	testing.expect_value(t, at(ui, page), end)
+	testing.expect_value(t, keys(ui), 0)
+	sk.key_down(ui, .Down) // no further: the app's
+	sk.key_down(ui, .Space)
+	testing.expect_value(t, keys(ui), 2)
+	sk.key_down(ui, .Home)
+	testing.expect_value(t, at(ui, page), 0)
+	testing.expect_value(t, at(ui, side), 0)
+
+	// A press in the side pane makes it the one, until the focus moves.
+	sk.pointer_down(ui, {50, 200})
+	sk.pointer_up(ui, {50, 200})
+	sk.key_down(ui, .Down)
+	testing.expect_value(t, at(ui, side), 40)
+	sk.blur(ui)
+	sk.key_down(ui, .Down)
+	testing.expect_value(t, at(ui, page), 40)
+	testing.expect_value(t, at(ui, side), 40)
+
+	// A focused control keeps its arrows; PageDown scrolls what holds it.
+	sk.focus(ui, button)
+	keys(ui)
+	sk.key_down(ui, .Down)
+	testing.expect_value(t, keys(ui), 1)
+	sk.key_down(ui, .Page_Down)
+	testing.expect_value(t, at(ui, page), 40)
+	testing.expect_value(t, at(ui, side), 270)
+
+	// Nothing behind an open dialog.
+	sk.blur(ui)
+	sk.open_dialog(ui, dialog)
+	sk.key_down(ui, .Down)
+	testing.expect_value(t, at(ui, page), 40)
+}

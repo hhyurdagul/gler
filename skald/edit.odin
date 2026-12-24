@@ -211,8 +211,9 @@ shown_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	return mask_offset(ui, ui.nodes[i].text, at)
 }
 
-// The undo history keeps the latest steps within these bounds (the newest
-// step stays whatever its size, so one undo always works).
+// A field's undo history keeps its latest steps, all fields' together at most
+// UNDO_MAX_BYTES (the newest step stays whatever its size, so one undo
+// always works).
 @(private)
 UNDO_MAX_STEPS :: 256
 @(private)
@@ -412,13 +413,106 @@ end_preedit :: proc(ui: ^UI) {
 	ui.dirty += {.Paint}
 }
 
+// A field's undo and redo steps. A field has one from its first focus or
+// edit until it is removed, whatever has the focus meanwhile; `set_text`
+// empties it.
 @(private)
-clear_undo :: proc(ui: ^UI) {
-	for s in ui.undo do free_undo_step(ui, s)
-	for s in ui.redo do free_undo_step(ui, s)
-	clear(&ui.undo)
-	clear(&ui.redo)
-	ui.last_edit = .None
+Undo_History :: struct {
+	field:      u32, // node index; it goes with the node (history_free)
+	undo, redo: [dynamic]Undo_Step,
+	bytes:      int, // what both hold (step_bytes)
+}
+
+// Field `i`'s history, nil for none; valid until the next history_make,
+// history_push or history_free.
+@(private)
+history_of :: proc(ui: ^UI, i: u32) -> ^Undo_History {
+	#reverse for &h in ui.histories do if h.field == i do return &h
+	return nil
+}
+
+@(private)
+history_make :: proc(ui: ^UI, i: u32) -> ^Undo_History {
+	if h := history_of(ui, i); h != nil do return h
+	append(&ui.histories, Undo_History{field = i, undo = make([dynamic]Undo_Step, ui.allocator), redo = make([dynamic]Undo_Step, ui.allocator)})
+	return &ui.histories[len(ui.histories) - 1]
+}
+
+// Adds the state before an edit of field `i`, whose redo steps end there.
+// Past UNDO_MAX_BYTES over all fields, those edited longest ago lose their
+// steps first, then `i` its oldest ones (never the last, whatever its size).
+@(private)
+history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
+	history_make(ui, i)
+	for h, k in ui.histories do if h.field == i && k != len(ui.histories) - 1 {
+		moved := h
+		ordered_remove(&ui.histories, k)
+		append(&ui.histories, moved)
+		break
+	}
+	h := &ui.histories[len(ui.histories) - 1]
+	steps_clear(ui, h, &h.redo)
+	append(&h.undo, step)
+	h.bytes += step_bytes(step)
+
+	total := 0
+	for o in ui.histories do total += o.bytes
+	for &o in ui.histories[:len(ui.histories) - 1] {
+		if total <= UNDO_MAX_BYTES do break
+		total -= o.bytes
+		steps_clear(ui, &o, &o.undo)
+		steps_clear(ui, &o, &o.redo)
+	}
+	drop := 0
+	for len(h.undo) - drop > 1 && (len(h.undo) - drop > UNDO_MAX_STEPS || h.bytes > UNDO_MAX_BYTES) {
+		h.bytes -= step_bytes(h.undo[drop])
+		free_undo_step(ui, h.undo[drop])
+		drop += 1
+	}
+	if drop > 0 do remove_range(&h.undo, 0, drop)
+}
+
+@(private = "file")
+step_bytes :: proc(s: Undo_Step) -> int {
+	n := size_of(Undo_Step) + len(s.text)
+	for r in s.spans do n += len(r.text) + len(r.class) + size_of(Rich_Seg)
+	return n
+}
+
+// Empties `steps`, the undo or the redo steps of `h`.
+@(private = "file")
+steps_clear :: proc(ui: ^UI, h: ^Undo_History, steps: ^[dynamic]Undo_Step) {
+	for s in steps {
+		h.bytes -= step_bytes(s)
+		free_undo_step(ui, s)
+	}
+	clear(steps)
+}
+
+// The app gave field `i` another text: nothing to go back to.
+@(private)
+history_clear :: proc(ui: ^UI, i: u32) {
+	if i == live(ui, ui.focused) {
+		if h := history_of(ui, i); h != nil {
+			steps_clear(ui, h, &h.undo)
+			steps_clear(ui, h, &h.redo)
+		}
+		ui.last_edit = .None
+	} else {
+		history_free(ui, i)
+	}
+}
+
+@(private)
+history_free :: proc(ui: ^UI, i: u32) {
+	for &h, k in ui.histories do if h.field == i {
+		steps_clear(ui, &h, &h.undo)
+		steps_clear(ui, &h, &h.redo)
+		delete(h.undo)
+		delete(h.redo)
+		ordered_remove(&ui.histories, k)
+		return
+	}
 }
 
 @(private)
@@ -583,15 +677,11 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			return true
 		case .Z:
 			if opts.read_only do return true
-			if shift {
-				undo_redo(ui, i, &ui.redo, &ui.undo)
-			} else {
-				undo_redo(ui, i, &ui.undo, &ui.redo)
-			}
+			undo_redo(ui, i, redo = shift)
 			return true
 		case .Y:
 			if shift || ODIN_OS == .Darwin do break
-			if !opts.read_only do undo_redo(ui, i, &ui.redo, &ui.undo)
+			if !opts.read_only do undo_redo(ui, i, redo = true)
 			return true
 		}
 	}
@@ -668,75 +758,99 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 		rich_edit(ui, i, from, to, insert, nil, false, kind, true) // an editable paragraph
 		return
 	}
-	old := ui.nodes[i].text
-	put := fit_max_length(ui, i, old, from, to, insert)
+	put := fit_max_length(ui, i, ui.nodes[i].text, from, to, insert)
 	if from == to && put == "" do return // it was full: nothing changes
-	// The history belongs to the focused field: an edit of another one (the
-	// accessibility API's) must not push its text onto it.
-	if i == live(ui, ui.focused) {
-		end_preedit(ui)
-		if kind != ui.last_edit || kind == .Other {
-			append(&ui.undo, Undo_Step{text = clone(old, ui.allocator), caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor})
-			trim_undo(ui)
-		}
-		for s in ui.redo do delete(s.text, ui.allocator)
-		clear(&ui.redo)
-		ui.last_edit = kind
-		ui.caret_goal = -1
-	}
-
-	ui.nodes[i].text = strings.concatenate({old[:from], put, old[to:]}, ui.allocator)
+	splice_text(ui, i, from, to, put, kind)
 	ui.nodes[i].caret = i32(from + len(put))
 	ui.nodes[i].anchor = ui.nodes[i].caret
+	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+}
+
+// Puts `insert` in place of a field's text[from:to], as an undo step (one with
+// the edits of the same `kind` right before it, while it has the focus). The
+// caret is the caller's to place, the event its to report.
+@(private = "file")
+splice_text :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_Kind) {
+	old := ui.nodes[i].text
+	focused := i == live(ui, ui.focused) // the accessibility API and `replace_text` edit others too
+	if focused do end_preedit(ui)
+	if !focused || kind != ui.last_edit || kind == .Other {
+		history_push(ui, i, Undo_Step{text = clone(old, ui.allocator), caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor})
+	}
+	if focused do ui.last_edit, ui.caret_goal = kind, -1
+
+	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
 	value_changed(ui, i, old)
 	delete(old, ui.allocator)
 }
 
-// Drops the oldest undo steps beyond UNDO_MAX_STEPS or UNDO_MAX_BYTES.
-@(private)
-trim_undo :: proc(ui: ^UI) {
-	step_bytes :: proc(s: Undo_Step) -> int {
-		n := len(s.text)
-		for r in s.spans do n += len(r.text) + len(r.class) + size_of(Rich_Seg)
-		return n
-	}
-	bytes := 0
-	for s in ui.undo do bytes += step_bytes(s)
-	drop := 0
-	for len(ui.undo) - drop > 1 && (len(ui.undo) - drop > UNDO_MAX_STEPS || bytes > UNDO_MAX_BYTES) {
-		bytes -= step_bytes(ui.undo[drop])
-		free_undo_step(ui, ui.undo[drop])
-		drop += 1
-	}
-	if drop > 0 do remove_range(&ui.undo, 0, drop)
+// Replaces text[from:to] of input or textarea `node` with `text` ("" deletes
+// it), without a Change event: an edit by the app that the user can undo,
+// as one step, whether or not the field has the focus (`set_text` replaces
+// all of it and starts the history over; `rich_replace` does this for an
+// editable paragraph). The offsets are bytes of its value, clamped and moved
+// back to rune boundaries; as with `set_text`, the text is taken as it is
+// and may pass the field's max length. The caret and the selection stay on
+// the text they are on; within the range they go after what replaced it.
+//
+//	// Ctrl+B: ** around the selection, which stays selected.
+//	lo, hi := min(caret, anchor), max(caret, anchor)
+//	sk.replace_text(ui, editor, lo, hi, fmt.tprintf("**%s**", sk.get_text(ui, editor)[lo:hi]))
+//	sk.set_selection(ui, editor, lo + 2, hi + 2)
+replace_text :: proc(ui: ^UI, node: Node, from, to: int, text: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_field(ui.nodes[i].kind), "skald: replace_text takes an input or a textarea (rich_replace: a paragraph)", loc)
+	old := ui.nodes[i].text
+	lo, hi := rune_start(old, clamp(from, 0, len(old))), rune_start(old, clamp(to, 0, len(old)))
+	if lo > hi do lo, hi = hi, lo
+	if old[lo:hi] == text do return
+	caret, anchor, inserted := int(ui.nodes[i].caret), int(ui.nodes[i].anchor), len(text)
+	splice_text(ui, i, lo, hi, text, .Other)
+	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, lo + inserted)
 }
 
+// Where a caret and an anchor go when the app replaces text[from:to] with
+// text that ends at `end`: with the text they are on, or to `end` when both
+// are within the range.
 @(private)
-undo_redo :: proc(ui: ^UI, i: u32, from, to: ^[dynamic]Undo_Step) {
+edited_selection :: proc(caret, anchor, from, to, end: int) -> (new_caret, new_anchor: i32) {
+	if min(caret, anchor) >= from && max(caret, anchor) <= to do return i32(end), i32(end)
+	moved :: proc(at, from, to, end: int) -> i32 {
+		return i32(at if at < from else end if at <= to else at - to + end)
+	}
+	return moved(caret, from, to, end), moved(anchor, from, to, end)
+}
+
+// Takes field `i` one step back, or forward again.
+@(private)
+undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
+	h := history_of(ui, i)
+	if h == nil do return
+	from, to := &h.undo, &h.redo
+	if redo do from, to = to, from
 	if len(from) == 0 do return
 	end_preedit(ui)
 	step := pop(from)
-	if ui.nodes[i].kind == .Text {
-		// An editable paragraph: its spans.
-		append(to, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, rich_segs(ui, i)[:])})
+	h.bytes -= step_bytes(step)
+	now := Undo_Step{caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor}
+	rich := ui.nodes[i].kind == .Text // an editable paragraph: its spans
+	if rich do now.spans = rich_snapshot(ui, rich_segs(ui, i)[:])
+	else do now.text = ui.nodes[i].text // the field's own: `step`'s takes its place
+	append(to, now)
+	h.bytes += step_bytes(now)
+	if rich {
 		rich_restore(ui, i, step.spans)
 		free_undo_step(ui, step)
-		ui.nodes[i].caret = step.caret
-		ui.nodes[i].anchor = step.anchor
-		ui.last_edit = .None
-		ui.caret_goal = -1
-		ui.dirty += {.Paint}
-		append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
-		return
+	} else {
+		ui.nodes[i].text = step.text
 	}
-	append(to, Undo_Step{text = ui.nodes[i].text, caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor})
-	old := ui.nodes[i].text
-	ui.nodes[i].text = step.text
 	ui.nodes[i].caret = step.caret
 	ui.nodes[i].anchor = step.anchor
 	ui.last_edit = .None
 	ui.caret_goal = -1
-	value_changed(ui, i, old)
+	if rich do ui.dirty += {.Paint}
+	else do value_changed(ui, i, now.text)
+	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 @(private)
@@ -744,7 +858,6 @@ value_changed :: proc(ui: ^UI, i: u32, old: string) {
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
 	if (old == "") != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 // --- mouse selection (inputs and text nodes) ------------------------------------
@@ -1074,9 +1187,11 @@ scroll_inputs :: proc(ui: ^UI, all := true) {
 	}
 }
 
-// scroll_inputs for field `i`.
+// scroll_inputs for field `i`. One that does not show has no lines or box to
+// go by: it stays where it is.
 @(private)
 scroll_input :: proc(ui: ^UI, i: u32) {
+	if hidden(ui, i) do return
 	text, caret := display_text(ui, i)
 	content := input_content(ui, i)
 	if ui.nodes[i].kind == .Input {

@@ -814,16 +814,16 @@
   },
   "files": {
    "build/release/counter": {
-    "bytes": 7368805
+    "bytes": 7381053
    },
    "build/release/music": {
-    "bytes": 7982229
+    "bytes": 7998582
    },
    "build/release/todo": {
-    "bytes": 7377029
+    "bytes": 7389278
    },
    "build/release/widgets": {
-    "bytes": 7508556
+    "bytes": 7520804
    }
   }
  },

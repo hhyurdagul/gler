@@ -25,10 +25,9 @@ RESIZE_EDGE :: 6 // px at the window's edges that resize it (borderless windows)
 
 @(private)
 titlebar_build :: proc(ui: ^UI) {
-	title := ui.config.title if ui.config.title != "" else "Skald"
 	// The buttons show glyphs; assistive technology reads what they do.
 	bar := [?]Desc {
-		text(title),
+		text(window_title(ui)),
 		button("\u2212", Window_Button.Minimize, label = "Minimize"),
 		button("\u25a1", Window_Button.Maximize, label = "Maximize"),
 		button("\u00d7", Window_Button.Close, label = "Close"),
@@ -64,7 +63,7 @@ in_titlebar :: proc(ui: ^UI, i: u32) -> bool {
 window_button :: proc(ui: ^UI, b: Window_Button) {
 	switch b {
 	case .Close:
-		ui.quit = true
+		close_request(ui)
 	case .Minimize:
 		window_minimize(ui)
 	case .Maximize:

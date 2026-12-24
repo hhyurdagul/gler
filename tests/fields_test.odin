@@ -180,3 +180,25 @@ zwj_emoji_sequences_are_one_grapheme :: proc(t: ^testing.T) {
 		testing.expectf(t, caret == 0, "%s: a word move back stopped at %d", seq, caret)
 	}
 }
+
+// Hiding a focused textarea in the update that lays the whole window out
+// again: its lines are gone, and it keeps its place for when it shows again.
+@(test)
+hiding_a_focused_textarea :: proc(t: ^testing.T) {
+	ui := new_ui("#e { height: 60px; width: 200px } .off { display: none }", {400, 300})
+	defer sk.destroy(ui)
+	e, page: sk.Node
+	sk.mount(ui, sk.col(ref = &page, children = {sk.textarea("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", id = "e", ref = &e)}))
+	sk.focus(ui, e)
+	sk.update(ui)
+	at := sk.scroll_offset(ui, e).y
+	testing.expect(t, at > 0) // its caret is at the end
+	sk.set_class(ui, page, "off", true)
+	sk.set_window_size(ui, {500, 300})
+	sk.update(ui)
+	_, focused := sk.focused(ui)
+	testing.expect(t, !focused)
+	sk.set_class(ui, page, "off", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, e).y, at)
+}

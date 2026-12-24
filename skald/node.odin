@@ -143,6 +143,7 @@ Node_Ext :: struct {
 	// Dropdowns, radio groups, tabs.
 	options:      []string,
 	selected:     i32,      // index of the current option
+	light_dismiss: bool,    // a dialog that a press outside closes (backdrop_press)
 	// What the app says about its accessibility (a11y.odin).
 	a11y:         A11y_Props,
 	// Fields (inputs, textareas).
@@ -605,7 +606,8 @@ mark_above :: proc(ui: ^UI, i: u32) {
 // checkbox's ... content, an image's source. Asserts on a node whose text
 // Skald keeps from its options or value: a dropdown, a radio group, tabs,
 // their options, radios and tabs (`set_options`, `set_selected`), a slider
-// (`set_slider_value`).
+// (`set_slider_value`). A field's undo history starts over; `replace_text`
+// edits a part of it as a step the user can undo.
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	#partial switch ui.nodes[i].kind {
@@ -634,13 +636,12 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts
-		// over, and a composition in it ends.
+		// over (it would bring back what was there before, another record's
+		// text, say), and a composition in it ends.
 		ui.nodes[i].caret = i32(len(next))
 		ui.nodes[i].anchor = ui.nodes[i].caret
-		if i == live(ui, ui.focused) {
-			clear_undo(ui)
-			end_preedit(ui)
-		}
+		history_clear(ui, i)
+		if i == live(ui, ui.focused) do end_preedit(ui)
 		restyle_state(ui, i, {.Placeholder_Shown})
 	}
 }
@@ -1102,6 +1103,7 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 		else do ui.nodes[r.node].labelled_by = handle(ui, l)
 	}
 	clear(&ui.label_refs)
+	if len(ui.mounting) > 0 do widgets_mounted(ui, loc)
 	return i
 }
 
@@ -1160,6 +1162,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
 	} else if desc.kind == .Radio_Group {
 		make_ext(ui, i).selected = -1 // no options: none chosen
+	}
+	if desc.light_dismiss {
+		assert(desc.kind == .Dialog, "skald: light_dismiss is for dialogs (popovers have it)")
+		make_ext(ui, i).light_dismiss = true
 	}
 	if desc.kind == .Slider {
 		x := make_ext(ui, i)
@@ -1327,6 +1333,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	// Side tables keyed by the node's index.
 	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
+	history_free(ui, i)
 	if ui.nodes[i].kind == .List do list_forget(ui, i)
 	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)

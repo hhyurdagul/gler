@@ -29,6 +29,10 @@ Event_Kind :: enum u8 {
 	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
 	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
+	// About the window (`node`: the root).
+	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
+	Window_Blur,   // ...another window has it now
+	Close_Request, // the user asked to close it (its close button, the system's; in a browser, the page is about to go). It closes once the app handled this event, unless the app calls `refuse_close` meanwhile
 }
 
 // Where an Action event comes from, besides a node's own click or key and a
@@ -232,6 +236,8 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// An editable paragraph's span or link is its text: the press is the
 	// paragraph's.
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
+	if backdrop_press(ui, target, pos) do return
+	defer ui.pressed_last = ui.pressed // after the focus moved, which forgets it
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
@@ -309,6 +315,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return
 	hit := hit_test(ui, pos)
 	if hit == 0 || in_titlebar(ui, hit) do return // window chrome
+	if backdrop_press(ui, hit, pos) do return
 	// Any button outside an open dropdown, popover or menu (and its anchor)
 	// closes it, as a left press does.
 	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, hit) do close_dropdown(ui)
@@ -486,8 +493,8 @@ clear_events :: proc(ui: ^UI, events: ^[dynamic]Event) {
 
 // A key press from the keyboard or the `key` command. The focused input uses
 // editing keys, Tab and Shift+Tab move focus, Enter and Space press the
-// focused button or clickable box; any other key becomes a Key event for the
-// app.
+// focused button or clickable box, PageUp and the like scroll (key_scroll);
+// any other key becomes a Key event for the app.
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	ui.altgr = false
@@ -526,7 +533,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key)
 		return
 	}
-	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
+	if mods == {} && key_scroll(ui, f, key) do return
 	if (key == .Menu && mods == {}) || (key == .F10 && mods == {.Shift}) {
 		// The keyboard's context menu: for the focused node, shown at the
 		// middle of what shows of it.

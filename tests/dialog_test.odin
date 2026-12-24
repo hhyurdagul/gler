@@ -316,3 +316,56 @@ dialogs_hover_nothing_without_the_pointer :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect(t, !has_state(ui, "#top:hover"), "the top row is hovered")
 }
+
+// A press outside a dialog made for it closes it, as Escape does: focus goes
+// back, the app hears a Close event and the press reaches nothing behind it.
+// Presses in it, what is open over it, and other dialogs keep it open.
+@(test)
+dialog_light_dismiss :: proc(t: ^testing.T) {
+	ui := new_ui("#d { width: 200px; height: 100px; translate: 0 -40px } #root { align-items: start } #behind { width: 60px; height: 40px }", {400, 300})
+	defer sk.destroy(ui)
+	d, plain, behind: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.button("x", Msg.Inc, id = "behind", ref = &behind)}))
+	sk.mount(ui, sk.dialog(id = "d", light_dismiss = true, ref = &d, children = {sk.dropdown({"a", "b"}, id = "pick")}))
+	sk.mount(ui, sk.dialog(ref = &plain, children = {sk.text("stays")}))
+	sk.focus(ui, behind)
+	closes :: proc(ui: ^sk.UI) -> (n: int) {
+		for ev in ui.events do if ev.kind == .Close || ev.kind == .Action do n += 1 if ev.kind == .Close else 100
+		clear(&ui.events)
+		return
+	}
+	press :: proc(ui: ^sk.UI, pos: [2]f32, button := sk.Mouse_Button.Left) {
+		sk.pointer_down(ui, pos, button = button)
+		sk.pointer_up(ui, pos, button = button)
+	}
+
+	for button in ([]sk.Mouse_Button{.Left, .Right}) {
+		sk.open_dialog(ui, d)
+		press(ui, {200, 65}, button) // its padding, where the translate put it
+		testing.expect(t, sk.dialog_open(ui, d))
+		press(ui, {200, 195}, button) // its box before the translate: outside
+		testing.expect(t, !sk.dialog_open(ui, d))
+		testing.expect_value(t, closes(ui), 1)
+		f, _ := sk.focused(ui)
+		testing.expect_value(t, f, behind)
+	}
+	sk.open_dialog(ui, d)
+	press(ui, {20, 20}) // over the button behind it: not pressed
+	testing.expect_value(t, closes(ui), 1)
+
+	// The open popup goes first, then the dialog.
+	sk.open_dialog(ui, d)
+	sk.click(ui, sk.find(ui, "pick"))
+	press(ui, {20, 20})
+	testing.expect(t, sk.dialog_open(ui, d))
+	press(ui, {20, 20})
+	testing.expect(t, !sk.dialog_open(ui, d))
+	closes(ui)
+
+	// One on top that does not close so keeps both.
+	sk.open_dialog(ui, d)
+	sk.open_dialog(ui, plain)
+	press(ui, {20, 20})
+	testing.expect(t, sk.dialog_open(ui, plain) && sk.dialog_open(ui, d))
+	testing.expect_value(t, closes(ui), 0)
+}

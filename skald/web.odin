@@ -86,6 +86,8 @@ foreign skald_js {
 	skald_pick_files :: proc(id: u32, many: bool, accept: string) ---
 	// A download of `data` named `name`.
 	skald_download :: proc(name: string, data: []byte) ---
+	// document.title
+	skald_set_title :: proc(title: string) ---
 	// window.open in a new tab; false when the browser blocked it.
 	skald_open_url :: proc(url: string) -> bool ---
 }
@@ -137,8 +139,8 @@ web_clip_event, web_copied: bool
 DOUBLE_CLICK_MS :: 500
 
 @(private)
-apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
-	return .None
+apply_tool_args :: proc(cfg: ^Config) -> (Tool_Mode, []string) {
+	return .None, nil
 }
 
 // Which window the asynchronous WebGPU setup (adapter, then device) and the
@@ -183,6 +185,7 @@ window_open :: proc(ui: ^UI) -> string {
 	// pen, touch) comes from skald.js (skald_pointer_down and the rest).
 	js.add_window_event_listener(.Key_Down, ui, web_key_down)
 	js.add_window_event_listener(.Resize, ui, web_resize)
+	js.add_window_event_listener(.Focus, ui, web_focus)
 	js.add_window_event_listener(.Blur, ui, web_blur)
 	web_add_window_listener("pagehide", .Unload, ui, web_page_hide, false)
 	// The page sizes the canvas (CSS): Config.min_size keeps it from
@@ -348,6 +351,7 @@ window_close :: proc(ui: ^UI) {
 	if web_window == ui do web_window = nil
 	js.remove_window_event_listener(.Key_Down, ui, web_key_down)
 	js.remove_window_event_listener(.Resize, ui, web_resize)
+	js.remove_window_event_listener(.Focus, ui, web_focus)
 	js.remove_window_event_listener(.Blur, ui, web_blur)
 	web_remove_window_listener("pagehide", ui, web_page_hide, false)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
@@ -466,6 +470,11 @@ window_wake :: proc "contextless" (data: rawptr) {
 // not build) have nothing to do.
 @(private)
 window_minimize :: proc(ui: ^UI) {}
+
+@(private)
+window_set_title :: proc(ui: ^UI, title: string) {
+	skald_set_title(title)
+}
 
 @(private)
 window_toggle_maximize :: proc(ui: ^UI) {}
@@ -739,7 +748,37 @@ web_page_hide :: proc(e: js.Event) {
 @(private)
 web_blur :: proc(e: js.Event) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	web_cancel_press((^UI)(e.user_data))
+	ui := (^UI)(e.user_data)
+	web_cancel_press(ui)
+	window_focus_moved(ui, false)
+	web_handle_events(ui)
+}
+
+@(private)
+web_focus :: proc(e: js.Event) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := (^UI)(e.user_data)
+	window_focus_moved(ui, true)
+	web_handle_events(ui)
+}
+
+// The user is about to leave the page (skald.js hears `beforeunload`): the
+// app gets its Close_Request at once. Returns whether it refused, for the
+// browser to ask the user. An app that did not refuse is not over: if the
+// page goes, `web_page_hide` comes; if the user stays after all (another
+// script asked), it goes on.
+@(export)
+skald_close_request :: proc "c" () -> (refused: bool) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	if ui == nil || ui.quit do return false
+	close_request(ui)
+	web_dispatch(ui)
+	refused = !ui.quit
+	ui.quit = false
+	web_handle_events(ui)
+	return
 }
 
 // The press that is down will see no release (it goes to another place, or
@@ -1061,6 +1100,7 @@ web_app_events :: proc(ui: ^UI) {
 	for _ in 0 ..< 8 {
 		if len(ui.events) == 0 do break
 		if take_batch(ui) do ui.app_handle(ui, ui.app, ui.batch[:])
+		close_settle(ui)
 		clear_events(ui, &ui.batch)
 		update(ui)
 	}

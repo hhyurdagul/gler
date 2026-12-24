@@ -137,7 +137,8 @@ list_row_span :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 }
 
 // Scrolls the list the least amount that shows row `index` whole, smoothly
-// when its scroll-behavior is smooth. In a variable list the row stays
+// when its scroll-behavior is smooth. A list that does not show, or has no
+// height, gets the row at its top. In a variable list the row stays
 // where it was put as the rows around it are measured (as the app fills them).
 scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
@@ -155,7 +156,7 @@ scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 	axis := list_axis(ui, i)
 	to := ui.nodes[i].scroll
 	edge: Maybe(Row_Edge)
-	if top < f64(to[axis]) {
+	if top < f64(to[axis]) || view <= 0 {
 		to[axis] = f32_at_most(top)
 		edge = .Top
 	} else if top + height > f64(to[axis]) + view {

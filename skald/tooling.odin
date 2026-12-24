@@ -34,6 +34,8 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
   APP ctl list           running instances of APP and their sockets
   APP ctl help           this text and the command list
   APP help, --help, -h   this text and the command list, without running the app
+Arguments after -- are the app's own, with every one of these; so are those
+of a normal run that are not listed here.
 Each app listens on <runtime dir>/skald/APP-PID.sock (without a runtime dir:
 <tmp dir>/skald-UID/), readable and writable by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
@@ -54,13 +56,15 @@ Tool_Parse :: struct {
 	action: Tool_Action,
 	mode:   Tool_Mode,
 	file:   string,   // run: the commands file; "" = stdin
+	app:    []string, // what is the app's own (app_args)
 	rest:   []string, // ctl: its arguments
 }
 
 // Applies Skald's command-line options to `cfg`. `ctl` runs the client and
-// exits the process, so does a usage error (status 2).
+// exits the process, so does a usage error (status 2). Returns the app's own
+// arguments too.
 @(private)
-apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
+apply_tool_args :: proc(cfg: ^Config) -> (Tool_Mode, []string) {
 	args := os.args[1:] if len(os.args) > 1 else nil
 	parsed, err := parse_tool_args(args, cfg)
 	if err != "" do usage_exit(err)
@@ -93,7 +97,7 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 		cfg.commands_name = name
 		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(name))
 	}
-	return parsed.mode
+	return parsed.mode, parsed.app
 }
 
 // The value after the option at args[i]: it must exist and not look like
@@ -108,12 +112,29 @@ option_value :: proc(args: []string, i: int, what: string) -> (value: string, er
 
 // Parses `args` (os.args without the program name), setting the options
 // they carry in `cfg`. A user mistake comes back as `err`, never a panic.
+// `parsed.app` is temp-allocated.
 parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, err: string) {
+	if len(args) == 0 do return {}, ""
+	if args[0] == "ctl" do return {action = .Ctl, rest = args[1:]}, ""
+	ours := args
+	after: []string
+	for a, k in args do if a == "--" {
+		ours, after = args[:k], args[k + 1:]
+		break
+	}
+	own := make([dynamic]string, context.temp_allocator)
+	parsed, err = parse_skald_args(ours, cfg, &own)
+	append(&own, ..after)
+	parsed.app = own[:]
+	return
+}
+
+// The arguments before `--`; those that are not Skald's go to `own`.
+@(private)
+parse_skald_args :: proc(args: []string, cfg: ^Config, own: ^[dynamic]string) -> (parsed: Tool_Parse, err: string) {
 	if len(args) == 0 do return {}, ""
 
 	switch args[0] {
-	case "ctl":
-		return {action = .Ctl, rest = args[1:]}, ""
 	case "help", "--help", "-h":
 		return {action = .Help}, ""
 	case "--headless": parsed.mode = .Headless
@@ -154,6 +175,8 @@ parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, er
 				case:          return {}, fmt.tprintf("--titlebar needs 'skald', 'system' or 'none', got '%s'", next)
 				}
 				i += 1
+			case:
+				append(own, args[i])
 			}
 		}
 		if saw_control && saw_no_control do return {}, "--control PATH opens a control socket and --no-control turns it off: use one"
@@ -191,7 +214,7 @@ parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, er
 			if parsed.mode == .Run && parsed.file == "" && !strings.has_prefix(a, "-") {
 				parsed.file = a
 			} else {
-				return {}, fmt.tprintf("unexpected argument '%s'", a)
+				return {}, fmt.tprintf("unexpected argument '%s' (the app's own go after --)", a)
 			}
 		}
 	}

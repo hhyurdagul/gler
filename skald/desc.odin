@@ -28,6 +28,7 @@ Desc :: struct {
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
 	described_by: string, // id of the node whose shown text describes it (set_described_by), as labelled_by
 	lang:        string, // its language and its subtree's, a BCP 47 tag (set_lang)
+	light_dismiss: bool, // dialogs: a press outside closes them
 	editable:    bool,   // paras: edited as rich text (set_editable)
 	disabled:    bool,
 	password:    bool, // inputs: masked (set_password)
@@ -241,10 +242,11 @@ tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", cl
 
 // A modal dialog: hidden until `open_dialog`, then centered over the
 // window, which it makes inert until `close_dialog` or Escape (a Close
-// event). `label` names it for assistive technology, or `labelled_by` its
-// heading's id.
-dialog :: proc(id := "", class := "", children: []Desc = nil, label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children), label = label, labelled_by = labelled_by, ref = ref}
+// event). `light_dismiss`: so does a press outside it, on its backdrop, for a
+// dialog whose loss costs nothing (a command palette). `label` names it for
+// assistive technology, or `labelled_by` its heading's id.
+dialog :: proc(id := "", class := "", children: []Desc = nil, label := "", labelled_by := "", ref: ^Node = nil, light_dismiss := false) -> Desc {
+	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children), label = label, labelled_by = labelled_by, ref = ref, light_dismiss = light_dismiss}
 }
 
 // A popover: content hidden until `open_popover` shows it against a node

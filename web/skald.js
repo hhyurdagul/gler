@@ -211,6 +211,11 @@ async function runSkald(wasm, options = {}) {
 		flush();
 	}, { capture: true, signal });
 	window.addEventListener("blur", () => flush(), { capture: true, signal });
+	// Leaving the page asks the app first (a Close_Request event); when it
+	// refuses, the browser asks the user in its own words.
+	window.addEventListener("beforeunload", (e) => {
+		if (exports?.skald_close_request()) e.preventDefault();
+	}, { signal });
 
 	// --- Frames ---
 	//
@@ -939,6 +944,9 @@ async function runSkald(wasm, options = {}) {
 				setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 			},
 			// (noopener would hide whether it opened: the link is cut after.)
+			skald_set_title: (ptr, len) => {
+				document.title = mem.loadString(ptr, len);
+			},
 			skald_open_url: (ptr, len) => {
 				const opened = window.open(decoder.decode(new Uint8Array(memory.buffer, ptr, len)), "_blank");
 				if (opened) opened.opener = null;

@@ -62,10 +62,38 @@ tool_args_window_options :: proc(t: ^testing.T) {
 	testing.expect_value(t, cfg.titlebar, sk.Titlebar.System)
 	testing.expect_value(t, cfg.gpu, sk.Gpu_Preference.Low_Power)
 
-	// An app's own arguments pass through.
-	cfg = {}
-	_, err = sk.parse_tool_args({"--theme", "dark"}, &cfg)
-	testing.expect_value(t, err, "")
+}
+
+// The app gets what is not Skald's, in order, and everything after `--`; a
+// commands file or a headless run takes the app's arguments only there, so a
+// mistyped option is still an error.
+@(test)
+tool_args_leave_the_apps_own :: proc(t: ^testing.T) {
+	cases := []struct {args: []string, own: string, mode: sk.Tool_Mode} {
+		{{"--theme", "dark", "~/notes"}, "--theme dark ~/notes", .None},
+		{{"a", "--gpu", "high", "b", "--no-control", "c"}, "a b c", .None},
+		{{"--control", "/tmp/s", "notes"}, "notes", .Control},
+		{{"--", "run", "--help"}, "run --help", .None},
+		{{"x", "--", "--gpu", "--", "y"}, "x --gpu -- y", .None},
+		{{"run", "f.txt", "--", "notes"}, "notes", .Run},
+		{{"run", "--", "notes"}, "notes", .Run},
+		{{"--headless", "--size", "8x8", "--", "notes"}, "notes", .Headless},
+		{{"--"}, "", .None},
+	}
+	for c in cases {
+		cfg: sk.Config
+		parsed, err := sk.parse_tool_args(c.args, &cfg)
+		testing.expectf(t, err == "", "%v: %s", c.args, err)
+		testing.expectf(t, strings.join(parsed.app, " ", context.temp_allocator) == c.own && parsed.mode == c.mode, "%v: %v, %v", c.args, parsed.app, parsed.mode)
+		testing.expect(t, c.args[0] != "run" || (parsed.file == "f.txt") == (c.args[1] == "f.txt"))
+	}
+	cfg: sk.Config
+	parsed, _ := sk.parse_tool_args({"ctl", "type", "--", "x"}, &cfg)
+	testing.expect_value(t, len(parsed.rest), 3) // `ctl` sends what it is given
+
+	ui := sk.create({ignore_args = true, no_window = true, quiet = true})
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.app_args(ui)), len(os.args) - 1)
 }
 
 @(test)

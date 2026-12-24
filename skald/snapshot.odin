@@ -123,7 +123,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	// paragraph's is its spans'.
 	opts := field_opts(ui, i)
 	flags := ui.nodes[i].flags
-	value := masked(ui, ui.nodes[i].text) if opts.password else content_text(ui, i) if opts.rich else ui.nodes[i].text
+	value := masked(ui, ui.nodes[i].text) if opts.password else content_text(ui, i) if opts.rich else ui.config.title if i == ui.root else ui.nodes[i].text
 	r := ui.nodes[i].rect
 	lr := r
 	lr.x += ancestor_scroll(ui, i).x

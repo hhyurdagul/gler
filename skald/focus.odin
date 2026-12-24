@@ -34,6 +34,7 @@ set_tab_stop :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 
 // Removes keyboard focus.
 blur :: proc(ui: ^UI) {
+	ui.pressed_last = {}
 	set_focus(ui, 0, false)
 }
 
@@ -81,6 +82,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == live(ui, ui.focused) do return
+	ui.pressed_last = {}
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
 	if old != 0 {
@@ -90,14 +92,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	end_preedit(ui)
 	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
-	// The undo history is the last focused field's: focus leaving it for a
-	// button (a toolbar's) and coming back keeps it; another field starts
-	// its own.
 	ui.last_edit = .None
-	if i != 0 && is_editor(ui, i) && live(ui, ui.undo_node) != i {
-		clear_undo(ui)
-		ui.undo_node = handle(ui, i)
-	}
+	if i != 0 && is_editor(ui, i) do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	ui.focused = handle(ui, i)
 	if i != 0 {

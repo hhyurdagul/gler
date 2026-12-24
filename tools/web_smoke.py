@@ -788,6 +788,12 @@ def run_host(chromium, profile, url):
         closed = evaluate(popup) or {}
         if closed.get('box') is not None or closed.get('act') is not None:
             return f'after Escape the combo box still points at its popup: {closed}'
+        # Leaving the page asks the app first; one that does not refuse lets
+        # the page go, and is not over when the page stays after all.
+        if evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))') is not True:
+            return 'beforeunload was stopped by an app that does not refuse to close'
+        if not page.tree():
+            return 'the app was over after beforeunload'
         # `quit` on an idle page ends the app without anything else waking
         # it; no command runs after; the page's paste and the canvas's
         # resizing reach no module.

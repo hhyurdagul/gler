@@ -7,7 +7,7 @@ package skald
 // the rest of the window is inert: pointer input outside it lands on the
 // dialog (the title bar still works), only its nodes take focus, and Tab
 // cycles within it. Escape closes the top dialog and reports a Close event
-// on it; focus returns to where it was before the dialog opened. Dialogs
+// on it, as a press outside does one made with `light_dismiss`; focus returns to where it was before the dialog opened. Dialogs
 // stack: opening one from another makes it the top one.
 
 @(private)
@@ -139,7 +139,7 @@ first_focusable :: proc(ui: ^UI, i: u32) -> u32 {
 	return 0
 }
 
-// Escape closed the top dialog: a Close event for the app.
+// The user closed the top dialog: a Close event for the app.
 @(private)
 dismiss_top_modal :: proc(ui: ^UI) -> bool {
 	m := top_modal(ui)
@@ -147,6 +147,20 @@ dismiss_top_modal :: proc(ui: ^UI) -> bool {
 	close_modal(ui, m)
 	append(&ui.events, Event{kind = .Close, node = handle(ui, m)})
 	return true
+}
+
+// A press that hit node `hit` at window point `pos`: outside the top dialog
+// (which takes it: hit_test): one made with `light_dismiss` closes, as Escape
+// would, and the release acts on nothing. What is open over the dialog closes
+// instead, by itself, so call it first.
+@(private)
+backdrop_press :: proc(ui: ^UI, hit: u32, pos: [2]f32) -> bool {
+	m := top_modal(ui)
+	if m == 0 || hit != m || !node_ext(ui, m).light_dismiss do return false
+	if live(ui, ui.open_dropdown) != 0 || len(ui.popovers) > 0 do return false
+	p, r := to_local(ui, m, pos), ui.nodes[m].rect
+	if p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h do return false
+	return dismiss_top_modal(ui)
 }
 
 // Centers an open dialog in the window along `axis`: its preferred size,
