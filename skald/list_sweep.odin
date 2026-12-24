@@ -116,7 +116,7 @@ lists_sweep :: proc(ui: ^UI) {
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
-		lists_mark_style(&m, &ui.nodes[i].style)
+		lists_mark_style(&m, ui.nodes[i].style)
 		for &e in pseudo_entries(ui, u32(i)) do lists_mark_style(&m, &e.style)
 	}
 	for _, &s in ui.anim_base do lists_mark_style(&m, &s)

@@ -71,7 +71,7 @@ set_scroll_offset :: proc(ui: ^UI, i: u32, axis: int, offset: f32) {
 // Track and thumb of node `i`'s bar along `axis`, when it shows one now.
 @(private)
 scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if s.scrollbar_width == .None || s.display == .None do return
 	offset, limit, view, box, has := scroll_state(ui, i, axis)
 	if !has do return
@@ -241,7 +241,7 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32, ticked := false) {
 // The overlay bars of node `i`, over its content.
 @(private)
 paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	for axis in 0 ..< 2 {
 		track, thumb, ok := scrollbar_rects(ui, i, axis)
 		if !ok do continue

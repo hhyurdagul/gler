@@ -780,7 +780,7 @@ inside :: proc(r: Rect, pos: [2]f32) -> bool {
 @(private = "file")
 hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
 	q := p
-	if is_transformed(ui, &ui.nodes[c].style) {
+	if is_transformed(ui, ui.nodes[c].style) {
 		inv, ok := raster.affine_invert(node_matrix(ui, c, 1))
 		if !ok do return 0
 		q = raster.affine_apply(inv, p.x, p.y)
@@ -896,7 +896,7 @@ misses_ink :: #force_inline proc(ui: ^UI, c: u32, p: [2]f32) -> bool {
 hit_node :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	if ui.nodes[i].style.display == .None do return 0
 	q := p
-	if is_transformed(ui, &ui.nodes[i].style) {
+	if is_transformed(ui, ui.nodes[i].style) {
 		inv, ok := raster.affine_invert(node_matrix(ui, i, 1))
 		if !ok do return 0
 		q = raster.affine_apply(inv, p.x, p.y)
@@ -908,7 +908,7 @@ hit_node :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 
 @(private = "file")
 hits_self :: proc(ui: ^UI, i: u32, q: [2]f32) -> bool {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	return inside(ui.nodes[i].rect, q) && s.visibility == .Visible && s.pointer_events == .Auto
 }
 

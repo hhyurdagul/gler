@@ -493,15 +493,15 @@ explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Alloca
 	#reverse for a in chain {
 		next := new(Var_Env, context.temp_allocator)
 		p := ui.nodes[a].parent
-		parent_style := ui.nodes[p].style if p != 0 else Style{}
-		cascade_node(ui, a, &parent_style if p != 0 else nil, env, next, nil)
+		parent_style := ui.nodes[p].style if p != 0 else nil
+		cascade_node(ui, a, parent_style, env, next, nil)
 		env = next
 	}
 	track: [Prop]Winner
 	own_env: Var_Env
 	p := ui.nodes[i].parent
-	parent_style := ui.nodes[p].style if p != 0 else Style{}
-	cascade_node(ui, i, &parent_style if p != 0 else nil, env, &own_env, &track)
+	parent_style := ui.nodes[p].style if p != 0 else nil
+	cascade_node(ui, i, parent_style, env, &own_env, &track)
 
 	matches := make([dynamic]Match, context.temp_allocator)
 	collect_matches(ui, i, &matches, env)

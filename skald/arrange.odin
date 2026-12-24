@@ -34,7 +34,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		}
 		return
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	pos, size := axis_span(ui.nodes[i].rect, axis)
 	b := lay_box(ui, i)
 	origin := pos + edge_before(b, axis)
@@ -58,7 +58,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	}
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			if !has_pct_edges(cs) || cs.display == .None do continue
 			// An absolute or fixed box's percentages are of its containing
 			// block's padding box, not of its parent; a grid item's of its
@@ -97,7 +97,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		// does not depend on the layouts before it (a relative offset
 		// is added to it below). (A paragraph's spans are its text.)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			if is_span(ui.nodes[c].kind) do continue
 			if cs.display == .None {
 				hide_subtree(ui, c, axis, origin)
@@ -109,7 +109,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None do continue
 		if .Popup in ui.nodes[c].flags {
 			place_popup(ui, c, axis)
@@ -129,7 +129,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	if ui.lay_all {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
-			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+			if ui.nodes[c].kind == .Tooltip && out_of_flow(ui.nodes[c].style) do place_tooltip(ui, c, axis)
 			arrange(ui, c, axis)
 		}
 		return
@@ -140,16 +140,16 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		was := ui.lay_spans[k]
 		k += 1
 		if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(ui.nodes[c].style) do place_tooltip(ui, c, axis)
 		p, z := axis_span(ui.nodes[c].rect, axis)
 		moved := p != was[0] || z != was[1]
 		// A new width rewraps its text: its height is measured again (also
 		// when percentage paddings, resolved again, may change its content
 		// box).
-		if axis == 0 && (z != was[1] || has_pct_edges(&ui.nodes[c].style)) do lay_add(ui, c, {.Width})
+		if axis == 0 && (z != was[1] || has_pct_edges(ui.nodes[c].style)) do lay_add(ui, c, {.Width})
 		f := lay_flags(ui, c)
 		cforce := force || moved || f & {.Self, .Style} != {}
-		if moved || f != {} || restyled || turned || (cforce && .Out_Below in ui.nodes[c].bits) || has_pct_edges(&ui.nodes[c].style) {
+		if moved || f != {} || restyled || turned || (cforce && .Out_Below in ui.nodes[c].bits) || has_pct_edges(ui.nodes[c].style) {
 			arrange(ui, c, axis, cforce)
 		}
 	}
@@ -177,7 +177,7 @@ mirrors :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		n := &ui.nodes[c]
-		if n.style.display == .None || out_of_flow(&n.style) do continue
+		if n.style.display == .None || out_of_flow(n.style) do continue
 		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
 	}
 }
@@ -185,12 +185,12 @@ mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 // The main axis: flexible lengths, then justify-content.
 @(private)
 arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	rev := is_reversed(s)
 	ref := percent_basis(ui, i, axis, avail)
 	items := make([dynamic]Flex_Item, context.temp_allocator)
 	for c in ordered_children(ui, i) {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
@@ -223,7 +223,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 // before and after change places.
 @(private)
 flex_item :: proc(ui: ^UI, c: u32, axis: int, avail, ref: f32, rev: bool) -> Flex_Item {
-	cs := &ui.nodes[c].style
+	cs := ui.nodes[c].style
 	b := lay_box(ui, c)
 	edges := edge_along(b, axis)
 	it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
@@ -319,7 +319,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 // flexwrap.odin).
 @(private)
 arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if wraps(s) && ui.nodes[i].kind != .List {
 		arrange_lines_cross(ui, i, axis, origin, avail)
 		return
@@ -328,7 +328,7 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	line, shared := [1]f32{avail}, [1]f32{}
 	line_baselines(ui, i, axis, line[:], shared[:], ref)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
@@ -346,9 +346,9 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32, ref: f32) {
 	for &v in shared do v = -1
 	if !baseline_axis(ui, i, axis) do return
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) do continue
 		k := int(ui.nodes[c].flex_line) if len(sizes) > 1 else 0
 		above, below := item_baseline(ui, c, cross_size(ui, c, sizes[k], ref))
@@ -365,7 +365,7 @@ line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32, ref: f3
 // `shared`: the line's shared baseline (line_baselines).
 @(private)
 place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32, shared: f32 = -1) {
-	cs := &ui.nodes[c].style
+	cs := ui.nodes[c].style
 	place_aligned(ui, c, axis, origin, avail, cross_align(cs, s), ref, shared, s.wrap == .Wrap_Reverse)
 }
 

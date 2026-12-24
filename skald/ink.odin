@@ -68,7 +68,7 @@ ink_update :: proc(ui: ^UI) {
 @(private)
 ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 	n := &ui.nodes[i]
-	s := &n.style
+	s := n.style
 	if s.display == .None {
 		n.ink = {}
 		return {}

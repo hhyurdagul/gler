@@ -459,7 +459,7 @@ a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, above: Affine, out: ^[dynamic]Ac
 		added = true
 	}
 	// What ancestor_xf gives the children: only transformed boxes count.
-	below := xf if is_transformed(ui, &n.style) else above
+	below := xf if is_transformed(ui, n.style) else above
 	// Generated runs are part of the node's name; generated boxes are
 	// labels (an empty one is left out). A paragraph's spans are part of
 	// its name too; its links are children of their own.

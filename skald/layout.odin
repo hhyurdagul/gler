@@ -165,7 +165,7 @@ layout_passes :: proc(ui: ^UI) {
 		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 		measure(ui, r, 0)
 		ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
-		if has_pct_edges(&ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
+		if has_pct_edges(ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
 		arrange(ui, r, 0, force)
 		measure(ui, r, 1) // text wraps at the widths just arranged
 		ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
@@ -338,7 +338,7 @@ is_container :: #force_inline proc(k: Kind) -> bool {
 // that axis, and an auto size (no intrinsic size keyword).
 @(private)
 stretches :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int) -> bool {
-	s, ps := b.s, &ui.nodes[ui.nodes[i].parent].style
+	s, ps := b.s, ui.nodes[ui.nodes[i].parent].style
 	align := s.align_self if s.align_self != .Auto else ps.align_items
 	before, after := margin_autos(b, axis)
 	return align == .Stretch && !before && !after && size_prop(b, axis) == {}
@@ -405,7 +405,7 @@ justify_distribution :: proc(j: Justify) -> Align_Content {
 // out (its parent's arrange resolves them).
 @(private)
 lay_reset_edges :: #force_inline proc(ui: ^UI, i: u32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if has_pct_edges(s) do ui.nodes[i].edges = {s.padding, s.margin}
 }
 
@@ -414,7 +414,7 @@ lay_reset_edges :: #force_inline proc(ui: ^UI, i: u32) {
 // leave them out: measure resets them.
 @(private)
 resolve_pct_edges :: proc(ui: ^UI, i: u32, cb: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	e := &ui.nodes[i].edges
 	for k in 0 ..< 4 {
 		e[PADDING][k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100) if s.edge_calc[k] == 0 else calc_px(ui, {f32(s.edge_calc[k]), .Calc}, cb)
@@ -524,7 +524,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		ui.lay_ortho = true
 		return measure_ortho(ui, i, axis) if is_ortho_root(ui, i) else measure_parallel(ui, i, axis)
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {
 		content, min_content = measure_grid(ui, i, axis)
@@ -574,7 +574,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		// incremental arrange goes down to them when a box above moves).
 		out := false
 		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
 		}
 		set_bit(ui, i, .Out_Below, out)
@@ -587,13 +587,13 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 // largest item's minimum along the main axis is `widest`.
 @(private)
 measure_items :: #force_inline proc(ui: ^UI, i: u32, axis: int, $H: bool) -> (content, min_content, widest: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	main := main_axis(s)
 	count := 0
 	group := NO_GROUP // baseline-aligned items: what reaches above and below their baseline
 	baselines := baseline_axis(ui, i, axis)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None do continue
 		size := measure(ui, c, axis)
 		if out_of_flow(cs) do continue // placed on its own: adds nothing here
@@ -631,7 +631,7 @@ measure_items :: #force_inline proc(ui: ^UI, i: u32, axis: int, $H: bool) -> (co
 @(private)
 measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_content: f32, $H: bool) -> f32 {
 	content, min_content := content, min_content
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	b := lay_box_in(ui, i, H)
 	// A size container's content adds nothing along the axes it contains
 	// (container-type: container.odin).
@@ -698,7 +698,7 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 @(private)
 flexes_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 	p := ui.nodes[i].parent
-	return p != 0 && (i != ui.lay_frame || !is_ortho_root(ui, i)) && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(&ui.nodes[i].style)
+	return p != 0 && (i != ui.lay_frame || !is_ortho_root(ui, i)) && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(ui.nodes[p].style) == axis && !out_of_flow(ui.nodes[i].style)
 }
 
 // The other axis' border-box size an aspect ratio works from: a definite
@@ -707,12 +707,12 @@ flexes_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 @(private, optimization_mode = "favor_size")
 ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	if axis == 1 do return ui.nodes[i].rect.w, true
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	b := lay_box(ui, i)
 	if h, ok := definite_size(b, 1, -1); ok do return h, true
 	p := ui.nodes[i].parent
 	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
-	ps := &ui.nodes[p].style
+	ps := ui.nodes[p].style
 	pct := size_prop(b, 1).unit == .Percent || size_prop(b, 1).unit == .Calc
 	if out_of_flow(s) || (!pct && (main_axis(ps) != 0 || wraps(ps) || !stretches(ui, i, b, 1))) do return 0, false
 	pb := lay_box(ui, p)
@@ -736,7 +736,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
 	if p == 0 do return true
 	if i == ui.lay_frame && is_ortho_root(ui, i) do return ortho_definite(ui, i)
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	b := lay_box(ui, i)
 	height := size_prop(b, 1)
 	if out_of_flow(s) {
@@ -795,7 +795,7 @@ min_contribution_in :: proc(ui: ^UI, c: u32, axis: int, $H: bool) -> (out: f32, 
 	// Along a row, a flex-basis that cannot shrink holds it open; where the
 	// row wraps no basis counts (CSS Flexbox 9.9.1).
 	if axis == 0 && b.s.flex_basis.unit == .Px && flexes_along(ui, c, axis) {
-		if wraps(&ui.nodes[ui.nodes[c].parent].style) {
+		if wraps(ui.nodes[ui.nodes[c].parent].style) {
 			if v, ok := definite_size(b, axis, -1); ok do out = max(v, edge_along(b, axis))
 			else if content do out = ui.nodes[c].content_fit[axis]
 			if hi, ok := box_size(b, max_prop(b, axis), axis, -1); ok do out = min(out, max(hi, edge_along(b, axis)))
@@ -826,7 +826,7 @@ ratio_size :: proc(b: Lay_Box, axis: int, other: f32) -> f32 {
 @(private)
 measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	kind := ui.nodes[i].kind
 	if kind == .Separator do return 0, 0 // a line: its edges and min sizes
 	offset := label_offset(ui, i)

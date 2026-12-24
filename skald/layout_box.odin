@@ -75,7 +75,7 @@ HORIZONTAL_SIDES :: Packed_Sides(
 @(private)
 lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
 	sides := HORIZONTAL_SIDES if intrinsics.expect(ui.vertical_inner == 0, true) else turned_sides(ui, i)
-	return {ui, &ui.nodes[i].style, &ui.nodes[i].edges, sides}
+	return {ui, ui.nodes[i].style, &ui.nodes[i].edges, sides}
 }
 
 // lay_box in a pass whose kind is known at compile time. What reads the
@@ -89,7 +89,7 @@ lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
 lay_box_in :: #force_inline proc(ui: ^UI, i: u32, $H: bool) -> Lay_Box {
 	when H {
 		when CHECKED do assert(ui.vertical_inner == 0)
-		return {ui, &ui.nodes[i].style, &ui.nodes[i].edges, HORIZONTAL_SIDES}
+		return {ui, ui.nodes[i].style, &ui.nodes[i].edges, HORIZONTAL_SIDES}
 	} else {
 		return lay_box(ui, i)
 	}
@@ -257,7 +257,7 @@ fit_content :: #force_inline proc(ui: ^UI, i: u32, axis: int, room: f32) -> f32 
 // (its parent resolved them since).
 @(private)
 measured_sizes :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> (fit, least: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if axis == 0 && (s.padding_pct != {} || (^[4]u32)(&s.edge_calc)^ != {}) do return padded_sizes(ui, i, axis)
 	return ui.nodes[i].fit[axis], ui.nodes[i].content_fit[axis]
 }

@@ -262,7 +262,7 @@ node_matrix :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 // are of the box).
 @(private)
 box_matrix :: proc(ui: ^UI, i: u32, r: Rect, scale: f32) -> Affine {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if !is_transformed(ui, s) do return raster.IDENTITY
 	t := style_transform(ui, s)
 	ox := (r.x + length_in(ui, t.origin[0], r.w)) * scale
@@ -282,7 +282,7 @@ box_matrix :: proc(ui: ^UI, i: u32, r: Rect, scale: f32) -> Affine {
 ancestor_xf :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 	m := raster.IDENTITY
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
-		if is_transformed(ui, &ui.nodes[a].style) do m = raster.affine_mul(node_matrix(ui, a, scale), m)
+		if is_transformed(ui, ui.nodes[a].style) do m = raster.affine_mul(node_matrix(ui, a, scale), m)
 	}
 	return m
 }

@@ -643,7 +643,7 @@ animations_left_ms :: proc(ui: ^UI) -> i64 {
 	left: i64
 	for &a in ui.animations {
 		if a.settled || !valid(ui, a.node) do continue
-		s := &ui.nodes[a.node.index].style
+		s := ui.nodes[a.node.index].style
 		count := list_at(anim_counts(ui, s.animation_count), a.slot)
 		if count == INFINITE do continue
 		end := a.start + a.paused_total + list_at(anim_times(ui, s.animation_delay), a.slot) + i64(math.ceil(f32(list_at(anim_times(ui, s.animation_duration), a.slot)) * count))

@@ -29,7 +29,7 @@ aligns_baseline :: #force_inline proc(cs, ps: ^Style) -> bool {
 @(private)
 baseline_axis :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 	if axis != 1 || ui.vertical_inner != 0 do return false
-	return is_grid(ui, i) || main_axis(&ui.nodes[i].style) == 0
+	return is_grid(ui, i) || main_axis(ui.nodes[i].style) == 0
 }
 
 // A baseline group without items yet (what reaches below a baseline may be
@@ -53,7 +53,7 @@ item_baseline :: proc(ui: ^UI, c: u32, size: f32) -> (above, below: f32) {
 @(private, optimization_mode = "favor_size")
 first_baseline :: proc(ui: ^UI, i: u32, h: f32) -> (f32, bool) {
 	n := &ui.nodes[i]
-	s := &n.style
+	s := n.style
 	if s.display == .None do return 0, false
 	b := lay_box(ui, i)
 	top := edge_before(b, 1)
@@ -84,10 +84,10 @@ first_baseline :: proc(ui: ^UI, i: u32, h: f32) -> (f32, bool) {
 // its content, `content`: its content height).
 @(private, optimization_mode = "favor_size")
 flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	kids := make([dynamic]u32, context.temp_allocator)
 	for c in ordered_children(ui, i) {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		// A row's first line (lines were broken in the width pass).
 		if main_axis(s) == 0 && wraps(s) && ui.nodes[c].flex_line != 0 do continue
@@ -111,7 +111,7 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 			aboves := make([]f32, len(kids), context.temp_allocator)
 			for c, k in kids {
 				size := ui.nodes[c].fit[1]
-				if aligns_baseline(&ui.nodes[c].style, s) {
+				if aligns_baseline(ui.nodes[c].style, s) {
 					above, below := item_baseline(ui, c, size)
 					aboves[k] = above
 					group = {max(group[0], above), max(group[1], below)}
@@ -121,12 +121,12 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 				}
 			}
 			line = max(line, group[0] + group[1])
-			for c, k in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+			for c, k in kids do if aligns_baseline(ui.nodes[c].style, s) {
 				above := aboves[k]
 				if size := cross_size(ui, c, line, ref); size != ui.nodes[c].fit[1] do above, _ = item_baseline(ui, c, size)
 				shared, has = max(shared, above), true
 			}
-		} else do for c in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+		} else do for c in kids do if aligns_baseline(ui.nodes[c].style, s) {
 			above, _ := item_baseline(ui, c, cross_size(ui, c, line, ref))
 			shared, has = max(shared, above), true
 		}
@@ -137,7 +137,7 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 		mb, ma := margins(cb, 1)
 		size := cross_size(ui, c, line, ref)
 		at := mb
-		#partial switch cross_align(&ui.nodes[c].style, s) {
+		#partial switch cross_align(ui.nodes[c].style, s) {
 		case .Center: at = mb + (line - mb - ma - size) / 2
 		case .End:    at = line - ma - size
 		}
@@ -181,11 +181,11 @@ cross_size :: proc(ui: ^UI, c: u32, line, ref: f32) -> f32 {
 // one, else its first item's in that row (by column), from the row's start.
 @(private, optimization_mode = "favor_size")
 grid_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	first: u32
 	shared, has := f32(0), false
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) || ui.nodes[c].grid_area[1][0] != 0 do continue
 		if first == 0 || ui.nodes[c].grid_area[0][0] < ui.nodes[first].grid_area[0][0] do first = c
 		if aligns_baseline(cs, s) {

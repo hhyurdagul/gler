@@ -19,7 +19,10 @@ same commit as any change that contradicts it.
    a grid container's tracks, generated content, what animations set,
    the custom properties the app set on it)
    lives in `UI.exts` (`Node_Ext`, at the node's `ext`, made on the first
-   write), and its booleans are one bit set (`Node_Data.bits`).
+   write), its booleans are one bit set (`Node_Data.bits`), and nodes with
+   equal styles point at one (`Node_Data.style`, style_share.odin: a
+   `Style` is 632 bytes, and the 10,000 nodes of `tools/scale` share 10):
+   to change a node's style, give it another (`style_set`).
 3. **One mutation path.** App code, commands and stylesheet reloads all
    change the UI through the same procedures; a `click` command produces
    exactly the event a mouse click does.

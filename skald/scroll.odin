@@ -38,7 +38,7 @@ padding_box :: proc(ui: ^UI, i: u32) -> Rect {
 // borders, as CSS clips), at `scale`.
 @(private)
 padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> raster.Radii {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if s.radius == 0 do return {}
 	lr := ui.nodes[i].rect
 	r := scaled(lr, scale)
@@ -101,7 +101,7 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 // wrap-reverse one its lines at the cross end.
 @(private)
 scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	sign := [2]f32{-1 if s.text_dir == .Rtl else 1, 1} // inline, block
 	if (is_reversed(s) || s.wrap == .Wrap_Reverse) && is_container(ui.nodes[i].kind) && ui.nodes[i].kind != .List && !is_grid(ui, i) {
 		if is_reversed(s) do sign[main_axis(s)] *= -1
@@ -190,7 +190,7 @@ flow_extent :: proc(ui: ^UI, i: u32, pb: Rect, e: Scroll_Extent) -> Scroll_Exten
 	near, far := [2]f32{max(f32), max(f32)}, [2]f32{min(f32), min(f32)}
 	pad := ui.nodes[i].edges[PADDING]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if ui.nodes[c].style.display == .None || out_of_flow(&ui.nodes[c].style) || is_span(ui.nodes[c].kind) do continue
+		if ui.nodes[c].style.display == .None || out_of_flow(ui.nodes[c].style) || is_span(ui.nodes[c].kind) do continue
 		r, m := ui.nodes[c].rect, ui.nodes[c].edges[MARGIN]
 		if ui.nodes[c].style.position == .Relative { // its place in the flow
 			r.x -= relative_shift(ui, c, 0, max(0, pb.w - pad[1] - pad[3]))
@@ -310,7 +310,7 @@ port_content :: proc(ui: ^UI, port: u32, moved: [2]f32) -> Rect {
 @(private, optimization_mode = "favor_size")
 sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rect) -> (d: [2]f32) {
 	if ui.nodes[i].parent == 0 do return
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	p := ui.nodes[i].parent
 	pad, border := ui.nodes[p].edges[PADDING], ui.nodes[p].style.border_width
 	cb := Rect{parent.x + border[3] + pad[3], parent.y + border[0] + pad[0], parent.w - border[1] - border[3] - pad[1] - pad[3], parent.h - border[0] - border[2] - pad[0] - pad[2]}
@@ -361,7 +361,7 @@ child_shift :: #force_inline proc(ui: ^UI, i, c: u32, flow: [2]f32) -> [2]f32 {
 	flags := ui.nodes[c].flags
 	// Only a layer (or a box not displayed) can be positioned: most boxes
 	// are answered from their flags, without reading their style.
-	if flags & {.Layer, .Undisplayed} != {} && out_of_flow(&ui.nodes[c].style) {
+	if flags & {.Layer, .Undisplayed} != {} && out_of_flow(ui.nodes[c].style) {
 		cp := clip_parent(ui, c)
 		child = content_shift(ui, cp) if cp != 0 else {}
 	} else if .List_Row in flags && ui.nodes[i].kind == .List {
@@ -516,7 +516,7 @@ relayout :: proc(ui: ^UI) {
 // before the pass) uses it to place overlays from their anchors' real spots.
 @(private)
 scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	in_flow := !out_of_flow(&ui.nodes[i].style)
+	in_flow := !out_of_flow(ui.nodes[i].style)
 	p := ui.nodes[i].parent if in_flow else clip_parent(ui, i)
 	if p == 0 do return {}
 	above := scroll_shift(ui, p)
@@ -561,7 +561,7 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 			}
 		}
 	}
-	if t, o := live(ui, ui.tooltip), live(ui, ui.tip_owner); t != 0 && o != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
+	if t, o := live(ui, ui.tooltip), live(ui, ui.tip_owner); t != 0 && o != 0 && ui.nodes[t].style.display != .None && out_of_flow(ui.nodes[t].style) {
 		for axis in 0 ..< 2 {
 			pos, size := tooltip_span(ui, t, axis, ui.nodes[o].rect)
 			if off(ui, t, axis, pos, size) do return true

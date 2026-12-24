@@ -199,7 +199,7 @@ item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas
 // counts it placed them for (grid_tracks, grid_before, grid_repeats).
 @(private)
 grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	areas := grid_list(ui, s.grid_areas)
 	for axis in 0 ..< 2 do axes[axis] = init_axis(ui, s, areas, axis, repeats[axis])
 
@@ -211,7 +211,7 @@ grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 	items := make([dynamic]Item, context.temp_allocator)
 	lo, hi := [2]int{1, 1}, [2]int{axes[0].explicit + 1, axes[1].explicit + 1}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		it := Item{node = c, order = cs.order}
 		for axis in 0 ..< 2 {
@@ -397,7 +397,7 @@ has_auto_repeat :: proc(ui: ^UI, s: ^Style, axis: int) -> bool {
 // else as few as fill its min size; at least 1.
 @(private)
 auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	l := grid_list(ui, s.grid_template[axis])
 	if l == nil || l.auto_at < 0 do return 0
 	room := avail

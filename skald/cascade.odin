@@ -602,6 +602,7 @@ Match_Memo :: struct {
 	computed: int,             // styles computed
 	shared:   []Shared_Style,  // the last kinds of them (shared_style)
 	oldest:   int,             // in `shared`: the next to go
+	took:     ^Shared_Style,   // the one the last cascade took or made, for `style_set`
 }
 
 // A computed style and all it was computed from: the rows of a list match
@@ -614,6 +615,7 @@ Shared_Style :: struct {
 	count:         int,
 	decls:         [SHARED_DECLS_MAX]^Compiled_Decl, // `count`, in cascade order
 	parent, style: Style,
+	block:         ^Shared_Block, // what a node that took it holds (style_set), kept by a reference
 }
 
 @(private)
@@ -645,10 +647,11 @@ shared_style :: proc(ui: ^UI, matches: []Match, kind: Kind, parent: ^Style) -> (
 		h = (h ~ u64(uintptr(x.decl))) * 0x9E3779B97F4A7C15
 	}
 	size := count * size_of(^Compiled_Decl)
-	for &x in m.shared do if x.hash == h && x.kind == kind && x.count == count && mem.compare_ptrs(&x.decls, &decls, size) == 0 && mem.compare_ptrs(&x.parent, parent, size_of(Style)) == 0 do return &x, true
+	for &x in m.shared do if x.hash == h && x.kind == kind && x.count == count && mem.compare_ptrs(&x.decls, &decls, size) == 0 && equal_styles(&x.parent, parent) do return &x, true
 	e = &m.shared[m.oldest]
 	m.oldest = (m.oldest + 1) % SHARED_STYLES
-	e.hash, e.kind, e.count, e.parent = h, kind, count, parent^
+	if e.block != nil do style_unref(ui, e.block)
+	e.hash, e.kind, e.count, e.parent, e.block = h, kind, count, parent^, nil
 	mem.copy(&e.decls, &decls, size)
 	return e, false
 }
@@ -672,6 +675,7 @@ matching_begin :: proc(ui: ^UI) {
 matching_end :: proc(ui: ^UI) {
 	delete(ui.memo.nth)
 	delete(ui.memo.has)
+	for e in ui.memo.shared do if e.block != nil do style_unref(ui, e.block)
 	delete(ui.memo.shared, ui.allocator)
 	ui.memo = {}
 }
@@ -1061,7 +1065,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		if len(matches) == 0 do continue // no rule styles it on this node
 		pe_env: Var_Env
 		set: Prop_Set
-		st := cascade_matches(ui, i, matches[:], &n.style, env, &pe_env, nil, e, &set, &inherits)
+		st := cascade_matches(ui, i, matches[:], n.style, env, &pe_env, nil, e, &set, &inherits)
 		if set == {} do continue
 		p := pseudo_entry(ui, i, e, add = true)
 		// An inline ::before or ::after that stays is laid out and painted
@@ -1253,7 +1257,9 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	shared: ^Shared_Style
 	if element == .None && track == nil {
 		found: bool
-		if shared, found = shared_style(ui, matches, ui.nodes[i].kind, parent_style); found {
+		shared, found = shared_style(ui, matches, ui.nodes[i].kind, parent_style)
+		ui.memo.took = shared
+		if found {
 			if inherits != nil do inherits^ = shared.inherits
 			return shared.style
 		}
@@ -1495,17 +1501,18 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		}
 	}
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
-	if !same_layout(ui, &n.style, &style) {
+	if equal_styles(n.style, &style) do return style
+	if !same_layout(ui, n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was
 		// never laid out.
 		if .Styled in n.marks && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
 		mark_layout(ui, i, {.Style})
 		// Until layout resolves their percentages.
 		n.edges = {style.padding, style.margin}
-	} else if !same_ink(ui, &n.style, &style) {
+	} else if !same_ink(ui, n.style, &style) {
 		ink_moved(ui, i)
 	}
-	n.style = style
+	style_set(ui, i, &style, own = n.transitions > 0 || n.animating > 0)
 	stacking_sync(ui, i)
 	if shown && is_span(n.kind) do spans_changed(ui, n.parent)
 	return style
@@ -1570,7 +1577,7 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 		}
 		env = &own
 	}
-	style := n.style // stays: hidden as before
+	style := n.style^ // stays: hidden as before
 	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || style.display == .None}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if walk_reaches(ui.nodes[c].marks, hidden, {}) && !is_generated(ui, c) do restyle_walk(ui, c, &style, env, hidden, {})
@@ -1585,7 +1592,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	n := &ui.nodes[i]
 	below := .Restyle_Below in n.marks
 	n.marks -= {.Restyle_Self, .Restyle_Below}
-	old := n.style
+	old := n.style^
 	old_vars := n.vars_hash
 	old_root_font := ui.units.root_font
 	env: Var_Env
@@ -1603,7 +1610,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	// and so does another container type or name (@container rules).
 	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font || container_changed(ui, &old, &style)
 	change := Style_Change{inherited = !same_inherited(&old, &style)}
-	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
+	change.any = change.inherited || !equal_styles(&old, &style)
 	if !whole && !below && !change.any && hidden.now == hidden.was do return
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if !whole && !walk_reaches(ui.nodes[c].marks, hidden, change) || is_generated(ui, c) do continue

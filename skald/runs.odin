@@ -58,7 +58,7 @@ run_style :: proc(ui: ^UI, r: Text_Run) -> ^Style {
 		return &pseudo_entry(ui, r.node, .After).style
 	case .Own, .Span:
 	}
-	return &ui.nodes[r.node].style
+	return ui.nodes[r.node].style
 }
 
 @(private)
@@ -174,7 +174,7 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	for c := n.first_child; c != 0 && blank; c = ui.nodes[c].next_sibling do blank = !span_shown(ui, c)
 	if !spans || n.text != "" || blank {
 		own := len(ui.preedit) if host == i else len(n.text)
-		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own, lang = HYPH_INHERIT})
+		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, ui.nodes[i].style), node = i, kind = .Own, lang = HYPH_INHERIT})
 		at += own
 	}
 	if spans do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -578,7 +578,7 @@ place_spans :: proc(ui: ^UI, i: u32) {
 		r := &ui.nodes[b.node].rect
 		r^ = b.rect if r.w < 0 else union_rect(r^, b.rect)
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	pad := ui.nodes[i].edges[PADDING]
 	at := ui.nodes[i].rect
 	at.x += s.border_width[3] + pad[3]
@@ -612,7 +612,7 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 		if r.kind != .Span do continue
 		b := piece_box(ui, i, l, q, r, above)
 		if pos.x < b.x || pos.x >= b.x + b.w do continue
-		s := &ui.nodes[r.node].style
+		s := ui.nodes[r.node].style
 		return r.node if s.visibility == .Visible && s.pointer_events == .Auto else 0
 	}
 	return 0

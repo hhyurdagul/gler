@@ -4,7 +4,6 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
-import "core:mem"
 import "core:strings"
 import css "css"
 import raster "raster"
@@ -979,9 +978,9 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if n.transitions > 0 do for p in ANIMATABLE do if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 		return
 	}
-	old := &n.style
+	old := n.style
 	set := node_ext(ui, i).transitioning
-	if !tick && mem.compare_ptrs(old, s, size_of(Style)) != 0 {
+	if !tick && !equal_styles(old, s) {
 		listed := transition_props(ui, s)
 		for bits, w in listed.bits do set.bits[w] |= bits
 	}
@@ -1099,7 +1098,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 	// A moving decoration color or thickness is in the decorations in effect.
 	if s.decoration.lines != {} && n.transitions > 0 {
 		parent: ^Style
-		if n.parent != 0 do parent = &ui.nodes[n.parent].style
+		if n.parent != 0 do parent = ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
 }
@@ -1172,7 +1171,7 @@ resize_sets :: proc(ui: ^UI, i: u32, p: Prop) -> bool {
 	case .Flex_Basis, .Flex_Grow:
 		parent := ui.nodes[i].parent
 		if parent == 0 do return false
-		ps := &ui.nodes[parent].style
+		ps := ui.nodes[parent].style
 		return ps.display != .Grid && r[main_axis(ps)] > 0
 	}
 	return false
@@ -1318,7 +1317,7 @@ tick_restyles :: proc(ui: ^UI, i: u32, props, reach: Prop_Set) -> bool {
 tick_node :: proc(ui: ^UI, i: u32) {
 	for a := i; a != 0; a = ui.nodes[a].parent do if .Restyle in ui.nodes[a].marks do return
 	ps: ^Style
-	if p := ui.nodes[i].parent; p != 0 do ps = &ui.nodes[p].style
+	if p := ui.nodes[i].parent; p != 0 do ps = ui.nodes[p].style
 	finish_style(ui, i, &ui.anim_base[i], ps, {}, tick = true)
 	ui.dirty += {.Paint}
 }

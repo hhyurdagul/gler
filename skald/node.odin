@@ -55,7 +55,7 @@ Node_Data :: struct {
 	classes:      []string,
 	text:         string,
 	action:       Action,
-	style:        Style,
+	style:        ^Style, // shared with the nodes styled alike, never written (style_share.odin)
 	edges:        Box_Edges, // used paddings and margins: the style's with percentages resolved (set by layout)
 	rect:         Rect,   // border box in window coordinates
 	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
@@ -1036,7 +1036,7 @@ rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 // margins are the used ones (percentages resolved by layout).
 computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
 	i := index_of(ui, node, loc)
-	s := ui.nodes[i].style
+	s := ui.nodes[i].style^
 	s.padding, s.margin = ui.nodes[i].edges[PADDING], ui.nodes[i].edges[MARGIN]
 	return s
 }
@@ -1093,11 +1093,11 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 		i = ui.free_list[n - 1]
 		pop(&ui.free_list)
 	} else {
-		append_soa(&ui.nodes, Node_Data{})
+		append_soa(&ui.nodes, Node_Data{style = &NO_STYLE.style})
 		i = u32(len(ui.nodes) - 1)
 	}
 	gen := ui.nodes[i].gen
-	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}}
+	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}, style = &NO_STYLE.style}
 	stacking_sync(ui, i)
 	return i
 }
@@ -1409,6 +1409,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].wrap_memo = ""
 	ui.nodes[i].classes = nil
 	delete(pseudo_entries(ui, i), ui.allocator)
+	style_drop(ui, i)
 	ui.nodes[i].pseudo, ui.nodes[i].pseudo_els = nil, {}
 	ui.nodes[i].bits -= {.Gen_Inline_Before, .Gen_Inline_After}
 }

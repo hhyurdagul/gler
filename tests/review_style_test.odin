@@ -729,3 +729,38 @@ review_animated_color_starts_no_transitions :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.color, sk.Color{153, 153, 153, 255})
 	testing.expect_value(t, s.border_colors[0], s.color)
 }
+
+// Nodes styled alike hold one style; one that moves has its own until it
+// stops, and none outlives its nodes.
+@(test)
+review_like_nodes_share_a_style :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.r { height: 2px }
+.r:nth-child(odd) { background: #ff0000 }
+.on { opacity: 0.5; transition: opacity 100ms linear }
+`)
+	defer sk.destroy(ui)
+	list := sk.mount(ui, sk.col())
+	sk.update(ui)
+	before := len(ui.styles)
+	rows: [40]sk.Node
+	for &r in rows do r = sk.add(ui, list, sk.row(class = "r"))
+	sk.update(ui)
+	testing.expect_value(t, len(ui.styles), before + 2)
+	testing.expect(t, ui.nodes[rows[0].index].style == ui.nodes[rows[38].index].style)
+
+	sk.set_class(ui, rows[0], "on", true)
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect_value(t, ui.nodes[rows[0].index].style.opacity, 0.75)
+	testing.expect_value(t, ui.nodes[rows[38].index].style.opacity, 1)
+	testing.expect_value(t, len(ui.styles), before + 2)
+	sk.step_clock(ui, 60)
+	sk.update(ui)
+	testing.expect_value(t, len(ui.styles), before + 3)
+
+	for r in rows do sk.remove(ui, r)
+	sk.update(ui)
+	testing.expect_value(t, len(ui.styles), before)
+}

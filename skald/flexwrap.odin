@@ -49,7 +49,7 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 // total width and the widest item (the minimum).
 @(private, optimization_mode = "favor_size")
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	avail, from := own_content_size(lay_box(ui, i), 1)
 	definite := from == SIZE_OWN || from == SIZE_MAX
 	room, width_from := own_content_size(lay_box(ui, i), 0)
@@ -60,7 +60,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	used: f32 = 0
 	first := true
 	for c in ordered_children(ui, i) {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		bx, ax := margins(lay_box(ui, c), 0)
 		w := ui.nodes[c].fit[0]
@@ -100,11 +100,11 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 // longest line's minimum.
 @(private)
 column_length :: proc(ui: ^UI, i: u32) -> (longest, longest_min: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	sums := make([dynamic][2]f32, context.temp_allocator)
 	counts := make([dynamic]int, context.temp_allocator)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		line := int(ui.nodes[c].flex_line)
 		for len(sums) <= line {
@@ -133,7 +133,7 @@ measure_lines_cross :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content
 		min_content += mins[k]
 	}
 	if len(sizes) > 1 {
-		g := cross_gap(ui, &ui.nodes[i].style, -1) * f32(len(sizes) - 1)
+		g := cross_gap(ui, ui.nodes[i].style, -1) * f32(len(sizes) - 1)
 		content += g
 		min_content += g
 	}
@@ -156,7 +156,7 @@ line_sizes :: proc(ui: ^UI, i: u32, axis: int, avail: f32 = -1, ref: f32 = -1) -
 line_sizes_in :: proc(ui: ^UI, i: u32, axis: int, avail, ref: f32, $H: bool) -> (sizes, mins: []f32) {
 	count := 0
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		count = max(count, int(ui.nodes[c].flex_line) + 1)
 	}
@@ -164,13 +164,13 @@ line_sizes_in :: proc(ui: ^UI, i: u32, axis: int, avail, ref: f32, $H: bool) -> 
 	mins = make([]f32, count, context.temp_allocator)
 	// A line's baseline group: what reaches above and below its baseline.
 	groups: [][2]f32
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if baseline_axis(ui, i, axis) {
 		groups = make([][2]f32, count, context.temp_allocator)
 		for &g in groups do g = NO_GROUP
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		cb := lay_box_in(ui, c, H)
 		b, a := margins(cb, axis)
@@ -204,7 +204,7 @@ line_sizes_in :: proc(ui: ^UI, i: u32, axis: int, avail, ref: f32, $H: bool) -> 
 // each item aligned within its line (wrap-reverse stacks lines from the end).
 @(private)
 arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if ui.nodes[c].style.display == .None do hide_subtree(ui, c, axis, origin)
 	}
@@ -228,7 +228,7 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	shared := make([]f32, n, context.temp_allocator)
 	line_baselines(ui, i, axis, sizes, shared, ref)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		k := ui.nodes[c].flex_line
 		place_cross(ui, c, s, axis, pos[k], sizes[k], ref, shared[k]) // % sizes are of the container, not the line
