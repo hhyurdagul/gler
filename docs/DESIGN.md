@@ -850,7 +850,8 @@ been run.
   state, made after the children are built, so `ref`s into it are filled in.
   `on_mount` runs once the whole mount is built and its labels resolved
   (`widgets_mounted`, from `build_desc`), parts before what holds them, so it
-  may use any procedure of the UI.
+  may use any procedure of the UI; what it mounts is told before that
+  `mount` returns.
   `take_batch` walks from each event's node up to the nearest widget
   (`widget_for`) and on to the ones around it until one consumes the event
   (`widget_dispatch`); what none does is the app's. The order of events
@@ -886,7 +887,10 @@ been run.
   follows a batch `wait` returned straight from `update`, `wait` first gives
   commands, the socket, input (one non-blocking poll) and the frame their
   turn, so a handler slower than its timer cannot starve them or the
-  window's close. (`web_dispatch` does the same between page events.) Without a `wait` (tests that drive the UI
+  window's close. One that makes other events each time too (a tick that
+  scrolls a list, whose rows are to fill) is stopped by a count and a time:
+  after 8 such batches in a row that took 100 ms they get their turn
+  whatever comes next. (`web_dispatch` does the same between page events.) Without a `wait` (tests that drive the UI
   themselves) `poll` shows the events raised since they were last cleared.
   With no window and no commands, `wait` returns false at once. Closing the
   window ends the loop.
