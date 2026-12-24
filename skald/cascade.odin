@@ -1467,6 +1467,13 @@ Style_Change :: struct {
 	any:       bool, // anything changed: children that take a property with `inherit` cascade again
 }
 
+// Whether `restyle_walk` has anything to do in a child with `marks`: most
+// siblings of a hovered row have none, and are only looked at.
+@(private)
+walk_reaches :: #force_inline proc(marks: Style_Marks, above: Hidden_Above, parent: Style_Change) -> bool {
+	return marks & {.Restyle, .Restyle_Self, .Restyle_Below} != {} || parent.inherited || (parent.any && .Inherits in marks) || above.now != above.was
+}
+
 @(private)
 restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above, parent: Style_Change) {
 	n := &ui.nodes[i]
@@ -1501,8 +1508,7 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	style := n.style // stays: hidden as before
 	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || style.display == .None}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_generated(ui, c) do continue
-		restyle_walk(ui, c, &style, env, hidden, {})
+		if walk_reaches(ui.nodes[c].marks, hidden, {}) && !is_generated(ui, c) do restyle_walk(ui, c, &style, env, hidden, {})
 	}
 }
 
@@ -1535,7 +1541,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
 	if !whole && !below && !change.any && hidden.now == hidden.was do return
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_generated(ui, c) do continue
+		if !whole && !walk_reaches(ui.nodes[c].marks, hidden, change) || is_generated(ui, c) do continue
 		if whole {
 			style_subtree(ui, c, &style, &env, hidden)
 		} else {
