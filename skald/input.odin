@@ -702,14 +702,15 @@ memo_first :: proc(ui: ^UI, spans: ^Span_Memo, i: u32) -> int {
 	if spans.para != ui.nodes[i].parent {
 		spans.para = ui.nodes[i].parent
 		clear(&spans.boxes)
-		clear(&spans.first)
+		if spans.first == nil do spans.first = make([]i32, len(ui.nodes), ui.allocator)
+		for c := ui.nodes[spans.para].first_child; c != 0; c = ui.nodes[c].next_sibling do spans.first[c] = 0
 		for b in span_boxes(ui, spans.para) do append(&spans.boxes, Memo_Box{b, -1})
 		#reverse for &b, k in spans.boxes {
-			b.next = spans.first[b.node] or_else -1
-			spans.first[b.node] = k
+			b.next = int(spans.first[b.node]) - 1
+			spans.first[b.node] = i32(k + 1)
 		}
 	}
-	return spans.first[i] or_else -1
+	return int(spans.first[i]) - 1
 }
 
 // The boxes of the paragraph whose spans are being looked at one after
@@ -718,7 +719,7 @@ memo_first :: proc(ui: ^UI, spans: ^Span_Memo, i: u32) -> int {
 Span_Memo :: struct {
 	para:  u32,
 	boxes: [dynamic]Memo_Box, // in reading order
-	first: map[u32]int,       // each span's first
+	first: []i32,             // each span's first, plus one, by node index
 }
 
 @(private)
@@ -729,13 +730,13 @@ Memo_Box :: struct {
 
 @(private)
 span_memo :: proc(ui: ^UI) -> Span_Memo {
-	return {boxes = make([dynamic]Memo_Box, ui.allocator), first = make(map[u32]int, ui.allocator)}
+	return {boxes = make([dynamic]Memo_Box, ui.allocator)}
 }
 
 @(private)
 span_memo_free :: proc(m: ^Span_Memo) {
+	delete(m.first, m.boxes.allocator)
 	delete(m.boxes)
-	delete(m.first)
 }
 
 // The node drawn at window point `pos` (what a click there would press).

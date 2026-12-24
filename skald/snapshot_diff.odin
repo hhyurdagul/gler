@@ -153,25 +153,28 @@ diff_match :: proc(c: ^Compact) -> (kept: []bool) {
 		kept[same] = true
 		same += 1
 	}
-	by_node := make(map[Node]i32, context.temp_allocator)
-	if same < len(c.after) do for n, j in c.before[same:] do by_node[n.node] = i32(same + j)
+	top := 0
+	for n in c.before[same:] do top = max(top, int(n.node.index))
+	at := make([]i32, top + 1, context.temp_allocator) // by node index: which of `before`, plus one
+	for n, j in c.before[same:] do at[n.node.index] = i32(same + j + 1)
 	missing := false
 	for n, k in c.after[same:] {
-		j, was := by_node[n.node]
-		c.old[same + k] = j if was else -1
-		if was do kept[j] = true
+		j := at[n.node.index] - 1 if int(n.node.index) <= top else -1
+		if j >= 0 && c.before[j].node != n.node do j = -1
+		c.old[same + k] = j
+		if j >= 0 do kept[j] = true
 		else do missing = true
 	}
 	if !missing do return
-	by_key := make(map[string]i32, context.temp_allocator)
-	for n, j in c.before do if !kept[j] do by_key[n.key] = i32(j)
+	by_key := make(map[string]int, context.temp_allocator)
+	for n, j in c.before do if !kept[j] do by_key[n.key] = j
 	for k := 0; k < len(c.after); k += 1 {
 		if c.old[k] >= 0 do continue
 		n := c.after[k]
 		j, was := by_key[n.key]
 		// A list's row that shows another item is another row.
 		if was && !kept[j] && c.before[j].kind == n.kind && row_index(c.before[j]) == row_index(n) {
-			c.old[k] = j
+			c.old[k] = i32(j)
 			kept[j] = true
 		} else {
 			k = subtree_end(c.after, k) - 1 // what is under a new node is new with it
