@@ -583,3 +583,11 @@ review_render_outline_offset_past_the_middle :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&c, 70, 50), RED)
 	testing.expect_value(t, raster.pixel(&c, 64, 50), WHITE)
 }
+
+// A fixed background under a transform is the box's own, as in browsers.
+@(test)
+review_render_fixed_background_under_a_transform :: proc(t: ^testing.T) {
+	c := render_of(t, "background: linear-gradient(red 50%, blue 50%) fixed; transform: translate(0, 20px)")
+	testing.expect_value(t, raster.pixel(&c, 70, 68), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 70, 72), [4]u8{0, 0, 255, 255})
+}

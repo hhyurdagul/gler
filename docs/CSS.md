@@ -909,7 +909,7 @@ the border over them.
 | `background-repeat` | `repeat` `no-repeat` `space` `round`, one or two; `repeat-x` `repeat-y` | `space` spreads whole tiles (one tile is positioned instead); `round` stretches tiles to fit whole, an `auto` other side keeping the ratio. A `space` pattern of more than 4096 tiles is not drawn |
 | `background-origin` | `border-box` `padding-box` `content-box` | The positioning area. Default `padding-box` |
 | `background-clip` | `border-box` `padding-box` `content-box` | The painting area, rounded like that box. Default `border-box`; `text` is rejected |
-| `background-attachment` | `scroll` \| `fixed` | `fixed` positions the layer in the window (it does not scroll). `local` is rejected |
+| `background-attachment` | `scroll` \| `fixed` | `fixed` positions the layer in the window (it does not scroll; under a `transform` it is `scroll`). `local` is rejected |
 
 `background-position`, `background-size` and the same of `mask-*` transition and animate: the
 layer lists repeat to their least common multiple of layers (at most 8) and

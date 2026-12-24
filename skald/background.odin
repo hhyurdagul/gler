@@ -1032,7 +1032,8 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	im := bg_images(ui, s.bg_image)[k]
 	if im.kind == .None do return
 	area, _ := bg_box(ui, lr, s, e, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
-	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
+	// (Under a transform `fixed` is `scroll`: CSS Transforms 1, section 3.)
+	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed && ui.paint_ps.xf == raster.IDENTITY do area = Rect{0, 0, ui.size.x, ui.size.y}
 	clip, clip_radii := paint_box(r, radii, border, e[PADDING], scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 	if clip.w <= 0 || clip.h <= 0 do return
 	img: ^raster.Image
