@@ -82,7 +82,7 @@ send_msg :: proc(b: ^Bus, type: u8, reply: u32, path, interface, member, signatu
 run_bus :: proc(b: ^Bus) {
 	defer sync.atomic_store(&b.done, true)
 	p := []posix.pollfd{{fd = b.listener, events = {.IN}}}
-	if posix.poll(raw_data(p), 1, 5000) <= 0 do return
+	if posix.poll(raw_data(p), 1, 20_000) <= 0 do return
 	b.conn = posix.accept(b.listener, nil, nil)
 	defer posix.close(b.conn)
 	in_ := make([dynamic]u8)
@@ -137,9 +137,8 @@ run_bus :: proc(b: ^Bus) {
 // answered (or 20 s).
 @(private = "file")
 ask :: proc(t: ^testing.T, b: ^Bus, build: proc(ui: ^sk.UI)) {
-	b.path = fmt.aprintf("/tmp/skald-review-bus-%d-%s.sock", posix.getpid(), b.member)
+	b.path = fmt.aprintf("/tmp/skald-review-bus-%d-%x.sock", posix.getpid(), uintptr(b)) // (the tests run side by side)
 	defer delete(b.path)
-	posix.unlink(strings.clone_to_cstring(b.path, context.temp_allocator)) // a crashed run's
 	s := sk.socket_open()
 	if !testing.expect(t, sk.socket_bind(s, b.path) && sk.socket_listen(s, 1)) do return
 	b.listener = s
