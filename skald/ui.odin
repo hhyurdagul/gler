@@ -614,15 +614,7 @@ update_stages :: proc(ui: ^UI) {
 			rescroll(ui)
 			stage = .Scroll
 		}
-		// Virtual lists build the rows that scrolled into view: style and
-		// lay them out too (again if that moved the view, a few times at most).
-		for _ in 0 ..< 4 {
-			if !realize_lists(ui) do break
-			restyle_nodes(ui)
-			generate_content(ui)
-			relayout(ui)
-			stage = .Layout
-		}
+		if build_rows(ui) do stage = .Layout
 		// @container rules read the sizes layout gave: what reads them
 		// otherwise now is styled and laid out again (container.odin).
 		for _ in 0 ..< CONTAINER_ROUNDS {
@@ -630,6 +622,7 @@ update_stages :: proc(ui: ^UI) {
 			restyle_nodes(ui)
 			generate_content(ui)
 			relayout(ui)
+			build_rows(ui) // a list may show more now
 			stage = .Layout
 		}
 		perf_add(&ui.perf, stage, t)
@@ -643,6 +636,21 @@ update_stages :: proc(ui: ^UI) {
 	// field's caret can have moved.
 	scroll_inputs(ui, all = laid_out)
 	ui.dirty = {}
+}
+
+// Virtual lists build the rows that came into view: styles and lays them out
+// too (again if that moved the view, a few times at most). Returns whether
+// any did.
+@(private)
+build_rows :: proc(ui: ^UI) -> (built: bool) {
+	for _ in 0 ..< 4 {
+		if !realize_lists(ui) do break
+		restyle_nodes(ui)
+		generate_content(ui)
+		relayout(ui)
+		built = true
+	}
+	return
 }
 
 // The largest logical window size a side: past any display, and as large a

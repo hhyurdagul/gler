@@ -584,3 +584,16 @@ fixed_box_in_a_stuck_one_scrolls_on :: proc(t: ^testing.T) {
 		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - y)
 	}
 }
+
+// A container query that makes a list taller builds the rows it now shows in
+// the same update.
+@(test)
+list_grown_by_a_container_query_builds_its_rows :: proc(t: ^testing.T) {
+	ui := new_ui("#c { container-type: inline-size; flex: 1 } #log { height: 60px } @container (min-width: 250px) { #log { height: 240px } }", {200, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "c", children = {sk.list(100, 20, id = "log")}))
+	sk.update(ui)
+	sk.set_window_size(ui, {300, 300})
+	sk.update(ui)
+	testing.expect(t, sk.child_count(ui, sk.find(ui, "log")) >= 12)
+}
