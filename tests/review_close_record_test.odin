@@ -3,6 +3,7 @@ package skald_tests
 
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import SDL "vendor:sdl3"
 import sk "../skald"
@@ -79,7 +80,8 @@ close_by_user :: proc(ui: ^sk.UI) {
 replayed :: proc(t: ^testing.T, act: proc(ui: ^sk.UI, path: string)) -> (recorded, failure: string) {
 	ui := review_render_try_window(t)
 	if ui == nil do return
-	path := tmp_path("skald-review-close-%d.txt", os.get_pid())
+	@(static) made: int
+	path := tmp_path("skald-review-close-%d-%d.txt", os.get_pid(), sync.atomic_add(&made, 1)) // (tests run side by side)
 	defer os.remove(path)
 	build(ui)
 	turns(ui)

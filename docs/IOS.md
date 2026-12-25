@@ -30,6 +30,8 @@ iOS may show no on-screen keyboard; the room it takes is then not tested).
 - In the background the app sleeps and may be ended without a word: save when
   things change. Apple does not let an app end itself; `quit` does, and is best
   not offered.
+- A small app is about 15 MB: 10 its own (wgpu, the fonts and the text shaper are
+  inside), 4 SDL.
 - `HOME` is the app's own container; it keeps its files in `Documents` and
   `Library` there.
 - Not there yet: a screen reader (VoiceOver) hears nothing of the app, and nothing

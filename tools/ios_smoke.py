@@ -37,6 +37,11 @@ def phone():
                 if d['state'] != 'Booted':
                     simctl('boot', d['udid'])
                 simctl('bootstatus', d['udid'], '-b')
+                # It goes on starting for a while, and ends what takes long to open:
+                # one of its own apps first.
+                simctl('launch', d['udid'], 'com.apple.Preferences', check=False)
+                time.sleep(20)
+                simctl('terminate', d['udid'], 'com.apple.Preferences', check=False)
                 return d['udid']
     raise SystemExit('ios_smoke: Xcode has no simulated iPhone')
 
@@ -53,14 +58,15 @@ class App:
         self.start()
         # (The system ends the first app after the simulator's own start when that
         # takes long: once more then, unless it crashed.)
-        try:
-            self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 90)
-        except AssertionError:
-            if App.started or self.running() or self.crash_report():
-                raise
-            print(f'{name:<8} was ended as it started: once more', flush=True)
-            self.start()
-            self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 90)
+        for again in (True, True, False):
+            try:
+                self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 90)
+                break
+            except AssertionError:
+                if not again or App.started or self.running() or self.crash_report():
+                    raise
+                print(f'{name:<8} was ended as it started: once more', flush=True)
+                self.start()
         App.started = True
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
         assert self.window()['gpu'], 'the GPU did not start: drawn by the CPU'
