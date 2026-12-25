@@ -10,6 +10,7 @@ import "core:strings"
 import "core:sys/android"
 import "core:sys/posix"
 import SDL "vendor:sdl3"
+import raster "raster"
 
 // Android: an app is a library that SDL's activity loads (android/, a subclass
 // of it with what SDL does not say). Its screen is the app's one window, whose
@@ -127,4 +128,45 @@ android_read :: proc(name: string, allocator: runtime.Allocator) -> ([]byte, str
 android_write :: proc(name: string, data: []byte) -> string {
 	if !SDL.SaveFile(strings.clone_to_cstring(name, context.temp_allocator), raw_data(data), len(data)) do return fmt.tprintf("cannot write %s: %s", name, SDL.GetError())
 	return ""
+}
+
+// Puts `parts` (x, y, w, h in px) of the CPU backend's frame `c` on the window, in
+// the system's own buffer (SDL would do it through its renderer and OpenGL ES).
+// False when that cannot be done now.
+@(private)
+android_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
+	w := &ui.window
+	window := (^android.ANativeWindow)(SDL.GetPointerProperty(SDL.GetWindowProperties(w.os.handle), SDL.PROP_WINDOW_ANDROID_WINDOW_POINTER, nil))
+	if window == nil do return false // (in the background)
+	at := [2]int{int(w.place.x), int(w.place.y)}
+	size := [2]int{int(w.surface_size.x), int(w.surface_size.y)}
+	margin := [4]u8{w.gpu.margin.r, w.gpu.margin.g, w.gpu.margin.b, 255}
+	drawn := &w.os.drawn
+	dirty := android.ARect{0, 0, i32(size.x), i32(size.y)}
+	if drawn^ == {window, w.surface_size, w.place, margin} {
+		dirty = {max(i32), max(i32), 0, 0}
+		for r in parts {
+			dirty.left, dirty.top = min(dirty.left, i32(r[0] + at.x)), min(dirty.top, i32(r[1] + at.y))
+			dirty.right, dirty.bottom = max(dirty.right, i32(r[0] + r[2] + at.x)), max(dirty.bottom, i32(r[1] + r[3] + at.y))
+		}
+	} else {
+		android.ANativeWindow_setBuffersGeometry(window, i32(size.x), i32(size.y), .R8G8B8X8_UNORM)
+	}
+	drawn^ = {}
+	buffer: android.ANativeWindow_Buffer
+	if android.ANativeWindow_lock(window, &buffer, &dirty) != 0 do return false
+	defer android.ANativeWindow_unlockAndPost(window)
+	// (The system may ask for more than changed: the buffer's own past.)
+	x0, x1 := max(int(dirty.left), 0), min(int(dirty.right), int(buffer.width))
+	out := ([^][4]u8)(buffer.bits)
+	for y in max(int(dirty.top), 0) ..< min(int(dirty.bottom), int(buffer.height)) {
+		row := out[y * int(buffer.stride):][:buffer.width]
+		from, to := x1, x1 // what the frame has of it
+		if y >= at.y && y < at.y + c.h do from, to = clamp(at.x, x0, x1), clamp(at.x + c.w, x0, x1)
+		for &p in row[x0:from] do p = margin
+		if to > from do copy(row[from:to], c.pixels[(y - at.y) * c.w + from - at.x:])
+		for &p in row[to:x1] do p = margin
+	}
+	drawn^ = {window, w.surface_size, w.place, margin}
+	return true
 }

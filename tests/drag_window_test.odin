@@ -76,6 +76,10 @@ drag_app :: proc() {
 		hand(.Down, at + {100, 150})
 		time.sleep(100 * time.Millisecond)
 		hand(.Up, at + {100, 150})
+		// A release that got lost leaves the system's drag going, and the app in it.
+		time.sleep(5 * time.Second)
+		fmt.println("stuck")
+		os.exit(3)
 	})
 	sk.after(ui, 20_000, Dm.Give_Up)
 	exe, _ := os.get_executable_path(context.temp_allocator)
@@ -110,6 +114,11 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	whole[len(env)] = "SKALD_DRAG_TEST_APP=1"
 	sync.guard(&screen_lock)
 	state, out, said, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
+	if err == nil && state.exit_code == 3 {
+		log.warnf("the mouse was not the test's alone, once more after:\n%s", string(out))
+		hand(.Up, {1, 1})
+		state, out, said, err = os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
+	}
 	hand(.Move, {1, 1}) // out of the way: the next window would open under it, a tooltip showing
 	testing.expect(t, err == nil && state.exit_code == 0)
 	s := string(out)

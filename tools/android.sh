@@ -121,22 +121,27 @@ library() { # CC SOURCE.c LIB.a
 export ODIN_ANDROID_SDK=$ANDROID_HOME ODIN_ANDROID_NDK=$ndk ODIN_ANDROID_NDK_TOOLCHAIN=${llvm%/bin}
 flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
+[ -z "${SKALD_WGPU_SPIRV:-}" ] || flags+=(-define:SKALD_WGPU_SPIRV=true) # (as the Makefile)
 for abi in ${abis//,/ }; do
 	case $abi in
 	arm64-v8a) arch=aarch64 target=linux_arm64 ;;
 	x86_64) arch=x86_64 target=linux_amd64 ;;
 	*) die "unknown ABI $abi: arm64-v8a or x86_64" ;;
 	esac
-	sdl=$SKALD_ANDROID_SDL/prefab/modules/SDL3-shared/libs/android.$abi
-	[ -f "$sdl/libSDL3.so" ] || die "no libSDL3.so for $abi in $SKALD_ANDROID_SDL"
+	# SDL in the app's own library (flake.nix), or beside it, as its package has it.
+	sdl=$SKALD_ANDROID_SDL/static/$abi
+	[ -f "$sdl/libSDL3.a" ] || sdl=$SKALD_ANDROID_SDL/prefab/modules/SDL3-shared/libs/android.$abi
+	[ -f "$sdl/libSDL3.a" ] || [ -f "$sdl/libSDL3.so" ] || die "no SDL for $abi in $SKALD_ANDROID_SDL"
 	lib=$dir/apk/lib/$abi
 	mkdir -p "$lib"
 	root_for "$abi" "$arch"
-	# (The linker must keep what the system calls by name: SDL_main and Java's.)
+	# What the system calls by name is all the library shows; the rest that nothing
+	# uses goes, equal procedures are one, and relocations are packed.
+	echo '{ global: SDL_main; JNI_OnLoad; Java_*; local: *; };' >"$dir/exports"
 	ODIN_ROOT=$root/ odin build "$app" -target:$target -subtarget:android -minimum-os-version:$MIN -build-mode:shared \
-		-out:"$dir/libmain-$abi.so" "${flags[@]}" "${more[@]+"${more[@]}"}" -extra-linker-flags:"-L$sdl -Wl,--gc-sections -Wl,-z,max-page-size=16384 -llog -landroid"
+		-out:"$dir/libmain-$abi.so" "${flags[@]}" "${more[@]+"${more[@]}"}" -extra-linker-flags:"-L$sdl -Wl,--version-script=$dir/exports -Wl,--undefined-version -Wl,--gc-sections -Wl,--icf=all -Wl,--pack-dyn-relocs=android -Wl,-z,max-page-size=16384 -llog -landroid"
 	"$llvm/llvm-strip" -o "$lib/libmain.so" "$dir/libmain-$abi.so"
-	"$llvm/llvm-strip" -o "$lib/libSDL3.so" "$sdl/libSDL3.so"
+	[ ! -f "$sdl/libSDL3.so" ] || "$llvm/llvm-strip" -o "$lib/libSDL3.so" "$sdl/libSDL3.so"
 done
 
 if [ -z "$manifest" ]; then

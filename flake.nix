@@ -227,6 +227,27 @@
             chmod -R u+w $st/src
             (cd $st/src && patch -p1 < ${./nix/stb-truetype-steep-edge.patch} && $CC -O2 -Os -fPIC -c stb_truetype.c && $AR rcs ../lib/stb_truetype.a stb_truetype.o && rm stb_truetype.o && clang -c -Os --target=wasm32 --sysroot=$out/vendor/libc-shim stb_truetype.c -o ../lib/stb_truetype_wasm.o)
           '');
+          # What a window needs of SDL.
+          sdlFlags = [
+            "-DSDL_SHARED=OFF"
+            "-DSDL_STATIC=ON"
+            "-DSDL_TESTS=OFF"
+            "-DSDL_TEST_LIBRARY=OFF"
+            "-DSDL_INSTALL_TESTS=OFF"
+            "-DSDL_AUDIO=OFF"
+            "-DSDL_CAMERA=OFF"
+            "-DSDL_GPU=OFF"
+            "-DSDL_RENDER=OFF"
+            "-DSDL_JOYSTICK=OFF"
+            "-DSDL_HAPTIC=OFF"
+            "-DSDL_HIDAPI=OFF"
+            "-DSDL_SENSOR=OFF"
+            "-DSDL_POWER=OFF"
+            "-DSDL_OFFSCREEN=OFF"
+            "-DSDL_LIBURING=OFF"
+            "-DSDL_OPENGL=OFF"
+            "-DSDL_OPENGLES=OFF"
+          ];
           # SDL with what a window needs, as a static library. nixpkgs' links
           # 45 libraries (sound servers, codecs, tray icons, game controllers)
           # that every app would load at its start, over half of a small app's
@@ -250,27 +271,7 @@
             postPatch = old.postPatch + ''
               substituteInPlace src/dynapi/SDL_dynapi.h --replace-fail "#define SDL_DYNAMIC_API 1" "#define SDL_DYNAMIC_API 0"
             '';
-            cmakeFlags = old.cmakeFlags ++ [
-              "-DSDL_SHARED=OFF"
-              "-DSDL_STATIC=ON"
-              "-DSDL_DEPS_SHARED=ON"
-              "-DSDL_TESTS=OFF"
-              "-DSDL_TEST_LIBRARY=OFF"
-              "-DSDL_INSTALL_TESTS=OFF"
-              "-DSDL_AUDIO=OFF"
-              "-DSDL_CAMERA=OFF"
-              "-DSDL_GPU=OFF"
-              "-DSDL_RENDER=OFF"
-              "-DSDL_JOYSTICK=OFF"
-              "-DSDL_HAPTIC=OFF"
-              "-DSDL_HIDAPI=OFF"
-              "-DSDL_SENSOR=OFF"
-              "-DSDL_POWER=OFF"
-              "-DSDL_OFFSCREEN=OFF"
-              "-DSDL_LIBURING=OFF"
-              "-DSDL_OPENGL=OFF"
-              "-DSDL_OPENGLES=OFF"
-            ];
+            cmakeFlags = old.cmakeFlags ++ sdlFlags ++ [ "-DSDL_DEPS_SHARED=ON" ];
             env = (old.env or { }) // { NIX_CFLAGS_COMPILE = "-Os -ffunction-sections -fdata-sections -DSDL_LEAN_AND_MEAN=1"; };
             doCheck = false;
             postInstall = "";
@@ -346,18 +347,50 @@
           android =
             let
               sdk = androidSdk { };
-              sdl = pkgs.fetchzip {
+              # SDL's package for Android, whose Java classes an app takes, and
+              # its library as Linux has it: static, with what a window needs.
+              sdlPackage = pkgs.fetchzip {
                 url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-android.zip";
                 stripRoot = false;
                 hash = "sha256-RH3iVYSLx5jkOYaRA9TTOdkkMWqx8XIiNUpIBELUqxI=";
                 nativeBuildInputs = [ pkgs.unzip ];
                 postFetch = "unzip -q $out/SDL3-3.4.20.aar -d $TMPDIR/aar && rm -r $out && mv $TMPDIR/aar $out";
               };
-              wgpu = arch: hash: pkgs.fetchzip {
-                url = "https://github.com/gfx-rs/wgpu-native/releases/download/v${wgpuVersion}/wgpu-android-${arch}-release.zip";
-                stripRoot = false;
-                inherit hash;
+              sdlLibrary = abi: pkgs.stdenvNoCC.mkDerivation {
+                name = "sdl3-skald-android-${abi}";
+                src = assert pkgs.sdl3.version == "3.4.20"; pkgs.sdl3.src;
+                nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 ];
+                cmakeFlags = [
+                  "-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
+                  "-DANDROID_ABI=${abi}"
+                  "-DANDROID_PLATFORM=android-29"
+                  "-DCMAKE_C_FLAGS=-Os"
+                  "-DCMAKE_AR=${llvm}/bin/llvm-ar"
+                  "-DCMAKE_RANLIB=${llvm}/bin/llvm-ranlib"
+                ] ++ sdlFlags;
+                env.CFLAGS = "-ffunction-sections -fdata-sections -DSDL_LEAN_AND_MEAN=1";
+                installPhase = "install -Dt $out libSDL3.a";
+                dontFixup = true;
               };
+              sdl = pkgs.linkFarm "sdl3-android" [
+                { name = "classes.jar"; path = "${sdlPackage}/classes.jar"; }
+                { name = "static/arm64-v8a"; path = sdlLibrary "arm64-v8a"; }
+                { name = "static/x86_64"; path = sdlLibrary "x86_64"; }
+              ];
+              ndk = "${sdk.androidsdk}/libexec/android-sdk/ndk-bundle";
+              llvm = "${ndk}/toolchains/llvm/prebuilt/linux-x86_64";
+              # The library Linux has, for a phone's processor.
+              wgpu = arch: (wgpuFromSource pkgs).overrideAttrs (old: {
+                pname = "wgpu-native-skald-android-${arch}";
+                buildPhase = ''
+                  runHook preBuild
+                  export BINDGEN_EXTRA_CLANG_ARGS="--target=${arch}-linux-android29 --sysroot=${llvm}/sysroot -resource-dir=$(echo ${llvm}/lib/clang/*)"
+                  cargo build --offline --release --target ${arch}-linux-android --no-default-features --features ${pkgs.lib.concatStringsSep "," old.cargoBuildFeatures} ${toString old.cargoBuildFlags}
+                  runHook postBuild
+                '';
+                installPhase = "install -Dt $out/lib target/${arch}-linux-android/release/libwgpu_native.a";
+                dontFixup = true;
+              });
             in
             pkgs.mkShell {
               inputsFrom = [ default ];
@@ -366,8 +399,8 @@
                 export ANDROID_HOME=${sdk.androidsdk}/libexec/android-sdk
                 export SKALD_ANDROID_SDL=${sdl}
                 export SKALD_ANDROID_WGPU=${pkgs.linkFarm "wgpu-android" [
-                  { name = "wgpu-android-aarch64-release"; path = wgpu "aarch64" "sha256-85wSEp/JA/cvwH0l6LuhgvcjljMf2UG20hTIzPY2tYA="; }
-                  { name = "wgpu-android-x86_64-release"; path = wgpu "x86_64" "sha256-IvYYbJbLJwQbXKY56QQVyrfQ6ldRspowoo0w0G+JHCY="; }
+                  { name = "wgpu-android-aarch64-release"; path = wgpu "aarch64"; }
+                  { name = "wgpu-android-x86_64-release"; path = wgpu "x86_64"; }
                 ]}
                 export PATH=$ANDROID_HOME/platform-tools:$PATH
               '';

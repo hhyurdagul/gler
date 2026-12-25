@@ -10,6 +10,8 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
+import dalvik.system.BaseDexClassLoader;
+
 import org.libsdl.app.SDLActivity;
 
 /** The activity of a Skald app: SDL's, and what SDL does not tell native code. */
@@ -70,6 +72,13 @@ public class SkaldActivity extends SDLActivity {
         boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         String[] args = debuggable ? getIntent().getStringArrayExtra("args") : null;
         return args != null ? args : new String[0];
+    }
+
+    /** SDL is in the app's own library, or beside it. */
+    @Override
+    protected String[] getLibraries() {
+        boolean beside = ((BaseDexClassLoader) getClassLoader()).findLibrary("SDL3") != null;
+        return beside ? new String[] {"SDL3", "main"} : new String[] {"main"};
     }
 
     @Override

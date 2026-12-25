@@ -54,6 +54,7 @@ Platform_Window :: struct {
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
 	bars:          enum u8 {Unset, Light, Dark}, // the system bars' icons, on a phone (window_bars)
+	drawn:         struct {window: rawptr, size, place: [2]u32, margin: [4]u8}, // what the CPU backend's last frame filled, on Android (android_blit)
 	drag:          Drag_Window, // what is dragged out of it (drag_out.odin)
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
@@ -228,35 +229,38 @@ window_handshake :: proc(ui: ^UI) {
 // whole frame.
 @(private)
 window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
-	MARK :: "skald.drawn"
-	w := &ui.window
-	if SDL.GetCurrentVideoDriver() == "wayland" {
-		if shown, handled := shm_blit(ui, c, parts); handled do return shown
-	}
-	surface := SDL.GetWindowSurface(w.os.handle)
-	at := [2]int{int(w.place.x), int(w.place.y)}
-	if surface == nil || int(surface.w) < c.w + at.x || int(surface.h) < c.h + at.y do return false // resized meanwhile
-	parts, whole := parts, [1][4]int{{0, 0, c.w, c.h}}
-	margin := i64(transmute(u32)w.gpu.margin) + 1 if at != {} || c.h < int(surface.h) else 1
-	fresh := false // its margins are to be shown too
-	if props := SDL.GetSurfaceProperties(surface); SDL.GetNumberProperty(props, MARK, 0) != margin {
-		_ = SDL.SetNumberProperty(props, MARK, margin)
-		parts = whole[:]
-		if margin != 1 {
-			m := w.gpu.margin
-			_ = SDL.FillSurfaceRect(surface, nil, SDL.MapSurfaceRGB(surface, m.r, m.g, m.b))
-			fresh = true
+	when ODIN_PLATFORM_SUBTARGET == .Android do return android_blit(ui, c, parts)
+	else {
+		MARK :: "skald.drawn"
+		w := &ui.window
+		if SDL.GetCurrentVideoDriver() == "wayland" {
+			if shown, handled := shm_blit(ui, c, parts); handled do return shown
 		}
+		surface := SDL.GetWindowSurface(w.os.handle)
+		at := [2]int{int(w.place.x), int(w.place.y)}
+		if surface == nil || int(surface.w) < c.w + at.x || int(surface.h) < c.h + at.y do return false // resized meanwhile
+		parts, whole := parts, [1][4]int{{0, 0, c.w, c.h}}
+		margin := i64(transmute(u32)w.gpu.margin) + 1 if at != {} || c.h < int(surface.h) else 1
+		fresh := false // its margins are to be shown too
+		if props := SDL.GetSurfaceProperties(surface); SDL.GetNumberProperty(props, MARK, 0) != margin {
+			_ = SDL.SetNumberProperty(props, MARK, margin)
+			parts = whole[:]
+			if margin != 1 {
+				m := w.gpu.margin
+				_ = SDL.FillSurfaceRect(surface, nil, SDL.MapSurfaceRGB(surface, m.r, m.g, m.b))
+				fresh = true
+			}
+		}
+		bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
+		rects: [MAX_DAMAGE_RECTS + 1]SDL.Rect
+		for r, k in parts {
+			to := ([^]u8)(surface.pixels)[(r[1] + at.y) * int(surface.pitch) + (r[0] + at.x) * bytes:]
+			_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
+			rects[k] = {i32(r[0] + at.x), i32(r[1] + at.y), i32(r[2]), i32(r[3])}
+		}
+		if fresh do return SDL.UpdateWindowSurface(w.os.handle)
+		return SDL.UpdateWindowSurfaceRects(w.os.handle, &rects[0], i32(len(parts)))
 	}
-	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
-	rects: [MAX_DAMAGE_RECTS + 1]SDL.Rect
-	for r, k in parts {
-		to := ([^]u8)(surface.pixels)[(r[1] + at.y) * int(surface.pitch) + (r[0] + at.x) * bytes:]
-		_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
-		rects[k] = {i32(r[0] + at.x), i32(r[1] + at.y), i32(r[2]), i32(r[3])}
-	}
-	if fresh do return SDL.UpdateWindowSurface(w.os.handle)
-	return SDL.UpdateWindowSurfaceRects(w.os.handle, &rects[0], i32(len(parts)))
 }
 
 // Starts the GPU on the window, synchronously: the instance, adapter and
