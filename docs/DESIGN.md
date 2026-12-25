@@ -40,14 +40,14 @@ same commit as any change that contradicts it.
 The core (style, layout, text, CPU raster, commands) is portable Odin with no
 OS calls outside `sys_*`. What runs where, as of today:
 
-| | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU or CPU) | macOS | Windows | Android ([ANDROID.md](ANDROID.md)) |
-|---|---|---|---|---|---|
-| Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | yes (CI, `make release smoke test` on macOS 15, arm64) | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make | built, installed and driven on an emulator (CI, `make android-smoke`) |
-| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal), or the CPU | SDL3 + wgpu-native (Vulkan), or the CPU | SDL3 + wgpu-native (Vulkan); one window, touch, on-screen keyboard |
-| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) | debug builds, through adb |
-| Accessibility | AT-SPI2 | mirror DOM | NSAccessibility (`a11y_ns*.odin`), driven by a client in CI | UI Automation (`a11y_uia*.odin`), driven by a client in CI | none yet |
-| System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` | `/system/fonts`, `/product/fonts` |
-| Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no | n/a |
+| | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU or CPU) | macOS | Windows | Android ([ANDROID.md](ANDROID.md)) | iOS ([IOS.md](IOS.md)) |
+|---|---|---|---|---|---|---|
+| Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | yes (CI, `make release smoke test` on macOS 15, arm64) | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make | built, installed and driven on an emulator (CI, `make android-smoke`) | built, installed and driven in Apple's simulator (CI, `make ios-smoke`); never on a device |
+| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal), or the CPU | SDL3 + wgpu-native (Vulkan), or the CPU | SDL3 + wgpu-native (Vulkan); one window, touch, on-screen keyboard | SDL3 + wgpu-native (Metal); one window, touch, on-screen keyboard |
+| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) | debug builds, through adb | debug builds in the simulator, `--control PATH` |
+| Accessibility | AT-SPI2 | mirror DOM | NSAccessibility (`a11y_ns*.odin`), driven by a client in CI | UI Automation (`a11y_uia*.odin`), driven by a client in CI | none yet | none yet |
+| System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` | `/system/fonts`, `/product/fonts` | `/System/Library/Fonts` |
+| Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no | n/a | n/a |
 
 All of it is built and tested in CI. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
@@ -60,7 +60,7 @@ platform implements as a set of files picked by build tags, every one
 defining the same procedures with the same signatures (no function
 tables): `skald/platform.odin` states it, `window.odin` (SDL3, every
 non-web target) and `web.odin` (the browser) implement it. Adding a
-platform (Android, iOS, a native macOS or Windows window) means a new file
+platform (a native macOS or Windows window) means a new file
 set with these procedures and the tags that select it; nothing in the core
 changes. The pieces:
 

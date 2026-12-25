@@ -9,8 +9,8 @@ import objc "core:sys/darwin/ObjectiveC"
 import SDL "vendor:sdl3"
 
 // iPhones and iPads: UIKit runs an app's loop, SDL's delegate in it starts the
-// app's `main` (the executable begins at `skald_start`, tools/ios.sh says so to
-// the linker), and SDL's events come out of that loop. The rest is the Mac's.
+// app's `main` (the executable begins at `skald_start`: tools/ios.sh), and SDL's
+// events come out of that loop. The rest is the Mac's.
 
 @(require)
 foreign import "system:UIKit.framework"

@@ -124,10 +124,30 @@ rm -rf "$out"
 mkdir -p "$out/Frameworks"
 flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
-# The executable begins where UIKit is started (skald/ios.odin).
 ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" "${more[@]+"${more[@]}"}" \
-	-extra-linker-flags:"-L$work/$sdk -Wl,-e,_skald_start -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
+	-extra-linker-flags:"-L$work/$sdk -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
 rm -rf "$out/$base.dSYM"
+# It begins at skald_start, which starts UIKit (skald/ios.odin), not at `main`
+# as the compiler links it: LC_MAIN's entryoff, from the start of __TEXT.
+start=$(xcrun nm "$out/$base" | awk '$3 == "_skald_start" { print $1 }')
+[ -n "$start" ] || die "no skald_start in $base"
+python3 - "$out/$base" "$start" <<'EOF'
+import struct, sys
+with open(sys.argv[1], 'r+b') as f:
+    data = f.read()
+    text, at = 0, 32
+    for _ in range(struct.unpack_from('<I', data, 16)[0]):
+        command, size = struct.unpack_from('<II', data, at)
+        if command == 0x19 and data[at + 8:at + 24].rstrip(b'\0') == b'__TEXT':  # LC_SEGMENT_64
+            text = struct.unpack_from('<Q', data, at + 24)[0]
+        if command == 0x80000028:  # LC_MAIN
+            f.seek(at + 8)
+            f.write(struct.pack('<Q', int(sys.argv[2], 16) - text))
+            break
+        at += size
+    else:
+        sys.exit('ios.sh: no LC_MAIN')
+EOF
 [ -n "$debug" ] || xcrun strip -x "$out/$base"
 cp -R "$framework" "$out/Frameworks/"
 rm -rf "$out/Frameworks/SDL3.framework/Headers"

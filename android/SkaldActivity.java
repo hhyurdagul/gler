@@ -34,6 +34,8 @@ public class SkaldActivity extends SDLActivity {
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setNavigationBarContrastEnforced(false);
+        // With a real keyboard Android lightens the view that has the focus: all of the app.
+        mSurface.setDefaultFocusHighlightEnabled(false);
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());

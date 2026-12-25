@@ -34,6 +34,10 @@ def adb(*args, binary=False, check=True):
     return r.stdout if binary else r.stdout.decode(errors='replace').strip()
 
 
+def connected():
+    return any(line.endswith('\tdevice') for line in adb('devices').split('\n'))
+
+
 class App:
     """One example on the device."""
 
@@ -249,7 +253,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as work:
         proc = None
-        if 'device' not in adb('devices').split('\n', 1)[-1]:
+        if not connected():
             sdk = os.environ.get('SKALD_AVD_SDK')
             if not sdk:
                 raise SystemExit('android_smoke: no device (adb devices), and no emulator to start (nix develop .#android-ci)')
@@ -266,8 +270,12 @@ def main():
                 except (AssertionError, RuntimeError, KeyError) as e:
                     failed += 1
                     print(f'{name:<8} FAILED: {type(e).__name__} {e}', flush=True)
-                    if proc and 'device' not in adb('devices').split('\n', 1)[-1]:
+                    if proc and not connected():
                         raise SystemExit(emulator_said(proc, work))
+                    os.makedirs('screenshots/android', exist_ok=True)
+                    with open(f'screenshots/android/{name}-failed.png', 'wb') as f:
+                        f.write(adb('exec-out', 'screencap', '-p', binary=True, check=False))
+                    print(adb('shell', 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"', check=False), flush=True)
                     print(adb('logcat', '-d', '-s', 'skald', 'DEBUG', check=False)[-3000:], flush=True)
                 finally:
                     if app:

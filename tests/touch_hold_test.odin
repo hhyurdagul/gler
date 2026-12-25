@@ -1,5 +1,7 @@
 package skald_tests
 
+import "core:os"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 
@@ -47,6 +49,13 @@ menu_there :: proc(ui: ^sk.UI) -> bool {
 	return len(found) > 0
 }
 
+@(private = "file")
+item :: proc(ui: ^sk.UI, text: string) -> sk.Node {
+	found, _ := sk.find_all(ui, "#window-edit menu-item")
+	for n in found do if sk.get_text(ui, n) == text do return n
+	return {}
+}
+
 @(test)
 holding_a_field_offers_to_edit :: proc(t: ^testing.T) {
 	ui := setup()
@@ -66,11 +75,6 @@ holding_a_field_offers_to_edit :: proc(t: ^testing.T) {
 	sk.update(ui)
 	items, _ := sk.find_all(ui, "#window-edit menu-item")
 	testing.expect_value(t, len(items), 3) // nothing to paste yet
-	item :: proc(ui: ^sk.UI, text: string) -> sk.Node {
-		found, _ := sk.find_all(ui, "#window-edit menu-item")
-		for n in found do if sk.get_text(ui, n) == text do return n
-		return {}
-	}
 	tap(ui, item(ui, "Cut"))
 	testing.expect_value(t, sk.get_text(ui, in_), " world")
 	testing.expect_value(t, sk.clipboard(ui), "hello")
@@ -84,7 +88,7 @@ holding_a_field_offers_to_edit :: proc(t: ^testing.T) {
 	testing.expect(t, sk.is_valid(ui, item(ui, "Copy"))) // offers again, for all of it
 	tap(ui, item(ui, "Paste"))
 	testing.expect_value(t, sk.get_text(ui, in_), "hello")
-	for ev in ui.events do testing.expect(t, ev.kind != .Action) // the app hears of none
+	for ev in ui.events do testing.expect(t, ev.kind != .Action && ev.kind != .Double_Click) // the app hears of none
 }
 
 @(test)
@@ -112,5 +116,76 @@ holding_text_and_the_rest :: proc(t: ^testing.T) {
 	sk.step_clock(ui, 600)
 	sk.update(ui)
 	sk.touch_up(ui, p + {0, 30})
+	for ev in ui.events do testing.expect(t, ev.kind != .Context_Menu)
+}
+
+// The menu works over a dialog and leaves a popover with the field open, and
+// goes when what it is about changes.
+@(test)
+the_menu_goes_with_its_field :: proc(t: ^testing.T) {
+	ui := setup()
+	defer sk.destroy(ui)
+	d := sk.mount(ui, sk.dialog(id = "d", children = {sk.input("some name", id = "name")}))
+	pop := sk.mount(ui, sk.popover(id = "p", children = {sk.input("other name", id = "other")}))
+	sk.add_stylesheet(ui, "d.css", "#name, #other { width: 200px; height: 40px; }")
+	offer :: proc(ui: ^sk.UI, id: string) {
+		p := at(ui, id, 20)
+		hold(ui, p)
+		sk.touch_up(ui, p)
+		sk.update(ui)
+	}
+	sk.open_popover(ui, pop, sk.find(ui, "t"))
+	sk.update(ui)
+	offer(ui, "other")
+	testing.expect(t, menu_there(ui) && (.Open in ui.nodes[pop.index].flags))
+	tap(ui, item(ui, "Cut"))
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "other")), " name")
+	testing.expect(t, (.Open in ui.nodes[pop.index].flags))
+	sk.close_popover(ui, pop)
+
+	sk.open_dialog(ui, d)
+	sk.update(ui)
+	offer(ui, "name")
+	tap(ui, item(ui, "Paste"))
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "name")), "other name")
+	offer(ui, "name")
+	testing.expect(t, menu_there(ui))
+	sk.text_input(ui, "x")
+	sk.update(ui)
+	testing.expect(t, !menu_there(ui))
+	offer(ui, "name")
+	testing.expect(t, menu_there(ui))
+	sk.remove(ui, d)
+	sk.update(ui)
+	testing.expect(t, !menu_there(ui))
+}
+
+@(test)
+a_hold_is_recorded_as_its_selection :: proc(t: ^testing.T) {
+	path := tmp_path("skald-record-hold-%d.txt", os.get_pid())
+	defer os.remove(path)
+	ui := setup()
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	p := at(ui, "in", 20)
+	hold(ui, p)
+	sk.touch_up(ui, p)
+	sk.update(ui)
+	tap(ui, item(ui, "Cut"))
+	_, _, _ = sk.stop_recording(ui)
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	testing.expectf(t, strings.contains(string(data), "select \"#in\" 0 5\nkey ") && !strings.contains(string(data), "click"), "%s", string(data))
+}
+
+// Two fingers on what does not zoom hold nothing, however long they stay.
+@(test)
+two_fingers_hold_nothing :: proc(t: ^testing.T) {
+	ui := setup()
+	defer sk.destroy(ui)
+	p := at(ui, "row", 10)
+	sk.touch_down(ui, p)
+	sk.touch_second_down(ui, p + {60, 0})
+	sk.step_clock(ui, 2000)
+	sk.update(ui)
 	for ev in ui.events do testing.expect(t, ev.kind != .Context_Menu)
 }

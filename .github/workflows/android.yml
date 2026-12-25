@@ -25,3 +25,10 @@ jobs:
         run: nix develop .#android -c tools/ci_step.sh packages make android ANDROID_ABI=arm64-v8a
       - name: smoke (emulator)
         run: nix develop .#android-ci -c tools/ci_step.sh smoke make android-smoke ANDROID_ABI=x86_64
+      - name: screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: screenshots/android
+          if-no-files-found: ignore

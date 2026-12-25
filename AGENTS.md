@@ -95,7 +95,8 @@ Accessibility permission (System Settings, Privacy & Security), else it is
 skipped with a warning (and fails in CI, whose runners have it).
 Android has its own guide, `docs/ANDROID.md`: `make android` builds the
 examples, `make android-smoke` tries them on a device or an emulator (CI does),
-and `make check` type-checks the core for it.
+and `make check` type-checks the core for it. iPhones have `docs/IOS.md`: `make
+ios` and `make ios-smoke` (Apple's simulator) need a Mac, and CI runs them.
 `docs/DESIGN.md` ("Platforms") has the
 table; keep it true when a platform gains or loses something.
 
