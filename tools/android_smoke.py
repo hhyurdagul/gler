@@ -42,6 +42,15 @@ def connected():
     return any(line.endswith('\tdevice') for line in adb('devices').split('\n'))
 
 
+def reconnected(seconds=60):
+    """Whether the device is there, now or soon."""
+    try:
+        subprocess.run([*ADB, 'wait-for-device'], timeout=seconds)
+    except subprocess.TimeoutExpired:
+        pass
+    return connected()
+
+
 class App:
     """One example on the device."""
 
@@ -51,9 +60,14 @@ class App:
         adb('install', '-r', f'build/android/{name}.apk')
         adb('logcat', '-c')
         self.start()
-        adb('forward', f'localfilesystem:{self.sock}', f'localabstract:skald-{self.id}')
+        self.forward()
         self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 60)
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
+
+    def forward(self):
+        if os.path.exists(self.sock):
+            os.remove(self.sock)
+        adb('forward', f'localfilesystem:{self.sock}', f'localabstract:skald-{self.id}')
 
     def start(self, *args):
         adb('shell', 'am', 'start', '-n', f'{self.id}/org.skald.SkaldActivity', *(('--esa', 'args', ','.join(args)) if args else ()))
@@ -76,7 +90,14 @@ class App:
                 return {}
 
     def window(self):
-        return self.ctl('windows')['windows'][0]
+        for _ in range(5):
+            if windows := self.ctl('windows').get('windows'):
+                return windows[0]
+            # (A busy emulator's connection comes and goes, and takes the forward along.)
+            reconnected()
+            self.forward()
+            time.sleep(2)
+        raise AssertionError('the app does not answer')
 
     def settled(self):
         """The app's size once it stays: the system's bars and keyboard slide."""
@@ -92,11 +113,16 @@ class App:
         return self.ctl('perf').get('perf', {}).get('counters', {}).get('presented', 0)
 
     def wait(self, test, what, seconds=15):
-        until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            if got := test():
-                return got
-            time.sleep(0.2)
+        for _ in range(2):
+            until = time.monotonic() + seconds
+            while time.monotonic() < until:
+                if got := test():
+                    return got
+                time.sleep(0.2)
+            if self.ctl('tree'):
+                break
+            reconnected()  # (as in `window`)
+            self.forward()
         raise AssertionError(f'{what}; it shows:\n{self.ctl("tree").get("tree", "(nothing)")}')
 
     def shows(self, text):
@@ -302,7 +328,7 @@ def main():
                 except (AssertionError, RuntimeError, KeyError) as e:
                     failed += 1
                     print(f'{name:<8} FAILED: {type(e).__name__} {e}', flush=True)
-                    if proc and not connected():
+                    if proc and not reconnected():
                         raise SystemExit(emulator_said(proc, work))
                     os.makedirs('screenshots/android', exist_ok=True)
                     with open(f'screenshots/android/{name}-failed.png', 'wb') as f:
