@@ -65,6 +65,16 @@ class App:
     def window(self):
         return self.ctl('windows')['windows'][0]
 
+    def settled(self):
+        """The app's size once it stays: the system's bars and keyboard slide."""
+        size, since = self.window()['size'], time.monotonic()
+        while time.monotonic() - since < 1.5:
+            time.sleep(0.2)
+            now = self.window()['size']
+            if now != size:
+                size, since = now, time.monotonic()
+        return size
+
     def frames(self):
         return self.ctl('perf').get('perf', {}).get('counters', {}).get('presented', 0)
 
@@ -141,14 +151,15 @@ def counter(app):
 
 
 def todo(app):
-    tall = app.window()['size'][1]
-    app.tap('#new')
-    app.wait(lambda: app.window()['size'][1] < tall * 0.8, 'the keyboard takes no room')
+    app.settled()
+    app.tap('#entry')
+    typing = app.settled()[1]
     adb('shell', 'input', 'text', 'Buy%smilk')
     app.key('KEYCODE_ENTER')
     app.shows('"Buy milk"')
     app.key('KEYCODE_BACK')
-    app.wait(lambda: app.window()['size'][1] == tall, 'the room does not come back with the keyboard gone')
+    app.wait(lambda: app.window()['size'][1] > typing * 1.25, 'the keyboard takes no room, or does not give it back')
+    app.settled()  # (it still slides away, and takes the taps)
     # What is open over the app closes first.
     app.tap('#filter')
     app.shows('"Active"')

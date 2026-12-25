@@ -81,7 +81,10 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$odin_root" ]; then
 	rm -rf "$root"
 	lib=vendor/wgpu/lib/wgpu-macos-aarch64-release/lib
 	mkdir -p "$root/$lib" "$root/vendor/stb/lib/darwin" "$root/vendor/kb_text_shape/lib/darwin" "$root/vendor/miniaudio/lib/darwin"
-	for d in . vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
+	# (iOS has the library, not the framework of that name.)
+	mkdir -p "$root/core/debug/trace"
+	sed 's/"system:System.framework"/"system:System"/' "$odin_root/core/debug/trace/trace_darwin.odin" >"$root/core/debug/trace/trace_darwin.odin"
+	for d in . core core/debug core/debug/trace vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
 		for f in "$odin_root/$d"/*; do [ -e "$root/$d/${f##*/}" ] || ln -s "$f" "$root/$d/"; done
 	done
 	cp "$work/$wgpu/lib/libwgpu_native.a" "$root/$lib/"
