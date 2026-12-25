@@ -61,6 +61,9 @@ Only the computer that debugs the phone gets in; a release build has no socket.
 
 ## Without Nix
 
+The dev shell for Android is for Linux on x86_64, and only there have packages been
+built. On a Mac the way below should do, but nobody has tried it.
+
 The dev shell builds wgpu-native and SDL for phones itself, with only what Skald
 uses (`flake.nix`): an example is a 6 MB package for one kind of processor. With
 their published libraries, as here, it is about 13 MB and works the same.
