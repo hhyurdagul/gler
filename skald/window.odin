@@ -61,6 +61,7 @@ Platform_Window :: struct {
 	asked_fullscreen, asked_maximized: Asked_State,
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none)
 	second:        SDL.FingerID, // ...the one beside it, which may pinch with it (0: none; others are ignored)
+	pinched:       bool,         // ...and did
 	pinch:         f32,          // the scale of the touchpad pinch going on, as SDL told last
 }
 
@@ -834,12 +835,13 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		// One finger of a touch screen scrolls or taps (touch_down).
 		if SDL.GetTouchDeviceType(e.tfinger.touchID) != .DIRECT do break
 		if w.os.finger == 0 {
-			if w.os.second != 0 do break // the first came back in a pinch: it begins nothing before the second lifts
+			if w.os.pinched do break // the first came back in a pinch: it begins nothing before the second lifts
 			w.os.finger = e.tfinger.fingerID
 			touch_down(ui, finger_point(ui, e))
 		} else if w.os.second == 0 {
 			w.os.second = e.tfinger.fingerID
 			touch_second_down(ui, finger_point(ui, e))
+			w.os.pinched = ui.scroll_input.pinch.on
 		}
 	case .FINGER_MOTION:
 		if w.os.finger == e.tfinger.fingerID do touch_move(ui, finger_point(ui, e))
@@ -849,7 +851,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			w.os.finger = 0
 			touch_up(ui, finger_point(ui, e))
 		} else if w.os.second == e.tfinger.fingerID {
-			w.os.second = 0
+			w.os.second, w.os.pinched = 0, false
 			touch_second_up(ui)
 		}
 	case .FINGER_CANCELED:
@@ -857,7 +859,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			w.os.finger = 0
 			touch_cancel(ui)
 		} else if w.os.second == e.tfinger.fingerID {
-			w.os.second = 0
+			w.os.second, w.os.pinched = 0, false
 			touch_second_up(ui)
 		}
 	case .MOUSE_BUTTON_DOWN:
@@ -1334,6 +1336,6 @@ window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -
 		}
 	}
 	// The bar moves the window, except where its buttons are.
-	if hit := hit_test(ui, p); hit != 0 && in_chrome(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
+	if hit := hit_test(ui, p); hit != 0 && in_titlebar(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
 	return .NORMAL
 }

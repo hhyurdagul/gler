@@ -1,3 +1,4 @@
+#+build linux
 package skald_fuzz
 
 import "base:intrinsics"

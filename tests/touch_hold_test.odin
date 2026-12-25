@@ -189,3 +189,30 @@ two_fingers_hold_nothing :: proc(t: ^testing.T) {
 	sk.update(ui)
 	for ev in ui.events do testing.expect(t, ev.kind != .Context_Menu)
 }
+
+// A phone's keyboard moves the field a finger was held on: its menu goes along. A
+// tap in the field closes it, where the caret does not move too.
+@(test)
+the_menu_moves_with_its_field :: proc(t: ^testing.T) {
+	ui := new_ui("#gap { flex: 1; } #in { width: 200px; height: 40px; }", {300, 500})
+	defer sk.destroy(ui)
+	sk.set_clipboard(ui, "x")
+	root := sk.mount(ui, sk.col(children = {sk.col(id = "gap"), sk.input("", id = "in")}))
+	sk.add_stylesheet(ui, "root.css", "window > col { flex: 1; }")
+	_ = root
+	sk.update(ui)
+	p := at(ui, "in", 20)
+	hold(ui, p)
+	sk.touch_up(ui, p)
+	sk.update(ui)
+	testing.expect(t, menu_there(ui))
+	menu := sk.find(ui, "window-edit")
+	y := sk.rect(ui, menu).y
+	sk.set_window_size(ui, {300, 300})
+	sk.update(ui)
+	testing.expect(t, menu_there(ui))
+	sk.update(ui)
+	testing.expect(t, abs(sk.rect(ui, menu).y - (y - 200)) < 1)
+	tap(ui, sk.find(ui, "in"))
+	testing.expect(t, !menu_there(ui))
+}

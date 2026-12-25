@@ -30,6 +30,7 @@ Drag_Wayland :: struct {
 	manager:      rawptr,
 	serial:       u32, // of the last press of the left button
 	down:         bool, // it still is
+	again:        bool, // it went down once more while a drag was not over yet: at the place dropped on
 	source:       rawptr,
 	device:       rawptr,
 	offers:       [dynamic]rawptr, // what the drag offers the app's own windows, on this queue: SDL has its own
@@ -87,10 +88,11 @@ on_button :: proc "c" (data, pointer: rawptr, serial, time, button, state: u32) 
 	if button != LEFT do return
 	d := &(^Drag_Window)(data).wl
 	d.down = state == 1
+	if d.down && d.source != nil do d.again = true
 	if d.down do d.serial = serial
 	// (A drag has the button for itself. The compositor did not begin this one,
 	// some without a word: the button was up by then.)
-	else if d.source != nil do intrinsics.atomic_store(&(^Drag_Window)(data).over, true)
+	else if d.source != nil && !d.again do intrinsics.atomic_store(&(^Drag_Window)(data).over, true)
 }
 
 // A seat has a pointer while a mouse is there; asking for one before ends the app.
@@ -230,6 +232,7 @@ wayland_drag_begin :: proc(ui: ^UI, drag: ^Drag_Window) -> string {
 	if d.serial == 0 do return "no press to start from"
 	if !d.down do return DRAG_RELEASED
 	intrinsics.atomic_store(&d.surface, nil)
+	d.again = false
 	d.source = request(d, d.manager, 0, {{}}, d.wl.data_source_interface)
 	d.wl.proxy_add_listener(d.source, raw_data(listeners.source[:]), drag)
 	for type in drag_types(&drag.data) {

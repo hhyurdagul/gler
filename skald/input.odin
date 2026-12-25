@@ -259,6 +259,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// An editable paragraph's span or link is its text: the press is the
 	// paragraph's.
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
+	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && !is_ancestor_or_self(ui, m, target) do edit_menu_close(ui) // (its anchor, the field, does not hold it)
 	if backdrop_press(ui, target, pos) do return
 	defer ui.pressed_last = ui.pressed // after the focus moved, which forgets it
 	ui.pressed = handle(ui, target)

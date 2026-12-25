@@ -132,3 +132,22 @@ large_images_leave_no_tiles_behind :: proc(t: ^testing.T) {
 	_, _ = sk.render_gpu(ui, context.temp_allocator, stats = &stats, session = &s)
 	testing.expectf(t, stats.bytes > 0 && stats.bytes < 1000, "%d bytes for 4 x 4 px", stats.bytes)
 }
+
+// A photo behind the page is drawn again where something changes, not whole.
+@(test)
+large_backgrounds_are_redrawn_in_part :: proc(t: ^testing.T) {
+	px := make([]u8, 3000 * 2000 * 4)
+	defer delete(px)
+	for &b, k in px do b = 255 if k % 4 == 3 else u8(k >> 8)
+	ui := new_ui("#b { width: 400px; height: 300px; background: url(photo) center / cover; } #c { width: 20px; height: 20px; background: red; } #c.on { background: blue; }", {400, 300})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_rgba_image(ui, "photo", 3000, 2000, px), "")
+	sk.mount(ui, sk.col(id = "b", children = {sk.col(id = "c")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	stats: sk.Gpu_Stats
+	if _, ok := sk.render_gpu(ui, context.temp_allocator, session = &s); !ok do return
+	sk.set_class(ui, sk.find(ui, "c"), "on", true)
+	_, _ = sk.render_gpu(ui, context.temp_allocator, stats = &stats, session = &s)
+	testing.expectf(t, stats.drawn_px > 0 && stats.drawn_px < 1000, "%d px drawn for a small box", stats.drawn_px)
+}

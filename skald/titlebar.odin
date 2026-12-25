@@ -55,10 +55,14 @@ titlebar_build :: proc(ui: ^UI) {
 // they are, a dialog does not cover it, and it is not recorded.
 @(private)
 in_chrome :: proc(ui: ^UI, i: u32) -> bool {
-	t, m := live(ui, ui.titlebar), live(ui, ui.scroll_input.edit_menu)
-	if t == 0 && m == 0 do return false
-	for n := i; n != 0; n = ui.nodes[n].parent do if n == t || n == m do return true
-	return false
+	m := live(ui, ui.scroll_input.edit_menu)
+	return in_titlebar(ui, i) || (m != 0 && is_ancestor_or_self(ui, m, i))
+}
+
+@(private)
+in_titlebar :: proc(ui: ^UI, i: u32) -> bool {
+	t := live(ui, ui.titlebar)
+	return t != 0 && is_ancestor_or_self(ui, t, i)
 }
 
 @(private)

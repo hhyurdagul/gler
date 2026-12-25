@@ -36,8 +36,21 @@ hold_left_ms :: proc(ui: ^UI) -> i64 {
 hold_tick :: proc(ui: ^UI) {
 	t := &ui.scroll_input
 	if t.edit_menu != {} {
-		// It goes with what it is about: typing, scrolling, another selection.
-		if m := live(ui, t.edit_menu); m == 0 || popover_index(ui, m) < 0 || edit_target(ui) != t.edit_target do edit_menu_close(ui)
+		// It goes with what it is about: typing, scrolling, another selection; and
+		// moves with it (a phone's keyboard opens, content above grows).
+		m := live(ui, t.edit_menu)
+		k := popover_index(ui, m) if m != 0 else -1
+		now, was := edit_target(ui), t.edit_target
+		by := [2]f32{now.rect.x - was.rect.x, now.rect.y - was.rect.y}
+		was.rect = now.rect
+		if k < 0 || now != was {
+			edit_menu_close(ui)
+		} else if by != {} {
+			at := &ui.popovers[k].at
+			at.x, at.y = max(at.x + by.x, 1), at.y + by.y // (not {}: popover_anchor)
+			t.edit_target = now
+			ui.dirty += {.Layout, .Paint}
+		}
 	}
 	if hold_left_ms(ui) != 0 do return
 	hit := hit_test(ui, t.start)
