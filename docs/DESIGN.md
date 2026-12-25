@@ -2633,7 +2633,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
   calls it (`shape_kbts_web.odin` declares the foreign procs), so text
   shapes identically on the desktop and the web.
-- Size: `make web` links with `-o:size`, then `wasm-opt -Oz --converge`
+- Size: `make web` links with `-o:size`, then `wasm-opt -Oz`
   (binaryen, its passes repeated until the module stops shrinking) shrinks
   each module and strips its names, producers and target-features sections
   (it reads the features before dropping them). An example is about 3.5 MB

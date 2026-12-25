@@ -42,6 +42,17 @@ endif
 
 APPS := counter todo widgets music cube
 
+# What an app is built from: all of Skald, the app's own directory (of `call`'s
+# second argument) and the flags, whose file changes when they do. (Odin builds
+# whole programs, so there is nothing finer to say.)
+SKALD_FILES := $(shell find skald assets -type f)
+FLAGS_FILE := $(BUILD)/flags
+app_files = $(SKALD_FILES) $(shell find $(1) -type f) $(FLAGS_FILE)
+ALL_FLAGS = $(ODIN_ROOT) $(VET) $(RPATH) $(OPT) $(RELEASE_LINK) $(WASM_FLAGS)
+$(FLAGS_FILE): FORCE
+	@mkdir -p $(BUILD)
+	@printf '%s\n' '$(subst ','\'',$(ALL_FLAGS))' | cmp -s - $@ || printf '%s\n' '$(subst ','\'',$(ALL_FLAGS))' >$@
+
 all: check test
 
 check: check-darwin check-android
@@ -142,19 +153,21 @@ fuzz-asan:
 fuzz-repro:
 	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
 
-$(APPS): $(SDL_DLL:%=$(BUILD)/%)
-	@mkdir -p $(BUILD)
-	$(ODIN) build examples/$@ -out:$(BUILD)/$@$(EXE) $(VET) -debug $(RPATH)
+$(APPS): %: $(BUILD)/%$(EXE)
+
+.SECONDEXPANSION:
+$(APPS:%=$(BUILD)/%$(EXE)): $(BUILD)/%$(EXE): $$(call app_files,examples/$$*) $(SDL_DLL:%=$(BUILD)/%)
+	$(ODIN) build examples/$* -out:$@ $(VET) -debug $(RPATH)
 
 # Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
 # (RELEASE_LINK): build/release/. One rule per app, so `make -j release`
 # builds them side by side.
-release: $(APPS:%=$(BUILD)/release/%)
+release: $(APPS:%=$(BUILD)/release/%$(EXE))
 
-$(BUILD)/release/%: FORCE $(SDL_DLL:%=$(BUILD)/release/%)
+$(APPS:%=$(BUILD)/release/%$(EXE)): $(BUILD)/release/%$(EXE): $$(call app_files,examples/$$*) $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
-	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:$(OPT) -define:SKALD_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
+	$(ODIN) build examples/$* -out:$@ $(VET) -o:$(OPT) -define:SKALD_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
 
 # The examples for Android, for phones and tablets (arm64) and the emulator:
 # build/android/<app>.apk (tools/android.sh; `nix develop .#android` has the SDK).
@@ -210,11 +223,11 @@ bench: bench-app
 
 bench-app: $(BUILD)/bench/music $(BUILD)/bench/scale $(BUILD)/bench/doc
 
-$(BUILD)/bench/music: FORCE
+$(BUILD)/bench/music: $$(call app_files,examples/music)
 	@mkdir -p $(BUILD)/bench
 	$(ODIN) build examples/music -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
 
-$(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: FORCE
+$(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: $$(call app_files,tools/$$*)
 	@mkdir -p $(BUILD)/bench
 	$(ODIN) build tools/$* -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
 
@@ -262,10 +275,10 @@ web-files:
 
 # Each app linked, then shrunk by wasm-opt (through a temporary file, so a
 # failed run leaves no half-written module).
-$(WEB)/%.wasm: $(KBTS_WASM) FORCE
+$(WEB)/%.wasm: $(KBTS_WASM) $$(call app_files,examples/$$*)
 	@mkdir -p $(WEB)
 	$(ODIN) build examples/$* -out:$@.big $(VET) $(WASM_FLAGS)
-	wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $@.big -o $@.tmp
+	wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $@.big -o $@.tmp
 	mv $@.tmp $@
 	rm -f $@.big
 
