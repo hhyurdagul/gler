@@ -79,7 +79,7 @@ Gpu :: struct {
 	layer_layout:  wgpu.BindGroupLayout, // group 1: a group's texture, the backdrop copy
 	layout:        wgpu.PipelineLayout,
 	pipelines:     [Gpu_Shader]wgpu.RenderPipeline, // nil until a frame needs one (gpu_use)
-	makers:        [2]Gpu_Maker, // of those nearly every frame needs, from the start on (gpu_make)
+	makers:        [Gpu_Shader]Gpu_Maker, // of those being made (gpu_make)
 	limited:       bool, // its instance had one driver only (Gpu_First)
 	globals:       wgpu.Buffer, // one GLOBALS_STRIDE slot per pass of a frame
 	globals_cap:   u32, // slots
@@ -828,6 +828,12 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	if g.main.texture == nil || g.layer_size != size do dmg.full = true // a new frame texture holds nothing yet
 	build_instances(draw[:], g.history.next[:], dmg, &g.atlas, &g.images, f, size)
 	validate_ops(f.ops[:], len(f.instances))
+	// The pipelines it is the first to need: made together.
+	for op in f.ops do #partial switch op.kind {
+	case .Draw: gpu_make(g, op.shader)
+	case .Filter: gpu_make(g, .Filter)
+	case .Composite: gpu_make(g, .Layer if op.blend == .Normal else .Blend)
+	}
 	g.stats = {}
 	g.frame_no += 1
 	if f.damage.full {

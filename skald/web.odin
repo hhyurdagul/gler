@@ -783,7 +783,7 @@ Gpu_Maker :: struct {}
 
 @(private)
 gpu_make :: proc(g: ^Gpu, shader: Gpu_Shader) {
-	g.pipelines[shader] = gpu_pipeline(g, shader)
+	if g.pipelines[shader] == nil do g.pipelines[shader] = gpu_pipeline(g, shader)
 }
 
 @(private)

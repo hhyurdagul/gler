@@ -67,7 +67,6 @@ gpu_limit_failed: bool
 @(private)
 Gpu_Maker :: struct {
 	thread:   ^thread.Thread, // nil: none
-	shader:   Gpu_Shader,
 	pipeline: wgpu.RenderPipeline,
 	failed:   bool,
 }
@@ -77,31 +76,29 @@ Gpu_Maker :: struct {
 @(private = "file", thread_local)
 making: ^bool
 
-// Begins to make `shader`'s pipeline, for the first frame that uses it.
+// Begins to make `shader`'s pipeline, unless it is there.
 @(private)
 gpu_make :: proc(g: ^Gpu, shader: Gpu_Shader) {
-	for &m in g.makers do if m.thread == nil && m.pipeline == nil {
-		m.shader = shader
-		context.allocator = g.allocator
-		m.thread = thread.create_and_start_with_poly_data2(g, &m, proc(g: ^Gpu, m: ^Gpu_Maker) {
-			making = &m.failed
-			m.pipeline = gpu_pipeline(g, m.shader)
-		})
-		return
-	}
+	m := &g.makers[shader]
+	if m.thread != nil || g.pipelines[shader] != nil do return
+	context.allocator = g.allocator
+	m.thread = thread.create_and_start_with_poly_data2(g, shader, proc(g: ^Gpu, shader: Gpu_Shader) {
+		m := &g.makers[shader]
+		making = &m.failed
+		m.pipeline = gpu_pipeline(g, shader)
+	})
 }
 
 // Takes `shader`'s pipeline from its maker, waiting for it. One that could not
 // be made is left nil: gpu_use tries again, and says so.
 @(private)
 gpu_made :: proc(g: ^Gpu, shader: Gpu_Shader) {
-	for &m in g.makers do if m.thread != nil && m.shader == shader {
-		thread.destroy(m.thread) // (joins it)
-		m.thread = nil
-		if m.failed && m.pipeline != nil do wgpu.RenderPipelineRelease(m.pipeline)
-		g.pipelines[shader] = m.pipeline if !m.failed else nil
-		m = {}
-	}
+	m := &g.makers[shader]
+	if m.thread == nil do return
+	thread.destroy(m.thread) // (joins it)
+	if m.failed && m.pipeline != nil do wgpu.RenderPipelineRelease(m.pipeline)
+	g.pipelines[shader] = m.pipeline if !m.failed else nil
+	m^ = {}
 }
 
 // Starts the GPU: on `first` (gpu_first_instance; made here when it has no
