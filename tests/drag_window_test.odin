@@ -7,6 +7,7 @@ import "core:log"
 import "core:os"
 import "core:strings"
 import "core:sync"
+@(require) import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -39,7 +40,22 @@ start :: proc "contextless" () {
 Dm :: enum {Click, Give_Up}
 
 @(private = "file")
+stage: string = "before its window"
+
+// Ends the app at once: a usual exit can wait for what its first thread is stuck in.
+@(private = "file")
+leave :: proc(code: int) {
+	when ODIN_OS == .Darwin do posix._exit(i32(code))
+	else do os.exit(code)
+}
+
+@(private = "file")
 drag_app :: proc() {
+	thread.run(proc() {
+		time.sleep(40 * time.Second)
+		fmt.println("stuck", stage)
+		leave(3)
+	})
 	ui, err := sk.try_create({title = "Drags", size = {300, 200}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, gpu = .Off, titlebar = .System})
 	if ui == nil {
 		fmt.println("no window:", err)
@@ -51,7 +67,9 @@ drag_app :: proc() {
 	sk.mount(ui, sk.input(id = "in"))
 	sk.mount(ui, sk.button("OK", Dm.Click, id = "ok"))
 	sk.set_draggable(ui, sk.find(ui, "a"), true)
-	_ = sk.wait(ui) // on screen
+	stage = "before it was on screen"
+	_ = sk.wait(ui)
+	stage = "in a drag"
 	x, y: i32
 	_ = SDL.GetWindowPosition(ui.window.os.handle, &x, &y)
 	at := [2]f32{f32(x), f32(y)}
@@ -78,8 +96,8 @@ drag_app :: proc() {
 		hand(.Up, at + {100, 150})
 		// A release that got lost leaves the system's drag going, and the app in it.
 		time.sleep(5 * time.Second)
-		fmt.println("stuck")
-		os.exit(3)
+		fmt.println("stuck", stage)
+		leave(3)
 	})
 	sk.after(ui, 20_000, Dm.Give_Up)
 	exe, _ := os.get_executable_path(context.temp_allocator)
@@ -115,7 +133,7 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	sync.guard(&screen_lock)
 	state, out, said, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
 	if err == nil && state.exit_code == 3 {
-		log.warnf("the mouse was not the test's alone, once more after:\n%s", string(out))
+		log.warnf("the app got stuck (the mouse may not have been the test's alone), once more after:\n%s", string(out))
 		hand(.Up, {1, 1})
 		state, out, said, err = os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
 	}

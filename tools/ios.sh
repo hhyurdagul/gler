@@ -96,7 +96,7 @@ fi
 # An Odin root for iOS: links into the real one, with the C libraries its vendor
 # packages link built for iOS, and wgpu-native's own build in the Mac's place.
 root=$work/odin-root-$sdk
-stamp="$(odin version) $odin_root $WGPU $(xcrun --sdk $sdk --show-sdk-version) $(cksum "$odin_root/vendor/kb_text_shape/src/kb_text_shape.h" "$odin_root/vendor/stb/src/stb_truetype.h" | cut -d' ' -f1,2 | tr '\n' ' ')"
+stamp="$(cksum <"$0") $(odin version) $odin_root $WGPU $(xcrun --sdk $sdk --show-sdk-version) $(cksum "$odin_root/vendor/kb_text_shape/src/kb_text_shape.h" "$odin_root/vendor/stb/src/stb_truetype.h" | cut -d' ' -f1,2 | tr '\n' ' ')"
 if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
 	rm -rf "$root"
 	lib=vendor/wgpu/lib/wgpu-macos-aarch64-release/lib
@@ -107,8 +107,12 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
 	for f in thread/thread_name_darwin sys/posix/spawn; do
 		sed 's/"system:System.framework"/"system:System"/' "$odin_root/core/$f.odin" >"$root/core/$f.odin"
 	done
+	# SDL's framework as a file: a Mac's own SDL (Homebrew's) would be found before it.
+	mkdir -p "$root/vendor/sdl3"
+	ln -s "$framework/SDL3" "$root/vendor/sdl3/libSDL3.dylib"
+	sed 's/"system:SDL3"/"libSDL3.dylib"/' "$odin_root/vendor/sdl3/sdl3__foreign.odin" >"$root/vendor/sdl3/sdl3__foreign.odin"
 	sed '/^#+build/d' "$odin_root/core/debug/trace/trace_other.odin" >"$root/core/debug/trace/trace_darwin.odin"
-	for d in . core core/debug core/debug/trace core/thread core/sys core/sys/posix vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
+	for d in . core core/debug core/debug/trace core/thread core/sys core/sys/posix vendor vendor/sdl3 vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
 		for f in "$odin_root/$d"/*; do [ -e "$root/$d/${f##*/}" ] || ln -s "$f" "$root/$d/"; done
 	done
 	cp "$wgpu_dir/lib/libwgpu_native.a" "$root/$lib/"
@@ -123,9 +127,6 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
 	xcrun -sdk $sdk ar rcs "$root/vendor/miniaudio/lib/darwin/miniaudio.a" "$root/c.o"
 	echo "$stamp" >"$root/stamp"
 fi
-# (vendor:sdl3 links a library "SDL3": the framework's own.)
-mkdir -p "$work/$sdk"
-ln -sf "$framework/SDL3" "$work/$sdk/libSDL3.dylib"
 trap - EXIT # (from here on the lock is another script's)
 rmdir "$lock"
 
@@ -134,7 +135,7 @@ mkdir -p "$out/Frameworks"
 flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
 ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" "${more[@]+"${more[@]}"}" \
-	-extra-linker-flags:"-L$work/$sdk -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
+	-extra-linker-flags:"-Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
 rm -rf "$out/$base.dSYM"
 # It begins at skald_start, which starts UIKit (skald/ios.odin), not at `main`
 # as the compiler links it: LC_MAIN's entryoff, from the start of __TEXT.
