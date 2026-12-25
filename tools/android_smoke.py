@@ -167,8 +167,10 @@ class App:
         self.wait(lambda: self.ctl('screenshot shot').get('ok'), 'no screenshot')  # in the app's own directory
         meant = adb('exec-out', 'run-as', self.id, 'cat', 'files/screenshots/shot.png', binary=True)
         data = adb('exec-out', 'screencap', binary=True)  # width, height, format (and color space), RGBA
-        w, h = struct.unpack('<II', data[:8])
+        w, h = struct.unpack('<II', data[:8].ljust(8, b'\0'))
         start = len(data) - w * h * 4
+        if start not in (12, 16):  # (the connection was lost on the way)
+            return f'the picture of the screen, {w}x{h}, came in {len(data)} bytes'
 
         def px(x, y):
             at = start + (y * w + x) * 4
