@@ -5,6 +5,8 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+import "core:os"
+import "core:strings"
 import "core:sys/android"
 import "core:sys/posix"
 import SDL "vendor:sdl3"
@@ -20,6 +22,16 @@ import SDL "vendor:sdl3"
 sdl_main :: proc "c" (argc: i32, argv: [^]cstring) -> i32 {
 	context = runtime.default_context()
 	android.redirect_stdio_to_logcat("skald")
+	// A home for the app's files, its own directory, as every other system has
+	// one; what programs find their data and caches by starts from it.
+	if home := SDL.GetAndroidInternalStoragePath(); home != nil {
+		_ = os.set_env("HOME", string(home))
+		_ = os.set_working_directory(string(home))
+	}
+	if cache := SDL.GetAndroidCachePath(); cache != nil {
+		_ = os.set_env("TMPDIR", string(cache))
+		_ = os.set_env("XDG_CACHE_HOME", string(cache))
+	}
 	intrinsics.__entry_point()
 	return 0
 }
@@ -90,4 +102,21 @@ android_control_open :: proc(ui: ^UI, name: string) -> bool {
 	s^ = {active = true, fd = fd, lock = {-1}, path = clone(name, ui.allocator), clients = make([dynamic]Client, ui.allocator)}
 	fmt.printfln("skald: adb forward localfilesystem:PATH localabstract:%s, then ctl --control PATH", name)
 	return true
+}
+
+// A file the user picked (`pick_files`) has an address
+// (content://...), not a path: the program it is from hands it over.
+@(private)
+android_read :: proc(name: string, allocator: runtime.Allocator) -> ([]byte, string) {
+	size: uint
+	data := SDL.LoadFile(strings.clone_to_cstring(name, context.temp_allocator), &size)
+	if data == nil do return nil, fmt.tprintf("cannot read %s: %s", name, SDL.GetError())
+	defer SDL.free(data)
+	return clone_slice(([^]byte)(data)[:size], allocator), ""
+}
+
+@(private)
+android_write :: proc(name: string, data: []byte) -> string {
+	if !SDL.SaveFile(strings.clone_to_cstring(name, context.temp_allocator), raw_data(data), len(data)) do return fmt.tprintf("cannot write %s: %s", name, SDL.GetError())
+	return ""
 }

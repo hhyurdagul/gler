@@ -13,6 +13,7 @@
 #                    with a debug key made in build/android
 #   --debug          not optimized, with stylesheet hot reload's code and symbols
 #   --install        installs it on the device or emulator that is connected and starts it
+#   -- FLAGS...      more flags for `odin build` (-collection:kit=../kit)
 #
 # `nix develop .#android` has what it needs; without Nix (docs/ANDROID.md): a JDK,
 # zip, and in the environment ANDROID_HOME (the SDK, with build-tools, a platform
@@ -25,6 +26,7 @@ die() { echo "android.sh: $*" >&2; exit 1; }
 
 [ $# -gt 0 ] || usage 2
 app='' out='' id='' name='' icon='' abis=arm64-v8a version=1.0 code=1 manifest='' keystore='' debug='' install=''
+more=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--out) out=$2; shift ;;
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
 	--debug) debug=1 ;;
 	--install) install=1 ;;
 	-h | --help) usage ;;
+	--) shift; more=("$@"); break ;;
 	-*) die "unknown option $1 (--help lists them)" ;;
 	*) [ -z "$app" ] || die "one app at a time: $app, $1"; app=$1 ;;
 	esac
@@ -116,7 +119,7 @@ for abi in ${abis//,/ }; do
 	root=$(root_for "$abi" "$arch")
 	# (The linker must keep what the system calls by name: SDL_main and Java's.)
 	ODIN_ROOT=$root odin build "$app" -target:$target -subtarget:android -minimum-os-version:$MIN -build-mode:shared \
-		-out:"$dir/libmain-$abi.so" "${flags[@]}" -extra-linker-flags:"-L$sdl -Wl,--gc-sections -Wl,-z,max-page-size=16384 -llog -landroid"
+		-out:"$dir/libmain-$abi.so" "${flags[@]}" "${more[@]+"${more[@]}"}" -extra-linker-flags:"-L$sdl -Wl,--gc-sections -Wl,-z,max-page-size=16384 -llog -landroid"
 	"$llvm/llvm-strip" -o "$lib/libmain.so" "$dir/libmain-$abi.so"
 	"$llvm/llvm-strip" -o "$lib/libSDL3.so" "$sdl/libSDL3.so"
 done

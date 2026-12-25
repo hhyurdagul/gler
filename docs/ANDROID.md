@@ -7,6 +7,7 @@ from the same code as on a desktop. `tools/android.sh` makes its package:
 nix develop .#android                       # Google's SDK and NDK (you accept their license by using it), a JDK
 tools/android.sh ~/my-app --name "My app" --id com.example.app --icon icon.png
 tools/android.sh ~/my-app --debug --install # a build to try, on the phone that is plugged in
+tools/android.sh app -- -collection:kit=../kit   # after --, flags for odin build
 make android                                # the examples: build/android/*.apk
 make android-smoke                          # and tries them, on a device or (nix develop .#android-ci) an emulator
 ```
@@ -36,8 +37,12 @@ yes to the question it asks. `adb devices` lists it.
 - In the background the app sleeps: no frames, no timers, and its GPU memory is
   given back. It may be ended there without a word, so save when things change.
 - What the app prints is in the phone's log: `adb logcat -s skald`.
-- Files: `os.get_env("HOME")` means nothing there. SDL's `GetPrefPath` is the app's
-  own directory, and `open_file` shows the system's dialog.
+- Files: `HOME` and the working directory are the app's own directory, `TMPDIR` its
+  cache. What the user picks (`pick_files`, `pick_save_file`) has an address
+  (`content://...`) instead of a path: `read_file` and `write_file` take it. The
+  system has no dialog for a folder. (`os.make_directory_all` fails there: it looks
+  into every parent from `/` down, which an app may not. Make the last ones with
+  `os.make_directory`.)
 - Not there yet: a screen reader (TalkBack) hears nothing of the app, and nothing
   can be dragged out of it.
 

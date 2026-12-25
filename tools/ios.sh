@@ -12,6 +12,7 @@
 #   --profile FILE   and the provisioning profile that goes with it
 #   --debug          not optimized, with stylesheet hot reload's code and symbols; in the
 #                    simulator it answers ctl (launch it with --control PATH)
+#   -- FLAGS...      more flags for `odin build` (-collection:kit=../kit)
 #
 # Needs Xcode, Odin prepared by tools/setup_odin.sh (ODIN_ROOT), and what it
 # downloads itself into build/ios: SDL's and wgpu-native's iOS libraries.
@@ -22,6 +23,7 @@ die() { echo "ios.sh: $*" >&2; exit 1; }
 
 [ $# -gt 0 ] || usage 2
 app='' out='' id='' name='' icon='' version=1.0 code=1 device='' sign=- profile='' debug=''
+more=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--out) out=$2; shift ;;
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
 	--profile) profile=$2; shift ;;
 	--debug) debug=1 ;;
 	-h | --help) usage ;;
+	--) shift; more=("$@"); break ;;
 	-*) die "unknown option $1 (--help lists them)" ;;
 	*) [ -z "$app" ] || die "one app at a time: $app, $1"; app=$1 ;;
 	esac
@@ -112,7 +115,7 @@ mkdir -p "$out/Frameworks"
 flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
 # The executable begins where UIKit is started (skald/ios.odin).
-ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" \
+ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" "${more[@]+"${more[@]}"}" \
 	-extra-linker-flags:"-L$work/$sdk -Wl,-e,_skald_start -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
 rm -rf "$out/$base.dSYM"
 [ -n "$debug" ] || xcrun strip -x "$out/$base"

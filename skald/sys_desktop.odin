@@ -19,6 +19,7 @@ Sys_File :: ^os.File
 
 @(private)
 sys_read_file :: proc(path: string, allocator := context.allocator) -> ([]byte, string) {
+	when ODIN_PLATFORM_SUBTARGET == .Android do if strings.has_prefix(path, "content://") do return android_read(path, allocator)
 	data, err := os.read_entire_file(path, allocator)
 	if err != nil do return nil, fmt.tprintf("cannot read %s: %v", path, err)
 	return data, ""
@@ -26,14 +27,19 @@ sys_read_file :: proc(path: string, allocator := context.allocator) -> ([]byte, 
 
 @(private)
 sys_write_file :: proc(path: string, data: []byte) -> string {
+	when ODIN_PLATFORM_SUBTARGET == .Android do if strings.has_prefix(path, "content://") do return android_write(path, data)
 	if err := os.write_entire_file(path, data); err != nil do return fmt.tprintf("cannot write %s: %v", path, err)
 	return ""
 }
 
-// Creates `dir` and its parents.
+// Creates `dir` and those of its parents that are not there. (From the last one
+// up: os.make_directory_all goes down from the root, which an Android app may not
+// look into.)
 @(private)
 sys_make_dirs :: proc(dir: string) {
-	if dir != "" && dir != "." do os.make_directory_all(dir)
+	if dir == "" || dir == "." || os.is_directory(dir) do return
+	if up := os.dir(dir); up != dir do sys_make_dirs(up)
+	_ = os.make_directory(dir)
 }
 
 @(private)
