@@ -461,6 +461,12 @@ record_aux :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	}
 }
 
+// The press going on is not to be recorded.
+@(private)
+record_forget_press :: proc(ui: ^UI) {
+	when SKALD_TOOLING do if r := live_recording(ui); r != nil do r.pressing = false
+}
+
 // A press that ended without a release (pointer_cancel): a drag is recorded
 // as one (it moved things), a press that did not move as nothing.
 @(private)

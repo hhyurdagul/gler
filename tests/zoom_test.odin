@@ -135,7 +135,7 @@ zoom_command :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(sk.run_failure(ui), "usage: zoom"), sk.run_failure(ui))
 }
 
-// SDL's events of a touchpad's pinch (the bindings have none): on Wayland and
+// SDL's events of a touchpad's pinch: on Wayland and
 // X11 they tell the scale since the pinch began.
 @(test)
 sdl_pinch_events_zoom :: proc(t: ^testing.T) {
@@ -154,10 +154,9 @@ sdl_pinch_events_zoom :: proc(t: ^testing.T) {
 	}
 	turn(ui, &zoom)
 	for _ in 0 ..< 2 {
-		for step in ([]struct {type: u32, scale: f32}{{0x710, 0}, {0x711, 1.5}, {0x711, 2}, {0x712, 0}}) {
-			e: SDL.Event
-			raw := (^struct {type, reserved: u32, time: u64, scale: f32, window: SDL.WindowID})(&e)
-			raw.type, raw.scale, raw.window = step.type, step.scale, SDL.GetWindowID(ui.window.os.handle)
+		for step in ([]struct {type: SDL.EventType, scale: f32}{{.PINCH_BEGIN, 0}, {.PINCH_UPDATE, 1.5}, {.PINCH_UPDATE, 2}, {.PINCH_END, 0}}) {
+			e := SDL.Event{pinch = {scale = step.scale, windowID = SDL.GetWindowID(ui.window.os.handle)}}
+			e.type = step.type
 			_ = SDL.PushEvent(&e)
 		}
 	}

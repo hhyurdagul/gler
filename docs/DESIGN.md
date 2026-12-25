@@ -1079,7 +1079,8 @@ been run.
   image)`, and the system has the mouse from there until `Drag_End` (`dropped`:
   something took it). Always a copy. SDL has no drags, so each system has a file:
   Wayland (`drag_wayland_linux.odin`: a data source, started with the press's
-  serial from a `wl_pointer` of our own; files go without the text beside them,
+  serial from a `wl_pointer` of our own; a drop on the app's own windows is taken
+  from our data device, the only one GNOME tells, not from SDL's; files go without the text beside them,
   which SDL's receiving end mixes up), X11 (`drag_x11_linux.odin`: XDND on a
   connection of its own, without a picture; data up to the server's largest
   request, 16 MB), Windows (`drag_windows.odin`: `SHDoDragDrop`, a loop of OLE's

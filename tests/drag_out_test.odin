@@ -102,3 +102,21 @@ nothing_drags_unasked :: proc(t: ^testing.T) {
 	sk.set_draggable(ui, n, false)
 	testing.expect(t, drag(ui, n) != "")
 }
+
+// A flick is over before the app answers: a drag to nowhere, no error to show.
+@(test)
+a_flick_drags_to_nowhere :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.text("some words to drag"))
+	sk.set_draggable(ui, n, true)
+	r := sk.rect(ui, n)
+	sk.pointer_down(ui, {r.x + 1, r.y + 5})
+	ui.drag_out.simulated = false // (as in a window)
+	sk.pointer_move(ui, {r.x + 60, r.y + 5})
+	sk.pointer_up(ui, {r.x + 60, r.y + 5})
+	testing.expect_value(t, sk.start_drag(ui, "x"), "")
+	last := ui.events[len(ui.events) - 1]
+	testing.expect(t, last.kind == .Drag_End && !last.dropped)
+	testing.expect(t, sk.start_drag(ui, "x") != "")
+}

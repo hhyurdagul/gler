@@ -161,12 +161,19 @@ word_list_breaks :: proc(ui: ^UI, text: string, tb: ^Text_Breaks) {
 	flush(ui, script, runes[:], starts[:], tb)
 }
 
-// Whether a word of a list ends at `p` of `text`, between two of its letters.
+// Whether a word of a list ends at `p` of `text`, between two of its letters
+// (`line`: word_list_line).
 @(private)
-word_list_edge :: proc(ui: ^UI, text: string, p: int) -> bool {
-	if len(ui.word_lists) == 0 || p <= 0 || p >= len(text) do return false
+word_list_edge :: proc(line: []bool, text: string, p: int) -> bool {
+	if len(line) == 0 || p <= 0 || p >= len(text) || !line[p] do return false
 	r, _ := utf8.decode_rune_in_string(text[p:])
-	return spaceless(r) != .None && text_breaks(ui, text).line[p]
+	return spaceless(r) != .None
+}
+
+// `word_list_edge`'s `line` for `text`: where its lines may break; nil without lists.
+@(private)
+word_list_line :: proc(ui: ^UI, text: string) -> []bool {
+	return text_breaks(ui, text).line if len(ui.word_lists) > 0 else nil
 }
 
 // --- ICU's algorithm ---

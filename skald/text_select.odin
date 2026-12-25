@@ -159,7 +159,7 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 			ui.nodes[i].anchor, ui.nodes[i].caret = 0, i32(len(content_text(ui, i)))
 			return
 		}
-		anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos))
+		anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos, ui.press_clicks >= 2))
 		if anchor == ui.nodes[i].anchor && caret == ui.nodes[i].caret do return
 		ui.nodes[i].anchor, ui.nodes[i].caret = anchor, caret
 		ui.dirty += {.Paint}
@@ -178,7 +178,7 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		at = len(content_text(ui, j)) if text_before(ui, i, j) else 0
 	case !over && below: at = len(content_text(ui, j)) // past its last line: all of it
 	case !over && above: at = 0
-	case:                at = offset_at(ui, j, pos)
+	case:                at = offset_at(ui, j, pos, ui.press_clicks >= 2)
 	}
 	if ui.press_clicks >= 2 {
 		// By words, or texts: those the ends are in, whole.

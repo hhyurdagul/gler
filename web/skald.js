@@ -939,11 +939,11 @@ async function runSkald(wasm, options = {}) {
 		skald: {
 			skald_drag_data: (text, textLen, png, pngLen, picture, w, h, x, y, scale) => {
 				const t = dragTransfer;
-				if (!t) return;
+				if (!t) return false;
 				t.effectAllowed = "copy";
 				if (textLen) t.setData("text/plain", mem.loadString(text, textLen));
 				if (pngLen) t.items.add(new File([mem.loadBytes(png, pngLen).slice()], "image.png", { type: "image/png" }));
-				if (!w || !h) return;
+				if (!w || !h) return true;
 				const c = document.createElement("canvas");
 				c.width = w;
 				c.height = h;
@@ -953,6 +953,7 @@ async function runSkald(wasm, options = {}) {
 				document.body.append(c);
 				t.setDragImage(c, x / scale, y / scale);
 				setTimeout(() => c.remove());
+				return true;
 			},
 			skald_clipboard_write: (ptr, len) => {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});

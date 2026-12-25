@@ -11,6 +11,10 @@ import SDL "vendor:sdl3"
 // implicit grab, whose serial comes with the pointer's button event. SDL has a
 // wl_pointer of its own and does not tell the serial, so this makes another on
 // the same seat, with an event queue of its own (as window_shm_linux.odin).
+//
+// Its data device is the client's newest, the only one some compositors (GNOME's,
+// Weston) tell of a drag over the client's own windows: so those drops are taken
+// here, with the data at hand, and SDL's events of the same drag are left out.
 
 @(private)
 Drag_Wayland :: struct {
@@ -24,10 +28,14 @@ Drag_Wayland :: struct {
 	seat:         rawptr,
 	pointer:      rawptr,
 	manager:      rawptr,
-	serial:       u32, // of the last button press
+	serial:       u32, // of the last press of the left button
+	down:         bool, // it still is
 	source:       rawptr,
 	device:       rawptr,
-	offers:       [dynamic]rawptr, // what the drag offers this very window, on this queue: SDL has its own
+	offers:       [dynamic]rawptr, // what the drag offers the app's own windows, on this queue: SDL has its own
+	surface:      rawptr, // atomic: the window of the app it is over
+	at:           [2]i32, // atomic: ...and where, 24.8
+	own_drop:     bool,   // it was dropped there
 	icon:         rawptr, // wl_surface
 	icon_buffer:  rawptr,
 }
@@ -42,11 +50,11 @@ listeners := struct {
 	callback: [1]rawptr,
 } {
 	registry = {rawptr(on_global), rawptr(on_nothing)},
-	seat     = {rawptr(on_nothing), rawptr(on_nothing)},
+	seat     = {rawptr(on_capabilities), rawptr(on_nothing)},
 	pointer  = {rawptr(on_nothing), rawptr(on_nothing), rawptr(on_nothing), rawptr(on_button), rawptr(on_nothing)},
 	source   = {rawptr(on_nothing), rawptr(on_send), rawptr(on_cancelled), rawptr(on_nothing), rawptr(on_finished), rawptr(on_nothing)},
-	device   = {rawptr(on_offer), rawptr(on_nothing), rawptr(on_nothing), rawptr(on_nothing), rawptr(on_nothing), rawptr(on_nothing)},
-	callback = {rawptr(on_nothing)},
+	device   = {rawptr(on_offer), rawptr(on_enter), rawptr(on_leave), rawptr(on_motion), rawptr(on_drop), rawptr(on_nothing)},
+	callback = {rawptr(on_woken)},
 }
 
 @(private = "file")
@@ -61,7 +69,7 @@ on_nothing :: proc "c" (data, proxy: rawptr) {}
 
 @(private = "file")
 on_global :: proc "c" (data, registry: rawptr, name: u32, interface: cstring, version: u32) {
-	d := (^Drag_Wayland)(data)
+	d := &(^Drag_Window)(data).wl
 	bind :: proc "contextless" (d: ^Drag_Wayland, registry: rawptr, name: u32, interface: cstring, version: u32, makes: ^Wl_Interface) -> rawptr {
 		return request(d, registry, 0, {{u = name}, {s = interface}, {u = version}, {}}, makes, version)
 	}
@@ -75,13 +83,75 @@ on_global :: proc "c" (data, registry: rawptr, name: u32, interface: cstring, ve
 
 @(private = "file")
 on_button :: proc "c" (data, pointer: rawptr, serial, time, button, state: u32) {
-	if state == 1 do (^Drag_Wayland)(data).serial = serial
+	LEFT :: 0x110
+	if button != LEFT do return
+	d := &(^Drag_Window)(data).wl
+	d.down = state == 1
+	if d.down do d.serial = serial
+	// (A drag has the button for itself. The compositor did not begin this one,
+	// some without a word: the button was up by then.)
+	else if d.source != nil do intrinsics.atomic_store(&(^Drag_Window)(data).over, true)
+}
+
+// A seat has a pointer while a mouse is there; asking for one before ends the app.
+@(private = "file")
+on_capabilities :: proc "c" (data, seat: rawptr, has: u32) {
+	POINTER :: 1
+	d := &(^Drag_Window)(data).wl
+	if has & POINTER != 0 && d.pointer == nil {
+		d.pointer = request(d, seat, 0, {{}}, d.wl.pointer_interface)
+		d.wl.proxy_add_listener(d.pointer, raw_data(listeners.pointer[:]), data)
+	} else if has & POINTER == 0 && d.pointer != nil {
+		d.wl.proxy_destroy(d.pointer)
+		d.pointer, d.down = nil, false
+	}
 }
 
 @(private = "file")
 on_offer :: proc "c" (data, device, offer: rawptr) {
 	context = runtime.default_context()
-	append(&(^Drag_Wayland)(data).offers, offer)
+	append(&(^Drag_Window)(data).wl.offers, offer)
+}
+
+@(private = "file")
+on_enter :: proc "c" (data, device: rawptr, serial: u32, surface: rawptr, x, y: i32, offer: rawptr) {
+	context = runtime.default_context()
+	defer free_all(context.temp_allocator)
+	d := &(^Drag_Window)(data).wl
+	if offer != nil do for type in drag_types(&(^Drag_Window)(data).data)[:1] {
+		request(d, offer, 0, {{u = serial}, {s = type}}) // accept
+		request(d, offer, 4, {{u = 1}, {u = 1}}) // set_actions: copy
+		d.wl.display_flush(d.display)
+	}
+	over_own(data, surface, x, y)
+}
+
+@(private = "file")
+on_motion :: proc "c" (data, device: rawptr, time: u32, x, y: i32) {
+	over_own(data, intrinsics.atomic_load(&(^Drag_Window)(data).wl.surface), x, y)
+}
+
+@(private = "file")
+on_leave :: proc "c" (data, device: rawptr) {
+	over_own(data, nil, 0, 0)
+}
+
+@(private = "file")
+over_own :: proc "c" (data, surface: rawptr, x, y: i32) {
+	context = runtime.default_context()
+	drag := (^Drag_Window)(data)
+	if drag.wl.own_drop do return // (it leaves after the drop)
+	intrinsics.atomic_store(&drag.wl.at.x, x)
+	intrinsics.atomic_store(&drag.wl.at.y, y)
+	intrinsics.atomic_store(&drag.wl.surface, surface)
+	window_wake(drag.ui.main)
+}
+
+@(private = "file")
+on_drop :: proc "c" (data, device: rawptr) {
+	drag := (^Drag_Window)(data)
+	drag.wl.own_drop, drag.dropped = true, true
+	intrinsics.atomic_store(&drag.over, true)
 }
 
 @(private = "file")
@@ -89,9 +159,17 @@ on_send :: proc "c" (data, source: rawptr, type: cstring, fd: i32) {
 	context = runtime.default_context()
 	defer free_all(context.temp_allocator)
 	defer linux.close(linux.Fd(fd))
+	// (Who asks may stop reading; the window can still close then.)
+	flags, _ := linux.fcntl_getfl(linux.Fd(fd), .GETFL)
+	_ = linux.fcntl_setfl(linux.Fd(fd), .SETFL, flags + {.NONBLOCK})
 	bytes, _ := drag_bytes(&(^Drag_Window)(data).data, string(type))
-	for len(bytes) > 0 {
+	for len(bytes) > 0 && !intrinsics.atomic_load(&(^Drag_Window)(data).over) {
 		n, err := linux.write(linux.Fd(fd), bytes)
+		if err == .EAGAIN {
+			polled := [1]linux.Poll_Fd{{fd = linux.Fd(fd), events = {.OUT}}}
+			_, _ = linux.poll(polled[:], 100)
+			continue
+		}
 		if err == .EINTR do continue
 		if err != nil || n <= 0 do return
 		bytes = bytes[n:]
@@ -110,11 +188,16 @@ on_finished :: proc "c" (data, source: rawptr) {
 	intrinsics.atomic_store(&d.over, true)
 }
 
+@(private = "file")
+on_woken :: proc "c" (data, callback: rawptr, serial: u32) {
+	(^Drag_Window)(data).wl.wl.proxy_destroy(callback)
+}
+
 @(private)
 wayland_drag_watch :: proc(ui: ^UI) {
 	d := &ui.window.os.drag.wl
 	if d.tried {
-		if d.ready do d.wl.display_dispatch_queue_pending(d.display, d.queue)
+		if d.ready && d.wl.display_dispatch_queue_pending(d.display, d.queue) > 0 do d.wl.display_flush(d.display)
 		return
 	}
 	d.tried = true
@@ -128,13 +211,12 @@ wayland_drag_watch :: proc(ui: ^UI) {
 	registry := request(d, display, 1, {{}}, d.wl.registry_interface)
 	d.wl.proxy_wrapper_destroy(display)
 	if registry == nil do return
-	d.wl.proxy_add_listener(registry, raw_data(listeners.registry[:]), d)
+	d.wl.proxy_add_listener(registry, raw_data(listeners.registry[:]), &ui.window.os.drag)
 	d.wl.display_roundtrip_queue(d.display, d.queue)
 	d.wl.proxy_destroy(registry)
 	if d.seat == nil || d.manager == nil do return
-	d.wl.proxy_add_listener(d.seat, raw_data(listeners.seat[:]), d)
-	d.pointer = request(d, d.seat, 0, {{}}, d.wl.pointer_interface)
-	d.wl.proxy_add_listener(d.pointer, raw_data(listeners.pointer[:]), d)
+	d.wl.proxy_add_listener(d.seat, raw_data(listeners.seat[:]), &ui.window.os.drag)
+	d.wl.display_roundtrip_queue(d.display, d.queue) // (whether it has a pointer)
 	d.wl.display_flush(d.display)
 	d.ready = true
 }
@@ -146,6 +228,8 @@ wayland_drag_begin :: proc(ui: ^UI, drag: ^Drag_Window) -> string {
 	if !d.ready || surface == nil do return "the desktop has no dragging between programs"
 	d.wl.display_dispatch_queue_pending(d.display, d.queue)
 	if d.serial == 0 do return "no press to start from"
+	if !d.down do return DRAG_RELEASED
+	intrinsics.atomic_store(&d.surface, nil)
 	d.source = request(d, d.manager, 0, {{}}, d.wl.data_source_interface)
 	d.wl.proxy_add_listener(d.source, raw_data(listeners.source[:]), drag)
 	for type in drag_types(&drag.data) {
@@ -156,7 +240,7 @@ wayland_drag_begin :: proc(ui: ^UI, drag: ^Drag_Window) -> string {
 	}
 	request(d, d.source, 2, {{u = 1}}) // set_actions: copy
 	d.device = request(d, d.manager, 1, {{}, {o = d.seat}}, d.wl.data_device_interface)
-	d.wl.proxy_add_listener(d.device, raw_data(listeners.device[:]), d)
+	d.wl.proxy_add_listener(d.device, raw_data(listeners.device[:]), drag)
 	at, size := icon_make(ui, d)
 	request(d, d.device, 0, {{o = d.source}, {o = surface}, {o = d.icon}, {u = d.serial}}) // start_drag
 	if d.icon != nil {
@@ -213,7 +297,7 @@ wayland_drag_wake :: proc(drag: ^Drag_Window) {
 	d.wl.proxy_set_queue(display, d.queue)
 	callback := request(d, display, 0, {{}}, d.wl.callback_interface) // sync
 	d.wl.proxy_wrapper_destroy(display)
-	d.wl.proxy_add_listener(callback, raw_data(listeners.callback[:]), nil) // (a few bytes, once, as the window goes)
+	d.wl.proxy_add_listener(callback, raw_data(listeners.callback[:]), drag)
 	d.wl.display_flush(d.display)
 }
 
@@ -232,9 +316,39 @@ wayland_drag_end :: proc(drag: ^Drag_Window) {
 	d.wl.display_flush(d.display)
 }
 
+// What a drag did over the app's own windows since: the pointer goes along, and
+// a drop there is made. (On the main thread, in its loop.)
+@(private)
+wayland_drag_own :: proc(ui: ^UI) {
+	drag := &ui.window.os.drag
+	d := &drag.wl
+	dropped := intrinsics.atomic_load(&drag.over)
+	if drag.thread == nil || (dropped && !d.own_drop) do return
+	surface := intrinsics.atomic_load(&d.surface)
+	if surface == nil && !dropped do return
+	at := [2]f32{f32(intrinsics.atomic_load(&d.at.x)), f32(intrinsics.atomic_load(&d.at.y))} / 256
+	to: ^UI
+	for w in ui.main.windows {
+		if is_window_open(w) && SDL.GetPointerProperty(SDL.GetWindowProperties(w.window.os.handle), SDL.PROP_WINDOW_WAYLAND_SURFACE_POINTER, nil) == surface do to = w
+	}
+	if to != nil do at = window_point(to, at.x, at.y)
+	if !dropped {
+		if to != nil do pointer_move(to, at)
+		return
+	}
+	// SDL may have been told as well: what it makes of it goes.
+	d.wl.display_roundtrip_queue(d.display, d.queue)
+	SDL.PumpEvents()
+	SDL.FlushEvents(.DROP_FILE, .DROP_POSITION)
+	drag_join(drag)
+	if to != nil do drag_out_drop_on(to, at, &ui.drag_out)
+	drag_out_ended(ui, to != nil)
+}
+
 @(private)
 wayland_drag_close :: proc(drag: ^Drag_Window) {
 	d := &drag.wl
+	if d.ready do d.wl.display_roundtrip_queue(d.display, d.queue) // (nothing is still to come: on_woken)
 	for p in ([]rawptr{d.pointer, d.seat, d.manager, d.shm, d.compositor}) do if p != nil do d.wl.proxy_destroy(p)
 	if d.queue != nil do d.wl.event_queue_destroy(d.queue)
 	if d.lib != nil do SDL.UnloadObject(d.lib)

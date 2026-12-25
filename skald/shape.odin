@@ -942,7 +942,8 @@ line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> (out, b
 		} else if mode == .Keep_All && out[p] {
 			before, _ := utf8.decode_last_rune_in_string(text[:p])
 			next, _ := utf8.decode_rune_in_string(text[p:])
-			if alnum(before) && alnum(next) do out[p] = false
+			// (Between a list's words a line may break as at a space.)
+			if alnum(before) && alnum(next) && (spaceless(before) == .None || spaceless(next) == .None) do out[p] = false
 		}
 	}
 	return

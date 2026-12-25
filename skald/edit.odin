@@ -914,7 +914,7 @@ value_changed :: proc(ui: ^UI, i: u32, was_empty: bool) {
 // window point `pos`. Text nodes with `user-select: all` select everything.
 @(private)
 select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
-	at := offset_at(ui, i, pos)
+	at := offset_at(ui, i, pos, clicks >= 2)
 	ui.caret_goal = -1
 	typing_clear(ui)
 	text := content_text(ui, i) // a paragraph's: its spans' too
@@ -938,14 +938,15 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 select_unit :: proc(ui: ^UI, i: u32, text: string, at, clicks: int) -> [2]i32 {
 	if clicks < 2 do return i32(at)
 	if clicks >= 3 || field_opts(ui, i).password do return {0, i32(len(text))}
+	edges := word_list_line(ui, text)
 	bounds := grapheme_bounds(ui, text)
 	lo, hi := at, at
 	for lo > 0 {
 		p := grapheme_before(bounds, lo)
-		if !word_grapheme(text, p) || word_list_edge(ui, text, lo) do break
+		if !word_grapheme(text, p) || word_list_edge(edges, text, lo) do break
 		lo = p
 	}
-	for hi < len(text) && word_grapheme(text, hi) && (hi == at || !word_list_edge(ui, text, hi)) do hi = grapheme_after(bounds, hi)
+	for hi < len(text) && word_grapheme(text, hi) && (hi == at || !word_list_edge(edges, text, hi)) do hi = grapheme_after(bounds, hi)
 	if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
 	return {i32(lo), i32(hi)}
 }
@@ -970,7 +971,7 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		drag_text_selection(ui, i, pos)
 		return
 	}
-	anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos))
+	anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos, ui.press_clicks >= 2))
 	if anchor == ui.nodes[i].anchor && caret == ui.nodes[i].caret do return
 	typing_clear(ui)
 	ui.nodes[i].anchor = anchor
@@ -1069,9 +1070,10 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 
 // Byte offset of the grapheme boundary in `text` (one line, shown with its
 // hyphen when `hyphen`) whose caret is nearest to `x` (from the line's
-// start).
+// start). `under`: the start of the grapheme that lies under `x` instead, when
+// that caret is at its end.
 @(private)
-nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> int {
+nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0, under := false) -> int {
 	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
@@ -1083,19 +1085,21 @@ nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, 
 		if !bounds[p] do continue
 		if d := abs(carets[p] * scale - x); d <= best_d do best, best_d = p, d // a tie: the later one
 	}
+	if p := grapheme_before(bounds, best); under && best > 0 && x > min(carets[p], carets[best]) * scale && x < max(carets[p], carets[best]) * scale do best = p
 	return min(best, len(text)) // the hyphen's far side is the line's end
 }
 
 // Byte offset in the node's text nearest to window point `window_pos`. Past
-// the end of a wrapped line it stays on that line.
+// the end of a wrapped line it stays on that line. `under`: as nearest_offset's,
+// what a double click is about.
 @(private)
-offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
+offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> int {
 	pos := to_local(ui, i, window_pos)
 	if f, vertical := frame_of(ui, i, 1); vertical do pos = vunmap(&f, pos)
 	text := field_text(ui, i)
 	at: int
 	if ui.nodes[i].kind == .Input {
-		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + node_ext(ui, i).text_scroll.x)
+		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + node_ext(ui, i).text_scroll.x, under = under)
 	} else {
 		lines, line_h := text_lines(ui, i)
 		// The lines are from the last layout; the text may have changed since
@@ -1108,8 +1112,8 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		k := 0
 		if line_h > 0 do k = clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
-		if runs := node_runs(ui, i); runs != nil do return value_offset(ui, i, max(runs_offset_at_x(ui, i, text, lines, k, runs, pos.x) - gen_shift(ui, i), 0))
-		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))
+		if runs := node_runs(ui, i); runs != nil do return value_offset(ui, i, max(runs_offset_at_x(ui, i, text, lines, k, runs, pos.x, under) - gen_shift(ui, i), 0))
+		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen, under = under), line_end_offset(text, lines, k))
 	}
 	return value_offset(ui, i, at)
 }
@@ -1120,12 +1124,12 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 // the piece under x or nearest to it; a line without content gives its
 // start. Past the end of a wrapped line it stays on that line.
 @(private)
-runs_offset_at_x :: proc(ui: ^UI, i: u32, text: string, lines: []Text_Line, k: int, runs: []Text_Run, x: f32) -> int {
+runs_offset_at_x :: proc(ui: ^UI, i: u32, text: string, lines: []Text_Line, k: int, runs: []Text_Run, x: f32, under := false) -> int {
 	l := lines[k]
 	pieces, _ := run_pieces(ui, i, text, l, runs)
 	content := content_pieces(pieces, runs)
 	at := l.start
-	if p := piece_at(ui, i, l, content, runs, x); p != nil do at = p.lo + min(nearest_offset(ui, runs[p.run].node, p.str, x - p.x, l.justify, tab_from = p.tab), p.hi - p.lo)
+	if p := piece_at(ui, i, l, content, runs, x); p != nil do at = p.lo + min(nearest_offset(ui, runs[p.run].node, p.str, x - p.x, l.justify, tab_from = p.tab, under = under), p.hi - p.lo)
 	return min(at, line_end_offset(text, lines, k))
 }
 
@@ -1495,17 +1499,18 @@ rune_start :: proc(text: string, at: int) -> int {
 // clusters (word_grapheme), so a move never ends inside a character.
 @(private)
 word_boundary :: proc(ui: ^UI, text: string, at: int, dir: int) -> int {
+	edges := word_list_line(ui, text)
 	bounds := grapheme_bounds(ui, text)
 	p := clamp(at, 0, len(text))
 	if dir < 0 {
 		for p > 0 && !word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
 		from := p
-		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) && (p == from || !word_list_edge(ui, text, p)) do p = grapheme_before(bounds, p)
+		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) && (p == from || !word_list_edge(edges, text, p)) do p = grapheme_before(bounds, p)
 		return p
 	}
 	for p < len(text) && !word_grapheme(text, p) do p = grapheme_after(bounds, p)
 	from := p
-	for p < len(text) && word_grapheme(text, p) && (p == from || !word_list_edge(ui, text, p)) do p = grapheme_after(bounds, p)
+	for p < len(text) && word_grapheme(text, p) && (p == from || !word_list_edge(edges, text, p)) do p = grapheme_after(bounds, p)
 	return p
 }
 

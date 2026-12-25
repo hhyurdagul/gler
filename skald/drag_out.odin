@@ -28,7 +28,7 @@ Drag_Out :: struct {
 	node:      Node,
 	from:      [2]f32, // where it was pressed
 	simulated: bool,   // no system behind it (no window, a command's press)
-	released:  bool,   // (simulated) the button is up, at `to`
+	released:  bool,   // the button was up before the app answered, at `to`
 	to:        [2]f32,
 	using data: Drag_Data,
 }
@@ -58,7 +58,8 @@ set_draggable :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 // several, of which the place it is dropped on takes what it can. The pointer
 // carries a picture of the node. In a browser only text and an image go to
 // other programs. Returns why it could not begin, "" when it did: a Drag_End
-// event tells how it ended.
+// event tells how it ended (also when the button was up again before this could
+// begin). Answer in the handler: a browser takes nothing later.
 @(require_results)
 start_drag :: proc(ui: ^UI, text := "", files: []string = nil, image := "") -> string {
 	d := &ui.drag_out
@@ -87,15 +88,25 @@ start_drag :: proc(ui: ^UI, text := "", files: []string = nil, image := "") -> s
 		if d.released do drag_out_drop(ui)
 		return ""
 	}
-	err := window_drag_start(ui, d)
+	err := DRAG_RELEASED if d.released else window_drag_start(ui, d)
+	if err == DRAG_RELEASED { // a flick: it was dragged, to nowhere
+		drag_out_ended(ui, false)
+		return ""
+	}
 	if err != "" {
 		drag_out_free(ui)
 		return err
 	}
-	// The button is the system's from here on.
+	// The button is the system's from here on. (Not recorded: what it does to the
+	// app is a drop.)
+	record_forget_press(ui)
 	pointer_cancel(ui)
 	return ""
 }
+
+// What window_drag_start answers when the button is no longer down.
+@(private)
+DRAG_RELEASED :: "the button was released"
 
 // The draggable node a press on `hit` drags: it, or its nearest ancestor that is
 // draggable with no other control between. 0 for none.
@@ -150,7 +161,7 @@ drag_out_release :: proc(ui: ^UI, pos: [2]f32) {
 	case .Pressed: d.phase = .None
 	case .Started, .Going:
 		if !d.simulated { // too late to begin; one that goes on is the system's
-			if d.phase == .Started do d.phase = .None
+			d.released = d.phase == .Started
 			return
 		}
 		// (The app may answer only now: a command moves and releases at once.)
@@ -163,14 +174,20 @@ drag_out_release :: proc(ui: ^UI, pos: [2]f32) {
 @(private)
 drag_out_drop :: proc(ui: ^UI) {
 	d := &ui.drag_out
+	inside := d.to.x >= 0 && d.to.y >= 0 && d.to.x < ui.size.x && d.to.y < ui.size.y
+	if inside do drag_out_drop_on(ui, d.to, d)
+	drag_out_ended(ui, inside)
+}
+
+// What is dragged is dropped at `at` of one of the app's own windows.
+@(private)
+drag_out_drop_on :: proc(ui: ^UI, at: [2]f32, d: ^Drag_Data) {
 	files := make([]User_File, len(d.files), context.temp_allocator)
 	for name, k in d.files {
 		_, size, regular := sys_stat(name)
 		files[k] = {name = name, size = int(size) if regular else -1}
 	}
-	inside := d.to.x >= 0 && d.to.y >= 0 && d.to.x < ui.size.x && d.to.y < ui.size.y
-	if inside do pointer_drop(ui, d.to, files, d.text)
-	drag_out_ended(ui, inside)
+	pointer_drop(ui, at, files, d.text)
 }
 
 // The drag is over: `dropped` somewhere that took it, or not.

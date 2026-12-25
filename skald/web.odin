@@ -49,7 +49,7 @@ foreign skald_js {
 	// What a drag that begins now (the page's dragstart) carries: text, a PNG,
 	// and the picture under the pointer (w x h px RGBA; the
 	// pointer at x, y in it, `scale` px to a CSS px).
-	skald_drag_data :: proc(text: string, png: []byte, picture: rawptr, w, h, x, y: i32, scale: f64) ---
+	skald_drag_data :: proc(text: string, png: []byte, picture: rawptr, w, h, x, y: i32, scale: f64) -> bool ---
 	// navigator.clipboard.writeText
 	skald_clipboard_write :: proc(text: string) ---
 	// matchMedia results as bits (see web_sync_media), read when one of the
@@ -773,7 +773,7 @@ window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 	scale := ui.window.scale
 	pic, at := drag_picture(ui, scale)
 	for &p in pic.pixels do p = raster.unpremultiply(p)
-	skald_drag_data(out.text, out.png, raw_data(pic.pixels), i32(pic.w), i32(pic.h), i32(at.x), i32(at.y), f64(scale))
+	if !skald_drag_data(out.text, out.png, raw_data(pic.pixels), i32(pic.w), i32(pic.h), i32(at.x), i32(at.y), f64(scale)) do return "a browser takes what is dragged only while the Drag_Start event is handled"
 	return ""
 }
 

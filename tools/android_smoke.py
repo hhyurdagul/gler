@@ -10,6 +10,7 @@ shell) and stops it after.
 
 import json
 import os
+import shutil
 import re
 import socket
 import struct
@@ -24,7 +25,10 @@ ADB = [os.path.join(os.environ['ANDROID_HOME'], 'platform-tools', 'adb')]
 
 
 def adb(*args, binary=False, check=True):
-    r = subprocess.run([*ADB, *args], capture_output=True, timeout=120)
+    try:
+        r = subprocess.run([*ADB, *args], capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f'adb {" ".join(args)}: no answer in 2 minutes') from None
     if check and r.returncode:
         raise RuntimeError(f'adb {" ".join(args)}: {r.stderr.decode(errors="replace").strip() or r.stdout.decode(errors="replace").strip()}')
     return r.stdout if binary else r.stdout.decode(errors='replace').strip()
@@ -214,6 +218,13 @@ def cube(app):
     app.wait(lambda: app.frames() > 5, 'the cube does not turn')
 
 
+def emulator_said(proc, work):
+    with open(os.path.join(work, 'emulator.log'), errors='replace') as f:
+        said = f.read()[-2500:]
+    free = shutil.disk_usage(work).free >> 20
+    return f'the emulator: exit {proc.poll()}, {free} MiB free on its disk\n{said}'
+
+
 def emulator(sdk, work):
     env = {**os.environ, 'ANDROID_HOME': sdk, 'ANDROID_SDK_ROOT': sdk, 'ANDROID_AVD_HOME': work, 'ANDROID_EMULATOR_HOME': work, 'QT_QPA_PLATFORM': 'offscreen'}
     for name in ('DISPLAY', 'WAYLAND_DISPLAY'):
@@ -223,14 +234,14 @@ def emulator(sdk, work):
     level = sorted(os.listdir(image))[-1]
     kind = os.listdir(os.path.join(image, level))[0]
     subprocess.run([os.path.join(tools, 'avdmanager'), 'create', 'avd', '-n', 'skald', '-k', f'system-images;{level};{kind};x86_64', '-d', 'pixel_7', '--force'], input=b'no\n', env=env, check=True, stdout=subprocess.DEVNULL)
-    proc = subprocess.Popen([os.path.join(sdk, 'emulator', 'emulator'), '-avd', 'skald', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-memory', '2048', '-gpu', 'swiftshader_indirect'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([os.path.join(sdk, 'emulator', 'emulator'), '-avd', 'skald', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-memory', '2048', '-gpu', 'swiftshader_indirect'], env=env, stdout=open(os.path.join(work, 'emulator.log'), 'w'), stderr=subprocess.STDOUT)
     until = time.monotonic() + 300
     while time.monotonic() < until and proc.poll() is None:
         if adb('shell', 'getprop', 'sys.boot_completed', check=False) == '1':
             time.sleep(5)
             return proc
         time.sleep(2)
-    raise SystemExit('android_smoke: the emulator did not start')
+    raise SystemExit(f'android_smoke: the emulator did not start\n{emulator_said(proc, work)}')
 
 
 def main():
@@ -254,7 +265,10 @@ def main():
                     print(f'{name:<8} ok', flush=True)
                 except (AssertionError, RuntimeError, KeyError) as e:
                     failed += 1
-                    print(f'{name:<8} FAILED: {type(e).__name__} {e}\n{adb("logcat", "-d", "-s", "skald", "DEBUG", check=False)[-3000:]}', flush=True)
+                    print(f'{name:<8} FAILED: {type(e).__name__} {e}', flush=True)
+                    if proc and 'device' not in adb('devices').split('\n', 1)[-1]:
+                        raise SystemExit(emulator_said(proc, work))
+                    print(adb('logcat', '-d', '-s', 'skald', 'DEBUG', check=False)[-3000:], flush=True)
                 finally:
                     if app:
                         app.stop()

@@ -45,20 +45,21 @@ class App:
         self.device, self.name, self.id = device, name, f'org.skald.{name}'
         self.sock, self.log = os.path.join(work, f'{name}.sock'), os.path.join(work, f'{name}.log')
         simctl('install', device, f'build/ios/{name}.app')
-        self.unanswered = self.launched = ''
+        self.unanswered = ''
         self.start()
         self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
 
     def start(self):
-        """Starts it, or brings it to the front."""
-        self.launched = simctl('launch', f'--stdout={self.log}', f'--stderr={self.log}', self.device, self.id, '--control', self.sock)
+        """Starts it, what it writes going to `log`."""
+        with open(self.log, 'w') as log:
+            self.launched = subprocess.Popen(['xcrun', 'simctl', 'launch', '--console-pty', self.device, self.id, '--control', self.sock], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
     def what_happened(self):
         """What the app wrote, whether it runs, its crash report and what the system says of it."""
         def sh(command):
             return subprocess.run(['sh', '-c', command], capture_output=True, text=True, errors='replace').stdout
-        out = [f'control: {self.unanswered}', f'started: {self.launched}']
+        out = [f'control: {self.unanswered}', f'started: exit {self.launched.poll()}']
         if os.path.exists(self.log):
             with open(self.log, errors='replace') as f:
                 out.append('wrote: ' + f.read()[-1500:])
@@ -74,8 +75,7 @@ class App:
             out.append(f'crash: {crash.get("exception")} {crash.get("termination")} {crash.get("asi")}')
             out += [f'  {images[f["imageIndex"]].get("name")} {f.get("symbol", hex(f["imageOffset"]))}' for f in stack]
         else:
-            pid = self.launched.rsplit(' ', 1)[-1]
-            out.append('system: ' + sh(f'xcrun simctl spawn {self.device} log show --last 90s --style compact --predicate \'process == "{self.name}" OR eventMessage CONTAINS "{self.id}"\' | cut -c1-260 | grep -v "CoreAnalytics" | tail -20; sample {pid} 1 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -40 | cut -c1-160'))
+            out.append('system: ' + sh(f'xcrun simctl spawn {self.device} log show --last 90s --style compact --predicate \'process == "{self.name}"\' | cut -c1-300 | head -30'))
         return '\n'.join(out)
 
     def ctl(self, line):
@@ -169,7 +169,7 @@ def todo(app):
     # Away and back: everything is still there.
     simctl('launch', app.device, 'com.apple.Preferences')
     time.sleep(3)
-    app.start()
+    simctl('launch', app.device, app.id)
     app.shows('"Buy milk"')
     before = app.frames()
     app.do('click #filter')

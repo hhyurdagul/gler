@@ -92,11 +92,12 @@ BUTTON1_MASK :: 1 << 8
 @(private = "file")
 others_errors: X_Error_Handler
 @(private = "file")
-our_display: Display
+our_displays: [16]Display // atomic: of the drags going on (each window can have one)
 
 @(private = "file")
 on_error :: proc "c" (d: Display, e: rawptr) -> c.int {
-	if d == intrinsics.atomic_load(&our_display) || others_errors == nil do return 0
+	for &o in our_displays do if d == intrinsics.atomic_load(&o) do return 0
+	if others_errors == nil do return 0
 	return others_errors(d, e)
 }
 
@@ -117,7 +118,7 @@ x11_drag_begin :: proc(ui: ^UI, drag: ^Drag_Window) -> string {
 		x11_drag_end(drag)
 		return "cannot connect to the X server"
 	}
-	intrinsics.atomic_store(&our_display, d.display)
+	for &o in our_displays do if _, free := intrinsics.atomic_compare_exchange_strong(&o, nil, d.display); free do break
 	if was := d.x.SetErrorHandler(on_error); was != on_error do others_errors = was
 	d.window = d.x.CreateSimpleWindow(d.display, d.x.DefaultRootWindow(d.display), -10, -10, 1, 1, 0, 0, 0)
 	for &a, k in d.atoms do a = d.x.InternAtom(d.display, strings.clone_to_cstring(ATOM_NAMES[k], context.temp_allocator), false)
@@ -139,8 +140,9 @@ ATOM_NAMES := [Atom]string {
 
 @(private = "file")
 Target :: struct {
-	window: XID, // that takes drops (0: none)
-	to:     XID, // ...and the one its messages go to (its proxy)
+	window:  XID, // that takes drops (0: none)
+	to:      XID, // ...and the one its messages go to (its proxy)
+	version: XID, // of XDND
 }
 
 @(private)
@@ -164,7 +166,8 @@ x11_drag_run :: proc(drag: ^Drag_Window) {
 				if e.client.message == d.atoms[.XdndStatus] {
 					accepts, waiting = e.client.data[1] & 1 != 0, false
 				} else if e.client.message == d.atoms[.XdndFinished] && dropping {
-					drag.dropped = true
+					// (Since version 5 it says whether it took it.)
+					drag.dropped = over.version < 5 || e.client.data[1] & 1 != 0
 					return
 				}
 			}
@@ -223,8 +226,10 @@ target_at :: proc(d: ^Drag_X11, child: XID) -> Target {
 	if w == 0 do w = d.x.DefaultRootWindow(d.display) // (a desktop that shows files may take them there)
 	for _ in 0 ..< 32 {
 		if w == 0 do break
-		if proxy := property(d, w, .XdndProxy); proxy != 0 && property(d, proxy, .XdndAware) != 0 do return {w, proxy}
-		if property(d, w, .XdndAware) != 0 do return {w, w}
+		if proxy := property(d, w, .XdndProxy); proxy != 0 {
+			if v := property(d, proxy, .XdndAware); v != 0 do return {w, proxy, v}
+		}
+		if v := property(d, w, .XdndAware); v != 0 do return {w, w, v}
 		root, inner: XID
 		p, q: [2]c.int
 		mask: c.uint
@@ -285,7 +290,7 @@ x11_drag_end :: proc(drag: ^Drag_Window) {
 	d := &drag.x11
 	if d.display != nil {
 		d.x.CloseDisplay(d.display)
-		intrinsics.atomic_store(&our_display, nil)
+		for &o in our_displays do intrinsics.atomic_compare_exchange_strong(&o, d.display, nil)
 	}
 	if d.lib != nil do SDL.UnloadObject(d.lib) // (SDL has it loaded: `on_error` of ours stays the handler, and passes on)
 	d^ = {}

@@ -2,6 +2,7 @@
 package skald
 
 import "base:intrinsics"
+import "base:runtime"
 import NS "core:sys/darwin/Foundation"
 import objc "core:sys/darwin/ObjectiveC"
 import SDL "vendor:sdl3"
@@ -11,6 +12,7 @@ import SDL "vendor:sdl3"
 
 @(private)
 Drag_Window :: struct {
+	ui:            ^UI,
 	source:        Ns_Id, // one reference, once something was dragged
 	over, dropped: bool, // to be told by window_drag_poll
 }
@@ -28,7 +30,10 @@ source_operation :: proc "c" (self: Ns_Id, cmd: NS.SEL, session: Ns_Id, where_to
 @(private = "file")
 source_ended :: proc "c" (self: Ns_Id, cmd: NS.SEL, session: Ns_Id, at: NS.Point, operation: NS.UInteger) {
 	d := (^Drag_Window)(objc.objc_getAssociatedObject(self, &source_key))
-	if d != nil do d.over, d.dropped = true, operation != 0
+	if d == nil do return
+	d.over, d.dropped = true, operation != 0
+	context = runtime.default_context()
+	window_wake(d.ui.main) // (it waits for an event, and SDL has none of this)
 }
 
 @(private)
@@ -49,7 +54,7 @@ window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 		d.source = objc_send(Ns_Id, Ns_Id(objc.class_createInstance(source_class, 0)), "init")
 		objc.objc_setAssociatedObject(d.source, &source_key, Ns_Id(d), .Assign)
 	}
-	d.over = false
+	d.ui, d.over = ui, false
 
 	// (AppKit counts from the bottom, logical px as Skald's.)
 	height := objc_send(NS.Rect, view, "bounds").size.height

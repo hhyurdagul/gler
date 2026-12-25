@@ -425,24 +425,11 @@ window_wheel_mods :: proc() -> Mods {
 	else do return {}
 }
 
-// A touchpad's pinch, which SDL has since 3.4 and the bindings do not.
-@(private = "file")
-SDL_PINCH_BEGIN :: SDL.EventType(0x710)
-@(private = "file")
-SDL_PINCH_UPDATE :: SDL.EventType(0x711)
-@(private = "file")
-Sdl_Pinch :: struct {
-	type, reserved: u32,
-	timestamp:      u64,
-	scale:          f32,
-	window:         SDL.WindowID,
-}
-
 // The factor of pinch step `e`; 0 when it is none. SDL says it is since the
 // last step, but on Wayland and X11 passes on the one since the pinch began.
 @(private = "file")
 window_pinch :: proc(ui: ^UI, e: ^SDL.Event) -> f32 {
-	scale := (^Sdl_Pinch)(e).scale
+	scale := e.pinch.scale
 	if !(scale > 0) do return 0
 	when ODIN_OS == .Darwin do return scale
 	else {
@@ -762,9 +749,9 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 			// A wheel's notches are whole numbers; a touchpad's steps are not.
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
 			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()) + window_wheel_mods(), !whole)
-		case SDL_PINCH_BEGIN:
+		case .PINCH_BEGIN:
 			ui.window.os.pinch = 1
-		case SDL_PINCH_UPDATE:
+		case .PINCH_UPDATE:
 			when MOBILE do break // (the two fingers come too, and pinch: zoom.odin)
 			if factor := window_pinch(ui, &e); factor > 0 {
 				x, y: f32
@@ -790,7 +777,7 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 window_of_event :: proc(ui: ^UI, e: ^SDL.Event) -> ^UI {
 	if len(ui.windows) == 1 do return ui
 	handle := SDL.GetWindowFromEvent(e^)
-	if handle == nil && (e.type == SDL_PINCH_BEGIN || e.type == SDL_PINCH_UPDATE) do handle = SDL.GetMouseFocus() // (macOS does not say)
+	if handle == nil && (e.type == .PINCH_BEGIN || e.type == .PINCH_UPDATE) do handle = SDL.GetMouseFocus() // (macOS does not say)
 	if handle != nil do for w in ui.windows do if w.window.os.handle == handle do return w
 	return ui
 }
@@ -819,7 +806,10 @@ window_next :: proc(ui: ^UI, e: ^SDL.Event, timeout_ms: i64) -> bool {
 window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.os.wake_event {
-		for o in ui.main.windows do watcher_woken(o)
+		for o in ui.main.windows {
+			watcher_woken(o)
+			when ODIN_OS == .Linux && !MOBILE do if o.drag_out.phase == .Going do window_drag_woken(o)
+		}
 		when MOBILE { // (the on-screen keyboard)
 			tall := ui.size.y
 			window_sync_size(ui)
@@ -828,6 +818,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		}
 		return
 	}
+	when ODIN_OS == .Linux && !MOBILE do if e.type >= .DROP_FILE && e.type <= .DROP_POSITION && window_drag_is_own(ui) do return
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED: // QUIT: the menu's Quit on macOS, SIGINT, SIGTERM
 		close_request(ui, .Quit if e.type == .QUIT else .None)

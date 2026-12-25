@@ -26,6 +26,7 @@ Drag_Window :: struct {
 window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 	d := &ui.window.os.drag
 	if d.thread != nil do return "a drag is going on"
+	d.wl.own_drop = false
 	d.ui, d.data, d.over, d.dropped = ui, out.data, false, false
 	run: proc(d: ^Drag_Window)
 	if SDL.GetCurrentVideoDriver() == "wayland" {
@@ -53,6 +54,7 @@ window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 window_drag_poll :: proc(ui: ^UI) {
 	d := &ui.window.os.drag
 	if d.thread == nil || !intrinsics.atomic_load(&d.over) do return
+	if d.wl.own_drop do return // (window_drag_woken's)
 	drag_join(d)
 	drag_out_ended(ui, d.dropped)
 }
@@ -70,6 +72,19 @@ drag_join :: proc(d: ^Drag_Window) {
 @(private)
 window_drag_watch :: proc(ui: ^UI) {
 	if ui.window.os.drag.thread == nil && SDL.GetCurrentVideoDriver() == "wayland" do wayland_drag_watch(ui)
+}
+
+// The loop was woken while a drag goes on.
+@(private)
+window_drag_woken :: proc(ui: ^UI) {
+	if SDL.GetCurrentVideoDriver() == "wayland" do wayland_drag_own(ui)
+}
+
+// Whether SDL's events of a drop are of a drag that is handled here.
+@(private)
+window_drag_is_own :: proc(ui: ^UI) -> bool {
+	for w in ui.main.windows do if w.drag_out.phase == .Going && w.window.os.drag.wl.source != nil do return true
+	return false
 }
 
 // Before the window goes.
