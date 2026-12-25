@@ -1,24 +1,40 @@
 package org.skald;
 
+import android.content.pm.ApplicationInfo;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
 import org.libsdl.app.SDLActivity;
 
 /** The activity of a Skald app: SDL's, and what SDL does not tell native code. */
+@SuppressWarnings("deprecation") // (what Android 10 has instead)
 public class SkaldActivity extends SDLActivity {
     /** The px at the window's edges under the system's bars, the camera and the on-screen keyboard. */
     private static native void nativeEdges(int left, int top, int right, int bottom);
+
+    /** Android 10: the window lies under the system's bars (later ones are asked otherwise). */
+    private static final int UNDER_BARS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (mBrokenLibraries) return;
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+        // The app draws on the whole screen, whatever the version (from Android
+        // 15 on the system insists), and native code keeps clear of the edges.
+        Window window = getWindow();
+        View decor = window.getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+        else decor.setSystemUiVisibility(UNDER_BARS);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setNavigationBarContrastEnforced(false);
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 nativeEdges(i.left, i.top, i.right, i.bottom);
@@ -37,10 +53,18 @@ public class SkaldActivity extends SDLActivity {
                 int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 decor.getWindowInsetsController().setSystemBarsAppearance(dark ? both : 0, both);
             } else {
-                int both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                decor.setSystemUiVisibility(dark ? decor.getSystemUiVisibility() | both : decor.getSystemUiVisibility() & ~both);
+                // (With the rest: SDL sets them all when it makes its window.)
+                decor.setSystemUiVisibility(UNDER_BARS | (dark ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
             }
         });
+    }
+
+    /** A build to try takes the app's options as an app on a desktop does: am start ... --esa args --gpu,off */
+    @Override
+    protected String[] getArguments() {
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        String[] args = debuggable ? getIntent().getStringArrayExtra("args") : null;
+        return args != null ? args : new String[0];
     }
 
     @Override

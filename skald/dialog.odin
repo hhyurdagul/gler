@@ -117,7 +117,7 @@ top_modal :: proc(ui: ^UI) -> u32 {
 @(private)
 reachable :: proc(ui: ^UI, i: u32) -> bool {
 	m := top_modal(ui)
-	return m == 0 || is_ancestor_or_self(ui, m, i) || in_titlebar(ui, i)
+	return m == 0 || is_ancestor_or_self(ui, m, i) || in_chrome(ui, i)
 }
 
 // Gives focus to the first node in `i`'s subtree that can take it (by Tab

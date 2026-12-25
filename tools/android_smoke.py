@@ -17,7 +17,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import zlib
+
+import phone_screen
 
 ADB = [os.path.join(os.environ['ANDROID_HOME'], 'platform-tools', 'adb')]
 
@@ -42,8 +43,8 @@ class App:
         self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 60)
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
 
-    def start(self):
-        adb('shell', 'am', 'start', '-n', f'{self.id}/org.skald.SkaldActivity')
+    def start(self, *args):
+        adb('shell', 'am', 'start', '-n', f'{self.id}/org.skald.SkaldActivity', *(('--esa', 'args', ','.join(args)) if args else ()))
 
     def ctl(self, line):
         """One command's reply ({} while the app does not answer)."""
@@ -112,6 +113,22 @@ class App:
     def key(self, code):
         adb('shell', 'input', 'keyevent', code)
 
+    def on_screen(self):
+        """The screen shows what the app means to draw."""
+        time.sleep(1)
+        assert self.ctl('screenshot shot').get('ok'), 'no screenshot'  # in the app's own directory
+        meant = adb('exec-out', 'run-as', self.id, 'cat', 'files/screenshots/shot.png', binary=True)
+        data = adb('exec-out', 'screencap', binary=True)  # width, height, format (and color space), RGBA
+        w, h = struct.unpack('<II', data[:8])
+        start = len(data) - w * h * 4
+
+        def px(x, y):
+            at = start + (y * w + x) * 4
+            return data[at], data[at + 1], data[at + 2]
+        window = self.window()
+        wrong = phone_screen.shows(meant, px, window['scale'], window['place'])
+        assert not wrong, f'the screen shows something else: {wrong}'
+
     def running(self):
         return bool(adb('shell', 'pidof', self.id, check=False))
 
@@ -120,34 +137,19 @@ class App:
         adb('shell', 'am', 'force-stop', self.id, check=False)
 
 
-def png_colors(data):
-    """How many colors a screenshot has (8 bit RGB or RGBA, not interlaced)."""
-    w, h, depth, kind = struct.unpack('>IIBB', data[16:26])
-    step = 4 if kind == 6 else 3
-    body, at = b'', 8
-    while at < len(data):
-        n, name = struct.unpack('>I4s', data[at:at + 8])
-        if name == b'IDAT':
-            body += data[at + 8:at + 8 + n]
-        at += n + 12
-    raw = zlib.decompress(body)
-    # (Filtered bytes, not colors: a blank screen has next to none either way.)
-    return len({raw[k:k + step] for k in range(1, len(raw), step * 7)}) if depth == 8 else 0
-
-
 def counter(app):
     app.tap('#inc')
     app.tap('#inc')
     app.shows('#count "2"')
-    drawn = png_colors(adb('exec-out', 'screencap', '-p', binary=True))
-    assert drawn > 20, f'the screen shows {drawn} colors'
+    app.on_screen()
     before = app.frames()
     time.sleep(2)
     assert app.frames() == before, f'{app.frames() - before} frames drawn while nothing happens'
     app.key('KEYCODE_BACK')
     app.wait(lambda: not app.running(), 'the back button did not end the app')
-    app.start()
+    app.start('--gpu', 'off')
     app.shows('#count "0"')
+    app.on_screen()  # drawn by the CPU
 
 
 def todo(app):
@@ -160,6 +162,14 @@ def todo(app):
     app.key('KEYCODE_BACK')
     app.wait(lambda: app.window()['size'][1] > typing * 1.25, 'the keyboard takes no room, or does not give it back')
     app.settled()  # (it still slides away, and takes the taps)
+    app.on_screen()
+    # A tap on the field, which kept the focus, brings the keyboard back.
+    app.tap('#entry')
+    app.wait(lambda: app.window()['size'][1] == typing, 'the keyboard does not come back')
+    adb('shell', 'input', 'text', 'Eggs')
+    app.shows('#entry "Eggs"')
+    app.key('KEYCODE_BACK')
+    app.settled()
     # What is open over the app closes first.
     app.tap('#filter')
     app.shows('"Active"')
@@ -197,6 +207,7 @@ def widgets(app):
 
 def music(app):
     app.shows('Skald Music')
+    app.on_screen()
 
 
 def cube(app):

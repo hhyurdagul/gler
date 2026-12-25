@@ -270,7 +270,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// So does one outside an open popover or menu, and outside its anchor
 	// (whose button may close it on release).
 	if len(ui.popovers) > 0 do close_popovers_outside(ui, target, true)
-	if in_titlebar(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
+	if in_chrome(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
 	// In an open menu, a press on what takes no focus (a separator, its
 	// padding, a disabled item) leaves focus on its item.
 	if open_menu_of(ui, target) != 0 && !focusable(ui, target) do return
@@ -348,7 +348,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	dismiss_tooltip(ui)
 	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return
 	hit := hit_test(ui, pos)
-	if hit == 0 || in_titlebar(ui, hit) do return // window chrome
+	if hit == 0 || in_chrome(ui, hit) do return // window chrome
 	if backdrop_press(ui, hit, pos) do return
 	// Any button outside an open dropdown, popover or menu (and its anchor)
 	// closes it, as a left press does.
@@ -433,7 +433,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	// A second click in a row on the same node is a double click, once
 	// what the click itself does is done (its node may be gone then).
 	double: Node
-	if ui.press_clicks == 2 && press != 0 && !in_titlebar(ui, press) {
+	if ui.press_clicks == 2 && press != 0 && !in_chrome(ui, press) && ui.scroll_input.held != .Text { // (a held finger is no double click)
 		if t := event_target(ui, hit); t != 0 && t == event_target(ui, press) && .Disabled not_in ui.nodes[t].flags do double = handle(ui, t)
 	}
 	defer if is_valid(ui, double) do append(&ui.events, Event{kind = .Double_Click, node = double, pos = pos, mods = mods})
@@ -497,7 +497,7 @@ pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []User_File, text := "") {
 	hit := hit_test(ui, pos)
 	if len(files) == 0 && hit != 0 && drop_text(ui, hit, pos, text) do return
 	target := event_target(ui, hit) if hit != 0 else ui.root
-	if in_titlebar(ui, target) do target = ui.root
+	if in_chrome(ui, target) do target = ui.root
 	ev := Event{kind = .Drop, node = handle(ui, target), pos = pos, text = clone(text, ui.allocator)}
 	if len(files) > 0 {
 		ev.files = make([]User_File, len(files), ui.allocator)

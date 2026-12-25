@@ -48,7 +48,7 @@ focused :: proc(ui: ^UI) -> (Node, bool) {
 focusable :: proc(ui: ^UI, i: u32) -> bool {
 	if !is_operable(ui, i) do return false
 	if .Disabled in ui.nodes[i].flags do return false
-	if in_titlebar(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
+	if in_chrome(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
 	if !reachable(ui, i) do return false // behind an open dialog
 	r := ui.nodes[i].rect
 	return r.w > 0 && r.h > 0 && !hidden(ui, i)

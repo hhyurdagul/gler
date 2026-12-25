@@ -50,12 +50,14 @@ titlebar_build :: proc(ui: ^UI) {
 	}
 }
 
-// Node `i` is the bar or inside it.
+// Node `i` is Skald's own and not the app's: in the bar, or in the menu a held
+// finger opens (touch_hold.odin). Pressing it leaves focus and selections as
+// they are, a dialog does not cover it, and it is not recorded.
 @(private)
-in_titlebar :: proc(ui: ^UI, i: u32) -> bool {
-	t := live(ui, ui.titlebar)
-	if t == 0 do return false
-	for n := i; n != 0; n = ui.nodes[n].parent do if n == t do return true
+in_chrome :: proc(ui: ^UI, i: u32) -> bool {
+	t, m := live(ui, ui.titlebar), live(ui, ui.scroll_input.edit_menu)
+	if t == 0 && m == 0 do return false
+	for n := i; n != 0; n = ui.nodes[n].parent do if n == t || n == m do return true
 	return false
 }
 

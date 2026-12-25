@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ -d "$app" ] || die "no such directory: $app"
-[ -z "$device" ] || [ -n "$profile" ] || die "a device takes only signed apps: --sign and --profile"
+[ -z "$device" ] || { [ -n "$profile" ] && [ "$sign" != - ]; } || die "a device takes only signed apps: --sign and --profile"
 base=$(basename "$(cd "$app" && pwd)")
 name=${name:-$base}
 id=${id:-org.skald.$(printf %s "$base" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-')}
@@ -61,26 +61,36 @@ else
 	sdk=iphonesimulator subtarget=iphonesimulator triple=arm64-apple-ios$MIN-simulator slice=ios-arm64_x86_64-simulator wgpu=wgpu-ios-aarch64-simulator-release platform=iPhoneSimulator
 fi
 
-fetch() { [ -f "$work/$1" ] || { curl -fsSL -o "$work/$1.part" "$2" && mv "$work/$1.part" "$work/$1"; }; }
-if [ ! -d "$work/SDL3.xcframework" ]; then
-	fetch "SDL3-$SDL.dmg" "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.dmg"
+# (Each is there whole, by the name of its version, or not at all.)
+fetch() { curl -fsSL -o "$work/$1" "$2"; }
+frameworks=$work/SDL3-$SDL.xcframework
+if [ ! -d "$frameworks" ]; then
+	fetch sdl.dmg "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.dmg"
 	mount=$(mktemp -d)
-	hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$work/SDL3-$SDL.dmg"
-	cp -R "$mount/SDL3.xcframework" "$work/"
+	hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$work/sdl.dmg"
+	rm -rf "$work/sdl.new"
+	cp -R "$mount/SDL3.xcframework" "$work/sdl.new"
 	hdiutil detach -quiet "$mount"
+	mv "$work/sdl.new" "$frameworks"
+	rm "$work/sdl.dmg"
 fi
-framework=$work/SDL3.xcframework/$slice/SDL3.framework
+framework=$frameworks/$slice/SDL3.framework
 [ -d "$framework" ] || die "no $slice in SDL's xcframework"
-if [ ! -d "$work/$wgpu" ]; then
-	fetch "$wgpu.zip" "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$wgpu.zip"
-	mkdir -p "$work/$wgpu"
-	unzip -q "$work/$wgpu.zip" -d "$work/$wgpu"
+wgpu_dir=$work/$wgpu-$WGPU
+if [ ! -d "$wgpu_dir" ]; then
+	fetch wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$wgpu.zip"
+	rm -rf "$work/wgpu.new"
+	mkdir "$work/wgpu.new"
+	unzip -q "$work/wgpu.zip" -d "$work/wgpu.new"
+	mv "$work/wgpu.new" "$wgpu_dir"
+	rm "$work/wgpu.zip"
 fi
 
 # An Odin root for iOS: links into the real one, with the C libraries its vendor
 # packages link built for iOS, and wgpu-native's own build in the Mac's place.
 root=$work/odin-root-$sdk
-if [ "$(cat "$root/stamp" 2>/dev/null)" != "$odin_root" ]; then
+stamp="$(odin version) $odin_root $WGPU $(xcrun --sdk $sdk --show-sdk-version)"
+if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
 	rm -rf "$root"
 	lib=vendor/wgpu/lib/wgpu-macos-aarch64-release/lib
 	mkdir -p "$root/$lib" "$root/vendor/stb/lib/darwin" "$root/vendor/kb_text_shape/lib/darwin" "$root/vendor/miniaudio/lib/darwin"
@@ -94,7 +104,7 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$odin_root" ]; then
 	for d in . core core/debug core/debug/trace core/thread core/sys core/sys/posix vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
 		for f in "$odin_root/$d"/*; do [ -e "$root/$d/${f##*/}" ] || ln -s "$f" "$root/$d/"; done
 	done
-	cp "$work/$wgpu/lib/libwgpu_native.a" "$root/$lib/"
+	cp "$wgpu_dir/lib/libwgpu_native.a" "$root/$lib/"
 	build() { # SOURCE.c LIB.a
 		xcrun -sdk $sdk clang -target $triple -O2 -w -c "$1" -o "$root/c.o"
 		xcrun -sdk $sdk ar rcs "$2" "$root/c.o"
@@ -104,7 +114,7 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$odin_root" ]; then
 	# (Its device code is Objective-C on iOS.)
 	xcrun -sdk $sdk clang -target $triple -x objective-c -O2 -w -c "$odin_root/vendor/miniaudio/src/miniaudio.c" -o "$root/c.o"
 	xcrun -sdk $sdk ar rcs "$root/vendor/miniaudio/lib/darwin/miniaudio.a" "$root/c.o"
-	echo "$odin_root" >"$root/stamp"
+	echo "$stamp" >"$root/stamp"
 fi
 # (vendor:sdl3 links a library "SDL3": the framework's own.)
 mkdir -p "$work/$sdk"

@@ -110,6 +110,7 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	whole[len(env)] = "SKALD_DRAG_TEST_APP=1"
 	sync.guard(&screen_lock)
 	state, out, said, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
+	hand(.Move, {1, 1}) // out of the way: the next window would open under it, a tooltip showing
 	testing.expect(t, err == nil && state.exit_code == 0)
 	s := string(out)
 	// (What a drop did and that the drag ended may come in either order.)

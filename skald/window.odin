@@ -100,7 +100,8 @@ window_open :: proc(ui: ^UI) -> string {
 	SDL.SetHint(SDL.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
 	// CPU frames (window_blit) go to the screen as they are: SDL would start
 	// OpenGL to show them.
-	SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
+	// (A phone's screen takes them no other way.)
+	when !MOBILE do SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
 	if id := ui.config.app_id; id != "" do SDL.SetHint(SDL.HINT_APP_ID, strings.clone_to_cstring(id, context.temp_allocator))
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
@@ -228,19 +229,28 @@ window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
 		if shown, handled := shm_blit(ui, c, parts); handled do return shown
 	}
 	surface := SDL.GetWindowSurface(w.os.handle)
-	if surface == nil || int(surface.w) < c.w || int(surface.h) < c.h do return false // resized meanwhile
+	at := [2]int{int(w.place.x), int(w.place.y)}
+	if surface == nil || int(surface.w) < c.w + at.x || int(surface.h) < c.h + at.y do return false // resized meanwhile
 	parts, whole := parts, [1][4]int{{0, 0, c.w, c.h}}
-	if props := SDL.GetSurfaceProperties(surface); !SDL.GetBooleanProperty(props, MARK, false) {
-		_ = SDL.SetBooleanProperty(props, MARK, true)
+	margin := i64(transmute(u32)w.gpu.margin) + 1 if at != {} || c.h < int(surface.h) else 1
+	fresh := false // its margins are to be shown too
+	if props := SDL.GetSurfaceProperties(surface); SDL.GetNumberProperty(props, MARK, 0) != margin {
+		_ = SDL.SetNumberProperty(props, MARK, margin)
 		parts = whole[:]
+		if margin != 1 {
+			m := w.gpu.margin
+			_ = SDL.FillSurfaceRect(surface, nil, SDL.MapSurfaceRGB(surface, m.r, m.g, m.b))
+			fresh = true
+		}
 	}
 	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
 	rects: [MAX_DAMAGE_RECTS + 1]SDL.Rect
 	for r, k in parts {
-		to := ([^]u8)(surface.pixels)[r[1] * int(surface.pitch) + r[0] * bytes:]
+		to := ([^]u8)(surface.pixels)[(r[1] + at.y) * int(surface.pitch) + (r[0] + at.x) * bytes:]
 		_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
-		rects[k] = {i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3])}
+		rects[k] = {i32(r[0] + at.x), i32(r[1] + at.y), i32(r[2]), i32(r[3])}
 	}
+	if fresh do return SDL.UpdateWindowSurface(w.os.handle)
 	return SDL.UpdateWindowSurfaceRects(w.os.handle, &rects[0], i32(len(parts)))
 }
 
@@ -610,6 +620,18 @@ window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
 	_ = SDL.SetTextInputArea(w.os.handle, &rect, i32(f32(area[4]) * u))
 }
 
+// A field was tapped: its keyboard comes back when the user had sent it away,
+// which leaves the field focused (and SDL, on Android, without text input).
+@(private)
+window_keyboard_again :: proc(ui: ^UI) {
+	w := &ui.window
+	if w.os.text_input == .Off || (SDL.TextInputActive(w.os.handle) && SDL.ScreenKeyboardShown(w.os.handle)) do return
+	if f := live(ui, ui.focused); f == 0 || f != event_target(ui, hit_test(ui, ui.pointer)) do return
+	_ = SDL.StopTextInput(w.os.handle)
+	w.os.text_input, w.text_input = .Off, .Off
+	text_input_sync(ui)
+}
+
 // The pointer motion or wheel input `window_wait` holds back to merge with
 // the input that follows. Public only so tests can drive it without SDL.
 Pointer_Batch :: struct {
@@ -785,7 +807,12 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.os.wake_event {
 		for o in ui.main.windows do watcher_woken(o)
-		when MOBILE do window_sync_size(ui) // (the on-screen keyboard)
+		when MOBILE { // (the on-screen keyboard)
+			tall := ui.size.y
+			window_sync_size(ui)
+			if ui.size.y < tall do reveal_editor(ui)
+			record_size(ui)
+		}
 		return
 	}
 	#partial switch e.type {
@@ -1294,6 +1321,6 @@ window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -
 		}
 	}
 	// The bar moves the window, except where its buttons are.
-	if hit := hit_test(ui, p); hit != 0 && in_titlebar(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
+	if hit := hit_test(ui, p); hit != 0 && in_chrome(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
 	return .NORMAL
 }

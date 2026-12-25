@@ -22,6 +22,14 @@ import SDL "vendor:sdl3"
 sdl_main :: proc "c" (argc: i32, argv: [^]cstring) -> i32 {
 	context = runtime.default_context()
 	android.redirect_stdio_to_logcat("skald")
+	// (`argv` is the library and the intent's own; the runtime has the package.)
+	if argc > 1 {
+		args := make([]cstring, argc) // for the app's life
+		args[0] = argv[0]
+		if was, ok := runtime.args__.([]cstring); ok && len(was) > 0 do args[0] = was[0]
+		for k in 1 ..< int(argc) do args[k] = strings.clone_to_cstring(string(argv[k]))
+		runtime.args__ = args
+	}
 	// A home for the app's files, its own directory, as every other system has
 	// one; what programs find their data and caches by starts from it.
 	if home := SDL.GetAndroidInternalStoragePath(); home != nil {

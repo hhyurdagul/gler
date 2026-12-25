@@ -69,7 +69,10 @@ touch_second_down :: proc(ui: ^UI, pos: [2]f32) {
 	if !t.touching || t.pinch.on do return
 	update(ui)
 	first := t.last
-	if zoomable_at(ui, (first + pos) / 2) == 0 do return
+	if zoomable_at(ui, (first + pos) / 2) == 0 {
+		t.down_ms = max(i64) / 2 // two fingers hold nothing
+		return
+	}
 	touch_cancel(ui)
 	t.pinch = {on = true, at = {first, pos}}
 }

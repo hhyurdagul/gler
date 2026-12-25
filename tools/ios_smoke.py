@@ -10,10 +10,13 @@ is on its screen (screenshots/ios/).
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+
+import phone_screen
 
 
 def simctl(*args, check=True):
@@ -88,6 +91,26 @@ class App:
     def shows(self, text):
         self.wait(lambda: text in self.ctl('tree').get('tree', ''), f'no {text!r}')
 
+    def on_screen(self):
+        """The simulated screen shows what the app means to draw."""
+        time.sleep(1)
+        self.do(f'screenshot {self.sock}.meant')
+        path = f'{self.sock}.bmp'
+        simctl('io', self.device, 'screenshot', '--type=bmp', path)
+        with open(path, 'rb') as f:
+            data = f.read()
+        start, = struct.unpack('<I', data[10:14])
+        w, h, _, bits = struct.unpack('<iiHH', data[18:30])
+        step, row = bits // 8, (w * bits // 8 + 3) // 4 * 4
+
+        def px(x, y):
+            at = start + (h - 1 - y if h > 0 else y) * row + x * step
+            return data[at + 2], data[at + 1], data[at]
+        window = self.window()
+        with open(f'{self.sock}.meant.png', 'rb') as f:
+            wrong = phone_screen.shows(f.read(), px, window['scale'], window['place'])
+        assert not wrong, f'the screen shows something else: {wrong}'
+
     def shot(self, what=''):
         os.makedirs('screenshots/ios', exist_ok=True)
         simctl('io', self.device, 'screenshot', f'screenshots/ios/{self.name}{what}.png')
@@ -103,6 +126,7 @@ def counter(app):
     before = app.frames()
     time.sleep(2)
     assert app.frames() == before, f'{app.frames() - before} frames drawn while nothing happens'
+    app.on_screen()
     app.shot()
 
 
@@ -115,7 +139,7 @@ def todo(app):
     time.sleep(2)
     keyboard = app.window()['size'][1]
     app.shot()
-    print(f'  the keyboard leaves {keyboard} of {tall}')
+    assert keyboard < tall * 0.8, f'the keyboard takes no room: {keyboard} of {tall}'
     # Away and back: everything is still there.
     simctl('launch', app.device, 'com.apple.Preferences')
     time.sleep(3)
@@ -140,6 +164,7 @@ def widgets(app):
 
 def music(app):
     app.shows('Skald Music')
+    app.on_screen()
     app.shot()
 
 

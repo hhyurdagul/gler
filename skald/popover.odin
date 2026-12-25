@@ -526,7 +526,7 @@ displayed :: proc(ui: ^UI, i: u32) -> bool {
 // arrange left, before the scroll pass shifted it).
 @(private = "file")
 popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
-	if !is_valid(ui, p.anchor) do return p.at
+	if p.at != {} || !is_valid(ui, p.anchor) do return p.at // (both: at a point, held open by the anchor)
 	a := p.anchor.index
 	if !unscroll do return ui.nodes[a].rect
 	r := ui.nodes[a].box

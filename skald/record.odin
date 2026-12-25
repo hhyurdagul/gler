@@ -287,7 +287,7 @@ record_press :: proc(ui: ^UI, pos: [2]f32, clicks: int, mods: Mods) {
 		r := live_recording(ui)
 		if r == nil do return
 		update(ui)
-		if in_titlebar(ui, hit_test(ui, pos)) do return // window chrome: nothing to replay
+		if in_chrome(ui, hit_test(ui, pos)) do return // window chrome: nothing to replay
 		r.pressing, r.press_at, r.dragged = true, pos, false
 		r.press_clicks, r.press_mods = clicks, mods
 		delete(r.press_key, ui.allocator)
@@ -454,7 +454,7 @@ record_aux :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	when SKALD_TOOLING {
 		if live_recording(ui) == nil do return
 		update(ui)
-		if in_titlebar(ui, hit_test(ui, pos)) do return
+		if in_chrome(ui, hit_test(ui, pos)) do return
 		record_line(ui, fmt.tprintf("click --button %s%s %v %v", MOUSE_BUTTON_NAMES[button], mods_flag(mods), math.round(pos.x), math.round(pos.y - record_top(ui))))
 	}
 }
@@ -624,11 +624,11 @@ record_drop :: proc(ui: ^UI, pos: [2]f32, files: []User_File) {
 		update(ui)
 		hit := hit_test(ui, pos)
 		target := event_target(ui, hit) if hit != 0 else ui.root
-		if in_titlebar(ui, target) do target = ui.root
+		if in_chrome(ui, target) do target = ui.root
 		b := strings.builder_make(context.temp_allocator)
 		strings.write_string(&b, "drop ")
 		center, shown := aim_point(ui, target)
-		if ch := hit_test(ui, center); shown && ch != 0 && event_target(ui, ch) == target && !in_titlebar(ui, ch) {
+		if ch := hit_test(ui, center); shown && ch != 0 && event_target(ui, ch) == target && !in_chrome(ui, ch) {
 			strings.write_string(&b, quote_arg(node_key(ui, target)))
 		} else {
 			fmt.sbprintf(&b, "%v %v", math.round(pos.x), math.round(pos.y - record_top(ui)))

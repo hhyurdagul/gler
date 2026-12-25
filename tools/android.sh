@@ -51,14 +51,19 @@ done
 skald=$(cd "$(dirname "$0")/.." && pwd)
 base=$(basename "$(cd "$app" && pwd)")
 name=${name:-$base}
-id=${id:-org.skald.$(tr -cd 'a-z0-9_' <<<"${base,,}")}
+if [ -z "$id" ]; then
+	id=$(tr 'A-Z' 'a-z' <<<"$base" | tr -cd 'a-z0-9_')
+	[ -n "$id" ] || die "no id can be made of the name $base: say one with --id"
+	case $id in [a-z]*) ;; *) id=app$id ;; esac # (each part begins with a letter)
+	id=org.skald.$id
+fi
 work=${BUILD:-build}/android
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 out=${out:-$work/$base.apk}
 
 : "${ANDROID_HOME:?the Android SDK (nix develop .#android sets it)}" "${SKALD_ANDROID_SDL:?SDL's Android package, unpacked}" "${SKALD_ANDROID_WGPU:?wgpu-native's Android libraries}"
-newest() { ls -d "$1"/* 2>/dev/null | sort -V | tail -1; }
+newest() { ls -d "$1"/* 2>/dev/null | sort -V | tail -1 || true; }
 tools=$(newest "$ANDROID_HOME/build-tools")
 platform=$(newest "$ANDROID_HOME/platforms")/android.jar
 ndk=${ANDROID_NDK_HOME:-$(newest "$ANDROID_HOME/ndk")}
@@ -74,28 +79,37 @@ dir=$work/$base
 rm -rf "$dir"
 mkdir -p "$dir/classes" "$dir/dex"
 
-# An Odin root for one ABI: links into the real one, with the C libraries its
-# vendor packages link built by the NDK (from the sources there, Skald's patches
-# in them) and wgpu-native's own build. Kept until one of them changes.
+# An Odin root for one ABI, in $root: links into the real one, with the C
+# libraries its vendor packages link built by the NDK (from the sources there,
+# Skald's patches in them) and wgpu-native's own build. Kept until one of them
+# changes; made aside and renamed, by one script at a time.
 root_for() { # ABI ARCH
-	local root=$work/odin-root-$1 cc=$llvm/$2-linux-android$MIN-clang stamp
-	stamp="$odin_root $ndk $SKALD_ANDROID_WGPU"
+	root=$work/odin-root-$1
+	local cc=$llvm/$2-linux-android$MIN-clang new=$root.new lock=$root.lock wgpu=$SKALD_ANDROID_WGPU/wgpu-android-$2-release/lib/libwgpu_native.a stamp d f
+	[ -f "$wgpu" ] || die "no $wgpu"
+	stamp=$(odin version; echo "$odin_root $ndk"; cksum "$wgpu" "$odin_root/vendor/kb_text_shape/src/kb_text_shape.h" "$odin_root/vendor/stb/src/stb_truetype.h" 2>/dev/null || true)
+	until mkdir "$lock" 2>/dev/null; do
+		[ -z "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null)" ] || die "$lock is left from a script that was stopped: remove it"
+		sleep 1
+	done
+	trap 'rmdir "$root.lock" 2>/dev/null || true' EXIT
 	if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
-		rm -rf "$root"
-		local wgpu=vendor/wgpu/lib/wgpu-linux-$2-release d f
-		mkdir -p "$root/$wgpu/lib" "$root/vendor/stb/lib" "$root/vendor/kb_text_shape/lib" "$root/vendor/miniaudio/lib/android/$1"
+		rm -rf "$root" "$new"
+		local lib=vendor/wgpu/lib/wgpu-linux-$2-release/lib
+		mkdir -p "$new/$lib" "$new/vendor/stb/lib" "$new/vendor/kb_text_shape/lib" "$new/vendor/miniaudio/lib/android/$1"
 		for d in . vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
 			for f in "$odin_root/$d"/*; do
-				[ -e "$root/$d/${f##*/}" ] || ln -s "$f" "$root/$d/"
+				[ -e "$new/$d/${f##*/}" ] || ln -s "$f" "$new/$d/"
 			done
 		done
-		cp "$SKALD_ANDROID_WGPU/wgpu-android-$2-release/lib/libwgpu_native.a" "$root/$wgpu/lib/"
-		for f in truetype rect_pack image; do library "$cc" "$odin_root/vendor/stb/src/stb_$f.c" "$root/vendor/stb/lib/stb_$f.a"; done
-		library "$cc" "$odin_root/vendor/kb_text_shape/src/kb_text_shape.c" "$root/vendor/kb_text_shape/lib/kb_text_shape.a"
-		library "$cc" "$odin_root/vendor/miniaudio/src/miniaudio.c" "$root/vendor/miniaudio/lib/android/$1/miniaudio.a"
-		echo "$stamp" >"$root/stamp"
+		cp "$wgpu" "$new/$lib/"
+		for f in truetype rect_pack image; do library "$cc" "$odin_root/vendor/stb/src/stb_$f.c" "$new/vendor/stb/lib/stb_$f.a"; done
+		library "$cc" "$odin_root/vendor/kb_text_shape/src/kb_text_shape.c" "$new/vendor/kb_text_shape/lib/kb_text_shape.a"
+		library "$cc" "$odin_root/vendor/miniaudio/src/miniaudio.c" "$new/vendor/miniaudio/lib/android/$1/miniaudio.a"
+		echo "$stamp" >"$new/stamp"
+		mv "$new" "$root"
 	fi
-	echo "$root/"
+	rmdir "$lock"
 }
 library() { # CC SOURCE.c LIB.a
 	"$1" -O2 -fPIC -ffunction-sections -fdata-sections -w -c "$2" -o "$dir/c.o"
@@ -116,9 +130,9 @@ for abi in ${abis//,/ }; do
 	[ -f "$sdl/libSDL3.so" ] || die "no libSDL3.so for $abi in $SKALD_ANDROID_SDL"
 	lib=$dir/apk/lib/$abi
 	mkdir -p "$lib"
-	root=$(root_for "$abi" "$arch")
+	root_for "$abi" "$arch"
 	# (The linker must keep what the system calls by name: SDL_main and Java's.)
-	ODIN_ROOT=$root odin build "$app" -target:$target -subtarget:android -minimum-os-version:$MIN -build-mode:shared \
+	ODIN_ROOT=$root/ odin build "$app" -target:$target -subtarget:android -minimum-os-version:$MIN -build-mode:shared \
 		-out:"$dir/libmain-$abi.so" "${flags[@]}" "${more[@]+"${more[@]}"}" -extra-linker-flags:"-L$sdl -Wl,--gc-sections -Wl,-z,max-page-size=16384 -llog -landroid"
 	"$llvm/llvm-strip" -o "$lib/libmain.so" "$dir/libmain-$abi.so"
 	"$llvm/llvm-strip" -o "$lib/libSDL3.so" "$sdl/libSDL3.so"
@@ -126,14 +140,14 @@ done
 
 if [ -z "$manifest" ]; then
 	manifest=$dir/AndroidManifest.xml
-	xml() { sed 's/&/\&amp;/g;s/</\&lt;/g;s/"/\&quot;/g' <<<"$1"; }
+	xml() { sed 's/&/\&amp;/g;s/</\&lt;/g;s/"/\&quot;/g;s/^[?@]/\\&/' <<<"$1"; } # (? and @ begin a reference)
 	cat >"$manifest" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$(xml "$id")" android:versionCode="$code" android:versionName="$(xml "$version")">
   <uses-sdk android:minSdkVersion="$MIN" android:targetSdkVersion="36"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:label="$(xml "$name")"${icon:+ android:icon=\"@mipmap/icon\"} android:extractNativeLibs="false"${debug:+ android:debuggable=\"true\"} android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:enableOnBackInvokedCallback="false">
-    <activity android:name="org.skald.SkaldActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:windowSoftInputMode="adjustResize" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+    <activity android:name="org.skald.SkaldActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:windowSoftInputMode="adjustResize" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|touchscreen|colorMode|mcc|mnc">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>

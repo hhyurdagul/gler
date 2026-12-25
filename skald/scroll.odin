@@ -964,6 +964,13 @@ scroll_into_view :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	return bring_into_view(ui, index_of(ui, node, loc), programmatic = true)
 }
 
+// The window got shorter under the focused field (a phone's keyboard opened):
+// its caret stays in sight.
+@(private)
+reveal_editor :: proc(ui: ^UI) {
+	if f := live(ui, ui.focused); f != 0 && is_editor(ui, f) do bring_into_view(ui, f, caret = true)
+}
+
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
 // that brings `i` into view, as browsers do for focus and scrollIntoView
 // (`caret`: its caret, an editable paragraph's, as typing does).

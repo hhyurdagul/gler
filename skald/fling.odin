@@ -104,7 +104,8 @@ Scroll_Input :: struct {
 	scrolling:       bool,   // it moved past the slop: it scrolls, it is no tap
 	held:            Hold,   // it stayed where it went down (touch_hold.odin)
 	down_ms:         i64,
-	edit_menu:       Node,   // the menu a held finger on text opens
+	edit_menu:       Node,   // the menu a held finger on text opens, while it is open
+	edit_target:     Edit_Target, // what it is about
 	pressing:        bool,   // it went down on a node that tracks the pointer: it presses it (no scroll, no tap)
 	start:           [2]f32, // where it went down
 	last:            [2]f32,
@@ -232,6 +233,7 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 	t.tap_ms, t.tap_at = now, at
 	pointer_down(ui, at, t.taps)
 	pointer_up(ui, at)
+	when MOBILE do window_keyboard_again(ui)
 }
 
 // The system took the finger (a call, a gesture): no tap, no flick.
