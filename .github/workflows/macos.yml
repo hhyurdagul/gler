@@ -28,3 +28,25 @@ jobs:
       - name: test
         if: success() || failure()
         run: CI_STEP_LIMIT=300 tools/ci_step.sh test make test TEST_LOG=1
+      # iPhones: built here and tried in Apple's simulator. (On the same machine: a
+      # job of its own waits for a second one, which GitHub often has not got.)
+      - name: iOS (simulator)
+        if: success() || failure()
+        run: |
+          # (The on-screen keyboard, not the Mac's.)
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          CI_STEP_LIMIT=900 tools/ci_step.sh ios-smoke make ios-smoke
+      # (A notice can be read without signing in, as an error can: ci_step.sh.)
+      - name: sizes of a release iOS app
+        if: success() || failure()
+        run: |
+          tools/ios.sh examples/counter --out build/release-ios/counter.app
+          cd build/release-ios/counter.app
+          echo "::notice title=ios sizes::$(find . -type f -size +20k -exec stat -f '%z %N' {} \; | sort -rn | tr '\n' ';') $(size -m counter | grep -E 'Segment|Section' | sort -t: -k2 -rn | head -14 | tr '\n' ';')"
+      - name: iOS screenshots
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: screenshots/ios
+          if-no-files-found: ignore
