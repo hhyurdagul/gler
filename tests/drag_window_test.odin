@@ -109,8 +109,11 @@ drag_app :: proc() {
 		case .Drag_Start:
 			n += 1
 			fmt.println("start", sk.start_drag(ui, "héllo") if n == 1 else sk.start_drag(ui, files = {exe}))
+			wx, wy: i32
+			_ = SDL.GetWindowPosition(ui.window.os.handle, &wx, &wy)
+			fmt.println("(at", ev.pos, "of the window at", wx, wy, "and once at", at, ")")
 		case .Drag_End: fmt.println("end", ev.dropped)
-		case .Drop:     fmt.println("drop", len(ev.files) == 1 && strings.equal_fold(ev.files[0].name, exe))
+		case .Drop:     fmt.println("drop", len(ev.files) == 1 && strings.equal_fold(ev.files[0].name, exe), ev.pos, ev.text)
 		case .Change:   fmt.println("text", sk.get_text(ui, ev.node))
 		case .Action:
 			msg, _ := sk.action(ev, Dm)
@@ -132,16 +135,23 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	copy(whole, env)
 	whole[len(env)] = "SKALD_DRAG_TEST_APP=1"
 	sync.guard(&screen_lock)
-	state, out, said, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
-	if err == nil && state.exit_code == 3 {
-		log.warnf("the app got stuck (the mouse may not have been the test's alone), once more after:\n%s", string(out))
-		hand(.Up, {1, 1})
-		state, out, said, err = os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
-	}
-	hand(.Move, {1, 1}) // out of the way: the next window would open under it, a tooltip showing
-	testing.expect(t, err == nil && state.exit_code == 0)
-	s := string(out)
 	// (What a drop did and that the drag ended may come in either order.)
-	for want in ([]string{"start \n", "text héllo", "drop true", "click"}) do testing.expectf(t, strings.contains(s, want), "no %q in:\n%s%s", want, s, string(said))
-	testing.expectf(t, strings.count(s, "end true") == 2, "the drags ended otherwise:\n%s", s)
+	whats_missing :: proc(s: string) -> string {
+		for want in ([]string{"start \n", "text héllo", "drop true", "click"}) do if !strings.contains(s, want) do return want
+		return "" if strings.count(s, "end true") == 2 else "end true, twice"
+	}
+	// A busy machine moves the mouse late, and other tests' windows come under it:
+	// up to three tries, and a note on GitHub's page of the run for each that failed.
+	said: string
+	for try in 1 ..= 3 {
+		state, out, errors, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
+		hand(.Up, {1, 1})
+		hand(.Move, {1, 1}) // out of the way: the next window would open under it, a tooltip showing
+		missing := whats_missing(string(out))
+		if err == nil && state.exit_code == 0 && missing == "" do return
+		said = fmt.tprintf("try %d: exit %d, %v, no %q in: %s %s", try, state.exit_code, err, missing, string(out), string(errors))
+		one_line, _ := strings.replace_all(said, "\n", "; ", context.temp_allocator)
+		fmt.printfln("\n::warning title=dragging_out_of_a_real_window::%s", one_line)
+	}
+	testing.expectf(t, false, "%s", said)
 }
