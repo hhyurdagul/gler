@@ -130,6 +130,10 @@ class App:
         until = time.monotonic() + 20
         while wrong := self.off_screen():
             assert time.monotonic() < until, f'the screen shows something else: {wrong}'
+            # The emulator shows a picture that its software GPU takes long for as
+            # black ("Timeout when waiting for the Qsri fence" in its log): one that
+            # changes little is quick.
+            self.ctl('key tab')
             time.sleep(1)
 
     def off_screen(self):
@@ -234,6 +238,17 @@ def cube(app):
     app.wait(lambda: app.frames() > 5, 'the cube does not turn')
 
 
+def settle():
+    """After its start a system goes on with much of its own: until that is over, for
+    at most two minutes."""
+    until = time.monotonic() + 120
+    while time.monotonic() < until:
+        time.sleep(5)
+        load = adb('shell', 'cat', '/proc/loadavg', check=False).split()
+        if load and float(load[0]) < 2:
+            return
+
+
 def emulator_said(proc, work):
     with open(os.path.join(work, 'emulator.log'), errors='replace') as f:
         said = f.read()[-2500:]
@@ -254,7 +269,9 @@ def emulator(sdk, work):
     until = time.monotonic() + 300
     while time.monotonic() < until and proc.poll() is None:
         if adb('shell', 'getprop', 'sys.boot_completed', check=False) == '1':
-            time.sleep(5)
+            settle()
+            # (Its keyboard is taken for one that needs none on the screen.)
+            adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1')
             return proc
         time.sleep(2)
     raise SystemExit(f'android_smoke: the emulator did not start\n{emulator_said(proc, work)}')

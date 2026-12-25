@@ -11,7 +11,7 @@ concurrency: # macOS runners are few: a newer push replaces an older run
 
 jobs:
   ios:
-    runs-on: macos-15 # arm64
+    runs-on: macos-26 # arm64 (macos-15 has more jobs than machines at times)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Odin, wgpu-native

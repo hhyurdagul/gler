@@ -341,7 +341,7 @@
               export SKALD_AVD_SDK=${(androidSdk {
                 includeEmulator = true;
                 includeSystemImages = true;
-                systemImageTypes = [ "google_apis" ];
+                systemImageTypes = [ "default" ]; # (without Google's apps, which keep a small machine busy)
                 abiVersions = [ "x86_64" ];
               }).androidsdk}/libexec/android-sdk
             '';
