@@ -1,6 +1,6 @@
-# Skald
+# Gler
 
-Skald is a retained-mode GUI framework for [Odin](https://odin-lang.org). It
+Gler (Icelandic for glass) is a retained-mode GUI framework for [Odin](https://odin-lang.org). It
 draws every pixel itself (no native widgets, no browser engine): a tree of
 nodes in Odin, styled by a CSS subset, laid out with flexbox and grid, shaped
 with kb_text_shape and rasterized on the GPU (wgpu) or the CPU. The same app
@@ -12,7 +12,7 @@ Status: before v1. Linux, macOS, Windows and the web are built and tested in CI;
 Android and iOS too, in an emulator and a simulator: no real phone has run it yet.
 See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
 
-Skald is licensed under the [Apache License 2.0](LICENSE). Third-party code
+Gler is licensed under the [Apache License 2.0](LICENSE). Third-party code
 and fonts keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Quick start
@@ -40,39 +40,39 @@ An app is a tree built once and changed through handles, a stylesheet, and an
 event loop (`examples/counter/main.odin` is the whole program):
 
 ```odin
-ui := sk.create({title = "Counter", size = {360, 220}})
-sk.add_stylesheet(ui, "counter.css", STYLE)
-sk.mount(ui, sk.col(id = "root", children = {
-	sk.text(id = "count", text = "0"),
-	sk.button(id = "inc", text = "+", on_click = Msg.Increment),
+ui := gler.create({title = "Counter", size = {360, 220}})
+gler.add_stylesheet(ui, "counter.css", STYLE)
+gler.mount(ui, gler.col(id = "root", children = {
+	gler.text(id = "count", text = "0"),
+	gler.button(id = "inc", text = "+", on_click = Msg.Increment),
 }))
-sk.loop(ui, app, handle_events)
+gler.loop(ui, app, handle_events)
 ```
 
 ## Your own app
 
-An app is an Odin package that imports Skald through a collection. With Skald
-in `../Skald`, a file `app/main.odin` that starts with
+An app is an Odin package that imports Gler through a collection. With Gler
+in `../Gler`, a file `app/main.odin` that starts with
 
 ```odin
 package main
 
-import sk "skald:skald"
+import "gler:gler"
 ```
 
-builds in Skald's dev shell with
+builds in Gler's dev shell with
 
 ```sh
-nix develop ../Skald -c sh -c 'odin build app -collection:skald=../Skald -extra-linker-flags:"-Wl,-rpath,$SKALD_RPATH"'
+nix develop ../Gler -c sh -c 'odin build app -collection:gler=../Gler -extra-linker-flags:"-Wl,-rpath,$GLER_RPATH"'
 ```
 
 It takes the same command line as the examples: `./app.bin` opens the window,
-`./app.bin run FILE` and `./app.bin ctl` drive it. `odin doc ../Skald/skald`
-lists the API; [examples/](examples/) uses most of it. `sk.create` returns the
-UI, constructors (`sk.col`, `sk.button`, `sk.input`, ...) describe a tree,
-`sk.mount` builds it, `set_*` procedures change it, and `sk.loop` hands over
+`./app.bin run FILE` and `./app.bin ctl` drive it. `odin doc ../Gler/gler`
+lists the API; [examples/](examples/) uses most of it. `gler.create` returns the
+UI, constructors (`gler.col`, `gler.button`, `gler.input`, ...) describe a tree,
+`gler.mount` builds it, `set_*` procedures change it, and `gler.loop` hands over
 events: an enum value of yours for a click, `.Change` and `.Submit` for fields.
-`sk.open_window` opens another window, with a UI of its own. `sk.add_gpu_canvas` gives
+`gler.open_window` opens another window, with a UI of its own. `gler.add_gpu_canvas` gives
 a rectangle of the page to your own WGSL shaders ([examples/cube](examples/cube)).
 
 ## Size and speed
@@ -94,7 +94,7 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 | A frame while a list of 2,000 rows scrolls | 0.21 ms |
 | A frame while typing in the search field | 0.40 ms |
 
-The frame times are the CPU time of Skald's stages for one changed frame
+The frame times are the CPU time of Gler's stages for one changed frame
 (update, paint, damage, encode) with about 530 nodes in a 931×1002 window
 at 1.8 px per CSS px, as `make bench` reports them; the GPU driver's submit
 comes on top. `perf` in a running app shows all of them live
@@ -104,18 +104,18 @@ Two build flags leave out what an app may not need (sizes of `counter`):
 
 | Flag | Leaves out | Native | Web, brotli |
 |---|---|---|---|
-| `-define:SKALD_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
-| `-define:SKALD_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
+| `-define:GLER_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
+| `-define:GLER_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
 
 With both, `counter` is 5.8 MB. The image and font formats beyond PNG and
-TrueType/OpenType cost nothing until imported (`skald/formats/`).
+TrueType/OpenType cost nothing until imported (`gler/formats/`).
 
 ## Make targets
 
 | Target | What it does |
 |---|---|
 | `make check` | Type-check the core (native and `js_wasm32`), the examples, `tests` and `tests/fuzz` with `-vet -strict-style` |
-| `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
+| `make test` | Run `tests/` (leaks fail; hot reload compiled in). `GLER_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
 | `make counter`, `todo`, `widgets`, `music`, `cube` | Debug builds of the examples in `build/` |
 | `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.9–7.7 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
@@ -136,5 +136,5 @@ TrueType/OpenType cost nothing until imported (`skald/formats/`).
   every command, assistive technology.
 - [docs/ANDROID.md](docs/ANDROID.md), [docs/IOS.md](docs/IOS.md): building, signing
   and driving phone apps, and what is different there.
-- [AGENTS.md](AGENTS.md): working on Skald: environment, conventions, workflow,
+- [AGENTS.md](AGENTS.md): working on Gler: environment, conventions, workflow,
   building without Nix.

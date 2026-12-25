@@ -1,13 +1,13 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
-opacity :: proc(ui: ^sk.UI, id: string) -> f32 {
-	return sk.computed_style(ui, sk.find(ui, id)).opacity
+opacity :: proc(ui: ^gler.UI, id: string) -> f32 {
+	return gler.computed_style(ui, gler.find(ui, id)).opacity
 }
 
 @(private = "file")
@@ -25,33 +25,33 @@ animation_runs_through_keyframes :: proc(t: ^testing.T) {
 }
 #a { width: 10px; height: 10px; animation: fade 200ms linear 2 alternate }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	a := sk.find(ui, "a")
-	testing.expect_value(t, sk.animations_running(ui, a), 1)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	a := gler.find(ui, "a")
+	testing.expect_value(t, gler.animations_running(ui, a), 1)
 	testing.expect(t, near(opacity(ui, "a"), 0)) // starts at its first keyframe
-	sk.step_clock(ui, 50)
-	sk.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "a"), 0.5)) // linear 0 → 1 over the first half
-	sk.step_clock(ui, 60)
-	sk.update(ui)
+	gler.step_clock(ui, 60)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "a"), 1)) // 55%: the 50% keyframe's steps(2) holds 1
-	sk.step_clock(ui, 50)
-	sk.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "a"), 0.75)) // 80%: second step
 	// The second iteration alternates: back from the end.
-	sk.step_clock(ui, 90)
-	sk.update(ui)
+	gler.step_clock(ui, 90)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "a"), 0.75)) // 250ms: iteration 2 at 25%, reversed = 75%, past the step
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "#a animating"), "%s", tree)
 	// Over (fill none): the underlying value comes back and nothing ticks.
-	sk.settle_clock(ui)
-	sk.update(ui)
+	gler.settle_clock(ui)
+	gler.update(ui)
 	testing.expect_value(t, opacity(ui, "a"), 1)
-	testing.expect_value(t, sk.animations_running(ui, a), 0)
+	testing.expect_value(t, gler.animations_running(ui, a), 0)
 }
 
 @(test)
@@ -62,31 +62,31 @@ animation_fill_delay_and_play_state :: proc(t: ^testing.T) {
 #b { animation: slide 100ms linear forwards }
 #b.hold { animation-play-state: paused }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	sk.update(ui)
-	margin :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.computed_style(ui, sk.find(ui, id)).margin[3]}
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	gler.update(ui)
+	margin :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.computed_style(ui, gler.find(ui, id)).margin[3]}
 	testing.expect(t, near(margin(ui, "a"), 0)) // backwards fill during the delay
-	sk.step_clock(ui, 50)
-	sk.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
 	testing.expect(t, near(margin(ui, "b"), 50))
-	sk.set_class(ui, sk.find(ui, "b"), "hold", true)
-	sk.update(ui)
-	sk.step_clock(ui, 30)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "b"), "hold", true)
+	gler.update(ui)
+	gler.step_clock(ui, 30)
+	gler.update(ui)
 	testing.expect(t, near(margin(ui, "b"), 50)) // paused: time stands still
 	testing.expect(t, near(margin(ui, "a"), 30))
-	sk.set_class(ui, sk.find(ui, "b"), "hold", false)
-	sk.update(ui)
-	sk.step_clock(ui, 20)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "b"), "hold", false)
+	gler.update(ui)
+	gler.step_clock(ui, 20)
+	gler.update(ui)
 	testing.expect(t, near(margin(ui, "b"), 70))
-	sk.settle_clock(ui)
-	sk.update(ui)
+	gler.settle_clock(ui)
+	gler.update(ui)
 	testing.expect(t, near(margin(ui, "a"), 100)) // forwards fill keeps the end
 	testing.expect(t, near(margin(ui, "b"), 100))
 	// Layout follows the animated margin.
-	testing.expect(t, near(sk.rect(ui, sk.find(ui, "b")).x, 100))
+	testing.expect(t, near(gler.rect(ui, gler.find(ui, "b")).x, 100))
 }
 
 @(test)
@@ -98,27 +98,27 @@ animation_restarts_on_rename_and_stops_on_removal :: proc(t: ^testing.T) {
 #a.off { animation: none }
 #a.spin { animation: spin 100ms linear infinite }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	a := sk.find(ui, "a")
-	sk.update(ui)
-	sk.step_clock(ui, 30)
-	sk.update(ui)
-	testing.expect(t, near(sk.rect(ui, a).w, 40))
-	sk.settle_clock(ui) // endless animations do not hold the clock back
-	sk.update(ui)
-	sk.set_class(ui, a, "spin", true)
-	sk.update(ui)
-	sk.step_clock(ui, 25)
-	sk.update(ui)
-	op := sk.computed_records(ui, a).transform.list.ops[0]
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	a := gler.find(ui, "a")
+	gler.update(ui)
+	gler.step_clock(ui, 30)
+	gler.update(ui)
+	testing.expect(t, near(gler.rect(ui, a).w, 40))
+	gler.settle_clock(ui) // endless animations do not hold the clock back
+	gler.update(ui)
+	gler.set_class(ui, a, "spin", true)
+	gler.update(ui)
+	gler.step_clock(ui, 25)
+	gler.update(ui)
+	op := gler.computed_records(ui, a).transform.list.ops[0]
 	testing.expectf(t, op.kind == .Rotate && near(op.v[0], 90), "spin at 25%%: %v", op) // from none = rotate(0)
-	testing.expect_value(t, sk.rect(ui, a).w, 50) // the width animation ended with its name
-	sk.set_class(ui, a, "spin", false)
-	sk.set_class(ui, a, "off", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, a), 0)
-	testing.expect_value(t, sk.computed_records(ui, a).transform.list.count, 0)
+	testing.expect_value(t, gler.rect(ui, a).w, 50) // the width animation ended with its name
+	gler.set_class(ui, a, "spin", false)
+	gler.set_class(ui, a, "off", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, a), 0)
+	testing.expect_value(t, gler.computed_records(ui, a).transform.list.count, 0)
 }
 
 @(test)
@@ -145,13 +145,13 @@ animation_values_are_validated :: proc(t: ^testing.T) {
 	}
 	for src in good {
 		ui := new_ui(src, {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", src, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", src, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	for src in bad {
 		ui := new_ui(src, {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", src, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", src, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -165,44 +165,44 @@ animation_hidden_by_an_ancestor_is_cancelled :: proc(t: ^testing.T) {
 #page.hidden { display: none }
 #bar { width: 10px; height: 10px; animation: fade 1s linear infinite }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "page", class = "hidden", children = {
-		sk.col(id = "track", children = {sk.col(id = "bar")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "page", class = "hidden", children = {
+		gler.col(id = "track", children = {gler.col(id = "bar")}),
 	}))
-	sk.update(ui)
-	page, bar := sk.find(ui, "page"), sk.find(ui, "bar")
-	testing.expect_value(t, sk.animations_running(ui, bar), 0) // two levels below the display: none
-	sk.step_clock(ui, 400)
-	testing.expect(t, !sk.update(ui)) // time passing is no frame
+	gler.update(ui)
+	page, bar := gler.find(ui, "page"), gler.find(ui, "bar")
+	testing.expect_value(t, gler.animations_running(ui, bar), 0) // two levels below the display: none
+	gler.step_clock(ui, 400)
+	testing.expect(t, !gler.update(ui)) // time passing is no frame
 
-	sk.set_class(ui, page, "hidden", false)
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, bar), 1)
+	gler.set_class(ui, page, "hidden", false)
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, bar), 1)
 	testing.expect(t, near(opacity(ui, "bar"), 0)) // from its first keyframe
-	sk.step_clock(ui, 250)
-	sk.update(ui)
+	gler.step_clock(ui, 250)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "bar"), 0.25))
 
 	// Hidden again: the animation ends, the underlying value comes back.
-	sk.set_class(ui, page, "hidden", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, bar), 0)
+	gler.set_class(ui, page, "hidden", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, bar), 0)
 	testing.expect_value(t, opacity(ui, "bar"), 1)
 	// ...and shown, it starts over (not 500 ms in).
-	sk.step_clock(ui, 500)
-	sk.set_class(ui, page, "hidden", false)
-	sk.update(ui)
-	sk.step_clock(ui, 100)
-	sk.update(ui)
+	gler.step_clock(ui, 500)
+	gler.set_class(ui, page, "hidden", false)
+	gler.update(ui)
+	gler.step_clock(ui, 100)
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "bar"), 0.1))
 
 	// While it runs a frame is due every refresh; hidden, none.
-	sk.run_clock(ui)
-	due := sk.anim_next_ms(ui)
+	gler.run_clock(ui)
+	due := gler.anim_next_ms(ui)
 	testing.expectf(t, due > 0 && due <= 16, "shown: next frame in %d ms", due)
-	sk.set_class(ui, page, "hidden", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.anim_next_ms(ui), -1)
+	gler.set_class(ui, page, "hidden", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.anim_next_ms(ui), -1)
 }
 
 // An animation in its delay changes nothing until it starts (fill none, or
@@ -215,23 +215,23 @@ animation_delay_wakes_at_its_start :: proc(t: ^testing.T) {
 #a { width: 10px; height: 10px; animation: fade 1s linear 2s }
 #b { width: 10px; height: 10px; animation: fade 1s linear 3s backwards }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	gler.update(ui)
 	testing.expect(t, near(opacity(ui, "b"), 0)) // backwards fill holds the first keyframe
 
-	sk.run_clock(ui)
-	next := sk.anim_next_ms(ui) // the earlier start: a's, 2 s in
+	gler.run_clock(ui)
+	next := gler.anim_next_ms(ui) // the earlier start: a's, 2 s in
 	testing.expectf(t, next > 1000 && next <= 2000, "next frame in %d ms, want its start in 2000", next)
 
-	sk.step_clock(ui, 1500)
-	testing.expect(t, !sk.update(ui)) // still in the delay: no frame
-	sk.step_clock(ui, 600)
-	testing.expect(t, sk.update(ui))
+	gler.step_clock(ui, 1500)
+	testing.expect(t, !gler.update(ui)) // still in the delay: no frame
+	gler.step_clock(ui, 600)
+	testing.expect(t, gler.update(ui))
 	testing.expect(t, near(opacity(ui, "a"), 0.1))
 	testing.expect(t, near(opacity(ui, "b"), 0)) // b still waits, holding
-	sk.run_clock(ui)
-	next = sk.anim_next_ms(ui)
+	gler.run_clock(ui)
+	next = gler.anim_next_ms(ui)
 	testing.expectf(t, next > 0 && next <= 16, "a moves: next frame in %d ms", next)
 }
 
@@ -250,17 +250,17 @@ animation_tick_restyles_only_the_animated_node :: proc(t: ^testing.T) {
 @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
 #spin { width: 10px; height: 10px; animation: fade 1s linear infinite }
 `, rules}, context.temp_allocator))
-		defer sk.destroy(ui)
-		kids := make([dynamic]sk.Desc, context.temp_allocator)
-		for _ in 0 ..< 20 do append(&kids, sk.col(class = "x"), sk.col(class = "y"))
-		sk.mount(ui, sk.col(children = {
-			sk.col(id = "wrap", children = {sk.col(id = "spin"), sk.col(class = "x"), sk.col(class = "y")}),
-			sk.col(children = kids[:]),
+		defer gler.destroy(ui)
+		kids := make([dynamic]gler.Desc, context.temp_allocator)
+		for _ in 0 ..< 20 do append(&kids, gler.col(class = "x"), gler.col(class = "y"))
+		gler.mount(ui, gler.col(children = {
+			gler.col(id = "wrap", children = {gler.col(id = "spin"), gler.col(class = "x"), gler.col(class = "y")}),
+			gler.col(children = kids[:]),
 		}))
-		sk.update(ui)
+		gler.update(ui)
 		before, cascades := ui.nodes_styled, ui.cascades
-		sk.step_clock(ui, 250)
-		testing.expect(t, sk.update(ui))
+		gler.step_clock(ui, 250)
+		testing.expect(t, gler.update(ui))
 		testing.expectf(t, ui.nodes_styled == before && ui.cascades == cascades, "%s: %d node styles, %d cascades for one animation frame", rules, ui.nodes_styled - before, ui.cascades - cascades)
 		testing.expect(t, near(opacity(ui, "spin"), 0.25))
 	}
@@ -276,20 +276,20 @@ keyframes_resolve_rem_and_viewport_units :: proc(t: ^testing.T) {
 #a { height: 10px; animation: size 100ms linear forwards }
 #b { width: 10px; height: 10px; animation: move 100ms linear forwards }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	a := sk.computed_style(ui, sk.find(ui, "a"))
-	testing.expect_value(t, a.width, sk.Length{200, .Px})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	a := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, a.width, gler.Length{200, .Px})
 	testing.expect_value(t, a.font_size, 40)
 	testing.expect_value(t, a.margin[3], 100)
-	bx := sk.computed_records(ui, sk.find(ui, "b")).transform.list
+	bx := gler.computed_records(ui, gler.find(ui, "b")).transform.list
 	testing.expect_value(t, bx.ops[0].v[0], 200)
-	testing.expect_value(t, bx.ops[0].units[0], sk.Length_Unit.Px)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).width, sk.Length{200, .Px})
+	testing.expect_value(t, bx.ops[0].units[0], gler.Length_Unit.Px)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "a")).width, gler.Length{200, .Px})
 }
 
 // An endless animation with no duration is over at once, at its end state.
@@ -300,15 +300,15 @@ zero_duration_infinite_animation_ends_at_100_percent :: proc(t: ^testing.T) {
 #a { animation: grow 0s infinite forwards }
 #b { margin-left: 3px; animation: grow 0s infinite }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	sk.update(ui)
-	sk.step_clock(ui, 10)
-	sk.update(ui)
-	margin :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.computed_style(ui, sk.find(ui, id)).margin[3]}
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	gler.update(ui)
+	gler.step_clock(ui, 10)
+	gler.update(ui)
+	margin :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.computed_style(ui, gler.find(ui, id)).margin[3]}
 	testing.expect_value(t, margin(ui, "a"), 50) // forwards: the last keyframe
 	testing.expect_value(t, margin(ui, "b"), 3) // no fill: nothing
-	testing.expect_value(t, sk.animations_running(ui, sk.find(ui, "a")), 0)
+	testing.expect_value(t, gler.animations_running(ui, gler.find(ui, "a")), 0)
 }
 
 // Percentage paddings and margins animate (a mix of px and %, as calc()
@@ -324,22 +324,22 @@ keyframes_animate_percent_paddings :: proc(t: ^testing.T) {
 #c { padding-left: inherit; height: 10px }
 #m { width: 10px; height: 10px; animation: mix 1s linear }
 `, {200, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "p", children = {sk.col(id = "c")}), sk.col(id = "m")}))
-	sk.update(ui)
-	sk.step_clock(ui, 500)
-	sk.update(ui)
-	p, c, m := sk.find(ui, "p"), sk.find(ui, "c"), sk.find(ui, "m")
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "p", children = {gler.col(id = "c")}), gler.col(id = "m")}))
+	gler.update(ui)
+	gler.step_clock(ui, 500)
+	gler.update(ui)
+	p, c, m := gler.find(ui, "p"), gler.find(ui, "c"), gler.find(ui, "m")
 	// 25% of the 200px containing block.
-	testing.expect_value(t, sk.computed_style(ui, p).padding[3], 50)
+	testing.expect_value(t, gler.computed_style(ui, p).padding[3], 50)
 	// #c inherits 25%, of its own containing block (#p's content box: 150px).
-	testing.expect_value(t, sk.computed_style(ui, c).padding[3], 37.5)
+	testing.expect_value(t, gler.computed_style(ui, c).padding[3], 37.5)
 	// Halfway from 20px to 10% (20px): 10px + 5%.
-	testing.expect_value(t, sk.computed_style(ui, m).margin[3], 20)
-	sk.step_clock(ui, 250)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, p).padding[3], 75)
-	testing.expect_value(t, sk.computed_style(ui, m).margin[3], 20)
+	testing.expect_value(t, gler.computed_style(ui, m).margin[3], 20)
+	gler.step_clock(ui, 250)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, p).padding[3], 75)
+	testing.expect_value(t, gler.computed_style(ui, m).margin[3], 20)
 }
 
 // The keyframes an animation names go (their sheet is removed) while the
@@ -348,37 +348,37 @@ keyframes_animate_percent_paddings :: proc(t: ^testing.T) {
 @(test)
 animation_ends_when_its_keyframes_go :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { width: 50px; height: 10px; animation: grow 100ms linear infinite }`)
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	a := sk.find(ui, "a")
-	sk.update(ui)
-	sk.step_clock(ui, 30)
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, a), 1)
-	testing.expect(t, near(sk.rect(ui, a).w, 40))
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	a := gler.find(ui, "a")
+	gler.update(ui)
+	gler.step_clock(ui, 30)
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, a), 1)
+	testing.expect(t, near(gler.rect(ui, a).w, 40))
 
-	sk.remove_stylesheet(ui, "frames.css")
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, a), 0)
-	testing.expect_value(t, sk.rect(ui, a).w, 50)
-	sk.run_clock(ui)
-	testing.expect_value(t, sk.anim_next_ms(ui), -1)
-	sk.pause_clock(ui)
+	gler.remove_stylesheet(ui, "frames.css")
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, a), 0)
+	testing.expect_value(t, gler.rect(ui, a).w, 50)
+	gler.run_clock(ui)
+	testing.expect_value(t, gler.anim_next_ms(ui), -1)
+	gler.pause_clock(ui)
 
-	sk.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, a), 1)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
-	testing.expect(t, near(sk.rect(ui, a).w, 60)) // started over when it came back
+	gler.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, a), 1)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	testing.expect(t, near(gler.rect(ui, a).w, 60)) // started over when it came back
 
 	// A second definition keeps it going when the first goes.
-	sk.add_stylesheet(ui, "more.css", `@keyframes grow { from { width: 20px } to { width: 120px } }`)
-	sk.update(ui)
-	sk.remove_stylesheet(ui, "more.css")
-	sk.update(ui)
-	testing.expect_value(t, sk.animations_running(ui, a), 1)
+	gler.add_stylesheet(ui, "more.css", `@keyframes grow { from { width: 20px } to { width: 120px } }`)
+	gler.update(ui)
+	gler.remove_stylesheet(ui, "more.css")
+	gler.update(ui)
+	testing.expect_value(t, gler.animations_running(ui, a), 1)
 }
 
 // An endless animation keeps its phase after weeks of clock time: at
@@ -391,16 +391,16 @@ long_running_animation_keeps_its_phase :: proc(t: ^testing.T) {
 #n { animation: fade 1s linear infinite }
 #a { animation: fade 1s linear infinite alternate }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "n"), sk.col(id = "a")}))
-	sk.update(ui)
-	sk.step_clock(ui, 2_097_152_300)
-	sk.update(ui)
-	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "n")).opacity - 0.3) < 0.002, "normal: %v", sk.computed_style(ui, sk.find(ui, "n")).opacity)
-	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "a")).opacity - 0.3) < 0.002, "alternate, even iteration: %v", sk.computed_style(ui, sk.find(ui, "a")).opacity)
-	sk.step_clock(ui, 1000)
-	sk.update(ui)
-	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "a")).opacity - 0.7) < 0.002, "alternate, odd iteration: %v", sk.computed_style(ui, sk.find(ui, "a")).opacity)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "n"), gler.col(id = "a")}))
+	gler.update(ui)
+	gler.step_clock(ui, 2_097_152_300)
+	gler.update(ui)
+	testing.expectf(t, abs(gler.computed_style(ui, gler.find(ui, "n")).opacity - 0.3) < 0.002, "normal: %v", gler.computed_style(ui, gler.find(ui, "n")).opacity)
+	testing.expectf(t, abs(gler.computed_style(ui, gler.find(ui, "a")).opacity - 0.3) < 0.002, "alternate, even iteration: %v", gler.computed_style(ui, gler.find(ui, "a")).opacity)
+	gler.step_clock(ui, 1000)
+	gler.update(ui)
+	testing.expectf(t, abs(gler.computed_style(ui, gler.find(ui, "a")).opacity - 0.7) < 0.002, "alternate, odd iteration: %v", gler.computed_style(ui, gler.find(ui, "a")).opacity)
 }
 
 // Animation_Iteration and Animation_End events (`text`: the keyframes' name):
@@ -415,20 +415,20 @@ animation_events_report_iterations_and_the_end :: proc(t: ^testing.T) {
 .p { animation-play-state: paused }
 .gone { display: none }
 `)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ids := []string{"a", "inf", "p", "gone"}
-	kids := make([]sk.Desc, len(ids), context.temp_allocator)
-	for id, k in ids do kids[k] = sk.col(id = id, class = "a" if id == "a" else fmt.tprintf("a %s", id))
-	sk.mount(ui, sk.col(children = kids))
-	sk.update(ui)
+	kids := make([]gler.Desc, len(ids), context.temp_allocator)
+	for id, k in ids do kids[k] = gler.col(id = id, class = "a" if id == "a" else fmt.tprintf("a %s", id))
+	gler.mount(ui, gler.col(children = kids))
+	gler.update(ui)
 	clear(&ui.events)
 	log: [4][dynamic]string
 	for &l in log do l = make([dynamic]string, context.temp_allocator)
-	step :: proc(ui: ^sk.UI, ms: i64, log: ^[4][dynamic]string) {
-		sk.step_clock(ui, ms)
-		sk.update(ui)
-		for ev in sk.poll(ui) {
-			for id, k in ([]string{"a", "inf", "p", "gone"}) do if sk.find(ui, id) == ev.node {
+	step :: proc(ui: ^gler.UI, ms: i64, log: ^[4][dynamic]string) {
+		gler.step_clock(ui, ms)
+		gler.update(ui)
+		for ev in gler.poll(ui) {
+			for id, k in ([]string{"a", "inf", "p", "gone"}) do if gler.find(ui, id) == ev.node {
 				#partial switch ev.kind {
 				case .Animation_Iteration: append(&log[k], fmt.tprintf("iteration %d %s", ev.index, ev.text))
 				case .Animation_End:       append(&log[k], fmt.tprintf("end %s", ev.text))

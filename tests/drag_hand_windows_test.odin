@@ -1,5 +1,5 @@
 #+build windows
-package skald_tests
+package gler_tests
 
 import win "core:sys/windows"
 

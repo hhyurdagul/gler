@@ -1,14 +1,14 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Whether two nodes' boxes paint the same pixels (compared over the larger
 // box, from each one's top left).
 @(private = "file")
-same_paint :: proc(ui: ^sk.UI, c: ^raster.Canvas, a, b: string) -> bool {
-	ra, rb := sk.rect(ui, sk.find(ui, a)), sk.rect(ui, sk.find(ui, b))
+same_paint :: proc(ui: ^gler.UI, c: ^raster.Canvas, a, b: string) -> bool {
+	ra, rb := gler.rect(ui, gler.find(ui, a)), gler.rect(ui, gler.find(ui, b))
 	for y in 0 ..< int(max(ra.h, rb.h)) do for x in 0 ..< int(max(ra.w, rb.w)) {
 		if raster.pixel(c, int(ra.x) + x, int(ra.y) + y) != raster.pixel(c, int(rb.x) + x, int(rb.y) + y) do return false
 	}
@@ -28,26 +28,26 @@ font_variant_features_shape_glyphs :: proc(t: ^testing.T) {
 #tab_short { font-variant: tabular-nums }
 #tab_long { font-variant-numeric: tabular-nums }
 `, {400, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("x2", id = "plain2"),
-		sk.text("x2", id = "super"),
-		sk.text("x2", id = "sups"),
-		sk.text("101", id = "plain0"),
-		sk.text("101", id = "zero"),
-		sk.text("101", id = "zero_off"),
-		sk.text("101", id = "tab_short"),
-		sk.text("101", id = "tab_long"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("x2", id = "plain2"),
+		gler.text("x2", id = "super"),
+		gler.text("x2", id = "sups"),
+		gler.text("101", id = "plain0"),
+		gler.text("101", id = "zero"),
+		gler.text("101", id = "zero_off"),
+		gler.text("101", id = "tab_short"),
+		gler.text("101", id = "tab_long"),
 	}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	c := sk.render(ui)
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	testing.expect(t, same_paint(ui, &c, "super", "sups"), "font-variant-position: super is the sups feature")
 	testing.expect(t, !same_paint(ui, &c, "super", "plain2"), "superscript glyphs differ from plain ones")
 	testing.expect(t, !same_paint(ui, &c, "zero", "plain0"), "slashed-zero changes the zero")
 	testing.expect(t, same_paint(ui, &c, "zero_off", "plain0"), "font-feature-settings turns the variants' features back off")
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	testing.expect_value(t, w(ui, "tab_short"), w(ui, "tab_long"))
 	testing.expect(t, w(ui, "tab_long") != w(ui, "plain0"), "tabular figures are wider than Inter's proportional 1s")
 }
@@ -56,12 +56,12 @@ font_variant_features_shape_glyphs :: proc(t: ^testing.T) {
 // the font shorthand sets it, and resets it.
 @(test)
 font_stretch_matches_faces :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
 	// One family: a "condensed" regular and a normal-width bold.
-	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Regular.ttf"), 700, false, 75) == "")
-	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Bold.ttf"), 700, false, 100) == "")
-	sk.add_stylesheet(ui, "test.css", `
+	testing.expect(t, gler.add_font(ui, "Duo", #load("../assets/fonts/Inter-Regular.ttf"), 700, false, 75) == "")
+	testing.expect(t, gler.add_font(ui, "Duo", #load("../assets/fonts/Inter-Bold.ttf"), 700, false, 100) == "")
+	gler.add_stylesheet(ui, "test.css", `
 #root { align-items: start; font-size: 20px }
 .duo { font-family: Duo; font-weight: 700 }
 #cond { font-stretch: condensed }
@@ -72,18 +72,18 @@ font_stretch_matches_faces :: proc(t: ^testing.T) {
 #bold { font-weight: 700 }
 `)
 	TEXT :: "Hello there"
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text(TEXT, id = "cond", class = "duo"),
-		sk.text(TEXT, id = "pct", class = "duo"),
-		sk.text(TEXT, id = "normal", class = "duo"),
-		sk.text(TEXT, id = "short"),
-		sk.text(TEXT, id = "reset"),
-		sk.text(TEXT, id = "regular"),
-		sk.text(TEXT, id = "bold"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text(TEXT, id = "cond", class = "duo"),
+		gler.text(TEXT, id = "pct", class = "duo"),
+		gler.text(TEXT, id = "normal", class = "duo"),
+		gler.text(TEXT, id = "short"),
+		gler.text(TEXT, id = "reset"),
+		gler.text(TEXT, id = "regular"),
+		gler.text(TEXT, id = "bold"),
 	}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	regular, bold := w(ui, "regular"), w(ui, "bold")
 	testing.expect(t, regular != bold, "the two faces differ in width")
 	testing.expect_value(t, w(ui, "cond"), regular)
@@ -108,8 +108,8 @@ font_variant_rejects_bad_values :: proc(t: ^testing.T) {
 .x7 { font-variant-east-asian: jp78 jp83 }
 .x8 { font-feature-settings: "liga" maybe }
 `)
-	defer sk.destroy(ui)
-	errs := sk.style_errors(ui)
+	defer gler.destroy(ui)
+	errs := gler.style_errors(ui)
 	testing.expect_value(t, len(errs), 8)
 	for e in errs do testing.expectf(t, e.line >= 5, "unexpected error %d: %s", e.line, e.message)
 }

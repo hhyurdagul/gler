@@ -1,7 +1,7 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Blurs large enough to work on a smaller copy (raster.blur_plan), alone,
 // nested and as a drop shadow, whose groups' boxes and contents change.
@@ -24,43 +24,43 @@ PARTIAL_BLUR_CSS :: `
 PARTIAL_BLUR_STEPS := [?]string{"c0", "c1", "c2", "c3", "c4", "c5", "plain", "c1", "c0", "c5", "c3", "c4", "c2"}
 
 @(private)
-partial_blur_mount :: proc(ui: ^sk.UI) {
-	c :: proc(id: string) -> sk.Desc {return sk.col(id = id, class = "c")}
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "g0", class = "g", children = {c("c0"), c("c1")}),
-		sk.col(id = "g1", class = "g", children = {c("c2"), c("c3")}),
-		sk.col(id = "g2", class = "g", children = {c("c4"), sk.col(id = "g3", class = "g", children = {c("c5")})}),
+partial_blur_mount :: proc(ui: ^gler.UI) {
+	c :: proc(id: string) -> gler.Desc {return gler.col(id = id, class = "c")}
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "g0", class = "g", children = {c("c0"), c("c1")}),
+		gler.col(id = "g1", class = "g", children = {c("c2"), c("c3")}),
+		gler.col(id = "g2", class = "g", children = {c("c4"), gler.col(id = "g3", class = "g", children = {c("c5")})}),
 		c("plain"),
 	}))
 }
 
 @(private)
-partial_blur_step :: proc(ui: ^sk.UI, id: string) {
-	n := sk.find(ui, id)
-	on := !sk.has_class(ui, n, "on")
-	sk.set_class(ui, n, "on", on)
-	sk.set_class(ui, n, "grow", on)
+partial_blur_step :: proc(ui: ^gler.UI, id: string) {
+	n := gler.find(ui, id)
+	on := !gler.has_class(ui, n, "on")
+	gler.set_class(ui, n, "on", on)
+	gler.set_class(ui, n, "grow", on)
 }
 
 // As cpu_partial_frames_with_large_blurs, on the GPU.
 @(test)
 gpu_partial_frames_with_large_blurs :: proc(t: ^testing.T) {
 	ui := new_ui(PARTIAL_BLUR_CSS, {200, 150})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	partial_blur_mount(ui)
-	part, whole: sk.Gpu_Session
+	part, whole: gler.Gpu_Session
 	whole.full = true
-	defer sk.end_gpu_session(&part)
-	defer sk.end_gpu_session(&whole)
-	_, _ = sk.render_gpu(ui, context.temp_allocator, session = &part)
+	defer gler.end_gpu_session(&part)
+	defer gler.end_gpu_session(&whole)
+	_, _ = gler.render_gpu(ui, context.temp_allocator, session = &part)
 	for id in PARTIAL_BLUR_STEPS {
 		partial_blur_step(ui, id)
-		a, ok := sk.render_gpu(ui, context.temp_allocator, session = &part)
+		a, ok := gler.render_gpu(ui, context.temp_allocator, session = &part)
 		if !ok {
 			no_gpu(t, "gpu_partial_frames_with_large_blurs")
 			return
 		}
-		b, _ := sk.render_gpu(ui, context.temp_allocator, session = &whole)
+		b, _ := gler.render_gpu(ui, context.temp_allocator, session = &whole)
 		n, worst := 0, 0
 		for p, k in a.pixels {
 			d := 0

@@ -1,16 +1,16 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
-line_height :: proc(ui: ^sk.UI, id: string) -> f32 {
+line_height :: proc(ui: ^gler.UI, id: string) -> f32 {
 	// One line of the node's text: the height of a single-word text in its style.
-	return sk.rect(ui, sk.find(ui, id)).h
+	return gler.rect(ui, gler.find(ui, id)).h
 }
 
 @(test)
@@ -24,22 +24,22 @@ text_wraps_to_its_width :: proc(t: ^testing.T) {
 #anywhere { overflow-wrap: anywhere }
 #breakword { overflow-wrap: break-word }
 `, {400, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("Word", id = "one"),
-		sk.text("The quick brown fox jumps over the lazy dog", id = "para"),
-		sk.text("a\n\nb", id = "breaks"),
-		sk.text("Supercalifragilisticexpialidocious", id = "long"),
-		sk.text("Supercalifragilisticexpialidocious", id = "anywhere"),
-		sk.text("Supercalifragilisticexpialidocious", id = "breakword"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("Word", id = "one"),
+		gler.text("The quick brown fox jumps over the lazy dog", id = "para"),
+		gler.text("a\n\nb", id = "breaks"),
+		gler.text("Supercalifragilisticexpialidocious", id = "long"),
+		gler.text("Supercalifragilisticexpialidocious", id = "anywhere"),
+		gler.text("Supercalifragilisticexpialidocious", id = "breakword"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	lh := line_height(ui, "one")
-	lines :: proc(ui: ^sk.UI, id: string, lh: f32) -> int {
-		return int(sk.rect(ui, sk.find(ui, id)).h / lh + 0.5)
+	lines :: proc(ui: ^gler.UI, id: string, lh: f32) -> int {
+		return int(gler.rect(ui, gler.find(ui, id)).h / lh + 0.5)
 	}
 	// Stretched to 120px: the paragraph wraps at spaces onto several lines.
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "para")).w, 120)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "para")).w, 120)
 	testing.expectf(t, lines(ui, "para", lh) >= 3, "para lines %d", lines(ui, "para", lh))
 	// '\n' always breaks, empty lines included.
 	testing.expect_value(t, lines(ui, "breaks", lh), 3)
@@ -49,15 +49,15 @@ text_wraps_to_its_width :: proc(t: ^testing.T) {
 	testing.expectf(t, lines(ui, "breakword", lh) >= 2, "break-word lines %d", lines(ui, "breakword", lh))
 
 	// A click on the second line lands in the second line's text.
-	para := sk.rect(ui, sk.find(ui, "para"))
-	sk.pointer_down(ui, {para.x + 1, para.y + lh * 1.5})
-	sk.pointer_up(ui, {para.x + 1, para.y + lh * 1.5})
-	sk.key_down(ui, .Right) // nothing: text nodes have no caret; the press placed the selection anchor
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	para := gler.rect(ui, gler.find(ui, "para"))
+	gler.pointer_down(ui, {para.x + 1, para.y + lh * 1.5})
+	gler.pointer_up(ui, {para.x + 1, para.y + lh * 1.5})
+	gler.key_down(ui, .Right) // nothing: text nodes have no caret; the press placed the selection anchor
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, !strings.contains(tree, `#para "The quick brown fox jumps over the lazy dog" selection`), "a click selects nothing:\n%s", tree)
 
 	// Collapsing values are refused with a pointer to the supported ones.
-	errs := sk.add_stylesheet(ui, "bad.css", `#one { white-space: nowrap }`)
+	errs := gler.add_stylesheet(ui, "bad.css", `#one { white-space: nowrap }`)
 	testing.expect_value(t, len(errs), 1)
 	if len(errs) == 1 do testing.expect(t, strings.contains(errs[0].message, "use pre-wrap"))
 }
@@ -71,11 +71,11 @@ min_content_follows_overflow_wrap :: proc(t: ^testing.T) {
 #a { }
 #b { overflow-wrap: anywhere }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.row(id = "row", children = {sk.text("Wide words", id = "a"), sk.text("Wide words", id = "b")}))
-	sk.update(ui)
-	a := sk.rect(ui, sk.find(ui, "a"))
-	b := sk.rect(ui, sk.find(ui, "b"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.row(id = "row", children = {gler.text("Wide words", id = "a"), gler.text("Wide words", id = "b")}))
+	gler.update(ui)
+	a := gler.rect(ui, gler.find(ui, "a"))
+	b := gler.rect(ui, gler.find(ui, "b"))
 	testing.expectf(t, a.w > 30, "a keeps its longest word: %v", a.w)
 	testing.expectf(t, b.w < a.w, "b (%v) shrinks below a's longest word (%v)", b.w, a.w)
 }
@@ -100,14 +100,14 @@ expect #notes ">one\ntw!o\nthree?"
 key primary+enter
 expect #status "submitted"
 `
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "notes.txt", commands = commands})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.textarea(id = "notes", placeholder = "Notes"), sk.text("", id = "status")}))
-	status := sk.find(ui, "status")
-	for sk.wait(ui) {
-		for ev in sk.poll(ui) do if ev.kind == .Submit do sk.set_text(ui, status, "submitted")
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "notes.txt", commands = commands})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.textarea(id = "notes", placeholder = "Notes"), gler.text("", id = "status")}))
+	status := gler.find(ui, "status")
+	for gler.wait(ui) {
+		for ev in gler.poll(ui) do if ev.kind == .Submit do gler.set_text(ui, status, "submitted")
 	}
-	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, gler.run_failure(ui), "")
 }
 
 @(test)
@@ -116,21 +116,21 @@ textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
 :root { background: #ffffff }
 #notes { width: 120px; height: 60px; color: #000000; border: none; padding: 0; background: #ffffff }
 `, {200, 200})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	long := "The quick brown fox jumps over the lazy dog and keeps running far away"
-	sk.mount(ui, sk.col(children = {sk.textarea(long, id = "notes")}))
-	notes := sk.find(ui, "notes")
-	sk.update(ui)
-	r := sk.rect(ui, notes)
+	gler.mount(ui, gler.col(children = {gler.textarea(long, id = "notes")}))
+	notes := gler.find(ui, "notes")
+	gler.update(ui)
+	r := gler.rect(ui, notes)
 	testing.expect_value(t, r.h, 60) // the box keeps its size; the text scrolls inside
 
 	// Wheel over it scrolls the text until its end.
-	testing.expect(t, sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
-	for _ in 0 ..< 20 do sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40})
-	testing.expect(t, !sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
+	testing.expect(t, gler.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
+	for _ in 0 ..< 20 do gler.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40})
+	testing.expect(t, !gler.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
 
 	// Nothing is drawn outside the box.
-	canvas := sk.render(ui)
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	for y in int(r.y + r.h) ..< 200 {
 		for x in 0 ..< 200 {
@@ -142,20 +142,20 @@ textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
 	}
 
 	// Paste keeps line breaks in a textarea, drops them in an input.
-	sk.add(ui, sk.root(ui), sk.input(id = "line"))
-	sk.focus(ui, notes)
-	sk.set_selection(ui, notes, 0, 3)
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	sk.set_text(ui, notes, "a\nb")
-	sk.set_selection(ui, notes, 0, 3)
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	sk.focus(ui, sk.find(ui, "line"))
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "line")), "ab")
-	sk.focus(ui, notes)
-	sk.set_selection(ui, notes, 3, 3)
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, notes), "a\nba\nb")
+	gler.add(ui, gler.root(ui), gler.input(id = "line"))
+	gler.focus(ui, notes)
+	gler.set_selection(ui, notes, 0, 3)
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	gler.set_text(ui, notes, "a\nb")
+	gler.set_selection(ui, notes, 0, 3)
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	gler.focus(ui, gler.find(ui, "line"))
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "line")), "ab")
+	gler.focus(ui, notes)
+	gler.set_selection(ui, notes, 3, 3)
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, notes), "a\nba\nb")
 }
 
 // Unicode line breaking (UAX #14, as Chromium): after hyphens and spaces,
@@ -170,36 +170,36 @@ text_breaks_at_unicode_opportunities :: proc(t: ^testing.T) {
 .max { display: grid; grid-template-columns: max-content }
 #wrapped { width: 130px; font-size: 16px; line-height: 22px }
 `, {800, 600})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXTS :: [?]string{"state-of-the-art", "path/to/file.txt", "日本語", "語。", "Hello, world!"}
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(class = "min", children = {sk.text(TEXTS[0], id = "min0")}),
-		sk.col(class = "max", children = {sk.text(TEXTS[0], id = "max0")}),
-		sk.col(class = "min", children = {sk.text(TEXTS[1], id = "min1")}),
-		sk.col(class = "max", children = {sk.text(TEXTS[1], id = "max1")}),
-		sk.col(class = "min", children = {sk.text(TEXTS[2], id = "min2")}),
-		sk.col(class = "max", children = {sk.text(TEXTS[2], id = "max2")}),
-		sk.col(class = "min", children = {sk.text(TEXTS[3], id = "min3")}),
-		sk.col(class = "max", children = {sk.text(TEXTS[3], id = "max3")}),
-		sk.col(class = "min", children = {sk.text(TEXTS[4], id = "min4")}),
-		sk.col(class = "max", children = {sk.text(TEXTS[4], id = "max4")}),
-		sk.text("A well-known state-of-the-art long-term solution", id = "wrapped"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(class = "min", children = {gler.text(TEXTS[0], id = "min0")}),
+		gler.col(class = "max", children = {gler.text(TEXTS[0], id = "max0")}),
+		gler.col(class = "min", children = {gler.text(TEXTS[1], id = "min1")}),
+		gler.col(class = "max", children = {gler.text(TEXTS[1], id = "max1")}),
+		gler.col(class = "min", children = {gler.text(TEXTS[2], id = "min2")}),
+		gler.col(class = "max", children = {gler.text(TEXTS[2], id = "max2")}),
+		gler.col(class = "min", children = {gler.text(TEXTS[3], id = "min3")}),
+		gler.col(class = "max", children = {gler.text(TEXTS[3], id = "max3")}),
+		gler.col(class = "min", children = {gler.text(TEXTS[4], id = "min4")}),
+		gler.col(class = "max", children = {gler.text(TEXTS[4], id = "max4")}),
+		gler.text("A well-known state-of-the-art long-term solution", id = "wrapped"),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	testing.expectf(t, w(ui, "min0") < w(ui, "max0") / 2, "hyphens break: min %v max %v", w(ui, "min0"), w(ui, "max0"))
 	testing.expectf(t, w(ui, "min1") == w(ui, "max1"), "slashes before letters do not break: min %v max %v", w(ui, "min1"), w(ui, "max1"))
 	testing.expectf(t, w(ui, "min2") < w(ui, "max2") / 2, "ideographs break: min %v max %v", w(ui, "min2"), w(ui, "max2"))
 	testing.expectf(t, w(ui, "min3") == w(ui, "max3"), "no break before 。: min %v max %v", w(ui, "min3"), w(ui, "max3"))
 	testing.expectf(t, w(ui, "min4") < w(ui, "max4"), "spaces break: min %v max %v", w(ui, "min4"), w(ui, "max4"))
 	// Chromium: "A well-known" / "state-of-the-art" / "long-term" / "solution".
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "wrapped")).h, 4 * 22)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "wrapped")).h, 4 * 22)
 }
 
 // The bytes of text the shape cache holds: what was shaped since the UI
 // started, each text once (the cache trims only at the next update).
 @(private = "file")
-shaped_bytes :: proc(ui: ^sk.UI) -> (n: int) {
+shaped_bytes :: proc(ui: ^gler.UI) -> (n: int) {
 	for k in ui.fonts.shaped do n += len(k.text)
 	return
 }
@@ -216,21 +216,21 @@ wrap_tabs_are_linear :: proc(t: ^testing.T) {
 #small { width: 100px; tab-size: 4; font-size: 16px; line-height: 20px }
 #big { width: 300px; font-size: 16px; line-height: 20px }
 `, {400, 400})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	big := strings.builder_make()
 	defer strings.builder_destroy(&big)
 	for k in 0 ..< 4000 do fmt.sbprintf(&big, "w%d\t", k % 97)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("abc\tdef ghi\tjk lmnop\tq rstuv wx\tyz", id = "small"),
-		sk.text(strings.to_string(big), id = "big"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("abc\tdef ghi\tjk lmnop\tq rstuv wx\tyz", id = "small"),
+		gler.text(strings.to_string(big), id = "big"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	shaped := shaped_bytes(ui)
 	testing.expectf(t, shaped <= 4 * len(big.buf), "a 16 KB tab paragraph had %d bytes of text shaped", shaped)
-	small := sk.rect(ui, sk.find(ui, "small"))
+	small := gler.rect(ui, gler.find(ui, "small"))
 	// Heights as measured before the change (reshaping each suffix).
 	testing.expect_value(t, small.h, 60)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "big")).h, 10000)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "big")).h, 10000)
 	// The line breaker's work grows with the text, not with its square
 	// (shaped bytes would not show a scan that reshapes nothing).
 	a := tab_paragraph_steps(2000, false)
@@ -245,12 +245,12 @@ tab_paragraph_steps :: proc(tabs: int, runs: bool) -> int {
 	css := "#root { align-items: start }\n#big { width: 300px; font-size: 16px; line-height: 20px }\n"
 	if runs do css = "#root { align-items: start }\n#big { width: 300px; font-size: 16px; line-height: 20px }\n#big::before { content: \"Name:\t\"; font-weight: bold }\n#big::after { content: \"\tend\"; font-style: italic }\n"
 	ui := new_ui(css, {400, 400})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	big := strings.builder_make()
 	defer strings.builder_destroy(&big)
 	for k in 0 ..< tabs do fmt.sbprintf(&big, "w%d\t", k % 97)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
-	sk.update(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(strings.to_string(big), id = "big")}))
+	gler.update(ui)
 	return ui.fonts.wrap_steps
 }
 
@@ -272,19 +272,19 @@ wrap_runs_tabs_count_from_the_line_start :: proc(t: ^testing.T) {
 		"#b::after { content: \"\t y\" }\n",
 		{500, 400},
 	)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("ef\tgh ij\tkl mn\topq rs\ttu", id = "a", class = "w"),
-		sk.text("ab\tcd ef\tgh ij\tkl mn\topq rs\ttu", id = "a_plain", class = "w"),
-		sk.text("\tX", id = "b", class = "nw"),
-		sk.text("x\tX\t y", id = "b_plain", class = "nw"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("ef\tgh ij\tkl mn\topq rs\ttu", id = "a", class = "w"),
+		gler.text("ab\tcd ef\tgh ij\tkl mn\topq rs\ttu", id = "a_plain", class = "w"),
+		gler.text("\tX", id = "b", class = "nw"),
+		gler.text("x\tX\t y", id = "b_plain", class = "nw"),
 	}))
-	sk.update(ui)
-	a, a_plain := sk.rect(ui, sk.find(ui, "a")), sk.rect(ui, sk.find(ui, "a_plain"))
+	gler.update(ui)
+	a, a_plain := gler.rect(ui, gler.find(ui, "a")), gler.rect(ui, gler.find(ui, "a_plain"))
 	testing.expectf(t, a.h > 20 && a.h == a_plain.h, "same line breaks as the plain text: %v vs %v", a.h, a_plain.h)
-	b, b_plain := sk.rect(ui, sk.find(ui, "b")), sk.rect(ui, sk.find(ui, "b_plain"))
+	b, b_plain := gler.rect(ui, gler.find(ui, "b")), gler.rect(ui, gler.find(ui, "b_plain"))
 	testing.expectf(t, b.w == b_plain.w, "tab-separated runs measure as one text: %v vs %v", b.w, b_plain.w)
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for y in 0 ..< 20 do for x in 0 ..< int(b_plain.w) + 4 {
 		got, want := dark_px(raster.pixel(&c, int(b.x) + x, int(b.y) + y)), dark_px(raster.pixel(&c, int(b_plain.x) + x, int(b_plain.y) + y))
@@ -308,15 +308,15 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 		"#big::after { content: \"\tend\"; font-style: italic }\n",
 		{400, 400},
 	)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	big := strings.builder_make()
 	defer strings.builder_destroy(&big)
 	for k in 0 ..< 4000 do fmt.sbprintf(&big, "w%d\t", k % 97)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
-	sk.update(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(strings.to_string(big), id = "big")}))
+	gler.update(ui)
 	shaped := shaped_bytes(ui)
 	testing.expectf(t, shaped <= 5 * len(big.buf), "a 16 KB paragraph of runs with tabs had %d bytes of text shaped", shaped)
-	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
+	testing.expectf(t, gler.rect(ui, gler.find(ui, "big")).h >= 5000, "it wrapped: %v", gler.rect(ui, gler.find(ui, "big")).h)
 	a := tab_paragraph_steps(2000, true)
 	b := tab_paragraph_steps(4000, true)
 	testing.expectf(t, b <= 2 * a + 2 * a / 10, "doubling a paragraph of runs with tabs took %d steps for %d", b, a)
@@ -334,10 +334,10 @@ Shaped_Copy :: struct {
 @(private = "file")
 shape_paragraph :: proc(text: string, segment_bytes: int) -> (out: Shaped_Copy) {
 	ui := new_ui(`#root { width: 300px } #t { white-space: pre }`)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ui.fonts.segment_bytes = segment_bytes
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
-	sk.update(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(text, id = "t")}))
+	gler.update(ui)
 	for k, s in ui.fonts.shaped do if k.text == text {
 		out.glyphs = make([][5]f32, len(s.glyphs), context.temp_allocator)
 		for g, i in s.glyphs do out.glyphs[i] = {f32(g.id), g.x, g.offset.x, g.offset.y, f32(g.cluster)}
@@ -378,16 +378,16 @@ text_controls_and_tab_size_zero_take_no_room :: proc(t: ^testing.T) {
 #zero { tab-size: 0 }
 #four { tab-size: 4 }
 `, {600, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("ab", id = "plain"),
-		sk.text("a\x01b", id = "ctl"),
-		sk.text("a\rb", id = "cr"),
-		sk.text("a\tb", id = "zero"),
-		sk.text("a\tb", id = "four"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("ab", id = "plain"),
+		gler.text("a\x01b", id = "ctl"),
+		gler.text("a\rb", id = "cr"),
+		gler.text("a\tb", id = "zero"),
+		gler.text("a\tb", id = "four"),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	plain := w(ui, "plain")
 	testing.expect_value(t, w(ui, "ctl"), plain)
 	testing.expect_value(t, w(ui, "cr"), plain)
@@ -402,16 +402,16 @@ wrap_tabs_in_bidi_text_paint_where_they_measure :: proc(t: ^testing.T) {
 	ui := new_ui(`
 #root { align-items: start; font-size: 20px; line-height: 24px; color: #000000; background: #ffffff; tab-size: 8 }
 `, {600, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\u05D0\tb", id = "ltr_after"),
-		sk.text("\u05D0\t\u05D1", id = "inside"),
-		sk.text("b\t\u05D0", id = "rtl_last"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\u05D0\tb", id = "ltr_after"),
+		gler.text("\u05D0\t\u05D1", id = "inside"),
+		gler.text("b\t\u05D0", id = "rtl_last"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for id in ([?]string{"ltr_after", "inside", "rtl_last"}) {
-		r := sk.rect(ui, sk.find(ui, id))
+		r := gler.rect(ui, gler.find(ui, id))
 		right := -1
 		for x in int(r.x) ..< int(r.x + r.w) + 20 do for y in int(r.y) ..< int(r.y + r.h) {
 			if raster.pixel(&c, x, y).r < 128 {
@@ -463,17 +463,17 @@ wrap_space_with_a_mark_is_a_symbol :: proc(t: ^testing.T) {
 #root { align-items: start; font-size: 20px; line-height: 24px }
 #t { width: 40px; user-select: text }
 `, {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "aaa  \u0308 bbb" // aaa 0..3, space 3, space 4 and its mark 5..7, space 7, bbb 8..11
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "t")}))
-	sk.update(ui)
-	n := sk.find(ui, "t")
-	r := sk.rect(ui, n)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(TEXT, id = "t")}))
+	gler.update(ui)
+	n := gler.find(ui, "t")
+	r := gler.rect(ui, n)
 	testing.expectf(t, abs(r.h - 72) < 0.5, "three lines: %v", r.h)
-	click :: proc(ui: ^sk.UI, n: sk.Node, p: [2]f32) -> int {
-		sk.pointer_down(ui, p)
-		sk.pointer_up(ui, p)
-		_, caret := sk.selection(ui, n)
+	click :: proc(ui: ^gler.UI, n: gler.Node, p: [2]f32) -> int {
+		gler.pointer_down(ui, p)
+		gler.pointer_up(ui, p)
+		_, caret := gler.selection(ui, n)
 		return caret
 	}
 	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 36}), 4) // the second line starts with the space and its mark
@@ -491,13 +491,13 @@ wrap_clamped_justified_line_keeps_its_words :: proc(t: ^testing.T) {
 .c { width: 130px; line-clamp: 2 }
 #j { text-align: justify }
 `, {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "aaa bbb cc dd ee ff gg hh ii jj"
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "j", class = "c"), sk.text(TEXT, id = "s", class = "c")}))
-	c := sk.render(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(TEXT, id = "j", class = "c"), gler.text(TEXT, id = "s", class = "c")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// The second line's ink: how much, and where it ends.
-	line2 :: proc(c: ^raster.Canvas, r: sk.Rect) -> (n, x1: int) {
+	line2 :: proc(c: ^raster.Canvas, r: gler.Rect) -> (n, x1: int) {
 		x1 = -1
 		for y in int(r.y) + 24 ..< int(r.y) + 48 do for x in int(r.x) ..< int(r.x + r.w) {
 			if !dark_px(raster.pixel(c, x, y)) do continue
@@ -506,7 +506,7 @@ wrap_clamped_justified_line_keeps_its_words :: proc(t: ^testing.T) {
 		}
 		return
 	}
-	j, s := sk.rect(ui, sk.find(ui, "j")), sk.rect(ui, sk.find(ui, "s"))
+	j, s := gler.rect(ui, gler.find(ui, "j")), gler.rect(ui, gler.find(ui, "s"))
 	testing.expectf(t, abs(j.h - 48) < 0.5 && abs(s.h - 48) < 0.5, "two lines each: %v %v", j.h, s.h)
 	jn, jx1 := line2(&c, j)
 	sn, sx1 := line2(&c, s)
@@ -533,17 +533,17 @@ wrap_paragraph_paints_whole_once_it_fits :: proc(t: ^testing.T) {
 		return n
 	}
 	ui := new_ui(CSS, {400, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "p")}))
-	narrow := sk.render(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(TEXT, id = "p")}))
+	narrow := gler.render(ui)
 	raster.destroy_canvas(&narrow)
-	sk.set_class(ui, sk.find(ui, "p"), "wide", true)
-	widened := sk.render(ui)
+	gler.set_class(ui, gler.find(ui, "p"), "wide", true)
+	widened := gler.render(ui)
 	defer raster.destroy_canvas(&widened)
 	fresh_ui := new_ui(CSS, {400, 100})
-	defer sk.destroy(fresh_ui)
-	sk.mount(fresh_ui, sk.col(id = "root", children = {sk.text(TEXT, id = "p", class = "wide")}))
-	fresh := sk.render(fresh_ui)
+	defer gler.destroy(fresh_ui)
+	gler.mount(fresh_ui, gler.col(id = "root", children = {gler.text(TEXT, id = "p", class = "wide")}))
+	fresh := gler.render(fresh_ui)
 	defer raster.destroy_canvas(&fresh)
 	testing.expect(t, ink(&fresh) > 0)
 	testing.expect(t, slice.equal(widened.pixels, fresh.pixels), "a paragraph widened to one line paints as one laid out so")
@@ -555,9 +555,9 @@ wrap_paragraph_paints_whole_once_it_fits :: proc(t: ^testing.T) {
 	}
 	render_long :: proc(ws: string) -> raster.Canvas {
 		u := new_ui(wide_css(ws), {200, 60})
-		defer sk.destroy(u)
-		sk.mount(u, sk.col(id = "root", children = {sk.text(LONG, id = "q")}))
-		return sk.render(u)
+		defer gler.destroy(u)
+		gler.mount(u, gler.col(id = "root", children = {gler.text(LONG, id = "q")}))
+		return gler.render(u)
 	}
 	wrapping, pre := render_long("pre-wrap"), render_long("pre")
 	defer raster.destroy_canvas(&wrapping)
@@ -571,14 +571,14 @@ wrap_paragraph_paints_whole_once_it_fits :: proc(t: ^testing.T) {
 @(test)
 long_spaced_runs_have_no_ligatures :: proc(t: ^testing.T) {
 	shaped :: proc(segment: int, spacing: string) -> (glyphs: int) {
-		ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		defer sk.destroy(ui)
-		if sk.add_font(ui, "Lig", pair_ligature_font()) != "" do return -1
-		sk.add_stylesheet(ui, "test.css", fmt.tprintf("#t {{ white-space: pre; letter-spacing: %s; font-family: Lig }}", spacing))
+		ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer gler.destroy(ui)
+		if gler.add_font(ui, "Lig", pair_ligature_font()) != "" do return -1
+		gler.add_stylesheet(ui, "test.css", fmt.tprintf("#t {{ white-space: pre; letter-spacing: %s; font-family: Lig }}", spacing))
 		ui.fonts.segment_bytes = segment
 		text := strings.repeat("aaaaaaa ", 400, context.temp_allocator)
-		sk.mount(ui, sk.col(children = {sk.text(text, id = "t")}))
-		sk.update(ui)
+		gler.mount(ui, gler.col(children = {gler.text(text, id = "t")}))
+		gler.update(ui)
 		for k, s in ui.fonts.shaped do if len(k.text) == len(text) do glyphs = len(s.glyphs)
 		return
 	}

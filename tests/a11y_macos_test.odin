@@ -1,5 +1,5 @@
 #+build darwin
-package skald_tests
+package gler_tests
 
 import "base:intrinsics"
 import "base:runtime"
@@ -14,13 +14,13 @@ import "core:testing"
 import "core:time"
 import CF "core:sys/darwin/CoreFoundation"
 import NS "core:sys/darwin/Foundation"
-import sk "../skald"
+import "../gler"
 
-// The macOS backend (skald/a11y_ns*.odin) through a real client: an app with
+// The macOS backend (gler/a11y_ns*.odin) through a real client: an app with
 // a window runs in a process of its own, and the test reads and drives it
 // with the AXUIElement API, as VoiceOver does. AppKit wants a process's main
 // thread, and the test runner runs tests on others: the app is this same
-// program started again with SKALD_AX_TEST_APP set, which runs it before the
+// program started again with GLER_AX_TEST_APP set, which runs it before the
 // runner starts (`ax_app_start`). The client needs the user's permission
 // (System Settings, Privacy & Security, Accessibility), which GitHub's
 // runners give; without it the test is skipped, and fails in CI.
@@ -62,9 +62,9 @@ Ax_Msg :: enum {
 @(init, private = "file")
 ax_app_start :: proc "contextless" () {
 	context = runtime.default_context()
-	if os.get_env("SKALD_AX_TEST_APP", context.temp_allocator) == "" do return
+	if os.get_env("GLER_AX_TEST_APP", context.temp_allocator) == "" do return
 	_ = os.set_env("SDL_VIDEO_DRIVER", "cocoa")
-	_ = os.unset_env("SKALD_A11Y")
+	_ = os.unset_env("GLER_A11Y")
 	tracked: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracked, context.allocator)
 	context.allocator = mem.tracking_allocator(&tracked)
@@ -77,116 +77,116 @@ ax_app_start :: proc "contextless" () {
 
 @(private = "file")
 ax_app :: proc() {
-	ui, err := sk.try_create({title = "Accessible", size = {520, 760}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, titlebar = .System})
+	ui, err := gler.try_create({title = "Accessible", size = {520, 760}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, titlebar = .System})
 	if ui == nil {
 		fmt.println("no window:", err)
 		return
 	}
-	sk.add_stylesheet(ui, "ax.css", AX_CSS)
-	_, _ = sk.add_canvas(ui, "quarters", 8, 8)
-	clicks, status, doomed, dialog, far, load, folder, leaf, row, alarm, find, split: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.heading("Everything", 2, id = "title"),
-		sk.row(role = .Toolbar, label = "Tools", id = "tools", children = {
-			sk.button("Add one", Ax_Msg.Inc, id = "inc", tooltip = "Adds one to the count"),
-			sk.button("Not now", Ax_Msg.Inc, id = "disabled", disabled = true),
-			sk.button("Drop", Ax_Msg.Drop, id = "drop"),
-			sk.button("Ask", Ax_Msg.Open, id = "ask"),
-			sk.button("Say", Ax_Msg.Say, id = "say"),
-			sk.button("Status", Ax_Msg.Status, id = "set-status"),
-			sk.button("Alarm", Ax_Msg.Alarm, id = "set-alarm"),
-			sk.button("Finish", Ax_Msg.Finish, id = "finish"),
+	gler.add_stylesheet(ui, "ax.css", AX_CSS)
+	_, _ = gler.add_canvas(ui, "quarters", 8, 8)
+	clicks, status, doomed, dialog, far, load, folder, leaf, row, alarm, find, split: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.heading("Everything", 2, id = "title"),
+		gler.row(role = .Toolbar, label = "Tools", id = "tools", children = {
+			gler.button("Add one", Ax_Msg.Inc, id = "inc", tooltip = "Adds one to the count"),
+			gler.button("Not now", Ax_Msg.Inc, id = "disabled", disabled = true),
+			gler.button("Drop", Ax_Msg.Drop, id = "drop"),
+			gler.button("Ask", Ax_Msg.Open, id = "ask"),
+			gler.button("Say", Ax_Msg.Say, id = "say"),
+			gler.button("Status", Ax_Msg.Status, id = "set-status"),
+			gler.button("Alarm", Ax_Msg.Alarm, id = "set-alarm"),
+			gler.button("Finish", Ax_Msg.Finish, id = "finish"),
 		}),
-		sk.text("0 clicks", id = "clicks", ref = &clicks),
-		sk.text("Wait\nfor it", id = "status", role = .Status, ref = &status),
-		sk.text("Doomed", id = "doomed", ref = &doomed),
-		sk.row(children = {
-			sk.checkbox("Agree", id = "agree"),
-			sk.toggle("Wifi", true, id = "wifi"),
-			sk.clickable(sk.col(id = "card", children = {sk.text("A card"), sk.text("to press")}), Ax_Msg.Card),
-			sk.image("quarters", id = "pic", label = "Four squares"),
+		gler.text("0 clicks", id = "clicks", ref = &clicks),
+		gler.text("Wait\nfor it", id = "status", role = .Status, ref = &status),
+		gler.text("Doomed", id = "doomed", ref = &doomed),
+		gler.row(children = {
+			gler.checkbox("Agree", id = "agree"),
+			gler.toggle("Wifi", true, id = "wifi"),
+			gler.clickable(gler.col(id = "card", children = {gler.text("A card"), gler.text("to press")}), Ax_Msg.Card),
+			gler.image("quarters", id = "pic", label = "Four squares"),
 		}),
-		sk.row(children = {
-			sk.text("Name", id = "name-label"),
-			sk.input("héllo 😀 wörld", placeholder = "Your name", id = "name", labelled_by = "name-label", required = true),
-			sk.input("hunter2", id = "secret", label = "Secret", password = true),
+		gler.row(children = {
+			gler.text("Name", id = "name-label"),
+			gler.input("héllo 😀 wörld", placeholder = "Your name", id = "name", labelled_by = "name-label", required = true),
+			gler.input("hunter2", id = "secret", label = "Secret", password = true),
 		}),
-		sk.textarea("one\ntwo 😀 three\nfour", id = "notes", label = "Notes", invalid = true),
-		sk.row(children = {
-			sk.dropdown({"Red", "Green", "Blue"}, 1, id = "color", label = "Color"),
-			sk.slider(40, 0, 100, 5, id = "volume", label = "Volume"),
-			sk.radio_group({"Small", "Large"}, 1, id = "size", label = "Size"),
+		gler.textarea("one\ntwo 😀 three\nfour", id = "notes", label = "Notes", invalid = true),
+		gler.row(children = {
+			gler.dropdown({"Red", "Green", "Blue"}, 1, id = "color", label = "Color"),
+			gler.slider(40, 0, 100, 5, id = "volume", label = "Volume"),
+			gler.radio_group({"Small", "Large"}, 1, id = "size", label = "Size"),
 		}),
-		sk.tabs({"First", "Second"}, {sk.text("Page one"), sk.text("Page two")}, id = "tabs", label = "Pages"),
-		sk.para(id = "para", children = {sk.span("Read "), sk.link("the manual", Ax_Msg.Card, id = "link")}),
-		sk.separator(id = "line"),
-		sk.row(children = {
-			sk.input("a", id = "find", label = "Find", ref = &find),
-			sk.clickable(sk.col(id = "split", role = .Splitter, label = "Panes", ref = &split), Ax_Msg.Idle),
+		gler.tabs({"First", "Second"}, {gler.text("Page one"), gler.text("Page two")}, id = "tabs", label = "Pages"),
+		gler.para(id = "para", children = {gler.span("Read "), gler.link("the manual", Ax_Msg.Card, id = "link")}),
+		gler.separator(id = "line"),
+		gler.row(children = {
+			gler.input("a", id = "find", label = "Find", ref = &find),
+			gler.clickable(gler.col(id = "split", role = .Splitter, label = "Panes", ref = &split), Ax_Msg.Idle),
 		}),
-		sk.col(role = .Progress_Bar, label = "Loading", id = "load", ref = &load),
-		sk.row(children = {
-			sk.col(role = .Tree, label = "Files", id = "tree", children = {
-				sk.clickable(sk.row(role = .Tree_Item, id = "folder", ref = &folder, children = {sk.text("Folder")}), Ax_Msg.Fold),
-				sk.row(role = .Tree_Item, id = "leaf", ref = &leaf, children = {sk.text("Leaf")}),
+		gler.col(role = .Progress_Bar, label = "Loading", id = "load", ref = &load),
+		gler.row(children = {
+			gler.col(role = .Tree, label = "Files", id = "tree", children = {
+				gler.clickable(gler.row(role = .Tree_Item, id = "folder", ref = &folder, children = {gler.text("Folder")}), Ax_Msg.Fold),
+				gler.row(role = .Tree_Item, id = "leaf", ref = &leaf, children = {gler.text("Leaf")}),
 			}),
-			sk.col(role = .Table, label = "People", id = "table", children = {
-				sk.row(role = .Table_Row, class = "cells", children = {sk.text("First", role = .Column_Header), sk.text("Last", role = .Column_Header)}),
-				sk.clickable(sk.row(role = .Table_Row, class = "cells", id = "row", ref = &row, children = {sk.text("Ada", role = .Cell), sk.text("Lovelace", role = .Cell, id = "cell")}), Ax_Msg.Pick),
+			gler.col(role = .Table, label = "People", id = "table", children = {
+				gler.row(role = .Table_Row, class = "cells", children = {gler.text("First", role = .Column_Header), gler.text("Last", role = .Column_Header)}),
+				gler.clickable(gler.row(role = .Table_Row, class = "cells", id = "row", ref = &row, children = {gler.text("Ada", role = .Cell), gler.text("Lovelace", role = .Cell, id = "cell")}), Ax_Msg.Pick),
 			}),
-			sk.input("3", id = "count", label = "Count", role = .Spin_Button),
+			gler.input("3", id = "count", label = "Count", role = .Spin_Button),
 		}),
-		sk.list(1000, 20, id = "rows", label = "Rows"),
-		sk.col(id = "scroller", children = {sk.text("near"), sk.text("b"), sk.text("c"), sk.text("d"), sk.text("e"), sk.text("far", id = "far", ref = &far)}),
-		sk.col(role = .Navigation, label = "Site", id = "nav", children = {sk.text("Home")}),
-		sk.text("", id = "alarm", role = .Alert, ref = &alarm),
-		sk.text("Hidden", id = "invisible"),
+		gler.list(1000, 20, id = "rows", label = "Rows"),
+		gler.col(id = "scroller", children = {gler.text("near"), gler.text("b"), gler.text("c"), gler.text("d"), gler.text("e"), gler.text("far", id = "far", ref = &far)}),
+		gler.col(role = .Navigation, label = "Site", id = "nav", children = {gler.text("Home")}),
+		gler.text("", id = "alarm", role = .Alert, ref = &alarm),
+		gler.text("Hidden", id = "invisible"),
 	}))
-	sk.mount(ui, sk.dialog(id = "dialog", labelled_by = "question", ref = &dialog, children = {
-		sk.heading("Really?", 3, id = "question"),
-		sk.button("No", Ax_Msg.Close, id = "no"),
+	gler.mount(ui, gler.dialog(id = "dialog", labelled_by = "question", ref = &dialog, children = {
+		gler.heading("Really?", 3, id = "question"),
+		gler.button("No", Ax_Msg.Close, id = "no"),
 	}))
-	sk.set_range_value(ui, load, 0.25, 0, 1)
-	sk.set_range_value(ui, split, 200, 100, 300)
-	sk.set_active_row(ui, find, row) // as a list under a search field
-	sk.set_expanded(ui, folder, true)
-	set_level :: proc(ui: ^sk.UI, n: sk.Node, level: int) {sk.set_role(ui, n, .Tree_Item, level)}
+	gler.set_range_value(ui, load, 0.25, 0, 1)
+	gler.set_range_value(ui, split, 200, 100, 300)
+	gler.set_active_row(ui, find, row) // as a list under a search field
+	gler.set_expanded(ui, folder, true)
+	set_level :: proc(ui: ^gler.UI, n: gler.Node, level: int) {gler.set_role(ui, n, .Tree_Item, level)}
 	set_level(ui, folder, 1)
 	set_level(ui, leaf, 2)
-	sk.after(ui, 1000, Ax_Msg.Idle)
+	gler.after(ui, 1000, Ax_Msg.Idle)
 	count := 0
 	held: ^NS.Array // elements of ours, kept past the end of the UI
-	loop: for sk.wait(ui) {
+	loop: for gler.wait(ui) {
 		defer free_all(context.temp_allocator)
-		for ev in sk.poll(ui) {
+		for ev in gler.poll(ui) {
 			#partial switch ev.kind {
 			case .Fill:
-				if sk.is_valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
+				if gler.is_valid(ui, ev.node) do gler.add(ui, ev.node, gler.text(fmt.tprintf("Row %d", ev.index + 1)))
 			case .Change:
-				fmt.println("change", sk.get_text(ui, ev.node))
+				fmt.println("change", gler.get_text(ui, ev.node))
 			case .Submit:
-				fmt.println("submit", sk.get_text(ui, ev.node))
+				fmt.println("submit", gler.get_text(ui, ev.node))
 			case .Context_Menu:
 				fmt.println("menu")
 			case .Action:
-				msg := sk.action(ev, Ax_Msg) or_continue
+				msg := gler.action(ev, Ax_Msg) or_continue
 				switch msg {
 				case .Idle:
 					// A second went by with nobody looking: no tree yet.
-					r := sk.rect(ui, sk.find(ui, "inc"))
+					r := gler.rect(ui, gler.find(ui, "inc"))
 					fmt.println("ready", ui.a11y_backend.asked, ui.a11y_backend.built, len(ui.a11y_backend.elements), r.x, r.y, r.w, r.h, ui.size.y)
 				case .Inc:
 					count += 1
-					sk.set_text(ui, clicks, fmt.tprintf("%d clicks", count))
+					gler.set_text(ui, clicks, fmt.tprintf("%d clicks", count))
 				case .Card: fmt.println("card")
-				case .Drop: sk.remove(ui, doomed)
-				case .Open: sk.open_dialog(ui, dialog)
-				case .Close: sk.close_dialog(ui, dialog)
-				case .Say: sk.announce(ui, "Söid", .Assertive)
-				case .Status: sk.set_text(ui, status, "Done")
-				case .Alarm: sk.set_text(ui, alarm, "Fire")
-				case .Pick: sk.set_row_selected(ui, row, true)
-				case .Fold: sk.set_expanded(ui, folder, false)
+				case .Drop: gler.remove(ui, doomed)
+				case .Open: gler.open_dialog(ui, dialog)
+				case .Close: gler.close_dialog(ui, dialog)
+				case .Say: gler.announce(ui, "Söid", .Assertive)
+				case .Status: gler.set_text(ui, status, "Done")
+				case .Alarm: gler.set_text(ui, alarm, "Fire")
+				case .Pick: gler.set_row_selected(ui, row, true)
+				case .Fold: gler.set_expanded(ui, folder, false)
 				case .Finish:
 					held = ax_hold(ui)
 					break loop
@@ -194,7 +194,7 @@ ax_app :: proc() {
 			}
 		}
 	}
-	sk.destroy(ui)
+	gler.destroy(ui)
 	ax_check_gone(held)
 	fmt.println("destroyed")
 	// A client that kept elements may ask them still: AppKit answers it while
@@ -206,7 +206,7 @@ ax_app :: proc() {
 
 // Every element of the window, retained.
 @(private = "file")
-ax_hold :: proc(ui: ^sk.UI) -> ^NS.Array {
+ax_hold :: proc(ui: ^gler.UI) -> ^NS.Array {
 	NS.scoped_autoreleasepool()
 	all := NS.MutableArray.alloc()->init()
 	collect :: proc(all: ^NS.Array, from: ^NS.Object) {
@@ -502,7 +502,7 @@ a11y_macos_client :: proc(t: ^testing.T) {
 	env := make([dynamic]string, context.temp_allocator)
 	all, _ := os.environ(context.temp_allocator)
 	append(&env, ..all)
-	append(&env, "SKALD_AX_TEST_APP=1")
+	append(&env, "GLER_AX_TEST_APP=1")
 	app, start_err := os.process_start({command = {exe}, env = env[:], stdout = w, stderr = os.stderr})
 	os.close(w)
 	if !testing.expectf(t, start_err == nil, "starting the app: %v", start_err) do return

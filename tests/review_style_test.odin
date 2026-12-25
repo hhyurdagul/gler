@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:mem"
@@ -7,8 +7,8 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import sk "../skald"
-import "../skald/raster"
+import "../gler"
+import "../gler/raster"
 
 // An allocator (on `data`, a virtual.Arena) that overwrites what it frees
 // and never reuses it, so what is read after it was freed shows.
@@ -36,18 +36,18 @@ scribbling_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment:
 }
 
 @(private = "file")
-style_of :: proc(ui: ^sk.UI, id: string) -> sk.Style {return sk.computed_style(ui, sk.find(ui, id))}
+style_of :: proc(ui: ^gler.UI, id: string) -> gler.Style {return gler.computed_style(ui, gler.find(ui, id))}
 
 // The cascade key once held a sheet's index in 8 bits: the 257th sheet
 // lost to the first ones.
 @(test)
 review_later_sheets_win_past_256 :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	for k in 0 ..< 300 do sk.add_stylesheet(ui, fmt.tprintf("s%d", k), fmt.tprintf("#a {{ width: %dpx }}", k))
-	sk.update(ui)
-	testing.expect_value(t, style_of(ui, "a").width, sk.Length{299, .Px})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	for k in 0 ..< 300 do gler.add_stylesheet(ui, fmt.tprintf("s%d", k), fmt.tprintf("#a {{ width: %dpx }}", k))
+	gler.update(ui)
+	testing.expect_value(t, style_of(ui, "a").width, gler.Length{299, .Px})
 }
 
 // What the UI keeps lives on its own allocator, whatever allocator the
@@ -64,8 +64,8 @@ review_nothing_kept_on_the_callers_allocator :: proc(t: ^testing.T) {
 	}
 	{
 		context.allocator = mem.tracking_allocator(&track)
-		root := sk.mount(ui, sk.col(id = "root"))
-		sk.add(ui, root, sk.text("x", id = "x"))
+		root := gler.mount(ui, gler.col(id = "root"))
+		gler.add(ui, root, gler.text("x", id = "x"))
 		left(t, &track, "build")
 		for k in 0 ..< 4 {
 			css := fmt.tprintf(`
@@ -79,23 +79,23 @@ review_nothing_kept_on_the_callers_allocator :: proc(t: ^testing.T) {
  clip-path: circle(%dpx); grid-template-columns: [q%d] %dpx; cursor: url(a%d), auto; font-feature-settings: "ss0%d"; font-variation-settings: "wght" %d;
  grid-column-start: q%d; box-shadow: %dpx 0 red; transform: rotate(%ddeg); filter: blur(%dpx); border-radius: %dpx; border-image-width: %dpx; object-position: %dpx 0; text-decoration: underline }}
 `, k, k, k, k, k, k, k, k, k, k, k + 100, k, k + 200, k, k, k, k, k, k, k + 1, k, k, k, k, k, k, k)
-			for e in sk.add_stylesheet(ui, "a.css", css) do testing.expectf(t, false, "%v", e)
+			for e in gler.add_stylesheet(ui, "a.css", css) do testing.expectf(t, false, "%v", e)
 			left(t, &track, "add_stylesheet")
-			sk.update(ui)
+			gler.update(ui)
 			left(t, &track, "update")
-			sk.step_clock(ui, 50)
-			sk.update(ui)
+			gler.step_clock(ui, 50)
+			gler.update(ui)
 			left(t, &track, "tick")
-			sk.set_var(ui, sk.find(ui, "x"), "--a", fmt.tprintf("%dpx", k + 7))
-			sk.set_class(ui, sk.find(ui, "x"), "z", k % 2 == 0)
-			sk.update(ui)
+			gler.set_var(ui, gler.find(ui, "x"), "--a", fmt.tprintf("%dpx", k + 7))
+			gler.set_class(ui, gler.find(ui, "x"), "z", k % 2 == 0)
+			gler.update(ui)
 			left(t, &track, "set_var")
 		}
-		sk.remove_stylesheet(ui, "a.css")
-		sk.update(ui)
+		gler.remove_stylesheet(ui, "a.css")
+		gler.update(ui)
 		left(t, &track, "remove_stylesheet")
 	}
-	sk.destroy(ui)
+	gler.destroy(ui)
 }
 
 // A path's line at 0 became a curve when the other path had one there:
@@ -104,12 +104,12 @@ review_nothing_kept_on_the_callers_allocator :: proc(t: ^testing.T) {
 review_unlike_paths_do_not_interpolate :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { width: 100px; height: 100px; clip-path: path("M0 0 L100 0 L100 100 Z"); transition: all 1000ms linear }
 #a.b { clip-path: path("M0 0 C10 10 20 20 100 0 L100 100 Z") }`)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	sk.set_class(ui, a, "b", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	gler.set_class(ui, a, "b", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.transitions_running(ui, a), 0)
 }
 
 // An Animation_End event's name is promised while the UI is: it was the
@@ -120,16 +120,16 @@ review_animation_event_names_outlive_their_sheet :: proc(t: ^testing.T) {
 	defer virtual.arena_destroy(&arena)
 	context.allocator = mem.Allocator{scribbling_proc, &arena}
 	ui := new_ui("@keyframes spin { from { width: 1px } to { width: 9px } } #a { animation: spin 100ms 2 }")
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	sk.step_clock(ui, 150)
-	sk.update(ui)
-	sk.step_clock(ui, 150)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	gler.step_clock(ui, 150)
+	gler.update(ui)
+	gler.step_clock(ui, 150)
+	gler.update(ui)
 	// The app replaces the sheet before it reads its events.
-	sk.add_stylesheet(ui, "test.css", "#a { width: 3px }")
-	sk.update(ui)
+	gler.add_stylesheet(ui, "test.css", "#a { width: 3px }")
+	gler.update(ui)
 	heard := 0
 	for ev in ui.events do if ev.kind == .Animation_End || ev.kind == .Animation_Iteration {
 		heard += 1
@@ -147,28 +147,28 @@ review_calc_expressions_stay_bounded :: proc(t: ^testing.T) {
 #s { width: calc(100% - 17px); height: 20px; margin-left: min(5%, 9px); translate: calc(1px + 1%); background: linear-gradient(to right, red calc(50% + 1px), blue calc(50% + 1px)) }
 #g { display: grid; width: 200px; grid-template-columns: calc(10% + 3px) 1fr }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	s := sk.mount(ui, sk.col(id = "s"))
-	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "g1"), sk.col()}))
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	s := gler.mount(ui, gler.col(id = "s"))
+	gler.mount(ui, gler.col(id = "g", children = {gler.col(id = "g1"), gler.col()}))
 	most := 0
 	for k in 0 ..< 3000 {
-		sk.set_var(ui, a, "--p", fmt.tprintf("%d.5px", k))
-		sk.set_class(ui, s, "x", k % 2 == 0)
-		sk.update(ui)
+		gler.set_var(ui, a, "--p", fmt.tprintf("%d.5px", k))
+		gler.set_class(ui, s, "x", k % 2 == 0)
+		gler.update(ui)
 		most = max(most, len(ui.pools.calcs.exprs))
 	}
 	// At most 1024 var() parses are kept, of an expression or two each.
 	testing.expectf(t, most < 5000, "%d expressions", most)
 	// The expressions that stay are still theirs.
-	sk.add_stylesheet(ui, "again", "")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, s).w, 383)
-	testing.expect_value(t, sk.rect(ui, s).x, 9)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "g1")).w, 23)
-	shown := sk.render(ui)
+	gler.add_stylesheet(ui, "again", "")
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, s).w, 383)
+	testing.expect_value(t, gler.rect(ui, s).x, 9)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "g1")).w, 23)
+	shown := gler.render(ui)
 	defer raster.destroy_canvas(&shown)
-	y := int(sk.rect(ui, s).y) + 10
+	y := int(gler.rect(ui, s).y) + 10
 	testing.expect_value(t, raster.pixel(&shown, 190, y), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&shown, 215, y), [4]u8{0, 0, 255, 255})
 }
@@ -182,13 +182,13 @@ review_calc_nan_is_zero :: proc(t: ^testing.T) {
 #b { width: min(calc(0px * (1 / 0)), 10px); height: max(20px + 1%, 1px / 0 - 1px / 0) }
 #c { width: calc(1px / 0); max-width: calc(50% / 0) }
 `)
-	defer sk.destroy(ui)
-	for id in ([]string{"a", "b", "c"}) do sk.mount(ui, sk.col(id = id))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")), sk.Rect{0, 0, 100, 50})
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")), sk.Rect{0, 50, 0, 0})
-	testing.expect_value(t, style_of(ui, "c").width, sk.Length{33554431, .Px})
+	defer gler.destroy(ui)
+	for id in ([]string{"a", "b", "c"}) do gler.mount(ui, gler.col(id = id))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a")), gler.Rect{0, 0, 100, 50})
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "b")), gler.Rect{0, 50, 0, 0})
+	testing.expect_value(t, style_of(ui, "c").width, gler.Length{33554431, .Px})
 }
 
 // The size the user dragged a box to is not the cascade's: each restyle
@@ -200,26 +200,26 @@ review_a_resized_box_does_not_transition_its_size :: proc(t: ^testing.T) {
 #a { width: 100px; height: 100px; overflow: hidden; resize: both; transition: all 200ms }
 #a.x { color: #ff0000 }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	sk.pointer_move(ui, {97, 97})
-	sk.pointer_down(ui, {97, 97})
-	sk.pointer_move(ui, {147, 137})
-	sk.pointer_up(ui, {147, 137})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a), sk.Rect{0, 0, 150, 140})
-	testing.expect_value(t, sk.transitions_running(ui, a), 0)
-	sk.set_class(ui, a, "x", true)
-	sk.update(ui)
-	sk.step_clock(ui, 1000)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	gler.pointer_move(ui, {97, 97})
+	gler.pointer_down(ui, {97, 97})
+	gler.pointer_move(ui, {147, 137})
+	gler.pointer_up(ui, {147, 137})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a), gler.Rect{0, 0, 150, 140})
+	testing.expect_value(t, gler.transitions_running(ui, a), 0)
+	gler.set_class(ui, a, "x", true)
+	gler.update(ui)
+	gler.step_clock(ui, 1000)
+	gler.update(ui)
 	ended := 0
 	for ev in ui.events do if ev.kind == .Transition_End do #partial switch ev.prop {
 	case .Width, .Height, .Flex_Basis, .Flex_Grow: ended += 1
 	}
 	testing.expect_value(t, ended, 0)
-	testing.expect_value(t, sk.rect(ui, a), sk.Rect{0, 0, 150, 140})
+	testing.expect_value(t, gler.rect(ui, a), gler.Rect{0, 0, 150, 140})
 }
 
 // What does not apply to a span computes to its initial value, so it does
@@ -230,13 +230,13 @@ review_a_span_does_not_transition_what_it_cannot_have :: proc(t: ^testing.T) {
 #s { box-shadow: 0 1px 2px #ff0000; transform: rotate(3deg); filter: blur(1px); z-index: 3; transition: all 200ms }
 #s.x { font-weight: 700 }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.para(children = {sk.span("hello "), sk.span("world", id = "s")}))
-	sk.update(ui)
-	s := sk.find(ui, "s")
-	sk.set_class(ui, s, "x", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.transitions_running(ui, s), 1)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.para(children = {gler.span("hello "), gler.span("world", id = "s")}))
+	gler.update(ui)
+	s := gler.find(ui, "s")
+	gler.set_class(ui, s, "x", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.transitions_running(ui, s), 1)
 }
 
 // A tick's cost grows with the nodes that transition, not with their
@@ -249,17 +249,17 @@ review_transition_ticks_scale_with_the_nodes :: proc(t: ^testing.T) {
 .r { height: 2px; background: #ffffff; color: #000000; border: 1px solid #000000; transition: background-color 1s, color 1s, border-color 1s }
 .dark .r { background: #000000; color: #ffffff; border-color: #ffffff }
 `)
-		defer sk.destroy(ui)
-		list := sk.mount(ui, sk.col())
-		for _ in 0 ..< rows do sk.add(ui, list, sk.row(class = "r"))
-		sk.update(ui)
-		sk.set_class(ui, list, "dark", true)
-		sk.update(ui)
+		defer gler.destroy(ui)
+		list := gler.mount(ui, gler.col())
+		for _ in 0 ..< rows do gler.add(ui, list, gler.row(class = "r"))
+		gler.update(ui)
+		gler.set_class(ui, list, "dark", true)
+		gler.update(ui)
 		best := max(time.Duration)
 		for _ in 0 ..< 10 {
-			sk.step_clock(ui, 16)
+			gler.step_clock(ui, 16)
 			start := time.tick_now()
-			sk.update(ui)
+			gler.update(ui)
 			best = min(best, time.tick_since(start))
 		}
 		return best
@@ -278,11 +278,11 @@ review_of_type_costs_what_nth_child_does :: proc(t: ^testing.T) {
 		best := max(time.Duration)
 		for _ in 0 ..< 3 {
 			ui := new_ui(fmt.tprintf("%s {{ color: #ff0000 }}", selector))
-			defer sk.destroy(ui)
-			list := sk.mount(ui, sk.col())
-			for k in 0 ..< 4000 do sk.add(ui, list, sk.row(class = "r") if k % 3 > 0 else sk.col(class = "r"))
+			defer gler.destroy(ui)
+			list := gler.mount(ui, gler.col())
+			for k in 0 ..< 4000 do gler.add(ui, list, gler.row(class = "r") if k % 3 > 0 else gler.col(class = "r"))
 			start := time.tick_now()
-			sk.update(ui)
+			gler.update(ui)
 			best = min(best, time.tick_since(start))
 		}
 		return best
@@ -299,16 +299,16 @@ review_of_type_costs_what_nth_child_does :: proc(t: ^testing.T) {
 review_transition_ends_come_in_a_fixed_order :: proc(t: ^testing.T) {
 	run :: proc() -> []string {
 		ui := new_ui(".r { width: 10px; transition: width 100ms } .on { width: 20px }")
-		defer sk.destroy(ui)
-		list := sk.mount(ui, sk.col(id = "l"))
-		for k in 0 ..< 40 do sk.add(ui, list, sk.col(id = fmt.tprintf("r%d", k), class = "r"))
-		sk.update(ui)
-		for r in sk.children(ui, list) do sk.set_class(ui, r, "on", true)
-		sk.update(ui)
-		sk.step_clock(ui, 200)
-		sk.update(ui)
+		defer gler.destroy(ui)
+		list := gler.mount(ui, gler.col(id = "l"))
+		for k in 0 ..< 40 do gler.add(ui, list, gler.col(id = fmt.tprintf("r%d", k), class = "r"))
+		gler.update(ui)
+		for r in gler.children(ui, list) do gler.set_class(ui, r, "on", true)
+		gler.update(ui)
+		gler.step_clock(ui, 200)
+		gler.update(ui)
 		out := make([dynamic]string, context.temp_allocator)
-		for ev in ui.events do if ev.kind == .Transition_End do append(&out, strings.clone(sk.node_id(ui, ev.node), context.temp_allocator))
+		for ev in ui.events do if ev.kind == .Transition_End do append(&out, strings.clone(gler.node_id(ui, ev.node), context.temp_allocator))
 		return out[:]
 	}
 	first := run()
@@ -321,9 +321,9 @@ review_transition_ends_come_in_a_fixed_order :: proc(t: ^testing.T) {
 @(test)
 review_inherited_currentcolor_is_the_childs :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { color: red; border: 1px solid; outline: 1px solid; text-decoration: underline } #b { color: blue; border: 1px solid; border-color: inherit; outline-color: inherit; caret-color: inherit; text-decoration-color: inherit }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a", children = {gler.col(id = "b")}))
+	gler.update(ui)
 	b := style_of(ui, "b")
 	testing.expect_value(t, b.border_colors[0], [4]u8{0, 0, 255, 255})
 	testing.expect_value(t, b.outline_color, [4]u8{0, 0, 255, 255})
@@ -336,22 +336,22 @@ review_inherited_currentcolor_is_the_childs :: proc(t: ^testing.T) {
 @(test)
 review_a_substituted_wide_keyword_means_itself :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { --x: var(--none, initial); color: var(--x, red) } #p { --y: 1px } #c { --y: var(--none, inherit); width: var(--y, 3px) }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "c")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	gler.mount(ui, gler.col(id = "p", children = {gler.col(id = "c")}))
+	gler.update(ui)
 	testing.expect_value(t, style_of(ui, "a").color, [4]u8{255, 0, 0, 255})
-	testing.expect_value(t, style_of(ui, "c").width, sk.Length{1, .Px})
+	testing.expect_value(t, style_of(ui, "c").width, gler.Length{1, .Px})
 }
 
 // The query of an @media block that only names layers was never checked: a
-// feature Skald does not know was false there instead of unknown, so `not`
+// feature Gler does not know was false there instead of unknown, so `not`
 // of it held and ordered the layers, unreported.
 @(test)
 review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	errs := sk.add_stylesheet(ui, "a.css", `
+	defer gler.destroy(ui)
+	errs := gler.add_stylesheet(ui, "a.css", `
 @media not (unknown-thing) { @layer b, a; }
 @supports (nope: 1) { @media (also-unknown) { @layer c; } }
 @layer a { #a { width: 1px } }
@@ -359,9 +359,9 @@ review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
 `)
 	testing.expect_value(t, len(errs), 1)
 	if len(errs) == 1 do testing.expect(t, strings.contains(errs[0].message, "unknown media feature 'unknown-thing'"), errs[0].message)
-	sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	testing.expect_value(t, style_of(ui, "a").width, sk.Length{2, .Px})
+	gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	testing.expect_value(t, style_of(ui, "a").width, gler.Length{2, .Px})
 }
 
 // Grid tracks in viewport units or rem resolved at layout, which nothing
@@ -369,31 +369,31 @@ review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
 // through them.
 @(test)
 review_grid_tracks_follow_the_window_and_the_root_font :: proc(t: ^testing.T) {
-	build :: proc(size: [2]int, class: string) -> ^sk.UI {
+	build :: proc(size: [2]int, class: string) -> ^gler.UI {
 		ui := new_ui(`
 :root.big { font-size: 20px }
 #o { width: 300px; height: 100px; font-size: 10px }
 #g { display: grid; grid-template-columns: 10vw calc(2rem + 5px) 1fr; grid-auto-rows: 1rem }
 `, size)
-		sk.mount(ui, sk.row(id = "o", children = {sk.col(id = "g", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c"), sk.col(id = "d")})}))
-		if class != "" do sk.set_class(ui, sk.root(ui), class, true)
-		sk.update(ui)
+		gler.mount(ui, gler.row(id = "o", children = {gler.col(id = "g", children = {gler.col(id = "a"), gler.col(id = "b"), gler.col(id = "c"), gler.col(id = "d")})}))
+		if class != "" do gler.set_class(ui, gler.root(ui), class, true)
+		gler.update(ui)
 		return ui
 	}
-	same :: proc(t: ^testing.T, ui, fresh: ^sk.UI) {
-		for id in ([]string{"a", "b", "c", "d"}) do testing.expect_value(t, sk.rect(ui, sk.find(ui, id)), sk.rect(fresh, sk.find(fresh, id)))
+	same :: proc(t: ^testing.T, ui, fresh: ^gler.UI) {
+		for id in ([]string{"a", "b", "c", "d"}) do testing.expect_value(t, gler.rect(ui, gler.find(ui, id)), gler.rect(fresh, gler.find(fresh, id)))
 	}
 	ui := build({400, 300}, "")
-	defer sk.destroy(ui)
-	sk.set_window_size(ui, {600, 300})
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.set_window_size(ui, {600, 300})
+	gler.update(ui)
 	wide := build({600, 300}, "")
-	defer sk.destroy(wide)
+	defer gler.destroy(wide)
 	same(t, ui, wide)
-	sk.set_class(ui, sk.root(ui), "big", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.root(ui), "big", true)
+	gler.update(ui)
 	big := build({600, 300}, "big")
-	defer sk.destroy(big)
+	defer gler.destroy(big)
 	same(t, ui, big)
 }
 
@@ -406,20 +406,20 @@ review_relative_lengths_in_lists_compute_to_px :: proc(t: ^testing.T) {
 #a.x { background-position: 2em 1rem; background-size: 3em 2em; clip-path: circle(3em); object-position: 1em 0 }
 #p { font-size: 10px; background-size: 2em 2em } #c { font-size: 20px; background-size: inherit }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "c")}))
-	sk.update(ui)
-	sk.set_class(ui, a, "x", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.transitions_running(ui, a), 4)
-	sk.step_clock(ui, 500)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.mount(ui, gler.col(id = "p", children = {gler.col(id = "c")}))
+	gler.update(ui)
+	gler.set_class(ui, a, "x", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.transitions_running(ui, a), 4)
+	gler.step_clock(ui, 500)
+	gler.update(ui)
 	s := style_of(ui, "a")
-	testing.expect_value(t, ui.bg_lists[s.bg_position - 1].positions[0][0].len, sk.Length{10, .Px})
-	testing.expect_value(t, ui.bg_lists[s.bg_size - 1].sizes[0].w, sk.Length{20, .Px})
-	testing.expect_value(t, ui.clip_shapes[s.clip_path - 1].v[0], sk.Length{20, .Px})
-	testing.expect_value(t, ui.bg_lists[style_of(ui, "c").bg_size - 1].sizes[0].w, sk.Length{20, .Px})
+	testing.expect_value(t, ui.bg_lists[s.bg_position - 1].positions[0][0].len, gler.Length{10, .Px})
+	testing.expect_value(t, ui.bg_lists[s.bg_size - 1].sizes[0].w, gler.Length{20, .Px})
+	testing.expect_value(t, ui.clip_shapes[s.clip_path - 1].v[0], gler.Length{20, .Px})
+	testing.expect_value(t, ui.bg_lists[style_of(ui, "c").bg_size - 1].sizes[0].w, gler.Length{20, .Px})
 }
 
 // Each level of color-mix() inside color-mix() recursed: a sheet nesting a
@@ -427,17 +427,17 @@ review_relative_lengths_in_lists_compute_to_px :: proc(t: ^testing.T) {
 @(test)
 review_deeply_nested_colors_are_an_error :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, "#a { color: ")
 	for _ in 0 ..< 3000 do strings.write_string(&b, "color-mix(in srgb, red, ")
 	strings.write_string(&b, "blue")
 	for _ in 0 ..< 3000 do strings.write_string(&b, ")")
 	strings.write_string(&b, "}")
-	errs := sk.add_stylesheet(ui, "a", strings.to_string(b))
+	errs := gler.add_stylesheet(ui, "a", strings.to_string(b))
 	testing.expect_value(t, len(errs), 1)
-	sk.update(ui)
+	gler.update(ui)
 }
 
 // Ordering layers recursed into each sublayer: a dotted name of thousands
@@ -445,14 +445,14 @@ review_deeply_nested_colors_are_an_error :: proc(t: ^testing.T) {
 @(test)
 review_deeply_nested_layer_names_are_an_error :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, "@layer a")
 	for _ in 0 ..< 20000 do strings.write_string(&b, ".a")
 	strings.write_string(&b, ";")
-	errs := sk.add_stylesheet(ui, "a", strings.to_string(b))
+	errs := gler.add_stylesheet(ui, "a", strings.to_string(b))
 	testing.expect_value(t, len(errs), 1)
-	sk.update(ui)
+	gler.update(ui)
 }
 
 // The root has no siblings: it is a first, last and only child (Selectors 4,
@@ -465,14 +465,14 @@ review_the_root_is_an_only_child :: proc(t: ^testing.T) {
 :root:nth-last-child(1) .a { order: 1 }
 .a:not(:nth-of-type(2n + 1) > *) { order: 2 }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a", class = "a"))
-	sk.update(ui)
-	root := sk.computed_style(ui, sk.root(ui))
-	testing.expect_value(t, root.width, sk.Length{11, .Px})
-	testing.expect_value(t, root.height, sk.Length{12, .Px})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a", class = "a"))
+	gler.update(ui)
+	root := gler.computed_style(ui, gler.root(ui))
+	testing.expect_value(t, root.width, gler.Length{11, .Px})
+	testing.expect_value(t, root.height, gler.Length{12, .Px})
 	testing.expect_value(t, style_of(ui, "a").order, 1)
-	found, err := sk.find_all(ui, "window:nth-child(2)")
+	found, err := gler.find_all(ui, "window:nth-child(2)")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(found), 0)
 }
@@ -487,19 +487,19 @@ review_shorthand_and_integer_values_match_chromium :: proc(t: ^testing.T) {
 #c { flex: min-content; order: calc(1 / 0); line-clamp: calc(0 / 1) }
 #d { flex: auto }
 `)
-	defer sk.destroy(ui)
-	for id in ([]string{"a", "b", "c", "d"}) do sk.mount(ui, sk.col(id = id))
-	sk.update(ui)
-	for e in sk.style_errors(ui) do testing.expect(t, false, e.message)
-	times :: proc(ui: ^sk.UI, r: sk.Anim_Ref) -> i64 {return ui.anim_lists[r - 1].times[0] if r != 0 else 0}
+	defer gler.destroy(ui)
+	for id in ([]string{"a", "b", "c", "d"}) do gler.mount(ui, gler.col(id = id))
+	gler.update(ui)
+	for e in gler.style_errors(ui) do testing.expect(t, false, e.message)
+	times :: proc(ui: ^gler.UI, r: gler.Anim_Ref) -> i64 {return ui.anim_lists[r - 1].times[0] if r != 0 else 0}
 	a, b, c, d := style_of(ui, "a"), style_of(ui, "b"), style_of(ui, "c"), style_of(ui, "d")
 	testing.expect_value(t, [2]i64{times(ui, a.transition_duration), times(ui, a.transition_delay)}, [2]i64{0, -1000})
 	testing.expect_value(t, [2]i64{times(ui, a.animation_duration), times(ui, a.animation_delay)}, [2]i64{2000, -300})
 	testing.expect_value(t, [2]i64{times(ui, b.transition_duration), times(ui, b.transition_delay)}, [2]i64{1000, -200})
 	testing.expect_value(t, [2]f32{b.flex_grow, b.flex_shrink}, [2]f32{1, 1})
-	testing.expect_value(t, b.flex_basis, sk.Length{2, .Auto}) // the item's content size
-	testing.expect_value(t, c.flex_basis, sk.Length{1, .Auto})
-	testing.expect_value(t, d.flex_basis, sk.Length{})
+	testing.expect_value(t, b.flex_basis, gler.Length{2, .Auto}) // the item's content size
+	testing.expect_value(t, c.flex_basis, gler.Length{1, .Auto})
+	testing.expect_value(t, d.flex_basis, gler.Length{})
 	testing.expect_value(t, b.order, 0)
 	testing.expect_value(t, b.z_index, -2)
 	testing.expect_value(t, c.order, 1000000)
@@ -514,20 +514,20 @@ review_calc_offsets_from_the_far_edge :: proc(t: ^testing.T) {
 #a { width: 100px; height: 100px; background: linear-gradient(#ff0000, #ff0000) right calc(10% + 5px) bottom min(20%, 7px) / 20px 20px no-repeat }
 #b { width: 100px; height: 100px; clip-path: circle(10px at right calc(1em + 4px) bottom calc(10% - 2px)); object-position: right calc(10% + 5px) top }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.mount(ui, sk.col(id = "b"))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.mount(ui, gler.col(id = "b"))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
 	// x = 80 - (8 + 5), y = 80 - 7.
-	shown := sk.render(ui)
+	shown := gler.render(ui)
 	defer raster.destroy_canvas(&shown)
-	at := sk.rect(ui, a)
+	at := gler.rect(ui, a)
 	for p in ([][3]int{{67, 73, 1}, {86, 92, 1}, {66, 80, 0}, {87, 80, 0}, {70, 72, 0}, {70, 93, 0}}) {
 		red := raster.pixel(&shown, int(at.x) + p.x, int(at.y) + p.y) == [4]u8{255, 0, 0, 255}
 		testing.expectf(t, red == (p[2] == 1), "pixel %v", p.xy)
 	}
-	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "b")).object_position[0], sk.Bg_Offset{90, {-5, .Px}})
+	testing.expect_value(t, gler.computed_records(ui, gler.find(ui, "b")).object_position[0], gler.Bg_Offset{90, {-5, .Px}})
 }
 
 // Interpolation as Chromium's: `auto` margins do not interpolate, integers
@@ -544,21 +544,21 @@ col { font-size: 10px; transition: all 1000ms linear }
 #c { width: 100px; transition-timing-function: steps(4, jump-both) }
 #c.x { width: 200px }
 `)
-	defer sk.destroy(ui)
-	for id in ([]string{"a", "b", "c"}) do sk.mount(ui, sk.col(id = id))
-	sk.update(ui)
-	for id in ([]string{"a", "b", "c"}) do sk.set_class(ui, sk.find(ui, id), "x", true)
-	sk.update(ui)
-	testing.expect_value(t, style_of(ui, "b").width, sk.Length{200, .Px})
-	testing.expect_value(t, style_of(ui, "c").width, sk.Length{120, .Px})
-	testing.expect_value(t, sk.transitions_running(ui, sk.find(ui, "a")), 3) // z-index, order, object-position
-	sk.step_clock(ui, 500)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	for id in ([]string{"a", "b", "c"}) do gler.mount(ui, gler.col(id = id))
+	gler.update(ui)
+	for id in ([]string{"a", "b", "c"}) do gler.set_class(ui, gler.find(ui, id), "x", true)
+	gler.update(ui)
+	testing.expect_value(t, style_of(ui, "b").width, gler.Length{200, .Px})
+	testing.expect_value(t, style_of(ui, "c").width, gler.Length{120, .Px})
+	testing.expect_value(t, gler.transitions_running(ui, gler.find(ui, "a")), 3) // z-index, order, object-position
+	gler.step_clock(ui, 500)
+	gler.update(ui)
 	a := style_of(ui, "a")
 	testing.expect_value(t, a.margin_auto[3], true)
 	testing.expect_value(t, a.z_index, -2)
 	testing.expect_value(t, a.order, -2)
-	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "a")).object_position[0], sk.Bg_Offset{5, {2.5, .Px}})
+	testing.expect_value(t, gler.computed_records(ui, gler.find(ui, "a")).object_position[0], gler.Bg_Offset{5, {2.5, .Px}})
 }
 
 // During a delay `step-start` has not taken its step yet, nor has a reversed
@@ -571,14 +571,14 @@ review_steps_wait_for_their_start :: proc(t: ^testing.T) {
 #a { animation: grow 100ms step-start 200ms both }
 #b { animation: grow 100ms steps(2, jump-both) reverse forwards }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	sk.mount(ui, sk.col(id = "b"))
-	sk.update(ui)
-	width :: proc(ui: ^sk.UI, id: string) -> f32 {return style_of(ui, id).width.value}
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	gler.mount(ui, gler.col(id = "b"))
+	gler.update(ui)
+	width :: proc(ui: ^gler.UI, id: string) -> f32 {return style_of(ui, id).width.value}
 	testing.expect_value(t, width(ui, "a"), 10)
-	sk.step_clock(ui, 200)
-	sk.update(ui)
+	gler.step_clock(ui, 200)
+	gler.update(ui)
 	testing.expect_value(t, width(ui, "a"), 90)
 	testing.expect_value(t, width(ui, "b"), 10)
 }
@@ -592,19 +592,19 @@ review_failing_combinators_do_not_backtrack :: proc(t: ^testing.T) {
 .z ~ col ~ col col ~ col ~ col col ~ col { width: 1px }
 .y > col ~ col col > col ~ col { width: 2px }
 `)
-	defer sk.destroy(ui)
-	p := sk.mount(ui, sk.col(class = "y"))
-	last: sk.Node
+	defer gler.destroy(ui)
+	p := gler.mount(ui, gler.col(class = "y"))
+	last: gler.Node
 	for _ in 0 ..< 30 {
-		for _ in 0 ..< 3 do sk.add(ui, p, sk.col())
-		p = sk.add(ui, p, sk.col())
+		for _ in 0 ..< 3 do gler.add(ui, p, gler.col())
+		p = gler.add(ui, p, gler.col())
 		last = p
 	}
 	t0 := time.tick_now()
-	sk.update(ui)
+	gler.update(ui)
 	took := time.tick_since(t0)
 	testing.expectf(t, took < time.Second, "styling took %v", took)
-	testing.expect_value(t, ui.nodes[last.index].style.width, sk.Length{2, .Px})
+	testing.expect_value(t, ui.nodes[last.index].style.width, gler.Length{2, .Px})
 }
 
 // Every level of `& & {` doubles what the selector stands for: 30 of them
@@ -618,8 +618,8 @@ review_doubling_nests_are_an_error :: proc(t: ^testing.T) {
 	for _ in 0 ..< 27 do strings.write_string(&b, "} ")
 	strings.write_string(&b, "col { &:hover, &:focus { & > &, & + & { width: 2px } } }")
 	ui := new_ui(strings.to_string(b))
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 1)
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 1)
 }
 
 // `--x: ;` is a valid value that stands for nothing, not a missing one.
@@ -629,21 +629,21 @@ review_an_empty_custom_property_is_a_value :: proc(t: ^testing.T) {
 #a { --x: ; --y: var(--x) 3px; --z:; width: var(--y); height: var(--z, 5px) var(--x, 6px) 7px; order: var(--x, 8) }
 #b { order: var(--x, 9); --w: ; --w: !important; width: 4px var(--w) }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.add(ui, a, sk.col(id = "b"))
-	sk.update(ui)
-	testing.expect_value(t, style_of(ui, "a").width, sk.Length{3, .Px})
-	testing.expect_value(t, style_of(ui, "a").height, sk.Length{7, .Px})
-	testing.expect_value(t, style_of(ui, "b").width, sk.Length{4, .Px})
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.add(ui, a, gler.col(id = "b"))
+	gler.update(ui)
+	testing.expect_value(t, style_of(ui, "a").width, gler.Length{3, .Px})
+	testing.expect_value(t, style_of(ui, "a").height, gler.Length{7, .Px})
+	testing.expect_value(t, style_of(ui, "b").width, gler.Length{4, .Px})
 	// `order` is nothing in both: the only errors.
-	testing.expect_value(t, len(sk.style_errors(ui)), 2)
-	testing.expect(t, strings.contains(sk.explain(ui, a, context.temp_allocator), "width"))
+	testing.expect_value(t, len(gler.style_errors(ui)), 2)
+	testing.expect(t, strings.contains(gler.explain(ui, a, context.temp_allocator), "width"))
 }
 
 // A calc() that keeps a unit where no declaration is parsed (a keyframe's
 // easing, a @font-face descriptor) read the app's `context.user_ptr` as
-// Skald's own.
+// Gler's own.
 @(test)
 review_calc_outside_declarations_is_an_error :: proc(t: ^testing.T) {
 	ui := new_ui(`
@@ -651,8 +651,8 @@ review_calc_outside_declarations_is_an_error :: proc(t: ^testing.T) {
 @font-face { font-family: "Odd"; src: url(none.ttf); font-weight: calc(1em + 5%) }
 @font-face { font-family: "Odd"; src: url(none.ttf); unicode-range: calc(1em + 5%) }
 `)
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 4)
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 4)
 }
 
 // Spacing in units of a font of 1e-30px is infinite: lines came out NaN wide
@@ -664,18 +664,18 @@ review_tiny_fonts_keep_widths_finite :: proc(t: ^testing.T) {
 #b { font-size: 10px; transition: font-size 1000ms linear; letter-spacing: 33554431px }
 #b.x { font-size: 0 }
 `)
-	defer sk.destroy(ui)
-	for id in ([]string{"a", "b"}) do sk.mount(ui, sk.col(id = id, children = {sk.text("hello world foo")}))
-	sk.update(ui)
-	sk.set_class(ui, sk.find(ui, "b"), "x", true)
-	sk.update(ui)
-	sk.step_clock(ui, 1000 - 1)
-	sk.update(ui)
-	sk.set_window_size(ui, {100, 90})
-	sk.update(ui)
+	defer gler.destroy(ui)
+	for id in ([]string{"a", "b"}) do gler.mount(ui, gler.col(id = id, children = {gler.text("hello world foo")}))
+	gler.update(ui)
+	gler.set_class(ui, gler.find(ui, "b"), "x", true)
+	gler.update(ui)
+	gler.step_clock(ui, 1000 - 1)
+	gler.update(ui)
+	gler.set_window_size(ui, {100, 90})
+	gler.update(ui)
 	testing.expect_value(t, style_of(ui, "a").font_size, 0)
 	for id in ([]string{"a", "b"}) {
-		w := sk.rect(ui, sk.children(ui, sk.find(ui, id))[0]).w
+		w := gler.rect(ui, gler.children(ui, gler.find(ui, id))[0]).w
 		testing.expectf(t, w >= 0, "#%s's text is %v wide", id, w)
 	}
 }
@@ -685,8 +685,8 @@ review_tiny_fonts_keep_widths_finite :: proc(t: ^testing.T) {
 @(test)
 review_strings_as_line_names_are_an_error :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { grid-template: ["a"] / 1fr } #b { grid: ["a" 1fr] }`)
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 2)
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 2)
 }
 
 // An animation that starts in the pass that changes a property it sets:
@@ -699,13 +699,13 @@ review_a_starting_animation_takes_its_properties :: proc(t: ^testing.T) {
 #a { opacity: 0.5; transition: opacity 100ms linear }
 #a.x { opacity: 1; animation: m 100ms linear infinite }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	sk.set_class(ui, a, "x", true)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	gler.set_class(ui, a, "x", true)
+	gler.update(ui)
 	testing.expect_value(t, style_of(ui, "a").opacity, 1)
-	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	testing.expect_value(t, gler.transitions_running(ui, a), 0)
 }
 
 // Borders and shadows that are `currentcolor` under an animated `color`
@@ -717,16 +717,16 @@ review_animated_color_starts_no_transitions :: proc(t: ^testing.T) {
 @keyframes k { from { color: #000000 } to { color: #ffffff } }
 #a { color: #ff0000; border: 1px solid; text-shadow: 1px 1px; transition: all 100ms linear; animation: k 100ms linear infinite }
 `)
-	defer sk.destroy(ui)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
 	for _ in 0 ..< 3 {
-		sk.step_clock(ui, 20)
-		sk.update(ui)
+		gler.step_clock(ui, 20)
+		gler.update(ui)
 	}
-	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	testing.expect_value(t, gler.transitions_running(ui, a), 0)
 	s := style_of(ui, "a")
-	testing.expect_value(t, s.color, sk.Color{153, 153, 153, 255})
+	testing.expect_value(t, s.color, gler.Color{153, 153, 153, 255})
 	testing.expect_value(t, s.border_colors[0], s.color)
 }
 
@@ -739,28 +739,28 @@ review_like_nodes_share_a_style :: proc(t: ^testing.T) {
 .r:nth-child(odd) { background: #ff0000 }
 .on { opacity: 0.5; transition: opacity 100ms linear }
 `)
-	defer sk.destroy(ui)
-	list := sk.mount(ui, sk.col())
-	sk.update(ui)
+	defer gler.destroy(ui)
+	list := gler.mount(ui, gler.col())
+	gler.update(ui)
 	before := len(ui.styles)
-	rows: [40]sk.Node
-	for &r in rows do r = sk.add(ui, list, sk.row(class = "r"))
-	sk.update(ui)
+	rows: [40]gler.Node
+	for &r in rows do r = gler.add(ui, list, gler.row(class = "r"))
+	gler.update(ui)
 	testing.expect_value(t, len(ui.styles), before + 2)
 	testing.expect(t, ui.nodes[rows[0].index].style == ui.nodes[rows[38].index].style)
 
-	sk.set_class(ui, rows[0], "on", true)
-	sk.update(ui)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
+	gler.set_class(ui, rows[0], "on", true)
+	gler.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
 	testing.expect_value(t, ui.nodes[rows[0].index].style.opacity, 0.75)
 	testing.expect_value(t, ui.nodes[rows[38].index].style.opacity, 1)
 	testing.expect_value(t, len(ui.styles), before + 2)
-	sk.step_clock(ui, 60)
-	sk.update(ui)
+	gler.step_clock(ui, 60)
+	gler.update(ui)
 	testing.expect_value(t, len(ui.styles), before + 3)
 
-	for r in rows do sk.remove(ui, r)
-	sk.update(ui)
+	for r in rows do gler.remove(ui, r)
+	gler.update(ui)
 	testing.expect_value(t, len(ui.styles), before)
 }

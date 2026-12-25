@@ -1,4 +1,4 @@
-/* Skald Music: a dark player theme. Covers are gradients drawn from a
+/* Gler Music: a dark player theme. Covers are gradients drawn from a
    palette class (p0..p11, three colors) and a pattern class (a0..a5);
    icons are boxes cut by clip-path. */
 
@@ -208,7 +208,7 @@
 #home { background: linear-gradient(to bottom, #2b2358 0, var(--panel) 300px); }
 
 .page-title { font-size: 30px; font-weight: 700; }
-/* flex-end, not baseline: Skald's flex has no baseline alignment. */
+/* flex-end, not baseline: Gler's flex has no baseline alignment. */
 .page-head { align-items: flex-end; gap: 14px; }
 .section-head { align-items: flex-end; justify-content: space-between; margin-top: 10px; }
 .section-title { font-size: 22px; font-weight: 700; }

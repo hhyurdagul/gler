@@ -1,6 +1,6 @@
-# Driving a Skald app
+# Driving a Gler app
 
-Every Skald app binary can be inspected and driven by agents and tests with
+Every Gler app binary can be inspected and driven by agents and tests with
 nothing else installed. Commands are plain text, one per line; each gets one
 JSON reply line. There are two ways in: the app's control socket (for a
 running app, with or without a window) and `run` (a batch of commands from a
@@ -9,7 +9,7 @@ not valid UTF-8 come back as U+FFFD.
 
 | Run | Use |
 |---|---|
-| `APP [--no-control \| --control PATH] [--gpu low\|high\|off] [--titlebar skald\|system\|none]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete, `off` = none: it draws on the CPU, as it does where no GPU starts. `--titlebar` picks the decorations: Skald's own bar (default), the `system`'s, or `none` (tiling window managers). |
+| `APP [--no-control \| --control PATH] [--gpu low\|high\|off] [--titlebar gler\|system\|none]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete, `off` = none: it draws on the CPU, as it does where no GPU starts. `--titlebar` picks the decorations: Gler's own bar (default), the `system`'s, or `none` (tiling window managers). |
 | `APP --headless [--size WxH] [--out DIR] [--control PATH]` | No window, control socket open, until `quit`. Cannot be combined with `--no-control` (nothing could drive it). |
 | `APP run [FILE] [--size WxH] [--out DIR]` | No window, no socket. Runs the commands in FILE, or piped on stdin, prints each reply on stdout and exits (status 1 at the first failing command). For repeatable checks, CI and one-shot batches. |
 | `APP ctl [--pid N \| --control PATH] [--timeout SECONDS] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. Gives up (status 1) when the app does not accept the connection or answer within SECONDS (default 30): an app paused in a debugger. |
@@ -17,8 +17,8 @@ not valid UTF-8 come back as U+FFFD.
 | `APP ctl list` | Running instances of APP (pid and socket; `(not answering)` for one that does not accept connections right now). |
 | `APP help`, `APP --help`, `APP -h`, `APP ctl help` | Options and commands, without starting the app. |
 
-Without options the app opens its window and its socket. `sk.create` reads
-these options from the command line and `sk.app_args(ui)` has the rest, the
+Without options the app opens its window and its socket. `gler.create` reads
+these options from the command line and `gler.app_args(ui)` has the rest, the
 app's own: `notes ~/notes`. After `--` everything is the app's, which is
 also how the other ways to run it take arguments for the app: `notes run
 check.txt -- ~/notes`, `notes --headless -- ~/notes`. Set
@@ -37,8 +37,8 @@ have no title bar, so their trees and screenshots start with the app.
 
 On by default for every app with a window and for `--headless`, like Tern:
 an agent can drive an app it did not start. Each app listens on
-`$XDG_RUNTIME_DIR/skald/APP-PID.sock`; without `$XDG_RUNTIME_DIR` the
-directory is `<$TMPDIR | /tmp>/skald-UID/`, one per user, never a name shared
+`$XDG_RUNTIME_DIR/gler/APP-PID.sock`; without `$XDG_RUNTIME_DIR` the
+directory is `<$TMPDIR | /tmp>/gler-UID/`, one per user, never a name shared
 between accounts. The app creates the directory with mode `0700` and uses it
 only when it is a real directory (not a link) that belongs to you and no
 one else can enter; otherwise it refuses to open a socket and says why
@@ -60,7 +60,7 @@ connection to a busy app too). `run` and tests (`Config.no_window`)
 open no socket.
 
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
-with `-define:SKALD_CONTROL=false` (commands files and `run` stay; for an app
+with `-define:GLER_CONTROL=false` (commands files and `run` stay; for an app
 that nothing can drive, see "Building without tooling"). `--control PATH` (or `Config.control`)
 listens at a fixed path instead; it refuses a path a live app already uses
 and a path that exists and is not a socket (the file is not touched). Only
@@ -111,7 +111,7 @@ $ ./build/counter ctl quit
 ```
 
 On Windows (10 version 1803 or later) all of this works the same, also over a
-Unix socket. The default sockets are in `%LOCALAPPDATA%\skald`, which other
+Unix socket. The default sockets are in `%LOCALAPPDATA%\gler`, which other
 users cannot open; for a `--control PATH` somewhere else, the app checks each
 connection and answers only processes of your user. It finds out whose a
 connection is by looking the client's process up, so a client stays until it
@@ -127,10 +127,10 @@ window's pixel density, so they are identical with or without a window.
 
 Window apps show up by themselves to screen readers and other AT-SPI
 clients (Orca, Accerciser, `gi.repository.Atspi`). Headless apps and `run`
-stay off the accessibility bus unless `SKALD_A11Y=1` is set, so a check can
+stay off the accessibility bus unless `GLER_A11Y=1` is set, so a check can
 look at what a screen reader sees without a window:
-`SKALD_A11Y=1 ./build/todo --headless &`, then walk the desktop's
-applications with any AT-SPI client. `SKALD_A11Y=0` keeps every app off the
+`GLER_A11Y=1 ./build/todo --headless &`, then walk the desktop's
+applications with any AT-SPI client. `GLER_A11Y=0` keeps every app off the
 bus. `AT_SPI_BUS_ADDRESS` names the accessibility bus directly (else the
 session bus's `org.a11y.Bus` gives it); `Config.a11y_bus` does the same from
 code (a D-Bus address such as `unix:path=/tmp/bus`), wins over both and
@@ -138,11 +138,11 @@ joins the bus even without a window, which is how the tests give an app a
 fake bus. Only the registry (`org.a11y.atspi.Registry`, whoever answers the
 app's first call to it) is believed about event listeners, and a listener
 that leaves the bus is forgotten. A control whose label is a separate
-text node gets its name from it with `sk.set_labelled_by(ui, control,
+text node gets its name from it with `gler.set_labelled_by(ui, control,
 label)` (clients see the LABELLED_BY / LABEL_FOR relations too), or from
 `set_label` / a `label =` argument.
-Headings (`sk.heading`), landmarks (`role = .Navigation`, `.Main`, ...), live
-regions (`live =`, `sk.announce`) and the invalid and required states reach
+Headings (`gler.heading`), landmarks (`role = .Navigation`, `.Main`, ...), live
+regions (`live =`, `gler.announce`) and the invalid and required states reach
 the bus as AT-SPI roles, object attributes (`level`, `xml-roles`,
 `container-live`), states and `Announcement` events; the same app on the web
 has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
@@ -161,7 +161,7 @@ text, which is then its description.
 Apps with a window answer UI Automation by themselves (Narrator, NVDA,
 Accessibility Insights, any `IUIAutomation` client); an element's automation
 id is its node's id. Nothing is built or loaded before a client asks.
-`SKALD_A11Y=0` keeps an app off it. Headless apps and `run` have no window, so
+`GLER_A11Y=0` keeps an app off it. Headless apps and `run` have no window, so
 no client finds them. What each role gives is in `docs/DESIGN.md`,
 "Accessibility".
 
@@ -170,26 +170,26 @@ no client finds them. What each role gives is in `docs/DESIGN.md`,
 Apps with a window answer NSAccessibility by themselves (VoiceOver,
 Accessibility Inspector, any client of the AXUIElement API); an element's
 AXIdentifier is its node's id. Nothing is built before a client looks at the
-window. `SKALD_A11Y=0` keeps an app off it. Headless apps and `run` have no
+window. `GLER_A11Y=0` keeps an app off it. Headless apps and `run` have no
 window, so no client finds them. A client needs the user's permission (System
 Settings, Privacy & Security, Accessibility). What each role gives is in
 `docs/DESIGN.md`, "Accessibility".
 
-## In the browser: `skald.run`
+## In the browser: `gler.run`
 
 An app built for the web (`make web`) has no socket. The page it runs in
-gets `window.skald.run(command)`: it takes one command line and returns its
+gets `window.gler.run(command)`: it takes one command line and returns its
 reply, the same JSON as over the socket, parsed into an object (the page's
-`runSkald(wasm)` resolves to the same object, with `destroy()` to end the
+`runGler(wasm)` resolves to the same object, with `destroy()` to end the
 app and clean the page: `docs/DESIGN.md`, "Web"). Any tool
 that can evaluate JavaScript in the page (a CDP client, Playwright, the
 browser's console) can drive it:
 
 ```js
-skald.run("click #inc")
+gler.run("click #inc")
 // {ok: true, frame: 3, result: "clicked", diff: ['#count text "0" → "1"', "#dec -disabled", ...]}
-skald.run("expect #count 1")
-skald.run("screenshot shot").png   // "data:image/png;base64,..."
+gler.run("expect #count 1")
+gler.run("screenshot shot").png   // "data:image/png;base64,..."
 ```
 
 The call is synchronous. Input the page received since the last frame is
@@ -204,24 +204,24 @@ lags behind the UI. Differences from the socket:
 - `size W H` resizes the canvas; the page's CSS may override it on the next
   layout of the page.
 - There is no title bar: trees and screenshots start with the app.
-- The page draws only when something changed: `skald.frames` counts the
+- The page draws only when something changed: `gler.frames` counts the
   animation frames it has run (none while it is idle), and a command that
   only reads (`tree`, `perf`) runs none. `index.html?gpu=off` draws on the
   CPU, as a browser without WebGPU does; the canvas then shows exactly what
   `screenshot` renders.
-- `skald.gpu()` says how the page draws (`{backend: "gpu" | "cpu" |
+- `gler.gpu()` says how the page draws (`{backend: "gpu" | "cpu" |
   "pending", shown, losses}`: `shown` while the canvas has the current
-  frame, `losses` the WebGPU devices lost so far); `skald.gpu(true)` first
+  frame, `losses` the WebGPU devices lost so far); `gler.gpu(true)` first
   takes the WebGPU device away, as a crashed GPU process does, to test the
   recovery (a new device; the CPU when none comes or after three losses;
   `make web-smoke` does).
 
 The page also keeps a mirror of the app for screen readers over the canvas
-(`[data-skald-a11y]`, `docs/DESIGN.md` "Web"), so a client can read the UI as
+(`[data-gler-a11y]`, `docs/DESIGN.md` "Web"), so a client can read the UI as
 assistive technology does, through the browser's accessibility tree (CDP
 `Accessibility.getFullAXTree`), and act on it as a screen reader would (a
 `click` event on an element activates its node). It is up to date when a
-`skald.run` call returns. While a modal dialog is open, everything outside
+`gler.run` call returns. While a modal dialog is open, everything outside
 it is `inert` there, as it is to the mouse.
 
 ## Batches: `run`
@@ -236,7 +236,7 @@ prints on stderr too).
 $ printf 'click #inc\nclick #nope\n' | ./build/counter run
 {"ok":true,"frame":3,"result":"clicked","diff":["#count text \"0\" → \"1\"","#dec -disabled","#inc +hover"]}
 {"ok":false,"error":"no node matches '#nope'"}
-skald: stdin:2: click #nope: no node matches '#nope'
+gler: stdin:2: click #nope: no node matches '#nope'
 ```
 
 An input command's reply comes after the app has handled the events it
@@ -248,19 +248,19 @@ click nothing listens to. `ctl` prints them when nothing changed.
 
 ## Building without tooling
 
-`-define:SKALD_TOOLING=false` builds an app that nothing outside it can
+`-define:GLER_TOOLING=false` builds an app that nothing outside it can
 drive. For kiosks, security-sensitive apps and anything else whose command
 surface should not exist; a build that uses it cannot be driven by agents
-or tests through Skald's means either (no `ctl`, no `run`, no `skald.run`), so
+or tests through Gler's means either (no `ctl`, no `run`, no `gler.run`), so
 use it for the shipped binary and keep the default for the one you test.
 What it removes (the code is not in the binary, not just switched off):
 
-- the control socket (so `SKALD_CONTROL` is implied; the window's watcher
+- the control socket (so `GLER_CONTROL` is implied; the window's watcher
   thread then waits only on the accessibility bus, and an app off that bus
   starts none), `APP ctl`, and every socket default;
-- every command-line option of Skald: `run`, `ctl`, `help`, `--headless`,
+- every command-line option of Gler: `run`, `ctl`, `help`, `--headless`,
   `--control`, `--no-control`, `--gpu`, `--titlebar`, `--size`, `--out`,
-  `-h`. `sk.create` reads no arguments, they are the app's own (`--gpu`
+  `-h`. `gler.create` reads no arguments, they are the app's own (`--gpu`
   and `--titlebar` become `Config.gpu` and `Config.titlebar`);
 - commands files: `Config.commands` is ignored, like `Config.headless` and
   `Config.control` (an app that sets them gets its window as if it had not);
@@ -268,8 +268,8 @@ What it removes (the code is not in the binary, not just switched off):
   `perf`, ... ) and everything only it reaches;
 - recording: no input is recorded, and `start_recording` returns an error
   instead of starting;
-- the browser bridge: a web build exports no `skald_run`, and
-  `window.skald.run` throws.
+- the browser bridge: a web build exports no `gler_run`, and
+  `window.gler.run` throws.
 
 What stays is the API an app calls itself: `snapshot_text`, `take_snapshot`,
 `diff_snapshots`, `explain`, `explain_json`, `check_usability` and `Config`'s other fields.
@@ -355,12 +355,12 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks). The failure reply has `error` (the text, one problem per line) and `issues`: one object per problem with `rule` (the name in the table below), `node` (its tree line), `selector` (its key, which `click` and `expect` take), `message` and `rect` (`[x, y, w, h]`); success replies `"issues":[]` |
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect [FLAGS] SEL [TEXT]` | `frame`, `node` (`count` with `--count`) | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT (a password field shows a `•` per character; a paragraph its spans' text too). Flags, before SEL: `--not` (the opposite: fails when everything given holds; no match at all passes), `--count N` (SEL matches exactly N nodes, N may be 0; takes no TEXT or `--state`), `--state STATE` (the first match has the state: `focus` (or `focused`), `hover`, `active`, `checked`, `disabled`, `open`, `hidden`, `clipped`, `read-only`, `broken`, `animating`: the names `tree` and diffs use). Failures say what was found: `'.item' matches 3 nodes, expected 2`, `#save is not focus (states: hover)`, `#in shows "a", expected "b"`, `expected not: #off is disabled` |
-| `wait [--timeout SECONDS] [FLAGS] SEL [TEXT]` | `frame`, `result`, `diff`, `node` (`count` with `--count`) | Replies once what `expect` with the same arguments checks holds: `met`, with what changed since the command came. For what the app finishes later on its own (a thread that reports with `sk.post`, a timer). Fails after SECONDS of real time (default 5, at most 3600) saying what was found instead, with the `diff` so far; an invalid selector fails at once. See Waiting |
+| `wait [--timeout SECONDS] [FLAGS] SEL [TEXT]` | `frame`, `result`, `diff`, `node` (`count` with `--count`) | Replies once what `expect` with the same arguments checks holds: `met`, with what changed since the command came. For what the app finishes later on its own (a thread that reports with `gler.post`, a timer). Fails after SECONDS of real time (default 5, at most 3600) saying what was found instead, with the `diff` so far; an invalid selector fails at once. See Waiting |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
-| `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `sk.MAX_WINDOW_SIDE`) |
+| `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `gler.MAX_WINDOW_SIDE`) |
 | `window close` | `frame`, `result`, `diff` | Asks the app to close the window, as its close button and the system do (a Close_Request event). Result `closing` (the app ends, as after `quit`), or `refused` when the app keeps it open (`refuse_close`, by this window or by one that would close with it), with what it shows instead in `diff` |
 | `window hide` \| `window show` \| `window fullscreen [on\|off]` \| `window maximized [on\|off]` | `frame`, `result`, `diff` | What the app or its user can do with the window (`hide_window`, `set_window_fullscreen`, ...). Without a window it takes effect at once: the state, `@media (display-mode: fullscreen)`, not the size |
 | `windows` | `windows` | The app's open windows, the main one first: `name`, `title`, `size`, `fullscreen`, `maximized`, `hidden`; on a phone also `scale` and `place`, the px of the screen left and above it that are the system's, and `gpu`, whether the GPU draws |
@@ -371,7 +371,7 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `perf` | `frame`, `perf` | Where the time of updates and frames went since the last reset, and what the frames did (see Profiling) |
 | `perf reset` | `frame` | Starts the times and counters over |
 | `perf frames on [SCALE]` \| `perf frames off` | `frame` | Without a window: the frame the commands before changed is drawn before the next command runs (and before a `--headless` app waits), as a window shows it, doing a window frame's CPU side at SCALE px per CSS px (default 1), so `perf` times its paint, damage and encode stages; the updates a command makes on its way (a click's hover, press and release) are not drawn each, as a window does not draw them; `on` first draws the current frame. Off by default; fails in an app with a window (its frames are timed anyway) |
-| `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing). The app is not asked; `window close` asks it |
+| `quit` | | Ends the app: `gler.wait` returns false, `gler.loop` returns (on the web, the page stops drawing). The app is not asked; `window close` asks it |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not). Fails when the file could not be written or closed completely (a full disk), with the path and how many whole lines made it; `commands` counts only lines that were written |
 | `clock` | `clock`, `paused`, `transitions`, `animations` | The UI clock in ms, whether it is paused and how many CSS transitions and animations run |
@@ -406,7 +406,7 @@ While a dialog is open everything outside the topmost one (except the window
 title bar) is inert, so `check` audits the dialog only: the nodes behind it
 are neither reported as `covered` nor checked at all (close the dialog to
 check them).
-Apps can run the same checks: `sk.check_usability(ui, node, options)`.
+Apps can run the same checks: `gler.check_usability(ui, node, options)`.
 
 ### Click results
 
@@ -464,7 +464,7 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   `pagedown`/`pageup` a tenth of the range, `home`/`end` to the ends (a
   Change event each time it moves). Its value is its text in `tree`
   (`slider #vol "40" min=0 max=100 step=1`), so `expect #vol 40` works.
-  Apps move the range with `sk.set_slider_range(ui, node, min, max)`.
+  Apps move the range with `gler.set_slider_range(ui, node, min, max)`.
 - On a focused radio: arrows move to the previous or next radio of its
   group (wrapping, skipping disabled ones) and choose it; `space` chooses
   the focused one. On a focused tab: `left`/`right` do the same,
@@ -506,7 +506,7 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
 - Anything else, and a scrolling key with nothing left to scroll, reaches
   the app as a Key event (shortcuts, `escape`).
 
-A password field (`sk.input(password = true)`) shows a `•` per character
+A password field (`gler.input(password = true)`) shows a `•` per character
 (grapheme) in `tree`, `dump`, screenshots and to `expect`; `primary+c` and
 `primary+x` do nothing in it, and word moves go to its ends. A read-only
 field (`read_only = true`, `tree` state `read-only`) takes focus, selects
@@ -543,7 +543,7 @@ WCAG's inline exception has it).
 
 ### Clickable boxes
 
-`sk.clickable(desc, on_click, data = 0, label = "")` makes a `col` or `row` act as a
+`gler.clickable(desc, on_click, data = 0, label = "")` makes a `col` or `row` act as a
 button holding other content (an HTML `<button>` with a layout): a track
 row, a card. It shows as itself with its action in `tree`
 (`row #track-3 .track action=Play [...]`), and `click SEL` (on it or
@@ -553,9 +553,9 @@ keyboard presses also set `ev.key` (`.Enter`, `.Space`; `.None` for a
 click), so an app can keep Space for a shortcut of its own.
 
 ```odin
-sk.clickable(sk.row(id = "track-3", class = "track", children = {
-	sk.text("Song"), sk.text("Artist"),
-	sk.button("♥", Msg.Like), // keeps its own clicks
+gler.clickable(gler.row(id = "track-3", class = "track", children = {
+	gler.text("Song"), gler.text("Artist"),
+	gler.button("♥", Msg.Like), // keeps its own clicks
 }), Msg.Play, data = 3) // ev.action.data == 3
 ```
 
@@ -567,26 +567,26 @@ starts no selection. `set_disabled` stops it (`click` replies `disabled`).
 Assistive technology sees a button named `label`, else by its shown
 descendants' text; its Activate action presses the box itself.
 
-`sk.clickable(sk.list(...), Msg.Pick)` makes every row of a virtual list a
+`gler.clickable(gler.list(...), Msg.Pick)` makes every row of a virtual list a
 clickable box: the Action event's node is the row (`ev.node`, as for Fill)
 and `ev.action.data` its index, so the app needs no clickable inside the
 rows it fills. (To assistive technology the row stays a list item.)
 
 ### The app's own commands
 
-`sk.add_command(ui, name, help, msg)` adds a command for what the UI has no
+`gler.add_command(ui, name, help, msg)` adds a command for what the UI has no
 button for, or takes many steps: export a file, load a fixture, read the
 app's state. It arrives as an Action event carrying `msg`, as a button's
 click would, and its reply comes once the app handled it, with the `diff`
 and `events` of any input command:
 
 ```odin
-sk.add_command(ui, "export", "PATH: write the document to PATH", Msg.Export)
+gler.add_command(ui, "export", "PATH: write the document to PATH", Msg.Export)
 // in the event handler:
 case .Export:
-	args := sk.command_args(ev) // the words after the name, quotes taken off
-	if len(args) != 1 do sk.fail_command(ui, "usage: export PATH")
-	else do sk.reply_command(ui, fmt.tprintf("%d bytes", export(app, args[0])))
+	args := gler.command_args(ev) // the words after the name, quotes taken off
+	if len(args) != 1 do gler.fail_command(ui, "usage: export PATH")
+	else do gler.reply_command(ui, fmt.tprintf("%d bytes", export(app, args[0])))
 ```
 
 ```text
@@ -605,11 +605,11 @@ the app's to read: relative ones mean its directory, not `ctl`'s.
 
 ### File dialogs and links
 
-`sk.pick_files(ui, msg, filters, many)`, `sk.pick_folder(ui, msg)` and
-`sk.pick_save_file(ui, msg, name)` open the system's dialog; its answer is an
+`gler.pick_files(ui, msg, filters, many)`, `gler.pick_folder(ui, msg)` and
+`gler.pick_save_file(ui, msg, name)` open the system's dialog; its answer is an
 Action event carrying `msg`, with the files in `ev.files` (none when
-cancelled; `ev.text` says why when it could not show). `sk.read_file`
-reads one, `sk.write_file` writes to the one `pick_save_file` gave (in a
+cancelled; `ev.text` says why when it could not show). `gler.read_file`
+reads one, `gler.write_file` writes to the one `pick_save_file` gave (in a
 browser: a download; there are no folders to pick there). An agent answers
 with `files`:
 
@@ -624,23 +624,23 @@ picked (frame 5)
   #title text "Untitled" → "notes.md"
 ```
 
-`sk.open_url(ui, url)` opens a link in the user's browser; without a window
+`gler.open_url(ui, url)` opens a link in the user's browser; without a window
 nothing opens, and the reply's `events` show the address.
 
 ### Timers
 
-`sk.every(ui, interval_ms, msg)` and `sk.after(ui, delay_ms, msg)` start a
-repeating or one-shot timer on the UI clock (see Time); `sk.stop_timer(ui,
-timer)` stops it (0, or a finished timer, is fine) and `sk.is_timer_active(ui,
+`gler.every(ui, interval_ms, msg)` and `gler.after(ui, delay_ms, msg)` start a
+repeating or one-shot timer on the UI clock (see Time); `gler.stop_timer(ui,
+timer)` stops it (0, or a finished timer, is fine) and `gler.is_timer_active(ui,
 timer)` tells whether it will fire again. Each firing reaches the
 app as an Action event carrying `msg`, the timer's `data` (`data = n` when
 it was started: `ev.action.data`, as a button's) and the timer
 (`ev.timer`), with `ev.node` the zero Node. Stopping a timer also cancels its firing that is
 already in the batch being handled, like a browser's `clearTimeout`: the
-event stays in the batch as an empty Action (`sk.action` decodes nothing). A
+event stays in the batch as an empty Action (`gler.action` decodes nothing). A
 timer fires at most once per wake-up: after a late wake-up or a long `clock
 step` the app gets one event, not the missed ones, so work out elapsed
-time from `sk.clock_ms(ui)` rather than by counting ticks. A repeating
+time from `gler.clock_ms(ui)` rather than by counting ticks. A repeating
 timer keeps its rhythm when on time and counts its next interval from now
 when late. Without a window the clock is paused, so timers fire only when
 a commands file or `ctl` steps it: `clock step 1000` fires what came due,
@@ -667,21 +667,21 @@ it with `clock step`, or let it run with `clock run` first. A `wait` holds
 back only the later commands of its own client or file; other clients' run
 meanwhile, so one can do what another waits for. When the app quits first,
 the `wait` fails. `ctl` adds the command's SECONDS to its own `--timeout`.
-In a browser `skald.run("wait ...")` fails unless the condition holds
+In a browser `gler.run("wait ...")` fails unless the condition holds
 already, as the page cannot go on before the call returns: ask again with
 `expect` from a timer.
 
 ### Background work
 
 Only the main thread may touch the UI. Another thread reports what it did
-with `sk.post(ui, msg)` or `sk.post(ui, msg, data)`: an Action event with
-no node, handed to the app like a button's (`sk.action(ev, Msg)`,
+with `gler.post(ui, msg)` or `gler.post(ui, msg, data)`: an Action event with
+no node, handed to the app like a button's (`gler.action(ev, Msg)`,
 `ev.action.data`), waking it if it sleeps. One thread's posts arrive in the
-order it made them. End such threads before the UI goes (`sk.loop`'s
+order it made them. End such threads before the UI goes (`gler.loop`'s
 `on_quit`, a widget's `on_remove`).
 
-`sk.post`, `sk.every` and `sk.after` take an `owner` node: the event is then
-about that node, so a widget (`sk.widget`, `skald/widget.odin`) gets what
+`gler.post`, `gler.every` and `gler.after` take an `owner` node: the event is then
+about that node, so a widget (`gler.widget`, `gler/widget.odin`) gets what
 its own threads and timers report, and nothing comes once the node is gone.
 A command's reply shows what widgets did as it does what the app did.
 
@@ -750,8 +750,8 @@ go); a node scrolled out of view, or outside the window, is `clipped`
 (where it shows, through its transforms, as `click` finds it: one a
 transform moves into the window is not, one moved out is). Rects
 are always in window coordinates. Apps scroll a container themselves with
-`sk.scroll_to(ui, node, offset)` (px from its content's start, clamped;
-`sk.scroll_offset` reads it), a textarea's text too.
+`gler.scroll_to(ui, node, offset)` (px from its content's start, clamped;
+`gler.scroll_offset` reads it), a textarea's text too.
 
 ### Inputs and selections in `tree`
 
@@ -811,7 +811,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Closing a window with its close button | `window close` (not for a window that was open before the recording and is not used in it) |
 
 A recording is made in the app's space, as `APP run` (which has no title
-bar) replays it: in a window with Skald's title bar, points move up by the
+bar) replays it: in a window with Gler's title bar, points move up by the
 bar's height, the size leaves the bar out, presses on the bar are not
 recorded, and key paths do not count the bar among their siblings (so
 `window/row[0]` is the app's first row in a window too). Input commands are
@@ -820,7 +820,7 @@ recorded as sent.
 Not recorded: hover-only pointer moves, IME compositions in progress (the
 committed text is), what is typed or pasted into a password field, text
 dropped on the window (a `drop` command is recorded as sent).
-Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
+Apps can record too: `gler.start_recording(ui, path)`, `gler.stop_recording(ui)`.
 
 ### Time
 
@@ -829,7 +829,7 @@ animations and app timers read it. With a window it follows real time; without o
 (`--headless`, `run FILE`, tests) it starts paused at 0, so the caret is
 always in its visible phase and screenshots repeat exactly. An app that
 should do real-time work only on screen (play audio, poll a device) asks
-`sk.is_window_open(ui)`. In a window,
+`gler.is_window_open(ui)`. In a window,
 `clock pause` freezes the blink where it is and each `clock step 500` flips
 it. Typing or moving the caret (or the IME's cursor in a composition)
 restarts the blink with the caret on.
@@ -875,7 +875,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   rasterizing the frame on the CPU), `wait` (for the window's
   previous frame still on the GPU; not in a browser, which paces frames
   itself) and `submit` (handing the frame to the GPU and the screen; on the
-  CPU, copying it to the canvas). In a browser, `skald.run("perf")` replies
+  CPU, copying it to the canvas). In a browser, `gler.run("perf")` replies
   the same.
 - `counters`: `frames` (updates that changed the frame), `presented` (frames
   drawn), `skipped` (frames that drew the same as the one on screen: nothing
@@ -883,7 +883,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   `drawn_px` (the px those frames drew), `cascades` (style cascades run).
 - `memory`: `peak_kib`, the most memory the app has had resident since it
   started (Linux: the process's `VmHWM`; in a browser, the size of the wasm
-  memory, which only grows; 0 where Skald cannot tell), and `gpu_kib`, the
+  memory, which only grows; 0 where Gler cannot tell), and `gpu_kib`, the
   GPU memory the process holds now: on Linux the `drm-total-*` lines the
   kernel's GPU driver reports for each client the process has open in
   `/proc/self/fdinfo` (i915, xe, amdgpu and others; textures, buffers and the
@@ -930,7 +930,7 @@ screenshot two
 
 `make smoke` runs it. A failure is reported as `FILE:LINE: COMMAND: ERROR`
 (`stdin:LINE` for piped commands) and stops the app with status 1; programs
-and tests read it with `sk.run_failure(ui)`.
+and tests read it with `gler.run_failure(ui)`.
 
 Runs without a window are deterministic: bundled fonts, CPU rasterizer, no
 wall clock.

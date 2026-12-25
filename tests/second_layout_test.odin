@@ -1,7 +1,7 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // What an independent review of layout and styles found.
 
@@ -10,13 +10,13 @@ import sk "../skald"
 @(test)
 styles_with_one_hash_stay_apart :: proc(t: ^testing.T) {
 	ui := new_ui(".tab { justify-content: center; cursor: pointer } .cell { justify-content: center; padding-left: 8px }")
-	defer sk.destroy(ui)
-	tab := sk.mount(ui, sk.col(class = "tab"))
-	cell := sk.mount(ui, sk.col(class = "cell"))
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, tab).padding, [4]f32{})
-	testing.expect_value(t, sk.computed_style(ui, cell).padding, [4]f32{0, 0, 0, 8})
-	testing.expect_value(t, sk.computed_style(ui, cell).cursor, sk.computed_style(ui, sk.root(ui)).cursor)
+	defer gler.destroy(ui)
+	tab := gler.mount(ui, gler.col(class = "tab"))
+	cell := gler.mount(ui, gler.col(class = "cell"))
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, tab).padding, [4]f32{})
+	testing.expect_value(t, gler.computed_style(ui, cell).padding, [4]f32{0, 0, 0, 8})
+	testing.expect_value(t, gler.computed_style(ui, cell).cursor, gler.computed_style(ui, gler.root(ui)).cursor)
 }
 
 // A new sibling leaves the baseline of a grid whose rows repeat to fill its
@@ -26,27 +26,27 @@ baseline_of_a_grid_with_repeated_rows :: proc(t: ^testing.T) {
 	css := `#r { flex-direction: row; align-items: baseline; height: 160px }
 #g { display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 30px); height: 50% }
 #big { font-size: 40px; align-self: baseline } #tall { align-self: baseline }`
-	tree :: proc(more: bool) -> sk.Desc {
-		grid := sk.col(id = "g", children = {sk.text("one", id = "tall"), sk.text("two", id = "big")})
-		return sk.row(id = "r", children = {sk.text("x", id = "x"), grid, sk.text("new", id = "new")} if more else {sk.text("x", id = "x"), grid})
+	tree :: proc(more: bool) -> gler.Desc {
+		grid := gler.col(id = "g", children = {gler.text("one", id = "tall"), gler.text("two", id = "big")})
+		return gler.row(id = "r", children = {gler.text("x", id = "x"), grid, gler.text("new", id = "new")} if more else {gler.text("x", id = "x"), grid})
 	}
 	ui := new_ui(css)
-	defer sk.destroy(ui)
-	sk.mount(ui, tree(false))
-	sk.update(ui)
-	sk.add(ui, sk.find(ui, "r"), sk.text("new", id = "new"))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, tree(false))
+	gler.update(ui)
+	gler.add(ui, gler.find(ui, "r"), gler.text("new", id = "new"))
+	gler.update(ui)
 	fresh := new_ui(css)
-	defer sk.destroy(fresh)
-	sk.mount(fresh, tree(true))
-	sk.update(fresh)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "x")).y, sk.rect(fresh, sk.find(fresh, "x")).y)
+	defer gler.destroy(fresh)
+	gler.mount(fresh, tree(true))
+	gler.update(fresh)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "x")).y, gler.rect(fresh, gler.find(fresh, "x")).y)
 }
 
 @(private = "file")
-nest :: proc(ui: ^sk.UI, p: sk.Node, n: int) -> sk.Node {
+nest :: proc(ui: ^gler.UI, p: gler.Node, n: int) -> gler.Node {
 	p := p
-	for _ in 0 ..< n do p = sk.add(ui, p, sk.col())
+	for _ in 0 ..< n do p = gler.add(ui, p, gler.col())
 	return p
 }
 
@@ -55,20 +55,20 @@ nest :: proc(ui: ^sk.UI, p: sk.Node, n: int) -> sk.Node {
 deep_dropdown :: proc(t: ^testing.T) {
 	for depth in ([]int{190, 197, 198, 199}) {
 		ui := new_ui("", {300, 300})
-		defer sk.destroy(ui)
-		p := nest(ui, sk.root(ui), depth)
-		d := sk.add(ui, p, sk.dropdown({"one", "two", "three"}))
+		defer gler.destroy(ui)
+		p := nest(ui, gler.root(ui), depth)
+		d := gler.add(ui, p, gler.dropdown({"one", "two", "three"}))
 		before := len(ui.nodes) - len(ui.free_list)
-		sk.update(ui)
+		gler.update(ui)
 		for _ in 0 ..< 3 {
-			sk.click(ui, d)
-			sk.update(ui)
+			gler.click(ui, d)
+			gler.update(ui)
 			popup := ui.nodes[d.index].first_child
 			n := 0
 			if popup != 0 do for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling do n += 1
 			testing.expectf(t, n == 3, "depth %d: popup %d holds %d options", depth, popup, n)
-			sk.key_down(ui, .Escape)
-			sk.update(ui)
+			gler.key_down(ui, .Escape)
+			gler.update(ui)
 		}
 		after := len(ui.nodes) - len(ui.free_list)
 		testing.expectf(t, after == before, "depth %d: %d nodes before, %d after opening and closing", depth, before, after)
@@ -80,18 +80,18 @@ deep_dropdown :: proc(t: ^testing.T) {
 deep_move_restyles :: proc(t: ^testing.T) {
 	for depth in ([]int{198, 199, 200}) {
 		ui := new_ui(".red { color: #f00; font-size: 30px } .blue { color: #00f; font-size: 10px }", {300, 300})
-		defer sk.destroy(ui)
-		red := sk.add(ui, sk.root(ui), sk.col(class = "red"))
-		box := sk.add(ui, red, sk.col(children = {sk.text("hello", id = "leaf")}))
-		blue := sk.add(ui, sk.root(ui), sk.col(class = "blue"))
+		defer gler.destroy(ui)
+		red := gler.add(ui, gler.root(ui), gler.col(class = "red"))
+		box := gler.add(ui, red, gler.col(children = {gler.text("hello", id = "leaf")}))
+		blue := gler.add(ui, gler.root(ui), gler.col(class = "blue"))
 		p := nest(ui, blue, depth - 2)
-		sk.update(ui)
-		sk.move_node(ui, box, p)
-		sk.update(ui)
-		leaf := sk.find(ui, "leaf")
-		par, _ := sk.parent(ui, leaf)
-		s := sk.computed_style(ui, leaf)
-		ps := sk.computed_style(ui, par)
+		gler.update(ui)
+		gler.move_node(ui, box, p)
+		gler.update(ui)
+		leaf := gler.find(ui, "leaf")
+		par, _ := gler.parent(ui, leaf)
+		s := gler.computed_style(ui, leaf)
+		ps := gler.computed_style(ui, par)
 		testing.expectf(t, s.font_size == ps.font_size && s.color == ps.color, "depth %d: %v and %v, its parent %v and %v", depth, s.font_size, s.color, ps.font_size, ps.color)
 	}
 }
@@ -101,22 +101,22 @@ deep_move_restyles :: proc(t: ^testing.T) {
 deep_list :: proc(t: ^testing.T) {
 	for depth in ([]int{190, 197, 198, 199}) {
 		ui := new_ui(".l{height:100px;flex-shrink:0}", {300, 300})
-		defer sk.destroy(ui)
-		p := nest(ui, sk.root(ui), depth)
-		l := sk.add(ui, p, sk.list(1000, 20, class = "l"))
-		fill :: proc(ui: ^sk.UI) {
+		defer gler.destroy(ui)
+		p := nest(ui, gler.root(ui), depth)
+		l := gler.add(ui, p, gler.list(1000, 20, class = "l"))
+		fill :: proc(ui: ^gler.UI) {
 			for _ in 0 ..< 4 {
-				sk.update(ui)
-				evs := make([dynamic]sk.Node, context.temp_allocator)
+				gler.update(ui)
+				evs := make([dynamic]gler.Node, context.temp_allocator)
 				for ev in ui.events do if ev.kind == .Fill do append(&evs, ev.node)
 				clear(&ui.events)
-				for n in evs do if sk.is_valid(ui, n) do sk.add(ui, n, sk.text("row"))
+				for n in evs do if gler.is_valid(ui, n) do gler.add(ui, n, gler.text("row"))
 			}
 		}
 		fill(ui)
 		first := len(ui.nodes) - len(ui.free_list)
 		for k in 1 ..= 20 {
-			sk.scroll_to(ui, l, {0, f32(k * 400)})
+			gler.scroll_to(ui, l, {0, f32(k * 400)})
 			fill(ui)
 		}
 		last := len(ui.nodes) - len(ui.free_list)

@@ -7,7 +7,7 @@ package doc
 
 import "core:fmt"
 import "core:strings"
-import sk "../../skald"
+import "../../gler"
 
 DOC_BLOCKS :: #config(DOC_BLOCKS, 1500)
 DOC_PAGES :: 200
@@ -55,20 +55,20 @@ sentence :: proc(seed: ^u32, n: int) -> string {
 }
 
 main :: proc() {
-	ui := sk.create({title = "Doc", size = {1280, 900}})
-	sk.add_stylesheet(ui, "doc.css", STYLE)
+	ui := gler.create({title = "Doc", size = {1280, 900}})
+	gler.add_stylesheet(ui, "doc.css", STYLE)
 	seed: u32 = 7
-	pages := make([]sk.Desc, DOC_PAGES, context.temp_allocator)
-	for &p, k in pages do p = sk.clickable(sk.row(id = fmt.tprintf("pg%d", k), class = "page", children = {sk.text(fmt.tprintf("Page %d: %s", k, sentence(&seed, 2)))}), Msg.Select, data = k)
-	blocks := make([]sk.Desc, DOC_BLOCKS, context.temp_allocator)
+	pages := make([]gler.Desc, DOC_PAGES, context.temp_allocator)
+	for &p, k in pages do p = gler.clickable(gler.row(id = fmt.tprintf("pg%d", k), class = "page", children = {gler.text(fmt.tprintf("Page %d: %s", k, sentence(&seed, 2)))}), Msg.Select, data = k)
+	blocks := make([]gler.Desc, DOC_BLOCKS, context.temp_allocator)
 	for &b, k in blocks {
 		id := fmt.tprintf("blk%d", k)
 		switch k % 10 {
-		case 0:    b = sk.text(sentence(&seed, 5), id = id, class = "block h")
-		case 3, 4: b = sk.text(sentence(&seed, 12), id = id, class = "block li")
-		case 6:    b = sk.text(sentence(&seed, 30), id = id, class = "block quote")
-		case 8:    b = sk.text(fmt.tprintf("for k in 0 ..< %d {{\n\tvalue += k * %d\n}}", k, k % 7), id = id, class = "block code")
-		case:      b = sk.text(fmt.tprintf("%s %s %s", sentence(&seed, 25), sentence(&seed, 18), sentence(&seed, 22)), id = id, class = "block p")
+		case 0:    b = gler.text(sentence(&seed, 5), id = id, class = "block h")
+		case 3, 4: b = gler.text(sentence(&seed, 12), id = id, class = "block li")
+		case 6:    b = gler.text(sentence(&seed, 30), id = id, class = "block quote")
+		case 8:    b = gler.text(fmt.tprintf("for k in 0 ..< %d {{\n\tvalue += k * %d\n}}", k, k % 7), id = id, class = "block code")
+		case:      b = gler.text(fmt.tprintf("%s %s %s", sentence(&seed, 25), sentence(&seed, 18), sentence(&seed, 22)), id = id, class = "block p")
 		}
 	}
 	draft := strings.builder_make(context.temp_allocator)
@@ -76,21 +76,21 @@ main :: proc() {
 		strings.write_string(&draft, sentence(&seed, 20))
 		strings.write_string(&draft, "\n" if k % 4 == 3 else " ")
 	}
-	sk.mount(ui, sk.row(id = "root", children = {
-		sk.col(id = "side", children = pages),
-		sk.col(id = "main", children = {
-			sk.input("A long document", id = "title"),
-			sk.col(id = "body", children = blocks),
-			sk.textarea(strings.to_string(draft), id = "draft"),
+	gler.mount(ui, gler.row(id = "root", children = {
+		gler.col(id = "side", children = pages),
+		gler.col(id = "main", children = {
+			gler.input("A long document", id = "title"),
+			gler.col(id = "body", children = blocks),
+			gler.textarea(strings.to_string(draft), id = "draft"),
 		}),
 	}))
-	selected := new(sk.Node)
-	sk.loop(ui, selected, proc(ui: ^sk.UI, selected: ^^sk.Node, events: []sk.Event) {
+	selected := new(gler.Node)
+	gler.loop(ui, selected, proc(ui: ^gler.UI, selected: ^^gler.Node, events: []gler.Event) {
 		for ev in events {
-			_ = sk.action(ev, Msg) or_continue
-			if sk.is_valid(ui, selected^^) do sk.set_class(ui, selected^^, "selected", false)
-			selected^^ = sk.find(ui, fmt.tprintf("blk%d", ev.action.data * 7 % DOC_BLOCKS))
-			sk.set_class(ui, selected^^, "selected", true)
+			_ = gler.action(ev, Msg) or_continue
+			if gler.is_valid(ui, selected^^) do gler.set_class(ui, selected^^, "selected", false)
+			selected^^ = gler.find(ui, fmt.tprintf("blk%d", ev.action.data * 7 % DOC_BLOCKS))
+			gler.set_class(ui, selected^^, "selected", true)
 		}
 	})
 }

@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "base:intrinsics"
 import "core:fmt"
@@ -7,18 +7,18 @@ import "core:strings"
 import "core:thread"
 import "core:unicode/utf8"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // The command line is parsed by pure procs, so these tests never touch
 // os.args: a usage mistake is an error string, not a panic or an exit.
 
 @(test)
 tool_args_run_out_dir :: proc(t: ^testing.T) {
-	cfg: sk.Config
-	parsed, err := sk.parse_tool_args({"run", "examples/counter/smoke.txt", "--out", "/tmp/shots"}, &cfg)
+	cfg: gler.Config
+	parsed, err := gler.parse_tool_args({"run", "examples/counter/smoke.txt", "--out", "/tmp/shots"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.action, sk.Tool_Action.Start)
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.Run)
+	testing.expect_value(t, parsed.action, gler.Tool_Action.Start)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Run)
 	testing.expect_value(t, parsed.file, "examples/counter/smoke.txt")
 	testing.expect_value(t, cfg.out_dir, "/tmp/shots")
 	testing.expect(t, !cfg.headless)
@@ -26,20 +26,20 @@ tool_args_run_out_dir :: proc(t: ^testing.T) {
 
 @(test)
 tool_args_run_stdin_and_size :: proc(t: ^testing.T) {
-	cfg: sk.Config
-	parsed, err := sk.parse_tool_args({"run", "--size", "320x200"}, &cfg)
+	cfg: gler.Config
+	parsed, err := gler.parse_tool_args({"run", "--size", "320x200"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.Run)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Run)
 	testing.expect_value(t, parsed.file, "")
 	testing.expect_value(t, cfg.size, [2]int{320, 200})
 }
 
 @(test)
 tool_args_headless :: proc(t: ^testing.T) {
-	cfg: sk.Config
-	parsed, err := sk.parse_tool_args({"--headless", "--size", "800x600", "--control", "/tmp/x.sock", "--out", "o"}, &cfg)
+	cfg: gler.Config
+	parsed, err := gler.parse_tool_args({"--headless", "--size", "800x600", "--control", "/tmp/x.sock", "--out", "o"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.Headless)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Headless)
 	testing.expect_value(t, cfg.size, [2]int{800, 600})
 	testing.expect_value(t, cfg.control, "/tmp/x.sock")
 	testing.expect_value(t, cfg.out_dir, "o")
@@ -48,30 +48,30 @@ tool_args_headless :: proc(t: ^testing.T) {
 
 @(test)
 tool_args_window_options :: proc(t: ^testing.T) {
-	cfg: sk.Config
-	parsed, err := sk.parse_tool_args({"--gpu", "high", "--titlebar", "none", "--control", "/tmp/y.sock"}, &cfg)
+	cfg: gler.Config
+	parsed, err := gler.parse_tool_args({"--gpu", "high", "--titlebar", "none", "--control", "/tmp/y.sock"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.Control)
-	testing.expect_value(t, cfg.gpu, sk.Gpu_Preference.High_Performance)
-	testing.expect_value(t, cfg.titlebar, sk.Titlebar.None)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Control)
+	testing.expect_value(t, cfg.gpu, gler.Gpu_Preference.High_Performance)
+	testing.expect_value(t, cfg.titlebar, gler.Titlebar.None)
 	testing.expect_value(t, cfg.control, "/tmp/y.sock")
 
 	cfg = {}
-	parsed, err = sk.parse_tool_args({"--no-control", "--titlebar", "system", "--gpu", "low"}, &cfg)
+	parsed, err = gler.parse_tool_args({"--no-control", "--titlebar", "system", "--gpu", "low"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.None)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.None)
 	testing.expect(t, cfg.no_control)
-	testing.expect_value(t, cfg.titlebar, sk.Titlebar.System)
-	testing.expect_value(t, cfg.gpu, sk.Gpu_Preference.Low_Power)
+	testing.expect_value(t, cfg.titlebar, gler.Titlebar.System)
+	testing.expect_value(t, cfg.gpu, gler.Gpu_Preference.Low_Power)
 
 }
 
-// The app gets what is not Skald's, in order, and everything after `--`; a
+// The app gets what is not Gler's, in order, and everything after `--`; a
 // commands file or a headless run takes the app's arguments only there, so a
 // mistyped option is still an error.
 @(test)
 tool_args_leave_the_apps_own :: proc(t: ^testing.T) {
-	cases := []struct {args: []string, own: string, mode: sk.Tool_Mode} {
+	cases := []struct {args: []string, own: string, mode: gler.Tool_Mode} {
 		{{"--theme", "dark", "~/notes"}, "--theme dark ~/notes", .None},
 		{{"a", "--gpu", "high", "b", "--no-control", "c"}, "a b c", .None},
 		{{"--control", "/tmp/s", "notes"}, "notes", .Control},
@@ -83,37 +83,37 @@ tool_args_leave_the_apps_own :: proc(t: ^testing.T) {
 		{{"--"}, "", .None},
 	}
 	for c in cases {
-		cfg: sk.Config
-		parsed, err := sk.parse_tool_args(c.args, &cfg)
+		cfg: gler.Config
+		parsed, err := gler.parse_tool_args(c.args, &cfg)
 		testing.expectf(t, err == "", "%v: %s", c.args, err)
 		testing.expectf(t, strings.join(parsed.app, " ", context.temp_allocator) == c.own && parsed.mode == c.mode, "%v: %v, %v", c.args, parsed.app, parsed.mode)
 		testing.expect(t, c.args[0] != "run" || (parsed.file == "f.txt") == (c.args[1] == "f.txt"))
 	}
-	cfg: sk.Config
-	parsed, _ := sk.parse_tool_args({"ctl", "type", "--", "x"}, &cfg)
+	cfg: gler.Config
+	parsed, _ := gler.parse_tool_args({"ctl", "type", "--", "x"}, &cfg)
 	testing.expect_value(t, len(parsed.rest), 3) // `ctl` sends what it is given
 
-	ui := sk.create({ignore_args = true, no_window = true, quiet = true})
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.app_args(ui)), len(os.args) - 1)
+	ui := gler.create({ignore_args = true, no_window = true, quiet = true})
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.app_args(ui)), len(os.args) - 1)
 }
 
 @(test)
 tool_args_none_ctl_and_help :: proc(t: ^testing.T) {
-	cfg: sk.Config
-	parsed, err := sk.parse_tool_args(nil, &cfg)
+	cfg: gler.Config
+	parsed, err := gler.parse_tool_args(nil, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.mode, sk.Tool_Mode.None)
+	testing.expect_value(t, parsed.mode, gler.Tool_Mode.None)
 
-	parsed, err = sk.parse_tool_args({"ctl", "--pid", "5", "tree"}, &cfg)
+	parsed, err = gler.parse_tool_args({"ctl", "--pid", "5", "tree"}, &cfg)
 	testing.expect_value(t, err, "")
-	testing.expect_value(t, parsed.action, sk.Tool_Action.Ctl)
+	testing.expect_value(t, parsed.action, gler.Tool_Action.Ctl)
 	testing.expect_value(t, len(parsed.rest), 3)
 
 	for args in ([][]string{{"help"}, {"--help"}, {"-h"}, {"run", "-h"}, {"--headless", "--help"}, {"--gpu", "low", "-h"}}) {
-		parsed, err = sk.parse_tool_args(args, &cfg)
+		parsed, err = gler.parse_tool_args(args, &cfg)
 		testing.expect_value(t, err, "")
-		testing.expect_value(t, parsed.action, sk.Tool_Action.Help)
+		testing.expect_value(t, parsed.action, gler.Tool_Action.Help)
 	}
 }
 
@@ -134,8 +134,8 @@ tool_args_missing_values :: proc(t: ^testing.T) {
 		{"--control", "--no-control"},
 	}
 	for args in cases {
-		cfg: sk.Config
-		_, err := sk.parse_tool_args(args, &cfg)
+		cfg: gler.Config
+		_, err := gler.parse_tool_args(args, &cfg)
 		testing.expectf(t, err != "", "%v: expected a usage error", args)
 		testing.expectf(t, strings.contains(err, args[len(args) - 1]) || strings.contains(err, "needs"), "%v: unhelpful error '%s'", args, err)
 	}
@@ -153,11 +153,11 @@ tool_args_malformed_values :: proc(t: ^testing.T) {
 		{"--headless", "--size", "0x10x5"},
 		{"--gpu", "medium"},
 		{"--titlebar", "fancy"},
-		{"--titlebar", "Skald"},
+		{"--titlebar", "Gler"},
 	}
 	for args in cases {
-		cfg: sk.Config
-		_, err := sk.parse_tool_args(args, &cfg)
+		cfg: gler.Config
+		_, err := gler.parse_tool_args(args, &cfg)
 		testing.expectf(t, err != "", "%v: expected a usage error", args)
 	}
 }
@@ -175,41 +175,41 @@ tool_args_unknown_and_conflicting :: proc(t: ^testing.T) {
 		{"--no-control", "--control", "/tmp/z.sock"},
 	}
 	for args in cases {
-		cfg: sk.Config
-		_, err := sk.parse_tool_args(args, &cfg)
+		cfg: gler.Config
+		_, err := gler.parse_tool_args(args, &cfg)
 		testing.expectf(t, err != "", "%v: expected a usage error", args)
 	}
 }
 
 @(test)
 ctl_args_happy_paths :: proc(t: ^testing.T) {
-	ctl, err := sk.parse_ctl_args({"--pid", "42", "--json", "click", "#inc"})
+	ctl, err := gler.parse_ctl_args({"--pid", "42", "--json", "click", "#inc"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, ctl.pid, 42)
 	testing.expect(t, ctl.raw)
 	testing.expect_value(t, len(ctl.rest), 2)
 	testing.expect_value(t, ctl.rest[0], "click")
 
-	ctl, err = sk.parse_ctl_args({"--control", "/tmp/a.sock", "--file", "cmds.txt"})
+	ctl, err = gler.parse_ctl_args({"--control", "/tmp/a.sock", "--file", "cmds.txt"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, ctl.path, "/tmp/a.sock")
 	testing.expect_value(t, ctl.file, "cmds.txt")
 	testing.expect_value(t, len(ctl.rest), 0)
 
-	ctl, err = sk.parse_ctl_args({"--timeout", "5", "tree"})
+	ctl, err = gler.parse_ctl_args({"--timeout", "5", "tree"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, ctl.timeout, 5)
 
-	ctl, err = sk.parse_ctl_args({"list"})
+	ctl, err = gler.parse_ctl_args({"list"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, ctl.rest[0], "list")
 
 	// A command's own flags after the command are the command's.
-	ctl, err = sk.parse_ctl_args({"screenshot", "shot", "--labels"})
+	ctl, err = gler.parse_ctl_args({"screenshot", "shot", "--labels"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(ctl.rest), 3)
 
-	ctl, err = sk.parse_ctl_args(nil)
+	ctl, err = gler.parse_ctl_args(nil)
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(ctl.rest), 0)
 }
@@ -231,7 +231,7 @@ ctl_args_errors :: proc(t: ^testing.T) {
 		{"--file", "cmds.txt", "tree"},
 	}
 	for args in cases {
-		_, err := sk.parse_ctl_args(args)
+		_, err := gler.parse_ctl_args(args)
 		testing.expectf(t, err != "", "%v: expected a usage error", args)
 	}
 }
@@ -245,19 +245,19 @@ instance_discovery_probes_only_what_it_must :: proc(t: ^testing.T) {
 	file_path := fmt.tprintf("%s/app-13.sock", dir)
 	other_path := fmt.tprintf("%s/other-14.sock", dir)
 	live := bind_socket(live_path, 4)
-	defer sk.socket_close(live)
-	sk.socket_close(bind_socket(stale_path, -1))
+	defer gler.socket_close(live)
+	gler.socket_close(bind_socket(stale_path, -1))
 	testing.expect_value(t, os.write_entire_file(file_path, "not a socket"), nil)
-	sk.socket_close(bind_socket(other_path, -1)) // another program's, never touched
+	gler.socket_close(bind_socket(other_path, -1)) // another program's, never touched
 
 	// With a pid, only that entry is looked at: the stale one stays.
-	found := sk.scan_instances(dir, "app", 11, 200)
+	found := gler.scan_instances(dir, "app", 11, 200)
 	testing.expect_value(t, len(found), 1)
 	testing.expect(t, os.exists(stale_path))
 
 	// A full scan lists the live app, reaps the stale socket, and leaves
 	// anything that is not a socket (or not this program's) alone.
-	found = sk.scan_instances(dir, "app", 0, 200)
+	found = gler.scan_instances(dir, "app", 0, 200)
 	testing.expect_value(t, len(found), 1)
 	if len(found) == 1 {
 		testing.expect_value(t, found[0].pid, 11)
@@ -287,12 +287,12 @@ running_apps_are_found_while_other_files_go :: proc(t: ^testing.T) {
 	dir := socket_test_dir("ctl6c")
 	defer os.remove_all(dir)
 	srv := bind_socket(fmt.tprintf("%s/app-31.sock", dir), 128)
-	defer sk.socket_close(srv)
+	defer gler.socket_close(srv)
 	c := Churn{dir = dir}
 	th := thread.create_and_start_with_poly_data(&c, churn)
 	missed := 0
 	// (Fewer than the backlog, as nobody accepts: macOS refuses more.)
-	for _ in 0 ..< 100 do if len(sk.scan_instances(dir, "app", 0, 200)) != 1 do missed += 1
+	for _ in 0 ..< 100 do if len(gler.scan_instances(dir, "app", 0, 200)) != 1 do missed += 1
 	intrinsics.atomic_store(&c.done, true)
 	thread.join(th)
 	thread.destroy(th)
@@ -308,39 +308,39 @@ unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
 	// An app that never accepts: its backlog fills, further connects wait.
 	jammed := fmt.tprintf("%s/app-21.sock", dir)
 	srv := bind_socket(jammed, 0)
-	defer sk.socket_close(srv)
-	holders: [16]sk.Socket
+	defer gler.socket_close(srv)
+	holders: [16]gler.Socket
 	filled := 0
 	for ; filled < len(holders); filled += 1 {
-		conn, res, _ := sk.dial(jammed, 50)
+		conn, res, _ := gler.dial(jammed, 50)
 		if res != .Connected do break
 		holders[filled] = conn
 	}
-	defer for i in 0 ..< filled do sk.socket_close(holders[i])
+	defer for i in 0 ..< filled do gler.socket_close(holders[i])
 	testing.expect(t, filled < len(holders), "the backlog never filled")
 
-	found := sk.scan_instances(dir, "app", 0, 100)
+	found := gler.scan_instances(dir, "app", 0, 100)
 	testing.expect_value(t, len(found), 1)
 	if len(found) == 1 do testing.expect(t, found[0].busy)
 	testing.expect(t, os.exists(jammed)) // busy is not stale
 
-	_, err := sk.connect_control(jammed, 100)
+	_, err := gler.connect_control(jammed, 100)
 	testing.expect(t, strings.contains(err, "timed out"), err)
 
 	// A socket nobody listens on is called stale, not a timeout.
 	stale := fmt.tprintf("%s/app-22.sock", dir)
-	sk.socket_close(bind_socket(stale, -1))
-	_, err = sk.connect_control(stale, 100)
+	gler.socket_close(bind_socket(stale, -1))
+	_, err = gler.connect_control(stale, 100)
 	testing.expect(t, strings.contains(err, "stale"), err)
 
 	// An app that accepts but never answers: the reply wait ends.
 	silent := fmt.tprintf("%s/app-23.sock", dir)
 	srv2 := bind_socket(silent, 4)
-	defer sk.socket_close(srv2)
-	conn, cerr := sk.connect_control(silent, 1000)
+	defer gler.socket_close(srv2)
+	conn, cerr := gler.connect_control(silent, 1000)
 	testing.expect_value(t, cerr, "")
-	defer sk.disconnect(&conn)
-	_, rerr := sk.round_trip(&conn, "tree", 150)
+	defer gler.disconnect(&conn)
+	_, rerr := gler.round_trip(&conn, "tree", 150)
 	testing.expect(t, strings.contains(rerr, "no reply within"), rerr)
 }
 
@@ -348,28 +348,28 @@ unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
 // argument must not start a second command on the socket.
 @(test)
 ctl_command_line_is_one_line :: proc(t: ^testing.T) {
-	testing.expect_value(t, sk.command_line({"click", "#inc"}), "click #inc")
-	testing.expect_value(t, sk.command_line({"click", "#a b"}), `click "#a b"`)
-	testing.expect_value(t, sk.command_line({"type", "line one\nquit"}), `type "line one\nquit"`)
-	testing.expect_value(t, sk.command_line({"type", `say "hi"`}), `type "say \"hi\""`)
-	testing.expect_value(t, sk.command_line({"type", ""}), `type ""`)
-	testing.expect_value(t, sk.command_line({"tr\nee"}), `"tr\nee"`)
+	testing.expect_value(t, gler.command_line({"click", "#inc"}), "click #inc")
+	testing.expect_value(t, gler.command_line({"click", "#a b"}), `click "#a b"`)
+	testing.expect_value(t, gler.command_line({"type", "line one\nquit"}), `type "line one\nquit"`)
+	testing.expect_value(t, gler.command_line({"type", `say "hi"`}), `type "say \"hi\""`)
+	testing.expect_value(t, gler.command_line({"type", ""}), `type ""`)
+	testing.expect_value(t, gler.command_line({"tr\nee"}), `"tr\nee"`)
 	// The commands that take the rest of the line as one text: no quotes.
-	testing.expect_value(t, sk.command_line({"tree", "col > button"}), "tree col > button")
-	testing.expect_value(t, sk.command_line({"tree", "col\nbutton"}), "tree col button")
-	testing.expect_value(t, sk.command_line({"matches", "(min-width: 100px)"}), "matches (min-width: 100px)")
+	testing.expect_value(t, gler.command_line({"tree", "col > button"}), "tree col > button")
+	testing.expect_value(t, gler.command_line({"tree", "col\nbutton"}), "tree col button")
+	testing.expect_value(t, gler.command_line({"matches", "(min-width: 100px)"}), "matches (min-width: 100px)")
 	// A path that grew spaces by becoming absolute is quoted as one.
-	line := sk.command_line({"css", "main", "with space.css"})
+	line := gler.command_line({"css", "main", "with space.css"})
 	testing.expectf(t, strings.has_prefix(line, `css main "`) && strings.has_suffix(line, `with space.css"`), "got %s", line)
 }
 
 @(test)
 ctl_file_replies_are_cut_between_characters :: proc(t: ^testing.T) {
 	short := "ok é"
-	testing.expect_value(t, sk.shorten_reply(short, 400), short)
+	testing.expect_value(t, gler.shorten_reply(short, 400), short)
 	long := strings.repeat("é", 300, context.temp_allocator) // 600 bytes of two-byte characters
 	for limit in ([]int{399, 400, 401}) {
-		cut := sk.shorten_reply(long, limit)
+		cut := gler.shorten_reply(long, limit)
 		testing.expect(t, utf8.valid_string(cut), "cut inside a character")
 		testing.expect(t, strings.has_suffix(cut, "…"))
 		testing.expect(t, len(cut) <= limit + len("…"))
@@ -386,10 +386,10 @@ run_with_nothing_to_run_opens_no_window :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(file, ""), nil)
 	saved := os.args
 	os.args = []string{saved[0], "run", file, "--out", dir}
-	ui := sk.create({quiet = true})
+	ui := gler.create({quiet = true})
 	os.args = saved
-	defer sk.destroy(ui)
-	testing.expect(t, !sk.is_window_open(ui))
-	for sk.wait(ui) {}
-	testing.expect_value(t, sk.run_failure(ui), "")
+	defer gler.destroy(ui)
+	testing.expect(t, !gler.is_window_open(ui))
+	for gler.wait(ui) {}
+	testing.expect_value(t, gler.run_failure(ui), "")
 }

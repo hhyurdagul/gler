@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 // The layout part of the review before v1: each test failed before the fix
 // it came with. The boxes checked against Chromium are laid out as in
@@ -26,7 +26,7 @@ Case :: struct {
 // Mounts `src` in `parent`: `id ["text"] [( children )]`, a text node when it
 // has text, else a column.
 @(private = "file")
-mount_nodes :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
+mount_nodes :: proc(ui: ^gler.UI, parent: gler.Node, src: string, pos: ^int) {
 	for pos^ < len(src) {
 		if src[pos^] == ' ' {
 			pos^ += 1
@@ -43,11 +43,11 @@ mount_nodes :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
 		if pos^ < len(src) && src[pos^] == '"' {
 			text := pos^ + 1
 			for pos^ += 1; src[pos^] != '"'; pos^ += 1 {}
-			sk.add(ui, parent, sk.text(src[text:pos^], id = id))
+			gler.add(ui, parent, gler.text(src[text:pos^], id = id))
 			pos^ += 1
 			continue
 		}
-		n := sk.add(ui, parent, sk.col(id = id))
+		n := gler.add(ui, parent, gler.col(id = id))
 		if pos^ < len(src) && src[pos^] == '(' {
 			pos^ += 1
 			mount_nodes(ui, n, src, pos)
@@ -60,13 +60,13 @@ mount_nodes :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
 check_boxes :: proc(t: ^testing.T, cases: []Case, loc := #caller_location) {
 	for c in cases {
 		ui := new_ui(fmt.tprintf(":root {{ line-height: 20px }} %s", c.css), {780, 600})
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		pos := 0
-		mount_nodes(ui, sk.mount(ui, sk.col(id = "root")), c.tree, &pos)
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui), loc = loc)
+		mount_nodes(ui, gler.mount(ui, gler.col(id = "root")), c.tree, &pos)
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.name, gler.style_errors(ui), loc = loc)
 		for w in c.want {
-			r := sk.rect(ui, sk.find(ui, w.id))
+			r := gler.rect(ui, gler.find(ui, w.id))
 			got := [4]f32{r.x, r.y, r.w, r.h}
 			ok := true
 			for k in 0 ..< 4 do ok &&= math.abs(got[k] - w.r[k]) <= 0.6
@@ -230,14 +230,14 @@ baselines_match_chromium :: proc(t: ^testing.T) {
 // Fills the rows lists ask for with an input each (#inK), until none asks;
 // returns the filled indices in order.
 @(private = "file")
-fill_inputs :: proc(ui: ^sk.UI) -> []int {
+fill_inputs :: proc(ui: ^gler.UI) -> []int {
 	filled := make([dynamic]int, context.temp_allocator)
 	for _ in 0 ..< 10 {
-		sk.update(ui)
+		gler.update(ui)
 		n := len(filled)
-		for ev in sk.poll(ui) do if ev.kind == .Fill {
+		for ev in gler.poll(ui) do if ev.kind == .Fill {
 			append(&filled, ev.index)
-			if sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.input(id = fmt.tprintf("in%d", ev.index)))
+			if gler.child_count(ui, ev.node) == 0 do gler.add(ui, ev.node, gler.input(id = fmt.tprintf("in%d", ev.index)))
 		}
 		clear(&ui.events)
 		if len(filled) == n do break
@@ -247,16 +247,16 @@ fill_inputs :: proc(ui: ^sk.UI) -> []int {
 
 // The indices of list `n`'s rows, walking them both ways.
 @(private = "file")
-row_indices :: proc(t: ^testing.T, ui: ^sk.UI, n: sk.Node, loc := #caller_location) -> []int {
+row_indices :: proc(t: ^testing.T, ui: ^gler.UI, n: gler.Node, loc := #caller_location) -> []int {
 	out := make([dynamic]int, context.temp_allocator)
-	for c in sk.children(ui, n) {
-		k, _ := sk.list_row(ui, c)
+	for c in gler.children(ui, n) {
+		k, _ := gler.list_row(ui, c)
 		append(&out, k)
 	}
 	back := len(out)
-	for c, ok := sk.last_child(ui, n); ok; c, ok = sk.prev_sibling(ui, c) {
+	for c, ok := gler.last_child(ui, n); ok; c, ok = gler.prev_sibling(ui, c) {
 		back -= 1
-		k, _ := sk.list_row(ui, c)
+		k, _ := gler.list_row(ui, c)
 		testing.expectf(t, back >= 0 && out[back] == k, "the rows differ walked backwards at %d", k, loc = loc)
 		if back < 0 do break
 	}
@@ -270,18 +270,18 @@ row_indices :: proc(t: ^testing.T, ui: ^sk.UI, n: sk.Node, loc := #caller_locati
 list_refresh_with_the_focused_row_out_of_view :: proc(t: ^testing.T) {
 	for away in ([]f32{0, 3000}) {
 		ui := new_ui("#log { flex: 1 }", {300, 300})
-		defer sk.destroy(ui)
-		log := sk.mount(ui, sk.list(1000, 30, id = "log"))
-		sk.scroll_to(ui, log, {0, 1500})
+		defer gler.destroy(ui)
+		log := gler.mount(ui, gler.list(1000, 30, id = "log"))
+		gler.scroll_to(ui, log, {0, 1500})
 		fill_inputs(ui)
-		testing.expect(t, sk.focus(ui, sk.find(ui, "in52")))
-		sk.scroll_to(ui, log, {0, away})
+		testing.expect(t, gler.focus(ui, gler.find(ui, "in52")))
+		gler.scroll_to(ui, log, {0, away})
 		fill_inputs(ui)
-		testing.expect(t, sk.is_valid(ui, sk.find(ui, "in52")))
+		testing.expect(t, gler.is_valid(ui, gler.find(ui, "in52")))
 		for _ in 0 ..< 2 {
-			sk.refresh_list(ui, log)
+			gler.refresh_list(ui, log)
 			fill_inputs(ui)
-			_, focused := sk.focused(ui)
+			_, focused := gler.focused(ui)
 			testing.expect(t, !focused, "its focus went with the row")
 			rows := row_indices(t, ui, log)
 			first := max(int(away) / 30 - 3, 0)
@@ -296,18 +296,18 @@ list_refresh_with_the_focused_row_out_of_view :: proc(t: ^testing.T) {
 @(test)
 recycling_list_refresh_fills_the_focused_row_too :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1 }", {300, 300})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(1000, 30, id = "log", options = {.Recycle}))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(1000, 30, id = "log", options = {.Recycle}))
 	fill_inputs(ui)
-	testing.expect(t, sk.focus(ui, sk.find(ui, "in4")))
-	sk.scroll_to(ui, log, {0, 3000})
+	testing.expect(t, gler.focus(ui, gler.find(ui, "in4")))
+	gler.scroll_to(ui, log, {0, 3000})
 	fill_inputs(ui)
-	sk.refresh_list(ui, log)
+	gler.refresh_list(ui, log)
 	filled := fill_inputs(ui)
 	found := false
 	for k in filled do found ||= k == 4
 	testing.expectf(t, found, "row 4 was not filled again: %v", filled)
-	_, focused := sk.focused(ui)
+	_, focused := gler.focused(ui)
 	testing.expect(t, focused)
 }
 
@@ -315,14 +315,14 @@ recycling_list_refresh_fills_the_focused_row_too :: proc(t: ^testing.T) {
 // before the next update: they stand for other rows now.
 @(test)
 list_count_lowered_and_raised_rebuilds_the_rows :: proc(t: ^testing.T) {
-	for options in ([]sk.List_Options{{}, {.Recycle}, {.Variable}}) {
+	for options in ([]gler.List_Options{{}, {.Recycle}, {.Variable}}) {
 		ui := new_ui("#log { flex: 1 }", {300, 300})
-		defer sk.destroy(ui)
-		log := sk.mount(ui, sk.list(1000, 30, id = "log", options = options))
+		defer gler.destroy(ui)
+		log := gler.mount(ui, gler.list(1000, 30, id = "log", options = options))
 		fill_inputs(ui)
-		n := len(sk.children(ui, log))
-		sk.set_list_count(ui, log, 5)
-		sk.set_list_count(ui, log, 1000)
+		n := len(gler.children(ui, log))
+		gler.set_list_count(ui, log, 5)
+		gler.set_list_count(ui, log, 1000)
 		filled := fill_inputs(ui)
 		testing.expectf(t, len(filled) >= n - 5 && filled[0] == 5, "%v: filled %v", options, filled)
 	}
@@ -332,18 +332,18 @@ list_count_lowered_and_raised_rebuilds_the_rows :: proc(t: ^testing.T) {
 @(test)
 variable_list_shrinks_while_a_row_is_sought :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1 }", {300, 300})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(300, 20, id = "log", options = {.Variable}))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(300, 20, id = "log", options = {.Variable}))
 	fill_inputs(ui)
 	for count in ([]int{203, 190, 40, 0, 10}) {
 		// The rows around it get content, and the rows past the new end
 		// go, in one event.
-		sk.scroll_to_row(ui, log, 200)
-		for ev in sk.poll(ui) do if ev.kind == .Fill && sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.input())
+		gler.scroll_to_row(ui, log, 200)
+		for ev in gler.poll(ui) do if ev.kind == .Fill && gler.child_count(ui, ev.node) == 0 do gler.add(ui, ev.node, gler.input())
 		clear(&ui.events)
-		sk.set_list_count(ui, log, count)
-		sk.update(ui)
-		testing.expect(t, len(sk.children(ui, log)) <= count)
+		gler.set_list_count(ui, log, count)
+		gler.update(ui)
+		testing.expect(t, len(gler.children(ui, log)) <= count)
 	}
 }
 
@@ -352,12 +352,12 @@ variable_list_shrinks_while_a_row_is_sought :: proc(t: ^testing.T) {
 @(test)
 lists_fill_in_node_order :: proc(t: ^testing.T) {
 	ui := new_ui(".l { height: 60px }", {300, 900})
-	defer sk.destroy(ui)
-	for _ in 0 ..< 12 do sk.mount(ui, sk.list(3, 30, class = "l"))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	for _ in 0 ..< 12 do gler.mount(ui, gler.list(3, 30, class = "l"))
+	gler.update(ui)
 	last: u32
-	for ev in sk.poll(ui) do if ev.kind == .Fill {
-		l, _ := sk.parent(ui, ev.node)
+	for ev in gler.poll(ui) do if ev.kind == .Fill {
+		l, _ := gler.parent(ui, ev.node)
 		testing.expect(t, l.index >= last)
 		last = l.index
 	}
@@ -377,13 +377,13 @@ grid_row_locked_span_skips_every_taken_cell :: proc(t: ^testing.T) {
 @(test)
 nested_wrapping_baselines_stay_linear :: proc(t: ^testing.T) {
 	ui := new_ui("row { flex-wrap: wrap; align-items: baseline }", {300, 300})
-	defer sk.destroy(ui)
-	n := sk.mount(ui, sk.row())
-	for _ in 0 ..< 40 do n = sk.add(ui, n, sk.row())
-	sk.add(ui, n, sk.text("deep"))
+	defer gler.destroy(ui)
+	n := gler.mount(ui, gler.row())
+	for _ in 0 ..< 40 do n = gler.add(ui, n, gler.row())
+	gler.add(ui, n, gler.text("deep"))
 	testing.set_fail_timeout(t, 20 * time.Second)
 	start := time.tick_now()
-	sk.update(ui)
+	gler.update(ui)
 	took := time.tick_since(start)
 	testing.expectf(t, took < 2 * time.Second, "took %v", took)
 }
@@ -392,12 +392,12 @@ nested_wrapping_baselines_stay_linear :: proc(t: ^testing.T) {
 @(test)
 flex_wrap_beyond_65536_lines :: proc(t: ^testing.T) {
 	ui := new_ui("#w { flex-direction: row; flex-wrap: wrap; width: 100px; align-content: flex-start } #w > * { width: 100px; height: 1px }", {300, 300})
-	defer sk.destroy(ui)
-	w := sk.mount(ui, sk.col(id = "w"))
-	last: sk.Node
-	for _ in 0 ..< 65600 do last = sk.add(ui, w, sk.col())
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, last).y, 65599)
+	defer gler.destroy(ui)
+	w := gler.mount(ui, gler.col(id = "w"))
+	last: gler.Node
+	for _ in 0 ..< 65600 do last = gler.add(ui, w, gler.col())
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, last).y, 65599)
 }
 
 // A dialog or popover in a list row that the update opening it removes
@@ -406,23 +406,23 @@ flex_wrap_beyond_65536_lines :: proc(t: ^testing.T) {
 overlay_removed_by_the_update_opening_it :: proc(t: ^testing.T) {
 	for popover in ([]bool{false, true}) {
 		ui := new_ui("#log { flex: 1 }", {300, 300})
-		defer sk.destroy(ui)
-		log := sk.mount(ui, sk.list(3, 30, id = "log"))
-		sk.update(ui)
-		box: sk.Node
-		for ev in sk.poll(ui) do if ev.kind == .Fill && ev.index == 1 {
-			kids := []sk.Desc{sk.input("abc")}
-			box = sk.add(ui, ev.node, sk.popover(children = kids) if popover else sk.dialog(children = kids))
+		defer gler.destroy(ui)
+		log := gler.mount(ui, gler.list(3, 30, id = "log"))
+		gler.update(ui)
+		box: gler.Node
+		for ev in gler.poll(ui) do if ev.kind == .Fill && ev.index == 1 {
+			kids := []gler.Desc{gler.input("abc")}
+			box = gler.add(ui, ev.node, gler.popover(children = kids) if popover else gler.dialog(children = kids))
 		}
 		clear(&ui.events)
-		sk.update(ui)
-		sk.set_list_count(ui, log, 0)
-		if popover do sk.open_popover(ui, box, log)
-		else do sk.open_dialog(ui, box)
-		testing.expect(t, !sk.is_valid(ui, box))
-		_, focused := sk.focused(ui)
+		gler.update(ui)
+		gler.set_list_count(ui, log, 0)
+		if popover do gler.open_popover(ui, box, log)
+		else do gler.open_dialog(ui, box)
+		testing.expect(t, !gler.is_valid(ui, box))
+		_, focused := gler.focused(ui)
 		testing.expect(t, !focused)
-		testing.expect(t, !sk.text_input(ui, "x"))
+		testing.expect(t, !gler.text_input(ui, "x"))
 	}
 }
 
@@ -431,29 +431,29 @@ overlay_removed_by_the_update_opening_it :: proc(t: ^testing.T) {
 @(test)
 overlays_follow_an_anchor_in_a_paragraph :: proc(t: ^testing.T) {
 	ui := new_ui("#box { height: 100px; overflow: auto } #tall { height: 300px; flex-shrink: 0 } popover { padding: 0; border: none; width: 50px; height: 20px }", {400, 400})
-	defer sk.destroy(ui)
-	link: sk.Node
-	sk.mount(ui, sk.col(id = "box", children = {
-		sk.text("", id = "above"),
-		sk.para(children = {sk.span("some text before "), sk.link("the link", Msg.Inc, ref = &link)}),
-		sk.col(id = "tall"),
+	defer gler.destroy(ui)
+	link: gler.Node
+	gler.mount(ui, gler.col(id = "box", children = {
+		gler.text("", id = "above"),
+		gler.para(children = {gler.span("some text before "), gler.link("the link", Msg.Inc, ref = &link)}),
+		gler.col(id = "tall"),
 	}))
-	pop := sk.mount(ui, sk.popover(children = {sk.text("x")}))
-	sk.update(ui)
-	sk.scroll_to(ui, sk.find(ui, "box"), {0, 10})
-	sk.open_popover(ui, pop, link)
-	check :: proc(t: ^testing.T, ui: ^sk.UI, pop, link: sk.Node, what: string) {
-		sk.update(ui)
-		l, p := sk.rect(ui, link), sk.rect(ui, pop)
+	pop := gler.mount(ui, gler.popover(children = {gler.text("x")}))
+	gler.update(ui)
+	gler.scroll_to(ui, gler.find(ui, "box"), {0, 10})
+	gler.open_popover(ui, pop, link)
+	check :: proc(t: ^testing.T, ui: ^gler.UI, pop, link: gler.Node, what: string) {
+		gler.update(ui)
+		l, p := gler.rect(ui, link), gler.rect(ui, pop)
 		testing.expectf(t, abs(p.x - l.x) < 0.1 && abs(p.y - (l.y + l.h + 4)) < 0.1, "%s: the link at %v, its popover at %v", what, l, p)
 	}
 	check(t, ui, pop, link, "opened")
-	sk.set_text(ui, sk.find(ui, "above"), "one\ntwo\nthree")
+	gler.set_text(ui, gler.find(ui, "above"), "one\ntwo\nthree")
 	check(t, ui, pop, link, "text above")
-	before, _ := sk.prev_sibling(ui, link)
-	sk.set_text(ui, before, "more text before it ")
+	before, _ := gler.prev_sibling(ui, link)
+	gler.set_text(ui, before, "more text before it ")
 	check(t, ui, pop, link, "text before")
-	sk.scroll_to(ui, sk.find(ui, "box"), {0, 30})
+	gler.scroll_to(ui, gler.find(ui, "box"), {0, 30})
 	check(t, ui, pop, link, "scrolled")
 }
 
@@ -462,23 +462,23 @@ overlays_follow_an_anchor_in_a_paragraph :: proc(t: ^testing.T) {
 @(test)
 undisplayed_root_hides_open_overlays :: proc(t: ^testing.T) {
 	ui := new_ui(":root:has(#gone) { display: none } #s { height: 50px; overflow: auto } #tall { height: 200px; flex-shrink: 0 }", {300, 300})
-	defer sk.destroy(ui)
-	page := sk.mount(ui, sk.col(children = {sk.col(id = "s", children = {sk.col(id = "tall")})}))
-	d := sk.mount(ui, sk.dialog(children = {sk.text("In the dialog", id = "in")}))
-	sk.open_dialog(ui, d)
-	want := sk.rect(ui, sk.find(ui, "in"))
-	sk.scroll_to(ui, sk.find(ui, "s"), {0, 30})
-	gone := sk.add(ui, page, sk.col(id = "gone"))
+	defer gler.destroy(ui)
+	page := gler.mount(ui, gler.col(children = {gler.col(id = "s", children = {gler.col(id = "tall")})}))
+	d := gler.mount(ui, gler.dialog(children = {gler.text("In the dialog", id = "in")}))
+	gler.open_dialog(ui, d)
+	want := gler.rect(ui, gler.find(ui, "in"))
+	gler.scroll_to(ui, gler.find(ui, "s"), {0, 30})
+	gone := gler.add(ui, page, gler.col(id = "gone"))
 	for _ in 0 ..< 3 {
-		sk.update(ui)
-		r := sk.rect(ui, sk.find(ui, "in"))
+		gler.update(ui)
+		r := gler.rect(ui, gler.find(ui, "in"))
 		testing.expectf(t, r.w == 0 && r.h == 0, "shown at %v", r)
-		sk.set_window_size(ui, sk.window_size(ui) + {1, 0})
+		gler.set_window_size(ui, gler.window_size(ui) + {1, 0})
 	}
-	sk.set_window_size(ui, {300, 300})
-	sk.remove(ui, gone)
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), want)
+	gler.set_window_size(ui, {300, 300})
+	gler.remove(ui, gone)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "in")), want)
 }
 
 // The caret and selection of an editable paragraph stay within its text when
@@ -488,27 +488,27 @@ editable_paragraph_keeps_its_caret_inside :: proc(t: ^testing.T) {
 	Change :: enum {Remove, Text, Hide, Clear, Move}
 	for change in Change {
 		ui := new_ui(".gone { display: none }", {300, 300})
-		defer sk.destroy(ui)
-		last: sk.Node
-		other := sk.mount(ui, sk.para())
-		p := sk.mount(ui, sk.para(editable = true, children = {sk.span("one "), sk.span("two three", ref = &last)}))
-		sk.update(ui)
-		sk.focus(ui, p)
-		sk.set_selection(ui, p, 6, 13)
+		defer gler.destroy(ui)
+		last: gler.Node
+		other := gler.mount(ui, gler.para())
+		p := gler.mount(ui, gler.para(editable = true, children = {gler.span("one "), gler.span("two three", ref = &last)}))
+		gler.update(ui)
+		gler.focus(ui, p)
+		gler.set_selection(ui, p, 6, 13)
 		switch change {
-		case .Remove: sk.remove(ui, last)
-		case .Text:   sk.set_text(ui, last, "é")
-		case .Hide:   sk.set_class(ui, last, "gone", true)
-		case .Clear:  sk.clear_children(ui, p)
-		case .Move:   sk.move_node(ui, last, other)
+		case .Remove: gler.remove(ui, last)
+		case .Text:   gler.set_text(ui, last, "é")
+		case .Hide:   gler.set_class(ui, last, "gone", true)
+		case .Clear:  gler.clear_children(ui, p)
+		case .Move:   gler.move_node(ui, last, other)
 		}
-		sk.update(ui)
-		anchor, caret := sk.selection(ui, p)
-		n := len(sk.rich_text(ui, p))
+		gler.update(ui)
+		anchor, caret := gler.selection(ui, p)
+		n := len(gler.rich_text(ui, p))
 		testing.expectf(t, caret <= n && anchor <= n, "%v: selection %d-%d of %d bytes", change, anchor, caret, n)
-		_ = sk.snapshot_text(ui, context.temp_allocator)
-		testing.expect(t, sk.text_input(ui, "x"))
-		sk.update(ui)
+		_ = gler.snapshot_text(ui, context.temp_allocator)
+		testing.expect(t, gler.text_input(ui, "x"))
+		gler.update(ui)
 	}
 }
 
@@ -517,17 +517,17 @@ editable_paragraph_keeps_its_caret_inside :: proc(t: ^testing.T) {
 @(test)
 variable_list_keeps_a_sought_row_as_the_view_resizes :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1 }", {300, 300})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(500, 20, id = "log", options = {.Variable}))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(500, 20, id = "log", options = {.Variable}))
 	fill_inputs(ui)
-	sk.scroll_to_row(ui, log, 200)
-	sk.set_window_size(ui, {300, 220})
-	sk.update(ui)
-	top, height, _ := sk.list_row_span(ui, log, 200)
-	testing.expect_value(t, f64(sk.scroll_offset(ui, log).y), top + height - 220)
+	gler.scroll_to_row(ui, log, 200)
+	gler.set_window_size(ui, {300, 220})
+	gler.update(ui)
+	top, height, _ := gler.list_row_span(ui, log, 200)
+	testing.expect_value(t, f64(gler.scroll_offset(ui, log).y), top + height - 220)
 	fill_inputs(ui)
-	top, height, _ = sk.list_row_span(ui, log, 200)
-	testing.expectf(t, abs(f64(sk.scroll_offset(ui, log).y) - (top + height - 220)) < 1, "the row ends at %v, the view at %v", top + height, sk.scroll_offset(ui, log).y + 220)
+	top, height, _ = gler.list_row_span(ui, log, 200)
+	testing.expectf(t, abs(f64(gler.scroll_offset(ui, log).y) - (top + height - 220)) < 1, "the row ends at %v, the view at %v", top + height, gler.scroll_offset(ui, log).y + 220)
 }
 
 // A box not displayed keeps its percentage paddings unresolved: they are of
@@ -536,35 +536,35 @@ variable_list_keeps_a_sought_row_as_the_view_resizes :: proc(t: ^testing.T) {
 @(test)
 hidden_fixed_box_with_percent_padding :: proc(t: ^testing.T) {
 	ui := new_ui("#p { width: 100px; height: 50px } #f { position: fixed; padding: 3%; display: none } #f.on { display: flex }", {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "f")}))
-	sk.update(ui)
-	sk.set_window_size(ui, {600, 300})
-	sk.update(ui)
-	sk.set_class(ui, sk.find(ui, "f"), "on", true)
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).w, 36)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "p", children = {gler.col(id = "f")}))
+	gler.update(ui)
+	gler.set_window_size(ui, {600, 300})
+	gler.update(ui)
+	gler.set_class(ui, gler.find(ui, "f"), "on", true)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "f")).w, 36)
 }
 
 // A drag selecting in a popover's textarea goes on after the popover closed.
 @(test)
 selecting_in_a_box_that_hides :: proc(t: ^testing.T) {
 	ui := new_ui("", {300, 300})
-	defer sk.destroy(ui)
-	page := sk.mount(ui, sk.text("one\ntwo\nthree\nfour"))
-	area: sk.Node
-	pop := sk.mount(ui, sk.popover(children = {sk.textarea("a\nb\nc", ref = &area)}))
-	sk.open_popover_at(ui, pop, {100, 100})
-	sk.update(ui)
-	r := sk.rect(ui, area)
-	sk.pointer_down(ui, {r.x + 10, r.y + 10})
-	sk.close_popover(ui, pop)
-	sk.set_text(ui, area, "")
-	sk.set_text(ui, page, "one") // fewer lines in all than came before its
-	sk.update(ui)
-	sk.pointer_move(ui, {r.x + 40, r.y + 30})
-	sk.pointer_up(ui, {r.x + 40, r.y + 30})
-	anchor, caret := sk.selection(ui, area)
+	defer gler.destroy(ui)
+	page := gler.mount(ui, gler.text("one\ntwo\nthree\nfour"))
+	area: gler.Node
+	pop := gler.mount(ui, gler.popover(children = {gler.textarea("a\nb\nc", ref = &area)}))
+	gler.open_popover_at(ui, pop, {100, 100})
+	gler.update(ui)
+	r := gler.rect(ui, area)
+	gler.pointer_down(ui, {r.x + 10, r.y + 10})
+	gler.close_popover(ui, pop)
+	gler.set_text(ui, area, "")
+	gler.set_text(ui, page, "one") // fewer lines in all than came before its
+	gler.update(ui)
+	gler.pointer_move(ui, {r.x + 40, r.y + 30})
+	gler.pointer_up(ui, {r.x + 40, r.y + 30})
+	anchor, caret := gler.selection(ui, area)
 	testing.expect(t, caret == 0 && anchor == 0)
 }
 
@@ -575,14 +575,14 @@ selecting_in_a_box_that_hides :: proc(t: ^testing.T) {
 fixed_box_in_a_stuck_one_scrolls_on :: proc(t: ^testing.T) {
 	ui := new_ui(`#s { height: 100px; overflow: auto } #t { transform: translate(0, 0); height: 500px; flex-shrink: 0 }
 		#k { position: sticky; top: 0; height: 20px } #f { position: fixed; top: 60px; left: 0; width: 10px; height: 10px }`, {200, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "s", children = {sk.col(id = "t", children = {sk.col(id = "k", children = {sk.col(children = {sk.col(id = "f")})})})}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "s", children = {gler.col(id = "t", children = {gler.col(id = "k", children = {gler.col(children = {gler.col(id = "f")})})})}))
+	gler.update(ui)
 	for y in ([]f32{30, 50, 10}) {
-		sk.scroll_to(ui, sk.find(ui, "s"), {0, y})
-		sk.update(ui)
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, "k")).y, 0)
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - y)
+		gler.scroll_to(ui, gler.find(ui, "s"), {0, y})
+		gler.update(ui)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "k")).y, 0)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "f")).y, 60 - y)
 	}
 }
 
@@ -591,12 +591,12 @@ fixed_box_in_a_stuck_one_scrolls_on :: proc(t: ^testing.T) {
 @(test)
 list_grown_by_a_container_query_builds_its_rows :: proc(t: ^testing.T) {
 	ui := new_ui("#c { container-type: inline-size; flex: 1 } #log { height: 60px } @container (min-width: 250px) { #log { height: 240px } }", {200, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "c", children = {sk.list(100, 20, id = "log")}))
-	sk.update(ui)
-	sk.set_window_size(ui, {300, 300})
-	sk.update(ui)
-	testing.expect(t, sk.child_count(ui, sk.find(ui, "log")) >= 12)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "c", children = {gler.list(100, 20, id = "log")}))
+	gler.update(ui)
+	gler.set_window_size(ui, {300, 300})
+	gler.update(ui)
+	testing.expect(t, gler.child_count(ui, gler.find(ui, "log")) >= 12)
 }
 
 // Dense placement starts at the first row with a free cell, not at the first
@@ -604,13 +604,13 @@ list_grown_by_a_container_query_builds_its_rows :: proc(t: ^testing.T) {
 @(test)
 dense_grid_of_many_items :: proc(t: ^testing.T) {
 	ui := new_ui("#g { display: grid; grid-template-columns: repeat(4, 10px); grid-auto-rows: 10px; grid-auto-flow: dense } .w { grid-column: span 3 }", {200, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	testing.set_fail_timeout(t, 10 * time.Second)
-	g := sk.mount(ui, sk.col(id = "g"))
-	last: sk.Node
-	for k in 0 ..< 40_000 do last = sk.add(ui, g, sk.col(class = "w" if k % 2 == 0 else ""))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, last), sk.Rect{30, 199_990, 10, 10})
+	g := gler.mount(ui, gler.col(id = "g"))
+	last: gler.Node
+	for k in 0 ..< 40_000 do last = gler.add(ui, g, gler.col(class = "w" if k % 2 == 0 else ""))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, last), gler.Rect{30, 199_990, 10, 10})
 }
 
 // A popover opened at a point outside the window (or no number at all)
@@ -618,14 +618,14 @@ dense_grid_of_many_items :: proc(t: ^testing.T) {
 @(test)
 popover_at_a_point_outside_the_window :: proc(t: ^testing.T) {
 	ui := new_ui("", {200, 300})
-	defer sk.destroy(ui)
-	p := sk.mount(ui, sk.popover(children = {sk.text("x")}))
+	defer gler.destroy(ui)
+	p := gler.mount(ui, gler.popover(children = {gler.text("x")}))
 	for v in ([]f32{math.nan_f32(), math.inf_f32(1), math.inf_f32(-1), 1e38, 400, -50}) {
-		sk.open_popover_at(ui, p, {v, v})
-		sk.update(ui)
-		r := sk.rect(ui, p)
+		gler.open_popover_at(ui, p, {v, v})
+		gler.update(ui)
+		r := gler.rect(ui, p)
 		testing.expectf(t, r.x >= 0 && r.x + r.w <= 200.01 && r.y >= 0 && r.y + r.h <= 300.01, "at %v: %v", v, r)
-		sk.close_popover(ui, p)
+		gler.close_popover(ui, p)
 	}
 }
 
@@ -635,10 +635,10 @@ popover_at_a_point_outside_the_window :: proc(t: ^testing.T) {
 @(test)
 snapshot_keys_skip_the_title_bar :: proc(t: ^testing.T) {
 	ui := new_ui("", {200, 300})
-	defer sk.destroy(ui)
-	ui.titlebar = sk.mount(ui, sk.row(id = "bar"))
-	sk.mount(ui, sk.row(children = {sk.text("mine")}))
-	snap := sk.take_snapshot(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	ui.titlebar = gler.mount(ui, gler.row(id = "bar"))
+	gler.mount(ui, gler.row(children = {gler.text("mine")}))
+	snap := gler.take_snapshot(ui, context.temp_allocator)
 	key := ""
 	for n in snap do if n.text == "mine" do key = n.key
 	testing.expect_value(t, key, "window/row[0]/text[0]")
@@ -666,25 +666,25 @@ vertical_flex_items_match_chromium :: proc(t: ^testing.T) {
 @(test)
 recycling_list_seeks_past_its_old_rows :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1 }", {300, 200})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable, .Recycle}))
-	fill :: proc(ui: ^sk.UI) {
-		sk.update(ui)
-		for ev in sk.poll(ui) do if ev.kind == .Fill {
-			if sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.text(""))
-			sk.set_text(ui, sk.children(ui, ev.node)[0], strings.repeat("word ", 1 + ev.index * 7 % 23, context.temp_allocator))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(60, 20, id = "log", options = {.Variable, .Recycle}))
+	fill :: proc(ui: ^gler.UI) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Fill {
+			if gler.child_count(ui, ev.node) == 0 do gler.add(ui, ev.node, gler.text(""))
+			gler.set_text(ui, gler.children(ui, ev.node)[0], strings.repeat("word ", 1 + ev.index * 7 % 23, context.temp_allocator))
 		}
 		clear(&ui.events)
-		sk.update(ui)
+		gler.update(ui)
 	}
 	fill(ui)
 	for row in 5 ..< 60 {
-		sk.scroll_to_row(ui, log, row / 2)
+		gler.scroll_to_row(ui, log, row / 2)
 		fill(ui)
-		sk.scroll_to_row(ui, log, row)
+		gler.scroll_to_row(ui, log, row)
 		for _ in 0 ..< 4 do fill(ui)
-		top, height, _ := sk.list_row_span(ui, log, row)
-		scroll := f64(sk.scroll_offset(ui, log).y)
+		top, height, _ := gler.list_row_span(ui, log, row)
+		scroll := f64(gler.scroll_offset(ui, log).y)
 		testing.expectf(t, top >= scroll - 1 && top + height <= scroll + 201, "row %d at %v, %v tall, in the view at %v", row, top, height, scroll)
 	}
 }
@@ -695,25 +695,25 @@ recycling_list_seeks_past_its_old_rows :: proc(t: ^testing.T) {
 @(test)
 smooth_row_seek_follows_the_measured_rows :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1; scroll-behavior: smooth }", {300, 200})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable}))
-	fill :: proc(ui: ^sk.UI) {
-		sk.update(ui)
-		for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.text("one\ntwo\nthree"))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(60, 20, id = "log", options = {.Variable}))
+	fill :: proc(ui: ^gler.UI) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Fill do gler.add(ui, ev.node, gler.text("one\ntwo\nthree"))
 		clear(&ui.events)
-		sk.update(ui)
+		gler.update(ui)
 	}
 	fill(ui)
-	sk.scroll_to_row(ui, log, 25)
+	gler.scroll_to_row(ui, log, 25)
 	last, jump: f32
 	for ms := 0; ms <= 400; ms += 10 {
-		sk.step_clock(ui, 10)
+		gler.step_clock(ui, 10)
 		fill(ui)
-		at := sk.scroll_offset(ui, log).y
+		at := gler.scroll_offset(ui, log).y
 		if ms >= 280 do jump = max(jump, abs(at - last))
 		last = at
 	}
-	top, height, _ := sk.list_row_span(ui, log, 25)
+	top, height, _ := gler.list_row_span(ui, log, 25)
 	testing.expect(t, abs(f64(last) - (top + height - 200)) < 1)
 	testing.expectf(t, jump < 20, "jumped %v px at the end", jump)
 }
@@ -723,23 +723,23 @@ smooth_row_seek_follows_the_measured_rows :: proc(t: ^testing.T) {
 @(test)
 list_options_change_while_a_row_is_sought :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1; scroll-behavior: smooth } .gone { display: none }", {300, 200})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable}))
-	sk.update(ui)
-	sk.scroll_to_row(ui, log, 40)
-	sk.step_clock(ui, 100)
-	sk.update(ui)
-	sk.set_list_options(ui, log, {})
-	sk.step_clock(ui, 400)
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, log).y, 41 * 20 - 200)
-	sk.set_class(ui, log, "gone", true)
-	sk.set_list_options(ui, log, {.Variable})
-	sk.scroll_to_row(ui, log, 20)
-	sk.step_clock(ui, 400)
-	sk.set_class(ui, log, "gone", false)
-	sk.update(ui)
-	testing.expect(t, sk.child_count(ui, log) > 0)
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(60, 20, id = "log", options = {.Variable}))
+	gler.update(ui)
+	gler.scroll_to_row(ui, log, 40)
+	gler.step_clock(ui, 100)
+	gler.update(ui)
+	gler.set_list_options(ui, log, {})
+	gler.step_clock(ui, 400)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, log).y, 41 * 20 - 200)
+	gler.set_class(ui, log, "gone", true)
+	gler.set_list_options(ui, log, {.Variable})
+	gler.scroll_to_row(ui, log, 20)
+	gler.step_clock(ui, 400)
+	gler.set_class(ui, log, "gone", false)
+	gler.update(ui)
+	testing.expect(t, gler.child_count(ui, log) > 0)
 }
 
 // How far a box scrolls, as Chromium has it: a negative margin does not hide
@@ -763,11 +763,11 @@ scroll_extents_match_chromium :: proc(t: ^testing.T) {
 		{"scroll_relative", "#n{overflow:hidden;width:100px;height:50px;padding:10px} #a{position:relative;top:30px;height:20px}", "r(n(a\"box\"))", {0, 10}},
 	}) {
 		ui := new_ui(fmt.tprintf(":root {{ line-height: 20px }} %s", c.css), {780, 600})
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		pos := 0
-		mount_nodes(ui, sk.mount(ui, sk.col(id = "root")), c.tree, &pos)
-		sk.scroll_to(ui, sk.find(ui, "n"), {1e6, 1e6})
-		got := sk.scroll_offset(ui, sk.find(ui, "n"))
+		mount_nodes(ui, gler.mount(ui, gler.col(id = "root")), c.tree, &pos)
+		gler.scroll_to(ui, gler.find(ui, "n"), {1e6, 1e6})
+		got := gler.scroll_offset(ui, gler.find(ui, "n"))
 		testing.expectf(t, abs(got.x - c.max.x) < 0.6 && abs(got.y - c.max.y) < 0.6, "%s: scrolls %v, want %v", c.name, got, c.max)
 	}
 	check_boxes(t, {
@@ -780,19 +780,19 @@ scroll_extents_match_chromium :: proc(t: ^testing.T) {
 @(test)
 sought_row_waits_for_the_rows_above_it :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1 } .s { height: 5px } .t { height: 60px }", {300, 400})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(200, 40, id = "log", options = {.Variable}))
-	fill :: proc(ui: ^sk.UI) {
-		sk.update(ui)
-		for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.col(class = "s" if ev.index > 90 else "t"))
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(200, 40, id = "log", options = {.Variable}))
+	fill :: proc(ui: ^gler.UI) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Fill do gler.add(ui, ev.node, gler.col(class = "s" if ev.index > 90 else "t"))
 		clear(&ui.events)
-		sk.update(ui)
+		gler.update(ui)
 	}
 	fill(ui)
-	sk.scroll_to_row(ui, log, 100)
+	gler.scroll_to_row(ui, log, 100)
 	for _ in 0 ..< 6 do fill(ui)
-	top, height, _ := sk.list_row_span(ui, log, 100)
-	testing.expect_value(t, f64(sk.scroll_offset(ui, log).y), top + height - 400)
+	top, height, _ := gler.list_row_span(ui, log, 100)
+	testing.expect_value(t, f64(gler.scroll_offset(ui, log).y), top + height - 400)
 }
 
 // A paragraph that clips keeps its text where it is whatever its scroll
@@ -800,18 +800,18 @@ sought_row_waits_for_the_rows_above_it :: proc(t: ^testing.T) {
 @(test)
 popover_at_a_link_of_a_scrolled_paragraph :: proc(t: ^testing.T) {
 	ui := new_ui("#p { width: 60px; height: 20px; overflow: hidden } popover { padding: 0; border: none }", {300, 300})
-	defer sk.destroy(ui)
-	link: sk.Node
-	p := sk.mount(ui, sk.para(id = "p", children = {sk.span("one two three four "), sk.link("five", Msg.Inc, ref = &link)}))
-	pop := sk.mount(ui, sk.popover(children = {sk.text("x")}))
-	sk.update(ui)
-	before := sk.rect(ui, link)
-	sk.scroll_to(ui, p, {0, 15})
-	testing.expect(t, sk.scroll_offset(ui, p).y > 0)
-	testing.expect_value(t, sk.rect(ui, link), before)
-	sk.open_popover(ui, pop, link)
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop).y, before.y + before.h + 4)
+	defer gler.destroy(ui)
+	link: gler.Node
+	p := gler.mount(ui, gler.para(id = "p", children = {gler.span("one two three four "), gler.link("five", Msg.Inc, ref = &link)}))
+	pop := gler.mount(ui, gler.popover(children = {gler.text("x")}))
+	gler.update(ui)
+	before := gler.rect(ui, link)
+	gler.scroll_to(ui, p, {0, 15})
+	testing.expect(t, gler.scroll_offset(ui, p).y > 0)
+	testing.expect_value(t, gler.rect(ui, link), before)
+	gler.open_popover(ui, pop, link)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop).y, before.y + before.h + 4)
 }
 
 // The caret moves while a composition shows in a field: the field is laid
@@ -820,19 +820,19 @@ popover_at_a_link_of_a_scrolled_paragraph :: proc(t: ^testing.T) {
 @(test)
 composition_follows_the_caret :: proc(t: ^testing.T) {
 	ui := new_ui("textarea { width: 90px }", {300, 200})
-	defer sk.destroy(ui)
-	area: sk.Node
-	other := sk.mount(ui, sk.col(children = {sk.textarea("a wide word then a b c d e f", ref = &area), sk.text("x", id = "x")}))
+	defer gler.destroy(ui)
+	area: gler.Node
+	other := gler.mount(ui, gler.col(children = {gler.textarea("a wide word then a b c d e f", ref = &area), gler.text("x", id = "x")}))
 	_ = other
-	sk.update(ui)
-	sk.focus(ui, area)
-	sk.set_selection(ui, area, 0, 0)
-	sk.set_preedit(ui, "composing")
-	sk.update(ui)
-	sk.set_selection(ui, area, 28, 28)
-	sk.update(ui)
-	sk.set_text(ui, sk.find(ui, "x"), "longer")
-	sk.update(ui)
+	gler.update(ui)
+	gler.focus(ui, area)
+	gler.set_selection(ui, area, 0, 0)
+	gler.set_preedit(ui, "composing")
+	gler.update(ui)
+	gler.set_selection(ui, area, 28, 28)
+	gler.update(ui)
+	gler.set_text(ui, gler.find(ui, "x"), "longer")
+	gler.update(ui)
 	testing.expect_value(t, ui.preedit, "composing")
 }
 
@@ -842,39 +842,39 @@ composition_follows_the_caret :: proc(t: ^testing.T) {
 @(test)
 nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
 	ui := new_ui(".x:hover { color: red } .r { flex-direction: row; position: relative; opacity: 0.9 }", {300, 300})
-	defer sk.destroy(ui)
-	n := sk.root(ui)
-	for k in 0 ..< 20_000 do n = sk.add(ui, n, sk.col(class = "x" if k % 2 == 0 else "x r"))
-	leaf := sk.add(ui, n, sk.text("deep"))
-	depth :: proc(ui: ^sk.UI, n: sk.Node) -> (d: int) {
-		for p, ok := sk.parent(ui, n); ok; p, ok = sk.parent(ui, p) do d += 1
+	defer gler.destroy(ui)
+	n := gler.root(ui)
+	for k in 0 ..< 20_000 do n = gler.add(ui, n, gler.col(class = "x" if k % 2 == 0 else "x r"))
+	leaf := gler.add(ui, n, gler.text("deep"))
+	depth :: proc(ui: ^gler.UI, n: gler.Node) -> (d: int) {
+		for p, ok := gler.parent(ui, n); ok; p, ok = gler.parent(ui, p) do d += 1
 		return
 	}
 	testing.expect(t, depth(ui, leaf) <= 201)
 	// One description nested as deep.
-	desc := sk.tabs({"One", "Two"}, {sk.col(children = {sk.text("in", id = "in")}), sk.text("two")})
+	desc := gler.tabs({"One", "Two"}, {gler.col(children = {gler.text("in", id = "in")}), gler.text("two")})
 	for _ in 0 ..< 20_000 {
-		kids := make([]sk.Desc, 1, context.temp_allocator)
+		kids := make([]gler.Desc, 1, context.temp_allocator)
 		kids[0] = desc
-		desc = sk.col(children = kids)
+		desc = gler.col(children = kids)
 	}
-	top := sk.mount(ui, desc)
-	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
+	top := gler.mount(ui, desc)
+	testing.expect(t, depth(ui, gler.find(ui, "in")) <= 201)
 	// A subtree moved into another.
-	kids := sk.children(ui, sk.root(ui))
+	kids := gler.children(ui, gler.root(ui))
 	at := kids[0]
-	for depth(ui, at) < 150 do at = sk.children(ui, at)[0]
-	sk.move_node(ui, top, at)
-	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
-	sk.pointer_move(ui, {5, 5})
-	sk.update(ui)
-	_ = sk.render(ui, context.temp_allocator)
-	_ = sk.snapshot_text(ui, context.temp_allocator)
+	for depth(ui, at) < 150 do at = gler.children(ui, at)[0]
+	gler.move_node(ui, top, at)
+	testing.expect(t, depth(ui, gler.find(ui, "in")) <= 201)
+	gler.pointer_move(ui, {5, 5})
+	gler.update(ui)
+	_ = gler.render(ui, context.temp_allocator)
+	_ = gler.snapshot_text(ui, context.temp_allocator)
 	found := false
-	for issue in sk.check_usability(ui, allocator = context.temp_allocator) do found ||= issue.kind == .Too_Deep
+	for issue in gler.check_usability(ui, allocator = context.temp_allocator) do found ||= issue.kind == .Too_Deep
 	testing.expect(t, found)
-	sk.remove(ui, kids[0])
-	sk.update(ui)
+	gler.remove(ui, kids[0])
+	gler.update(ui)
 }
 
 // A box taken out of a button no longer counts for how far the scroller
@@ -882,16 +882,16 @@ nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
 @(test)
 scroll_extent_without_a_buttons_child :: proc(t: ^testing.T) {
 	ui := new_ui("#s { width: 100px; height: 50px; overflow: auto }", {300, 300})
-	defer sk.destroy(ui)
-	b: sk.Node
-	sk.mount(ui, sk.col(id = "s", children = {sk.button("Go", Msg.Inc, ref = &b)}))
-	child := sk.add(ui, b, sk.text("a text far wider than the box around it", class = "wide"))
-	sk.add_stylesheet(ui, "wide", ".wide { white-space: pre }")
-	sk.scroll_to(ui, sk.find(ui, "s"), {1e6, 0})
-	testing.expect(t, sk.scroll_offset(ui, sk.find(ui, "s")).x > 0)
-	sk.remove(ui, child)
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).x, 0)
+	defer gler.destroy(ui)
+	b: gler.Node
+	gler.mount(ui, gler.col(id = "s", children = {gler.button("Go", Msg.Inc, ref = &b)}))
+	child := gler.add(ui, b, gler.text("a text far wider than the box around it", class = "wide"))
+	gler.add_stylesheet(ui, "wide", ".wide { white-space: pre }")
+	gler.scroll_to(ui, gler.find(ui, "s"), {1e6, 0})
+	testing.expect(t, gler.scroll_offset(ui, gler.find(ui, "s")).x > 0)
+	gler.remove(ui, child)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "s")).x, 0)
 }
 
 // A list and the box around it that scroll at once can cancel out for the
@@ -903,22 +903,22 @@ fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
 	ui := new_ui(`#s { height: 200px; overflow: auto; scroll-behavior: smooth } #t { transform: translate(0, 0); height: 900px; flex-shrink: 0 }
 		#l { height: 100px; overflow: auto; scroll-behavior: smooth; flex-shrink: 0; flex-direction: column-reverse } #in { height: 600px; flex-shrink: 0 }
 		#f { position: fixed; top: 60px; left: 0; width: 10px; height: 10px }`, {200, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "s", children = {sk.col(id = "t", children = {
-		sk.col(id = "l", children = {sk.col(id = "in", children = {sk.col(id = "f")})}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "s", children = {gler.col(id = "t", children = {
+		gler.col(id = "l", children = {gler.col(id = "in", children = {gler.col(id = "f")})}),
 	})}))
-	sk.update(ui)
-	was := sk.rect(ui, sk.find(ui, "in"))
+	gler.update(ui)
+	was := gler.rect(ui, gler.find(ui, "in"))
 	// (A reversed box counts its offset from its end: as far, the other way.)
-	sk.scroll_to(ui, sk.find(ui, "l"), {0, 100})
-	sk.scroll_to(ui, sk.find(ui, "s"), {0, 100})
+	gler.scroll_to(ui, gler.find(ui, "l"), {0, 100})
+	gler.scroll_to(ui, gler.find(ui, "s"), {0, 100})
 	for _ in 0 ..< 5 {
-		sk.step_clock(ui, 80)
-		sk.update(ui)
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), was)
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - sk.scroll_offset(ui, sk.find(ui, "s")).y)
+		gler.step_clock(ui, 80)
+		gler.update(ui)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "in")), was)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "f")).y, 60 - gler.scroll_offset(ui, gler.find(ui, "s")).y)
 	}
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).y, 100)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "s")).y, 100)
 }
 
 // What a :has() can style is marked once an update: a node that comes to be
@@ -926,19 +926,19 @@ fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
 @(test)
 has_reaches_nodes_changed_after_it_marked :: proc(t: ^testing.T) {
 	ui := new_ui(".tag { width: 10px } #s:has(.on) .tag { width: 50px }", {300, 300})
-	defer sk.destroy(ui)
-	a, b: sk.Node
-	sk.mount(ui, sk.col(id = "s", children = {sk.col(class = "tag", ref = &a), sk.col(ref = &b)}))
-	sk.update(ui)
-	s := sk.find(ui, "s")
-	on := sk.add(ui, s, sk.col(class = "on"))
-	c := sk.add(ui, s, sk.col(class = "tag"))
-	sk.set_class(ui, b, "tag", true)
-	sk.update(ui)
-	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 50)
-	sk.remove(ui, on)
-	sk.update(ui)
-	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 10)
+	defer gler.destroy(ui)
+	a, b: gler.Node
+	gler.mount(ui, gler.col(id = "s", children = {gler.col(class = "tag", ref = &a), gler.col(ref = &b)}))
+	gler.update(ui)
+	s := gler.find(ui, "s")
+	on := gler.add(ui, s, gler.col(class = "on"))
+	c := gler.add(ui, s, gler.col(class = "tag"))
+	gler.set_class(ui, b, "tag", true)
+	gler.update(ui)
+	for n in ([]gler.Node{a, b, c}) do testing.expect_value(t, gler.rect(ui, n).w, 50)
+	gler.remove(ui, on)
+	gler.update(ui)
+	for n in ([]gler.Node{a, b, c}) do testing.expect_value(t, gler.rect(ui, n).w, 10)
 }
 
 // A dropdown an app put into another's open popup goes with that popup when a
@@ -947,16 +947,16 @@ has_reaches_nodes_changed_after_it_marked :: proc(t: ^testing.T) {
 @(test)
 dropdown_in_an_open_popup_goes_with_it :: proc(t: ^testing.T) {
 	ui := new_ui(".x:has(.y) { width: 10px }", {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.dropdown({"a", "b"}, id = "d"))
-	sk.update(ui)
-	sk.click(ui, sk.find(ui, "d"))
-	sk.update(ui)
-	popup, _ := sk.first_child(ui, sk.find(ui, "d"))
-	box := sk.add(ui, popup, sk.col())
-	inner := sk.add(ui, box, sk.dropdown({"c"}))
-	sk.update(ui)
-	sk.click(ui, inner)
-	sk.update(ui)
-	testing.expect(t, !sk.is_valid(ui, inner))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.dropdown({"a", "b"}, id = "d"))
+	gler.update(ui)
+	gler.click(ui, gler.find(ui, "d"))
+	gler.update(ui)
+	popup, _ := gler.first_child(ui, gler.find(ui, "d"))
+	box := gler.add(ui, popup, gler.col())
+	inner := gler.add(ui, box, gler.dropdown({"c"}))
+	gler.update(ui)
+	gler.click(ui, inner)
+	gler.update(ui)
+	testing.expect(t, !gler.is_valid(ui, inner))
 }

@@ -5,7 +5,7 @@
    kbts_u32 FindOrCreateShapeConfigTimestamp;
    kbts_u32 FindOrCreateGlyphConfigTimestamp;
 +
-+  // Skald: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
++  // Gler: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
 +  // whole config placement to get one), with what it was computed for.
 +  kbts__interned_context_font_info *UidMemoFontInfo;
 +  kbts_u32 UidMemoHash;

@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:fmt"
@@ -11,7 +11,7 @@ import "core:encoding/json"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Socket_Client :: struct {
@@ -24,8 +24,8 @@ Socket_Client :: struct {
 @(private = "file")
 run_client :: proc(s: ^Socket_Client) {
 	fd := connect_socket(s.path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 
 	pending := make([dynamic]u8)
 	defer delete(pending)
@@ -47,31 +47,31 @@ run_client :: proc(s: ^Socket_Client) {
 }
 
 @(private = "file")
-counter_ui :: proc(config: sk.Config) -> ^sk.UI {
+counter_ui :: proc(config: gler.Config) -> ^gler.UI {
 	cfg := config
 	cfg.quiet = true
 	cfg.ignore_args = true
 	cfg.no_window = true
-	ui := sk.create(cfg)
-	sk.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: center }`)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("0", id = "count"),
-		sk.button("+", Msg.Inc, id = "inc"),
-		sk.button("-", Msg.Dec, id = "dec", disabled = true),
+	ui := gler.create(cfg)
+	gler.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: center }`)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("0", id = "count"),
+		gler.button("+", Msg.Inc, id = "inc"),
+		gler.button("-", Msg.Dec, id = "dec", disabled = true),
 	}))
 	return ui
 }
 
 // The app side of the counter: handles Inc by updating #count.
 @(private = "file")
-counter_loop :: proc(ui: ^sk.UI) -> int {
-	count := sk.find(ui, "count")
+counter_loop :: proc(ui: ^gler.UI) -> int {
+	count := gler.find(ui, "count")
 	n := 0
-	for sk.wait(ui) {
-		for ev in sk.poll(ui) {
-			msg := sk.action(ev, Msg) or_continue
+	for gler.wait(ui) {
+		for ev in gler.poll(ui) {
+			msg := gler.action(ev, Msg) or_continue
 			if msg == .Inc do n += 1
-			sk.set_text(ui, count, fmt.tprint(n))
+			gler.set_text(ui, count, fmt.tprint(n))
 		}
 	}
 	return n
@@ -79,9 +79,9 @@ counter_loop :: proc(ui: ^sk.UI) -> int {
 
 @(test)
 control_socket_answers_commands :: proc(t: ^testing.T) {
-	path := tmp_path("skald-test-%d.sock", os.get_pid())
+	path := tmp_path("gler-test-%d.sock", os.get_pid())
 	ui := counter_ui({title = "T", size = {200, 100}, control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 
 	client := Socket_Client {
 		path = path,
@@ -123,12 +123,12 @@ control_socket_answers_commands :: proc(t: ^testing.T) {
 // `expect` reads a span's text.
 @(test)
 commands_click_and_show_spans :: proc(t: ^testing.T) {
-	path := tmp_path("skald-spans-test-%d.sock", os.get_pid())
-	ui := sk.create({quiet = true, ignore_args = true, no_window = true, size = {300, 100}, control = path})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("0", id = "count"),
-		sk.para(id = "p", children = {sk.span("Read ", id = "s"), sk.span("this", class = "b"), sk.span(" or "), sk.link("count it", Msg.Inc, id = "l")}),
+	path := tmp_path("gler-spans-test-%d.sock", os.get_pid())
+	ui := gler.create({quiet = true, ignore_args = true, no_window = true, size = {300, 100}, control = path})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("0", id = "count"),
+		gler.para(id = "p", children = {gler.span("Read ", id = "s"), gler.span("this", class = "b"), gler.span(" or "), gler.link("count it", Msg.Inc, id = "l")}),
 	}))
 	client := Socket_Client {
 		path = path,
@@ -159,9 +159,9 @@ commands_click_and_show_spans :: proc(t: ^testing.T) {
 // Times are wall clock: only their presence is checked.
 @(test)
 perf_command_replies :: proc(t: ^testing.T) {
-	path := tmp_path("skald-perf-test-%d.sock", os.get_pid())
+	path := tmp_path("gler-perf-test-%d.sock", os.get_pid())
 	ui := counter_ui({size = {200, 100}, control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	client := Socket_Client {
 		path = path,
 		requests = {
@@ -258,15 +258,15 @@ Leaving_Clients :: struct {
 
 @(private = "file")
 run_leaving_clients :: proc(l: ^Leaving_Clients) {
-	if fd := connect_socket(l.path); fd != sk.NO_SOCKET {
+	if fd := connect_socket(l.path); fd != gler.NO_SOCKET {
 		partial := "click #inc\nclick #inc\ntree"
 		send_all(fd, partial)
-		sk.socket_close(fd)
+		gler.socket_close(fd)
 	}
-	if fd := connect_socket(l.path); fd != sk.NO_SOCKET {
+	if fd := connect_socket(l.path); fd != gler.NO_SOCKET {
 		req := "tree\n"
 		send_all(fd, req)
-		sk.socket_end(fd)
+		gler.socket_end(fd)
 			got := make([dynamic]u8, context.temp_allocator)
 		for {
 			buf: [4096]u8
@@ -276,16 +276,16 @@ run_leaving_clients :: proc(l: ^Leaving_Clients) {
 			append(&got, ..buf[:n])
 		}
 		l.half_reply = strings.clone(string(got[:]), runtime.heap_allocator())
-		sk.socket_close(fd)
+		gler.socket_close(fd)
 	}
 	run_client(&l.client)
 }
 
 @(test)
 control_socket_retires_clients_that_leave :: proc(t: ^testing.T) {
-	path := tmp_path("skald-test-leave-%d.sock", os.get_pid())
+	path := tmp_path("gler-test-leave-%d.sock", os.get_pid())
 	ui := counter_ui({title = "T", size = {200, 100}, control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 
 	l := Leaving_Clients {
 		client = {path = path, requests = {`quit`}, replies = make([dynamic]string, runtime.heap_allocator())},
@@ -315,7 +315,7 @@ control_socket_retires_clients_that_leave :: proc(t: ^testing.T) {
 
 @(test)
 commands_file_drives_the_app_and_writes_screenshots :: proc(t: ^testing.T) {
-	dir := tmp_path("skald-screenshots-%d", os.get_pid())
+	dir := tmp_path("gler-screenshots-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = `
 # comment lines and blank lines are skipped
@@ -337,10 +337,10 @@ media prefers-color-scheme auto
 screenshot after
 screenshot buttons/inc #inc
 `})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	n := counter_loop(ui)
 
-	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, gler.run_failure(ui), "")
 	testing.expect_value(t, n, 1) // the second click hit the disabled #dec
 	testing.expect(t, os.exists(fmt.tprintf("%s/after.png", dir)))
 	layout, err := os.read_entire_file(fmt.tprintf("%s/after.json", dir), context.temp_allocator)
@@ -381,8 +381,8 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 		ui := counter_ui({commands_name = "check.txt", commands = c.commands})
 		n := counter_loop(ui)
 		testing.expect_value(t, n, c.clicks)
-		testing.expect_value(t, sk.run_failure(ui), c.failure)
-		sk.destroy(ui)
+		testing.expect_value(t, gler.run_failure(ui), c.failure)
+		gler.destroy(ui)
 	}
 }
 
@@ -394,20 +394,20 @@ click_reports_hidden_and_covered_nodes :: proc(t: ^testing.T) {
 #over { width: 40px; height: 40px; margin-left: -40px }
 #gone { display: none }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.row(id = "stack", children = {
-		sk.button("a", Msg.Inc, id = "under"),
-		sk.button("b", Msg.Dec, id = "over"),
-		sk.button("c", Msg.Inc, id = "gone"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.row(id = "stack", children = {
+		gler.button("a", Msg.Inc, id = "under"),
+		gler.button("b", Msg.Dec, id = "over"),
+		gler.button("c", Msg.Inc, id = "gone"),
 	}))
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "under")), sk.Click_Result.Covered)
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "gone")), sk.Click_Result.Hidden)
-	testing.expect_value(t, len(sk.poll(ui)), 0)
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "over")), sk.Click_Result.Clicked)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "under")), gler.Click_Result.Covered)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "gone")), gler.Click_Result.Hidden)
+	testing.expect_value(t, len(gler.poll(ui)), 0)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "over")), gler.Click_Result.Clicked)
 	events := without_focus(ui)
 	testing.expect_value(t, len(events), 1)
 	if len(events) == 1 {
-		msg, ok := sk.action(events[0], Msg)
+		msg, ok := gler.action(events[0], Msg)
 		testing.expect(t, ok && msg == .Dec)
 	}
 }
@@ -433,57 +433,57 @@ expect #status "escape"
 blur
 focus #status
 `
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "keys.txt", commands = commands})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.input(id = "name", placeholder = "Name"),
-		sk.button("Save", Msg.Inc, id = "save"),
-		sk.text("", id = "status"),
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "keys.txt", commands = commands})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.input(id = "name", placeholder = "Name"),
+		gler.button("Save", Msg.Inc, id = "save"),
+		gler.text("", id = "status"),
 	}))
-	name, status := sk.find(ui, "name"), sk.find(ui, "status")
-	for sk.wait(ui) {
-		for ev in sk.poll(ui) {
+	name, status := gler.find(ui, "name"), gler.find(ui, "status")
+	for gler.wait(ui) {
+		for ev in gler.poll(ui) {
 			switch {
 			case ev.kind == .Action:
-				sk.set_text(ui, status, strings.concatenate({"saved ", sk.get_text(ui, name)}, context.temp_allocator))
-			case sk.is_key(ev, .Escape):
-				sk.set_text(ui, status, "escape")
+				gler.set_text(ui, status, strings.concatenate({"saved ", gler.get_text(ui, name)}, context.temp_allocator))
+			case gler.is_key(ev, .Escape):
+				gler.set_text(ui, status, "escape")
 			}
 		}
 	}
 	// Everything up to the last line passes; a text node cannot take focus.
-	testing.expect_value(t, sk.run_failure(ui), `keys.txt:18: focus #status: #status cannot take focus (only enabled, visible buttons, clickable boxes and inputs can)`)
+	testing.expect_value(t, gler.run_failure(ui), `keys.txt:18: focus #status: #status cannot take focus (only enabled, visible buttons, clickable boxes and inputs can)`)
 }
 
 // A screenshot of a node with no box says so (it used to fail encoding an
 // empty PNG).
 @(test)
 commands_screenshot_of_a_hidden_node :: proc(t: ^testing.T) {
-	dir := tmp_path("skald-hidden-shot-%d", os.get_pid())
+	dir := tmp_path("gler-hidden-shot-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot gone #count\n"})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "hide.css", `#count { display: none }`)
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "hide.css", `#count { display: none }`)
 	counter_loop(ui)
-	testing.expectf(t, strings.contains(sk.run_failure(ui), "#count has no visible box to capture"), "got %q", sk.run_failure(ui))
+	testing.expectf(t, strings.contains(gler.run_failure(ui), "#count has no visible box to capture"), "got %q", gler.run_failure(ui))
 }
 
 // A private scratch directory for sockets, unique per test. The caller
 // removes it. Never the real runtime directory of a running app.
 socket_test_dir :: proc(name: string) -> string {
-	dir := tmp_path("skald-%s-%d", name, os.get_pid())
-	err := sk.private_dir(dir, true)
+	dir := tmp_path("gler-%s-%d", name, os.get_pid())
+	err := gler.private_dir(dir, true)
 	assert(err == "", err)
 	return dir
 }
 
 // A raw socket bound at `path` (listening when `backlog` >= 0), NO_SOCKET on
 // failure.
-bind_socket :: proc(path: string, backlog: int) -> sk.Socket {
-	s := sk.socket_open()
-	if !sk.socket_bind(s, path) || (backlog >= 0 && !sk.socket_listen(s, backlog)) {
-		sk.socket_close(s)
-		return sk.NO_SOCKET
+bind_socket :: proc(path: string, backlog: int) -> gler.Socket {
+	s := gler.socket_open()
+	if !gler.socket_bind(s, path) || (backlog >= 0 && !gler.socket_listen(s, backlog)) {
+		gler.socket_close(s)
+		return gler.NO_SOCKET
 	}
 	return s
 }
@@ -500,7 +500,7 @@ control_open_keeps_files_and_live_listeners :: proc(t: ^testing.T) {
 	testing.expect(t, !ui.control.active)
 	data, _ := os.read_entire_file(file, context.temp_allocator)
 	testing.expect_value(t, string(data), "precious")
-	sk.destroy(ui)
+	gler.destroy(ui)
 
 	// A second app on a live app's path is refused; the live one keeps it.
 	path := fmt.tprintf("%s/live.sock", dir)
@@ -508,11 +508,11 @@ control_open_keeps_files_and_live_listeners :: proc(t: ^testing.T) {
 	second := counter_ui({control = path})
 	testing.expect(t, first.control.active)
 	testing.expect(t, !second.control.active)
-	sk.destroy(second)
+	gler.destroy(second)
 	fd := connect_socket(path)
-	testing.expect(t, fd != sk.NO_SOCKET)
-	sk.socket_close(fd)
-	sk.destroy(first)
+	testing.expect(t, fd != gler.NO_SOCKET)
+	gler.socket_close(fd)
+	gler.destroy(first)
 	testing.expect(t, !os.exists(path))
 	testing.expect(t, !os.exists(fmt.tprintf("%s.lock", path)))
 }
@@ -525,32 +525,32 @@ control_open_replaces_stale_sockets_and_close_keeps_foreign_ones :: proc(t: ^tes
 
 	// A socket nobody listens on (the app that bound it crashed) is replaced.
 	stale := bind_socket(path, -1)
-	testing.expect(t, stale != sk.NO_SOCKET)
-	sk.socket_close(stale)
+	testing.expect(t, stale != gler.NO_SOCKET)
+	gler.socket_close(stale)
 	ui := counter_ui({control = path})
 	testing.expect(t, ui.control.active)
 	fd := connect_socket(path)
-	testing.expect(t, fd != sk.NO_SOCKET)
-	sk.socket_close(fd)
+	testing.expect(t, fd != gler.NO_SOCKET)
+	gler.socket_close(fd)
 
 	// Someone else's socket at the path by the time this app exits is theirs.
 	os.remove(path)
 	other := bind_socket(path, 4)
-	testing.expect(t, other != sk.NO_SOCKET)
-	before, _ := sk.socket_file(path)
-	sk.destroy(ui)
-	after, kind := sk.socket_file(path)
-	testing.expect_value(t, kind, sk.Path_Kind.Socket)
+	testing.expect(t, other != gler.NO_SOCKET)
+	before, _ := gler.socket_file(path)
+	gler.destroy(ui)
+	after, kind := gler.socket_file(path)
+	testing.expect_value(t, kind, gler.Path_Kind.Socket)
 	testing.expect_value(t, after, before)
-	sk.socket_close(other)
+	gler.socket_close(other)
 }
 
 // Tells the app to quit, on a connection of its own (so a test never hangs).
 @(private = "file")
 send_quit :: proc(path: string) {
 	fd := connect_socket(path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 	bye := "quit\n"
 	send_all(fd, bye)
 	buf: [256]u8
@@ -572,11 +572,11 @@ run_flood :: proc(f: ^Flood) {
 	COMMANDS :: 4000
 	defer send_quit(f.path)
 	fd := connect_socket(f.path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
 	if !send_all(fd, req) do return
-	sk.socket_end(fd) // the app answers everything, then closes
+	gler.socket_end(fd) // the app answers everything, then closes
 	time.sleep(100 * time.Millisecond)
 	got := make([dynamic]u8, context.temp_allocator)
 	for {
@@ -598,7 +598,7 @@ control_pipelined_commands_are_all_answered_in_turns :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	path := fmt.tprintf("%s/app.sock", dir)
 	ui := counter_ui({control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	f := Flood{path = path}
 	th := thread.create_and_start_with_poly_data(&f, run_flood)
 	counter_loop(ui)
@@ -625,24 +625,24 @@ run_turns :: proc(f: ^Turns) {
 	f.at = -1
 	defer send_quit(f.path)
 	busy := connect_socket(f.path)
-	if busy == sk.NO_SOCKET do return
-	defer sk.socket_close(busy)
+	if busy == gler.NO_SOCKET do return
+	defer gler.socket_close(busy)
 	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
 	if !send_all(busy, req) do return
 	other := connect_socket(f.path)
-	if other == sk.NO_SOCKET do return
-	defer sk.socket_close(other)
+	if other == gler.NO_SOCKET do return
+	defer gler.socket_close(other)
 	asked := false
 	for f.busy < COMMANDS || f.at < 0 {
-		fds := []sk.Poll_Fd{sk.poll_fd(busy, true, false), sk.poll_fd(other, true, false)}
-		if sk.socket_poll(fds, 10_000) <= 0 do return
+		fds := []gler.Poll_Fd{gler.poll_fd(busy, true, false), gler.poll_fd(other, true, false)}
+		if gler.socket_poll(fds, 10_000) <= 0 do return
 		buf: [64 * 1024]u8
-		if sk.poll_ready(fds[0]).read {
+		if gler.poll_ready(fds[0]).read {
 			n, res := receive(busy, buf[:])
 			if res != .Data do return
 			for b in buf[:n] do if b == '\n' do f.busy += 1
 		}
-		if sk.poll_ready(fds[1]).read {
+		if gler.poll_ready(fds[1]).read {
 			_, res := receive(other, buf[:])
 			if res != .Data do return
 			if f.at < 0 do f.at = f.busy
@@ -664,7 +664,7 @@ control_clients_take_turns :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	path := fmt.tprintf("%s/app.sock", dir)
 	ui := counter_ui({control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	f := Turns{path = path}
 	th := thread.create_and_start_with_poly_data(&f, run_turns)
 	counter_loop(ui)
@@ -684,7 +684,7 @@ Abuser :: struct {
 
 // Whether the peer closed `s` (EOF or reset) in time.
 @(private = "file")
-peer_closed :: proc(s: sk.Socket) -> bool {
+peer_closed :: proc(s: gler.Socket) -> bool {
 	for {
 		buf: [4096]u8
 		if _, res := receive(s, buf[:]); res != .Data do return res == .Closed
@@ -694,25 +694,25 @@ peer_closed :: proc(s: sk.Socket) -> bool {
 @(private = "file")
 run_abuser :: proc(a: ^Abuser) {
 	defer send_quit(a.path)
-	if fd := connect_socket(a.path); fd != sk.NO_SOCKET {
+	if fd := connect_socket(a.path); fd != gler.NO_SOCKET {
 		chunk := strings.repeat("a", 64 * 1024, context.temp_allocator)
-		for _ in 0 ..= sk.MAX_LINE / len(chunk) {
+		for _ in 0 ..= gler.MAX_LINE / len(chunk) {
 			if !send_all(fd, chunk) do break
 		}
 		a.too_long = peer_closed(fd)
-		sk.socket_close(fd)
+		gler.socket_close(fd)
 	}
-	fds: [sk.MAX_CLIENTS]sk.Socket
+	fds: [gler.MAX_CLIENTS]gler.Socket
 	opened := 0
-	defer for i in 0 ..< opened do sk.socket_close(fds[i]) // before the quit: the slots are free again
-	for i in 0 ..< sk.MAX_CLIENTS {
+	defer for i in 0 ..< opened do gler.socket_close(fds[i]) // before the quit: the slots are free again
+	for i in 0 ..< gler.MAX_CLIENTS {
 		fds[i] = connect_socket(a.path)
-		if fds[i] == sk.NO_SOCKET do return
+		if fds[i] == gler.NO_SOCKET do return
 		opened += 1
 	}
-	if extra := connect_socket(a.path); extra != sk.NO_SOCKET {
+	if extra := connect_socket(a.path); extra != gler.NO_SOCKET {
 		a.over_cap = peer_closed(extra)
-		sk.socket_close(extra)
+		gler.socket_close(extra)
 	}
 	req := "expect #count 0\n"
 	send_all(fds[0], req)
@@ -727,7 +727,7 @@ control_limits_line_length_and_clients :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	path := fmt.tprintf("%s/app.sock", dir)
 	ui := counter_ui({control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	a := Abuser{path = path}
 	th := thread.create_and_start_with_poly_data(&a, run_abuser)
 	counter_loop(ui)
@@ -740,13 +740,13 @@ control_limits_line_length_and_clients :: proc(t: ^testing.T) {
 
 @(test)
 json_replies_replace_malformed_utf8 :: proc(t: ^testing.T) {
-	dir := tmp_path("skald-utf8-%d", os.get_pid())
+	dir := tmp_path("gler-utf8-%d", os.get_pid())
 	defer os.remove_all(dir)
-	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, out_dir = dir, commands = "screenshot s\n"})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("bad \xff\xc3( ok \u00e9 \xf0\x9f\x98\x80 \xed\xa0\x80", id = "label")}))
-	for sk.wait(ui) {}
-	testing.expect_value(t, sk.run_failure(ui), "")
+	ui := gler.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, out_dir = dir, commands = "screenshot s\n"})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("bad \xff\xc3( ok \u00e9 \xf0\x9f\x98\x80 \xed\xa0\x80", id = "label")}))
+	for gler.wait(ui) {}
+	testing.expect_value(t, gler.run_failure(ui), "")
 	data, err := os.read_entire_file(fmt.tprintf("%s/s.json", dir), context.temp_allocator)
 	testing.expect_value(t, err, nil)
 	testing.expect(t, utf8.valid_string(string(data)))
@@ -779,15 +779,15 @@ serving_commands_does_not_pile_up_temp_memory :: proc(t: ^testing.T) {
 	file := counter_ui({commands = strings.repeat("dump\n", 300, context.temp_allocator)})
 	free_all(context.temp_allocator)
 	before := temp_used()
-	for sk.wait(file) do _ = sk.poll(file)
+	for gler.wait(file) do _ = gler.poll(file)
 	grew := temp_used() - before
 	testing.expectf(t, grew < LIMIT, "a commands file left %d bytes of temp memory", grew)
-	sk.destroy(file)
+	gler.destroy(file)
 
 	// A control client asking for 300 `dump`s, one after the other.
-	path := tmp_path("skald-temp-%d.sock", os.get_pid())
+	path := tmp_path("gler-temp-%d.sock", os.get_pid())
 	ui := counter_ui({control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	requests := make([]string, 301, context.temp_allocator)
 	for i in 0 ..< 300 do requests[i] = "dump"
 	requests[300] = "quit"
@@ -798,7 +798,7 @@ serving_commands_does_not_pile_up_temp_memory :: proc(t: ^testing.T) {
 	}
 	th := thread.create_and_start_with_poly_data(&client, run_client)
 	before = temp_used() // (the client's requests and path live in temp memory: no free_all now)
-	for sk.wait(ui) do _ = sk.poll(ui)
+	for gler.wait(ui) do _ = gler.poll(ui)
 	grew = temp_used() - before
 	thread.join(th)
 	thread.destroy(th)
@@ -811,13 +811,13 @@ serving_commands_does_not_pile_up_temp_memory :: proc(t: ^testing.T) {
 @(test)
 commands_after_quit_do_not_run :: proc(t: ^testing.T) {
 	ui := counter_ui({commands_name = "quit.txt", commands = "click #inc\nquit\nexpect #missing\nclick #inc\n"})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	testing.expect_value(t, counter_loop(ui), 1)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, gler.run_failure(ui), "")
 
-	path := tmp_path("skald-quit-%d.sock", os.get_pid())
+	path := tmp_path("gler-quit-%d.sock", os.get_pid())
 	served := counter_ui({control = path})
-	defer sk.destroy(served)
+	defer gler.destroy(served)
 	p := Pipeline{path = path, lines = "quit\nclick #inc\n"}
 	th := thread.create_and_start_with_poly_data(&p, run_pipeline)
 	testing.expect_value(t, counter_loop(served), 0)
@@ -834,8 +834,8 @@ Pipeline :: struct {
 @(private = "file")
 run_pipeline :: proc(p: ^Pipeline) {
 	fd := connect_socket(p.path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 	send_all(fd, p.lines)
 	peer_closed(fd)
 }
@@ -844,11 +844,11 @@ run_pipeline :: proc(p: ^Pipeline) {
 @(test)
 wait_hands_out_no_events_after_request_quit :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.button("Go", Msg.Inc, id = "go")}))
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "go")), sk.Click_Result.Clicked)
-	sk.quit(ui)
-	testing.expect(t, !sk.wait(ui))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.button("Go", Msg.Inc, id = "go")}))
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "go")), gler.Click_Result.Clicked)
+	gler.quit(ui)
+	testing.expect(t, !gler.wait(ui))
 	testing.expect_value(t, len(ui.batch), 0) // nothing was handed out
 }
 
@@ -856,25 +856,25 @@ wait_hands_out_no_events_after_request_quit :: proc(t: ^testing.T) {
 // which has no key: endless recursion).
 @(test)
 choose_names_an_item_that_is_gone :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "gone.txt", commands = "choose #size Large\n"})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.radio_group({"Small", "Large"}, id = "size")}))
-	sk.remove(ui, sk.children(ui, sk.find(ui, "size"))[1])
-	for sk.wait(ui) do _ = sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), `gone.txt:1: choose #size Large: #size has no item for "Large"`)
+	ui := gler.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "gone.txt", commands = "choose #size Large\n"})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.radio_group({"Small", "Large"}, id = "size")}))
+	gler.remove(ui, gler.children(ui, gler.find(ui, "size"))[1])
+	for gler.wait(ui) do _ = gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), `gone.txt:1: choose #size Large: #size has no item for "Large"`)
 }
 
 // `hover` goes where `click` goes: a hidden node is not hovered, and `tree`
 // prints a node once however many of its ancestors match too.
 @(test)
 hover_skips_hidden_nodes_and_tree_prints_nested_matches_once :: proc(t: ^testing.T) {
-	path := tmp_path("skald-nested-%d.sock", os.get_pid())
-	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, control = path})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "x.css", `.gone { display: none }`)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "outer", class = "n", children = {sk.col(id = "inner", class = "n", children = {sk.text("deep", id = "leaf")})}),
-		sk.button("x", Msg.Inc, id = "hid", class = "gone"),
+	path := tmp_path("gler-nested-%d.sock", os.get_pid())
+	ui := gler.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, control = path})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "x.css", `.gone { display: none }`)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "outer", class = "n", children = {gler.col(id = "inner", class = "n", children = {gler.text("deep", id = "leaf")})}),
+		gler.button("x", Msg.Inc, id = "hid", class = "gone"),
 	}))
 	client := Socket_Client {
 		path = path,
@@ -886,7 +886,7 @@ hover_skips_hidden_nodes_and_tree_prints_nested_matches_once :: proc(t: ^testing
 		delete(client.replies)
 	}
 	th := thread.create_and_start_with_poly_data(&client, run_client)
-	for sk.wait(ui) do _ = sk.poll(ui)
+	for gler.wait(ui) do _ = gler.poll(ui)
 	thread.join(th)
 	thread.destroy(th)
 	r := client.replies[:]
@@ -903,31 +903,31 @@ hover_skips_hidden_nodes_and_tree_prints_nested_matches_once :: proc(t: ^testing
 // drag's last position comes from that move (a recorded drag is `down` and
 // `up` only).
 @(private = "file")
-slider_ui :: proc(commands: string, name: string) -> ^sk.UI {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = name, commands = commands})
-	sk.add_stylesheet(ui, "slider.css", `#root { align-items: flex-start; padding: 20px } #vol { width: 200px; height: 30px }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.slider(0, id = "vol")}))
+slider_ui :: proc(commands: string, name: string) -> ^gler.UI {
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = name, commands = commands})
+	gler.add_stylesheet(ui, "slider.css", `#root { align-items: flex-start; padding: 20px } #vol { width: 200px; height: 30px }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.slider(0, id = "vol")}))
 	return ui
 }
 
 @(test)
 up_command_moves_the_pointer_first :: proc(t: ^testing.T) {
 	ui := slider_ui("down 30 30\nup 170 30\n", "drag.txt")
-	defer sk.destroy(ui)
-	for sk.wait(ui) do _ = sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
-	v := sk.slider_value(ui, sk.find(ui, "vol"))
+	defer gler.destroy(ui)
+	for gler.wait(ui) do _ = gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
+	v := gler.slider_value(ui, gler.find(ui, "vol"))
 	testing.expectf(t, v > 60 && v < 90, "the slider is at %v, not where the drag ended", v)
 }
 
 @(test)
 screenshot_names_with_a_colon_stay_in_the_out_dir :: proc(t: ^testing.T) {
-	dir := tmp_path("skald-colon-%d", os.get_pid())
+	dir := tmp_path("gler-colon-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot ab:c\n"})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	counter_loop(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, gler.run_failure(ui), "")
 	testing.expect(t, os.exists(fmt.tprintf("%s/ab:c.png", dir)))
 }
 
@@ -937,8 +937,8 @@ screenshot_names_with_a_colon_stay_in_the_out_dir :: proc(t: ^testing.T) {
 @(test)
 snapshot_strings_are_the_callers_to_free :: proc(t: ^testing.T) {
 	ui := counter_ui({})
-	defer sk.destroy(ui)
-	snap := sk.take_snapshot(ui)
+	defer gler.destroy(ui)
+	snap := gler.take_snapshot(ui)
 	for n in snap {
 		delete(n.key)
 		for c in n.classes do delete(c)
@@ -957,11 +957,11 @@ snapshot_strings_are_the_callers_to_free :: proc(t: ^testing.T) {
 @(test)
 explain_leaves_the_cascade_counters_alone :: proc(t: ^testing.T) {
 	ui := new_ui(`#b { color: red }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.text("x", id = "b")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.text("x", id = "b")}))
+	gler.update(ui)
 	cascades := ui.cascades
-	text := sk.explain(ui, sk.find(ui, "b"), context.temp_allocator)
+	text := gler.explain(ui, gler.find(ui, "b"), context.temp_allocator)
 	testing.expect(t, strings.contains(text, "color"))
 	testing.expect_value(t, ui.cascades, cascades)
 }
@@ -971,13 +971,13 @@ explain_leaves_the_cascade_counters_alone :: proc(t: ^testing.T) {
 @(test)
 window_size_ignores_sizes_a_window_cannot_have :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for bad in ([][2]f32{{0, 0}, {-5, 100}, {100, 0}, {math.nan_f32(), 100}, {100, math.inf_f32(1)}}) {
-		sk.set_window_size(ui, bad)
-		testing.expect_value(t, sk.window_size(ui), [2]f32{400, 300})
+		gler.set_window_size(ui, bad)
+		testing.expect_value(t, gler.window_size(ui), [2]f32{400, 300})
 	}
-	sk.set_window_size(ui, {320, 240})
-	testing.expect_value(t, sk.window_size(ui), [2]f32{320, 240})
+	gler.set_window_size(ui, {320, 240})
+	testing.expect_value(t, gler.window_size(ui), [2]f32{320, 240})
 }
 
 @(private = "file")
@@ -991,8 +991,8 @@ Staller :: struct {
 run_staller :: proc(s: ^Staller) {
 	defer send_quit(s.path)
 	fd := connect_socket(s.path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 	req := strings.repeat("tree\n", 3000, context.temp_allocator)
 	send_all(fd, req)
 	time.sleep(700 * time.Millisecond) // many times the app's stall limit below
@@ -1006,7 +1006,7 @@ idle_app_drops_a_client_that_reads_nothing :: proc(t: ^testing.T) {
 	dir := socket_test_dir("stall")
 	defer os.remove_all(dir)
 	ui := counter_ui({control = fmt.tprintf("%s/app.sock", dir)})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ui.control.stall_ms = 100
 	s := Staller{path = ui.control.path}
 	th := thread.create_and_start_with_poly_data(&s, run_staller)
@@ -1023,19 +1023,19 @@ idle_app_drops_a_client_that_reads_nothing :: proc(t: ^testing.T) {
 key_command_lets_the_app_handle_each_keys_events :: proc(t: ^testing.T) {
 	for split in ([]bool{false, true}) {
 		commands := "focus #entry\nkey a\nkey enter\nkey b\nexpect #entry b\nexpect #items a\n" if split else "focus #entry\nkey a enter b\nexpect #entry b\nexpect #items a\nkey c enter d enter\nexpect #items abcd\nexpect #entry \"\"\n"
-		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "submit.txt", commands = commands})
-		defer sk.destroy(ui)
-		sk.mount(ui, sk.col(children = {sk.input(id = "entry"), sk.text("", id = "items")}))
-		entry, items := sk.find(ui, "entry"), sk.find(ui, "items")
-		for sk.wait(ui) {
-			for ev in sk.poll(ui) {
+		ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "submit.txt", commands = commands})
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(children = {gler.input(id = "entry"), gler.text("", id = "items")}))
+		entry, items := gler.find(ui, "entry"), gler.find(ui, "items")
+		for gler.wait(ui) {
+			for ev in gler.poll(ui) {
 				if ev.kind != .Submit do continue
 				// As the todo example does: read the live value, then clear it.
-				sk.set_text(ui, items, strings.concatenate({sk.get_text(ui, items), sk.get_text(ui, entry)}, context.temp_allocator))
-				sk.set_text(ui, entry, "")
+				gler.set_text(ui, items, strings.concatenate({gler.get_text(ui, items), gler.get_text(ui, entry)}, context.temp_allocator))
+				gler.set_text(ui, entry, "")
 			}
 		}
-		testing.expectf(t, sk.run_failure(ui) == "", "split %v: %s", split, sk.run_failure(ui))
+		testing.expectf(t, gler.run_failure(ui) == "", "split %v: %s", split, gler.run_failure(ui))
 	}
 }
 
@@ -1047,11 +1047,11 @@ run_click_flood :: proc(f: ^Flood) {
 	COMMANDS :: 40
 	defer send_quit(f.path)
 	fd := connect_socket(f.path)
-	if fd == sk.NO_SOCKET do return
-	defer sk.socket_close(fd)
+	if fd == gler.NO_SOCKET do return
+	defer gler.socket_close(fd)
 	req := strings.repeat("click #inc\nmove 1 1\n", COMMANDS / 2, context.temp_allocator)
 	if !send_all(fd, req) do return
-	sk.socket_end(fd)
+	gler.socket_end(fd)
 	got := make([dynamic]u8, context.temp_allocator)
 	for {
 		buf: [64 * 1024]u8
@@ -1072,17 +1072,17 @@ control_deferred_commands_keep_the_turn_budget :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	path := fmt.tprintf("%s/app.sock", dir)
 	ui := counter_ui({control = path})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	f := Flood{path = path}
 	th := thread.create_and_start_with_poly_data(&f, run_click_flood)
-	count := sk.find(ui, "count")
+	count := gler.find(ui, "count")
 	n, most := 0, 0
-	for sk.wait(ui) {
+	for gler.wait(ui) {
 		most = max(most, ui.control.ran)
-		for ev in sk.poll(ui) {
-			msg := sk.action(ev, Msg) or_continue
+		for ev in gler.poll(ui) {
+			msg := gler.action(ev, Msg) or_continue
 			if msg == .Inc do n += 1
-			sk.set_text(ui, count, fmt.tprint(n))
+			gler.set_text(ui, count, fmt.tprint(n))
 		}
 	}
 	thread.join(th)
@@ -1096,14 +1096,14 @@ control_deferred_commands_keep_the_turn_budget :: proc(t: ^testing.T) {
 // takes that much at most, and a screenshot of the largest still works.
 @(test)
 size_is_bounded :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "size.txt", commands = "size 100000 100000\n"})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col())
-	for sk.wait(ui) do clear(&ui.batch)
-	testing.expect_value(t, sk.run_failure(ui), "size.txt:1: size 100000 100000: at most 16384 px a side")
-	sk.set_window_size(ui, {1e9, 3})
-	testing.expect_value(t, sk.window_size(ui), [2]f32{sk.MAX_WINDOW_SIDE, 3})
-	data, ok := sk.screenshot_png(ui, {}, context.temp_allocator)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "size.txt", commands = "size 100000 100000\n"})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col())
+	for gler.wait(ui) do clear(&ui.batch)
+	testing.expect_value(t, gler.run_failure(ui), "size.txt:1: size 100000 100000: at most 16384 px a side")
+	gler.set_window_size(ui, {1e9, 3})
+	testing.expect_value(t, gler.window_size(ui), [2]f32{gler.MAX_WINDOW_SIDE, 3})
+	data, ok := gler.screenshot_png(ui, {}, context.temp_allocator)
 	testing.expect(t, ok && len(data) > 0)
 }
 
@@ -1116,7 +1116,7 @@ Pointer_Msg :: enum {Go}
 @(test)
 commands_drive_pointer_buttons_drops_and_the_clipboard :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	dir := fmt.tprintf("%s/skald-cmd-drop-%d", tmp, os.get_pid())
+	dir := fmt.tprintf("%s/gler-cmd-drop-%d", tmp, os.get_pid())
 	_ = os.make_directory(dir)
 	defer os.remove_all(dir)
 	file := fmt.tprintf("%s/notes.txt", dir)
@@ -1138,21 +1138,21 @@ fill #pw secret
 expect #pw "••••••"
 fill #ro x
 `, file)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ptr.txt", commands = commands})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "p.css", `#vol { width: 200px; height: 30px; flex-shrink: 0 }`)
-	sk.mount(ui, sk.col(children = {
-		sk.button("Go", Pointer_Msg.Go, id = "go"),
-		sk.slider(0, id = "vol"),
-		sk.input(id = "name"),
-		sk.input(id = "pw", password = true),
-		sk.input("fixed", id = "ro", read_only = true),
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ptr.txt", commands = commands})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "p.css", `#vol { width: 200px; height: 30px; flex-shrink: 0 }`)
+	gler.mount(ui, gler.col(children = {
+		gler.button("Go", Pointer_Msg.Go, id = "go"),
+		gler.slider(0, id = "vol"),
+		gler.input(id = "name"),
+		gler.input(id = "pw", password = true),
+		gler.input("fixed", id = "ro", read_only = true),
 	}))
 	menus, actions, doubles, aux, drops := 0, 0, 0, 0, 0
-	mods: sk.Mods
+	mods: gler.Mods
 	dropped: string
-	for sk.wait(ui) {
-		for ev in sk.poll(ui) {
+	for gler.wait(ui) {
+		for ev in gler.poll(ui) {
 			#partial switch ev.kind {
 			case .Context_Menu: menus += 1
 			case .Action:
@@ -1164,31 +1164,31 @@ fill #ro x
 				drops += 1
 				if len(ev.files) == 0 do testing.expect_value(t, ev.text, "hi")
 				if len(ev.files) == 1 {
-					data, _ := sk.read_file(ev.files[0], context.temp_allocator)
+					data, _ := gler.read_file(ev.files[0], context.temp_allocator)
 					dropped = strings.clone(string(data), context.temp_allocator)
 				}
 			}
 		}
 	}
-	testing.expect_value(t, sk.run_failure(ui), "ptr.txt:16: fill #ro x: #ro is read-only")
+	testing.expect_value(t, gler.run_failure(ui), "ptr.txt:16: fill #ro x: #ro is read-only")
 	testing.expect_value(t, menus, 1)
 	testing.expect_value(t, actions, 3) // the modifier click, the double click's two
-	testing.expect_value(t, mods, sk.Mods{.Ctrl, .Shift})
+	testing.expect_value(t, mods, gler.Mods{.Ctrl, .Shift})
 	testing.expect_value(t, doubles, 1)
 	testing.expect_value(t, aux, 1)
 	testing.expect_value(t, drops, 2) // the file, the text on a button
 	testing.expect_value(t, dropped, "12345")
-	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "vol")), 100)
-	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")
+	testing.expect_value(t, gler.slider_value(ui, gler.find(ui, "vol")), 100)
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "pw")), "secret")
 }
 
 // Sends `requests` over the control socket to an app built by `build` and
 // returns the replies (temp allocated); the app quits after the last.
 @(private = "file")
-ask :: proc(name: string, build: proc(ui: ^sk.UI), requests: []string) -> []string {
-	path := tmp_path("skald-test-%d-%s.sock", os.get_pid(), name)
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
-	defer sk.destroy(ui)
+ask :: proc(name: string, build: proc(ui: ^gler.UI), requests: []string) -> []string {
+	path := tmp_path("gler-test-%d-%s.sock", os.get_pid(), name)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
+	defer gler.destroy(ui)
 	build(ui)
 	all := make([dynamic]string, context.temp_allocator)
 	append(&all, ..requests)
@@ -1199,7 +1199,7 @@ ask :: proc(name: string, build: proc(ui: ^sk.UI), requests: []string) -> []stri
 		delete(client.replies)
 	}
 	th := thread.create_and_start_with_poly_data(&client, run_client)
-	for sk.wait(ui) do _ = sk.poll(ui)
+	for gler.wait(ui) do _ = gler.poll(ui)
 	thread.join(th)
 	thread.destroy(th)
 	out := make([]string, len(client.replies), context.temp_allocator)
@@ -1208,16 +1208,16 @@ ask :: proc(name: string, build: proc(ui: ^sk.UI), requests: []string) -> []stri
 }
 
 @(private = "file")
-agent_ui :: proc(ui: ^sk.UI) {
-	sk.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: flex-start; gap: 6px; padding: 8px } #tiny { width: 10px; height: 10px; padding: 0; flex-shrink: 0 } #in { width: 160px }`)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.button("", Msg.Inc, id = "tiny"),
-		sk.button("Off", Msg.Dec, id = "off", disabled = true),
-		sk.text("one", class = "item"),
-		sk.text("two", class = "item"),
-		sk.text("three", class = "item"),
-		sk.input("héllo wörld", id = "in"),
-		sk.text("some text here", id = "para"),
+agent_ui :: proc(ui: ^gler.UI) {
+	gler.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: flex-start; gap: 6px; padding: 8px } #tiny { width: 10px; height: 10px; padding: 0; flex-shrink: 0 } #in { width: 160px }`)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.button("", Msg.Inc, id = "tiny"),
+		gler.button("Off", Msg.Dec, id = "off", disabled = true),
+		gler.text("one", class = "item"),
+		gler.text("two", class = "item"),
+		gler.text("three", class = "item"),
+		gler.input("héllo wörld", id = "in"),
+		gler.text("some text here", id = "para"),
 	}))
 }
 
@@ -1389,30 +1389,30 @@ expect #ed "all new"
 key shift+home
 tree
 `
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ed.txt", commands = commands})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "e.css", `.b { font-weight: 700 }`)
-	sk.mount(ui, sk.col(children = {sk.para(id = "ed", editable = true, children = {sk.span("plain "), sk.span("bold", class = "b")})}))
-	for sk.wait(ui) do sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
-	p := sk.find(ui, "ed")
-	spans := sk.rich_spans(ui, p)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ed.txt", commands = commands})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "e.css", `.b { font-weight: 700 }`)
+	gler.mount(ui, gler.col(children = {gler.para(id = "ed", editable = true, children = {gler.span("plain "), gler.span("bold", class = "b")})}))
+	for gler.wait(ui) do gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
+	p := gler.find(ui, "ed")
+	spans := gler.rich_spans(ui, p)
 	testing.expect(t, len(spans) == 1 && spans[0].text == "all new" && spans[0].class == "", "fill makes it plain")
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `text #ed "all new" focus selection=0-7`), "the tree shows its text and selection:\n%s", tree)
 }
 
 // A command without its words says what it wants, whatever it is.
 @(test)
 bare_commands_are_answered :: proc(t: ^testing.T) {
-	help := sk.COMMANDS_HELP
+	help := gler.COMMANDS_HELP
 	for line in strings.split_lines_iterator(&help) {
 		word := strings.trim_space(line)
 		if end := strings.index_byte(word, ' '); end > 0 do word = word[:end]
 		if word == "" || word == "wait" do continue // (which waits)
-		ui := sk.create({quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = word})
-		defer sk.destroy(ui)
-		for sk.wait(ui) do _ = sk.poll(ui)
-		if word == "window" do testing.expect(t, strings.contains(sk.run_failure(ui), "usage: window"))
+		ui := gler.create({quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = word})
+		defer gler.destroy(ui)
+		for gler.wait(ui) do _ = gler.poll(ui)
+		if word == "window" do testing.expect(t, strings.contains(gler.run_failure(ui), "usage: window"))
 	}
 }

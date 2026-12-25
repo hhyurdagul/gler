@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
-// Incremental layout (skald/layout.odin) lays out only what a change can
+// Incremental layout (gler/layout.odin) lays out only what a change can
 // reach. Under CHECKED, as in these tests, every incremental layout is
 // compared with a whole one node by node (rects, boxes, ink, sizes, scroll,
 // lines) and panics on the first difference. These tests drive random
@@ -92,47 +92,47 @@ Msg :: enum {
 
 // A paragraph of 1 to 4 spans of random words (a link now and then).
 @(private = "file")
-span_para :: proc(r: ^Rng, class := "") -> sk.Desc {
-	kids := make([]sk.Desc, 1 + next(r, 4), context.temp_allocator)
+span_para :: proc(r: ^Rng, class := "") -> gler.Desc {
+	kids := make([]gler.Desc, 1 + next(r, 4), context.temp_allocator)
 	for &k in kids do k = random_span(r)
-	return sk.para(class = class, children = kids)
+	return gler.para(class = class, children = kids)
 }
 
 @(private = "file")
-random_span :: proc(r: ^Rng) -> sk.Desc {
+random_span :: proc(r: ^Rng) -> gler.Desc {
 	w := words(r, 1 + next(r, 5))
 	switch next(r, 4) {
-	case 0: return sk.link(w, Msg.Go)
-	case 1: return sk.span(w, class = CLASSES[next(r, len(CLASSES))])
+	case 0: return gler.link(w, Msg.Go)
+	case 1: return gler.span(w, class = CLASSES[next(r, len(CLASSES))])
 	}
-	return sk.span(strings.concatenate({w, " "}, context.temp_allocator))
+	return gler.span(strings.concatenate({w, " "}, context.temp_allocator))
 }
 
 @(private = "file")
-initial :: proc(r: ^Rng) -> sk.Desc {
-	cells := make([]sk.Desc, 6, context.temp_allocator)
-	for &c in cells do c = sk.text(words(r, 1 + next(r, 6)))
-	paras := make([]sk.Desc, 10, context.temp_allocator)
-	for &p, k in paras do p = span_para(r) if k % 3 == 1 else sk.text(words(r, 4 + next(r, 30)))
-	items := make([]sk.Desc, 8, context.temp_allocator)
-	for &it, k in items do it = sk.row(class = "w1" if k % 2 == 0 else "", children = {sk.text(words(r, 2)), sk.button("+", Msg.Go)})
-	return sk.col(id = "page", children = {
-		sk.row(children = {sk.text(words(r, 3)), sk.input(words(r, 2)), sk.button("Go", Msg.Go), sk.text("0", class = "grow")}),
-		sk.col(class = "grid", children = cells),
-		sk.col(class = "scroll", children = paras),
-		sk.row(class = "wrap", children = items),
-		sk.col(class = "abs", children = {sk.text(words(r, 4))}),
-		sk.textarea(long_text(r), class = "h1"),
-		sk.list(30, 18, class = "scroll"),
-		sk.col(children = {sk.text(words(r, 8), class = "clamp"), span_para(r, "clamp"), sk.row(children = {sk.text(words(r, 5)), span_para(r)})}),
+initial :: proc(r: ^Rng) -> gler.Desc {
+	cells := make([]gler.Desc, 6, context.temp_allocator)
+	for &c in cells do c = gler.text(words(r, 1 + next(r, 6)))
+	paras := make([]gler.Desc, 10, context.temp_allocator)
+	for &p, k in paras do p = span_para(r) if k % 3 == 1 else gler.text(words(r, 4 + next(r, 30)))
+	items := make([]gler.Desc, 8, context.temp_allocator)
+	for &it, k in items do it = gler.row(class = "w1" if k % 2 == 0 else "", children = {gler.text(words(r, 2)), gler.button("+", Msg.Go)})
+	return gler.col(id = "page", children = {
+		gler.row(children = {gler.text(words(r, 3)), gler.input(words(r, 2)), gler.button("Go", Msg.Go), gler.text("0", class = "grow")}),
+		gler.col(class = "grid", children = cells),
+		gler.col(class = "scroll", children = paras),
+		gler.row(class = "wrap", children = items),
+		gler.col(class = "abs", children = {gler.text(words(r, 4))}),
+		gler.textarea(long_text(r), class = "h1"),
+		gler.list(30, 18, class = "scroll"),
+		gler.col(children = {gler.text(words(r, 8), class = "clamp"), span_para(r, "clamp"), gler.row(children = {gler.text(words(r, 5)), span_para(r)})}),
 	})
 }
 
 // Every node below `n` (the list's rows left out: the list builds them).
 @(private = "file")
-collect :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Node) {
-	if sk.node_kind(ui, n) == .List do return
-	for c in sk.children(ui, n) {
+collect :: proc(ui: ^gler.UI, n: gler.Node, out: ^[dynamic]gler.Node) {
+	if gler.node_kind(ui, n) == .List do return
+	for c in gler.children(ui, n) {
 		append(out, c)
 		collect(ui, c, out)
 	}
@@ -140,42 +140,42 @@ collect :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Node) {
 
 // One random change.
 @(private = "file")
-change :: proc(ui: ^sk.UI, r: ^Rng) {
-	nodes := make([dynamic]sk.Node, context.temp_allocator)
-	collect(ui, sk.root(ui), &nodes)
+change :: proc(ui: ^gler.UI, r: ^Rng) {
+	nodes := make([dynamic]gler.Node, context.temp_allocator)
+	collect(ui, gler.root(ui), &nodes)
 	if len(nodes) == 0 do return
 	n := nodes[next(r, len(nodes))]
-	kind := sk.node_kind(ui, n)
+	kind := gler.node_kind(ui, n)
 	switch next(r, 11) {
 	case 0, 1:
-		if kind == .Text || kind == .Button || kind == .Span || kind == .Link do sk.set_text(ui, n, words(r, 1 + next(r, 12)))
+		if kind == .Text || kind == .Button || kind == .Span || kind == .Link do gler.set_text(ui, n, words(r, 1 + next(r, 12)))
 	case 2, 3:
 		c := CLASSES[next(r, len(CLASSES))]
-		sk.set_class(ui, n, c, !sk.has_class(ui, n, c))
+		gler.set_class(ui, n, c, !gler.has_class(ui, n, c))
 	case 4:
 		if kind == .Col || kind == .Row {
-			d: sk.Desc
+			d: gler.Desc
 			switch next(r, 4) {
-			case 0: d = sk.text(words(r, 1 + next(r, 10)))
-			case 1: d = sk.row(children = {sk.text(words(r, 2)), sk.text(words(r, 1))})
-			case 2: d = sk.col(class = CLASSES[next(r, len(CLASSES))], children = {sk.text(words(r, 3))})
+			case 0: d = gler.text(words(r, 1 + next(r, 10)))
+			case 1: d = gler.row(children = {gler.text(words(r, 2)), gler.text(words(r, 1))})
+			case 2: d = gler.col(class = CLASSES[next(r, len(CLASSES))], children = {gler.text(words(r, 3))})
 			case 3: d = span_para(r)
 			}
-			sk.add(ui, n, d)
+			gler.add(ui, n, d)
 		} else if kind == .Text {
-			sk.add(ui, n, random_span(r)) // a text gains a span after its own text
+			gler.add(ui, n, random_span(r)) // a text gains a span after its own text
 		}
 	case 5:
-		if len(nodes) > 12 do sk.remove(ui, n)
+		if len(nodes) > 12 do gler.remove(ui, n)
 	case 6:
-		sk.set_window_size(ui, {f32(300 + next(r, 500)), f32(200 + next(r, 400))})
+		gler.set_window_size(ui, {f32(300 + next(r, 500)), f32(200 + next(r, 400))})
 	case 7:
-		sk.scroll_to(ui, n, {f32(next(r, 200)), f32(next(r, 400))})
+		gler.scroll_to(ui, n, {f32(next(r, 200)), f32(next(r, 400))})
 	case 8:
 		// An edit inside a long text: a few words in, a paragraph break, or
 		// a cut, at the start, the end or between.
-		for m in nodes do if sk.node_kind(ui, m) == .Textarea {
-			old := sk.get_text(ui, m)
+		for m in nodes do if gler.node_kind(ui, m) == .Textarea {
+			old := gler.get_text(ui, m)
 			at := next(r, len(old) + 1)
 			if next(r, 3) == 0 do at = 0 if next(r, 2) == 0 else len(old)
 			for at > 0 && at < len(old) && old[at] & 0xC0 == 0x80 do at -= 1
@@ -186,19 +186,19 @@ change :: proc(ui: ^sk.UI, r: ^Rng) {
 			case 1: ins = "\n"
 			case 2: cut = min(next(r, 40), len(old) - at)
 			}
-			sk.set_text(ui, m, strings.concatenate({old[:at], ins, old[at + cut:]}, context.temp_allocator))
+			gler.set_text(ui, m, strings.concatenate({old[:at], ins, old[at + cut:]}, context.temp_allocator))
 			break
 		}
 	case 9:
-		for m in nodes do if sk.node_kind(ui, m) == .Input || sk.node_kind(ui, m) == .Textarea {
+		for m in nodes do if gler.node_kind(ui, m) == .Input || gler.node_kind(ui, m) == .Textarea {
 			if next(r, 2) == 0 do continue
-			sk.focus(ui, m)
-			sk.text_input(ui, words(r, 1))
+			gler.focus(ui, m)
+			gler.text_input(ui, words(r, 1))
 			break
 		}
 	case 10:
-		for m in nodes do if sk.node_kind(ui, m) == .List {
-			sk.set_list_count(ui, m, next(r, 60))
+		for m in nodes do if gler.node_kind(ui, m) == .List {
+			gler.set_list_count(ui, m, next(r, 60))
 			break
 		}
 	}
@@ -206,59 +206,59 @@ change :: proc(ui: ^sk.UI, r: ^Rng) {
 
 // What node `n` has become, as a Desc to build afresh.
 @(private = "file")
-describe :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
+describe :: proc(ui: ^gler.UI, n: gler.Node) -> gler.Desc {
 	b := strings.builder_make(context.temp_allocator)
-	for c in CLASSES do if sk.has_class(ui, n, c) {
+	for c in CLASSES do if gler.has_class(ui, n, c) {
 		if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
 		strings.write_string(&b, c)
 	}
 	class := strings.to_string(b)
-	text := sk.get_text(ui, n)
-	id := sk.node_id(ui, n)
-	#partial switch sk.node_kind(ui, n) {
+	text := gler.get_text(ui, n)
+	id := gler.node_id(ui, n)
+	#partial switch gler.node_kind(ui, n) {
 	case .Text:
 		// Its spans after its own text.
-		d := sk.text(text, id = id, class = class)
-		kids := sk.children(ui, n)
-		d.children = make([]sk.Desc, len(kids), context.temp_allocator)
+		d := gler.text(text, id = id, class = class)
+		kids := gler.children(ui, n)
+		d.children = make([]gler.Desc, len(kids), context.temp_allocator)
 		for c, k in kids do d.children[k] = describe(ui, c)
 		return d
-	case .Span:     return sk.span(text, id = id, class = class)
-	case .Link:     return sk.link(text, Msg.Go, id = id, class = class)
-	case .Button:   return sk.button(text, Msg.Go, id = id, class = class)
-	case .Input:    return sk.input(text, id = id, class = class)
-	case .Textarea: return sk.textarea(text, id = id, class = class)
-	case .List:     return sk.list(sk.list_count(ui, n), 18, id = id, class = class)
+	case .Span:     return gler.span(text, id = id, class = class)
+	case .Link:     return gler.link(text, Msg.Go, id = id, class = class)
+	case .Button:   return gler.button(text, Msg.Go, id = id, class = class)
+	case .Input:    return gler.input(text, id = id, class = class)
+	case .Textarea: return gler.textarea(text, id = id, class = class)
+	case .List:     return gler.list(gler.list_count(ui, n), 18, id = id, class = class)
 	}
-	kids := sk.children(ui, n)
-	descs := make([]sk.Desc, len(kids), context.temp_allocator)
+	kids := gler.children(ui, n)
+	descs := make([]gler.Desc, len(kids), context.temp_allocator)
 	for c, k in kids do descs[k] = describe(ui, c)
-	if sk.node_kind(ui, n) == .Row do return sk.row(id = id, class = class, children = descs)
-	return sk.col(id = id, class = class, children = descs)
+	if gler.node_kind(ui, n) == .Row do return gler.row(id = id, class = class, children = descs)
+	return gler.col(id = id, class = class, children = descs)
 }
 
 // The rects of `n`'s subtree in tree order (a list's rows left out).
 @(private = "file")
-rects :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Rect) {
-	append(out, sk.rect(ui, n))
-	if sk.node_kind(ui, n) == .List do return
-	for c in sk.children(ui, n) do rects(ui, c, out)
+rects :: proc(ui: ^gler.UI, n: gler.Node, out: ^[dynamic]gler.Rect) {
+	append(out, gler.rect(ui, n))
+	if gler.node_kind(ui, n) == .List do return
+	for c in gler.children(ui, n) do rects(ui, c, out)
 }
 
 @(private = "file")
-scrolls :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic][2]f32) {
-	append(out, sk.scroll_offset(ui, n))
-	if sk.node_kind(ui, n) == .List do return
-	for c in sk.children(ui, n) do scrolls(ui, c, out)
+scrolls :: proc(ui: ^gler.UI, n: gler.Node, out: ^[dynamic][2]f32) {
+	append(out, gler.scroll_offset(ui, n))
+	if gler.node_kind(ui, n) == .List do return
+	for c in gler.children(ui, n) do scrolls(ui, c, out)
 }
 
 @(private = "file")
-apply_scrolls :: proc(ui: ^sk.UI, n: sk.Node, offsets: [][2]f32, next: ^int) {
+apply_scrolls :: proc(ui: ^gler.UI, n: gler.Node, offsets: [][2]f32, next: ^int) {
 	o := offsets[next^]
 	next^ += 1
-	if o != {} do sk.scroll_to(ui, n, o)
-	if sk.node_kind(ui, n) == .List do return
-	for c in sk.children(ui, n) do apply_scrolls(ui, c, offsets, next)
+	if o != {} do gler.scroll_to(ui, n, o)
+	if gler.node_kind(ui, n) == .List do return
+	for c in gler.children(ui, n) do apply_scrolls(ui, c, offsets, next)
 }
 
 // More sequences: -define:INCREMENTAL_SEEDS=N.
@@ -270,27 +270,27 @@ incremental_layout_matches_whole :: proc(t: ^testing.T) {
 	for seed in 0 ..< INCREMENTAL_SEEDS {
 		r := Rng{u64(seed) * 7919 + 1}
 		ui := new_ui(CSS, {640, 480})
-		sk.mount(ui, initial(&r))
-		sk.update(ui)
+		gler.mount(ui, initial(&r))
+		gler.update(ui)
 		for _ in 0 ..< 60 {
 			for _ in 0 ..= next(&r, 2) do change(ui, &r)
-			sk.update(ui) // CHECKED: compared with a whole layout here
+			gler.update(ui) // CHECKED: compared with a whole layout here
 		}
 		// A fresh UI built from what the tree has become lays out the same.
-		fresh := new_ui(CSS, {int(sk.window_size(ui).x), int(sk.window_size(ui).y)})
-		sk.set_window_size(fresh, sk.window_size(ui))
-		page := sk.children(ui, sk.root(ui))
-		for p in page do sk.mount(fresh, describe(ui, p))
-		sk.update(fresh)
+		fresh := new_ui(CSS, {int(gler.window_size(ui).x), int(gler.window_size(ui).y)})
+		gler.set_window_size(fresh, gler.window_size(ui))
+		page := gler.children(ui, gler.root(ui))
+		for p in page do gler.mount(fresh, describe(ui, p))
+		gler.update(fresh)
 		offsets := make([dynamic][2]f32, context.temp_allocator)
-		scrolls(ui, sk.root(ui), &offsets)
+		scrolls(ui, gler.root(ui), &offsets)
 		at := 0
-		apply_scrolls(fresh, sk.root(fresh), offsets[:], &at)
-		sk.update(fresh)
-		got := make([dynamic]sk.Rect, context.temp_allocator)
-		want := make([dynamic]sk.Rect, context.temp_allocator)
-		rects(ui, sk.root(ui), &got)
-		rects(fresh, sk.root(fresh), &want)
+		apply_scrolls(fresh, gler.root(fresh), offsets[:], &at)
+		gler.update(fresh)
+		got := make([dynamic]gler.Rect, context.temp_allocator)
+		want := make([dynamic]gler.Rect, context.temp_allocator)
+		rects(ui, gler.root(ui), &got)
+		rects(fresh, gler.root(fresh), &want)
 		testing.expectf(t, len(got) == len(want), "seed %d: %d nodes, a fresh UI %d", seed, len(got), len(want))
 		for k in 0 ..< min(len(got), len(want)) {
 			if got[k] != want[k] {
@@ -298,8 +298,8 @@ incremental_layout_matches_whole :: proc(t: ^testing.T) {
 				break
 			}
 		}
-		sk.destroy(fresh)
-		sk.destroy(ui)
+		gler.destroy(fresh)
+		gler.destroy(ui)
 		free_all(context.temp_allocator)
 	}
 }
@@ -312,26 +312,26 @@ incremental_layout_matches_whole :: proc(t: ^testing.T) {
 incremental_layout_layer_leaves_parent_ink :: proc(t: ^testing.T) {
 	css := `#page { height: 100px } #tall { height: 900px; flex-shrink: 0 } .rel { position: relative } .blend { mix-blend-mode: multiply }`
 	ui := new_ui(css, {300, 200})
-	defer sk.destroy(ui)
-	tree :: proc(class: string) -> sk.Desc {
-		return sk.col(id = "page", children = {sk.col(id = "tall", class = class, children = {sk.text("x")})})
+	defer gler.destroy(ui)
+	tree :: proc(class: string) -> gler.Desc {
+		return gler.col(id = "page", children = {gler.col(id = "tall", class = class, children = {gler.text("x")})})
 	}
-	sk.mount(ui, tree(""))
-	sk.update(ui)
-	tall := sk.find(ui, "tall")
+	gler.mount(ui, tree(""))
+	gler.update(ui)
+	tall := gler.find(ui, "tall")
 	for class in ([]string{"rel", "blend"}) {
 		for on in ([]bool{true, false}) {
-			sk.set_class(ui, tall, class, on)
-			sk.update(ui) // CHECKED: compared with a whole layout here
+			gler.set_class(ui, tall, class, on)
+			gler.update(ui) // CHECKED: compared with a whole layout here
 			fresh := new_ui(css, {300, 200})
-			sk.mount(fresh, tree(class if on else ""))
-			sk.update(fresh)
+			gler.mount(fresh, tree(class if on else ""))
+			gler.update(fresh)
 			for id in ([]string{"page", "tall"}) {
-				got, want := ui.nodes[sk.find(ui, id).index].ink, fresh.nodes[sk.find(fresh, id).index].ink
+				got, want := ui.nodes[gler.find(ui, id).index].ink, fresh.nodes[gler.find(fresh, id).index].ink
 				testing.expectf(t, got == want, "#%s with .%s %v: ink %v, a fresh UI's %v", id, class, on, got, want)
 			}
-			testing.expectf(t, ui.nodes[sk.root(ui).index].ink == fresh.nodes[sk.root(fresh).index].ink, "window with .%s %v: ink %v, a fresh UI's %v", class, on, ui.nodes[sk.root(ui).index].ink, fresh.nodes[sk.root(fresh).index].ink)
-			sk.destroy(fresh)
+			testing.expectf(t, ui.nodes[gler.root(ui).index].ink == fresh.nodes[gler.root(fresh).index].ink, "window with .%s %v: ink %v, a fresh UI's %v", class, on, ui.nodes[gler.root(ui).index].ink, fresh.nodes[gler.root(fresh).index].ink)
+			gler.destroy(fresh)
 		}
 	}
 }

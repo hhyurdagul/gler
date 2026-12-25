@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 @(require) import "core:log"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // The platform contract's GPU recovery (present.odin, window_gpu_recover):
 // a device taken away between frames (a GPU reset, a driver update) is found
@@ -37,41 +37,41 @@ quarters_png :: proc() -> []byte {
 @(test)
 platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 	ui := new_ui(LOSS_CSS, {240, 120})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "quarters", quarters_png()), "")
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("Lost and found", id = "label"),
-		sk.col(id = "box"),
-		sk.image("quarters", id = "pic"),
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "quarters", quarters_png()), "")
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("Lost and found", id = "label"),
+		gler.col(id = "box"),
+		gler.image("quarters", id = "pic"),
 	}))
-	box := sk.find(ui, "box")
-	s: sk.Gpu_Session
-	defer sk.end_gpu_session(&s)
+	box := gler.find(ui, "box")
+	s: gler.Gpu_Session
+	defer gler.end_gpu_session(&s)
 	if _, ok := gpu_matches_cpu(t, ui, "first frame", s = &s); !ok do return
 
 	// Only the box changes, so a frame drawn over the one before draws only
 	// it: after the loss the new device has no frame, glyphs or image yet.
-	sk.set_class(ui, box, "on", true)
-	sk.lose_gpu_device(&s)
+	gler.set_class(ui, box, "on", true)
+	gler.lose_gpu_device(&s)
 	gpu_matches_cpu(t, ui, "frame after the loss", s = &s)
 	testing.expect_value(t, s.losses, 1)
 
 	// The new device goes on as the old one did: partial frames over it.
-	sk.set_class(ui, box, "on", false)
+	gler.set_class(ui, box, "on", false)
 	gpu_matches_cpu(t, ui, "frame after that", s = &s)
 	testing.expect_value(t, s.losses, 1)
 
 	// Lost again: started again again.
-	sk.set_class(ui, box, "on", true)
-	sk.lose_gpu_device(&s)
+	gler.set_class(ui, box, "on", true)
+	gler.lose_gpu_device(&s)
 	gpu_matches_cpu(t, ui, "frame after the second loss", s = &s)
 	testing.expect_value(t, s.losses, 2)
 
 	// Lost when the encoded frame is submitted: found there (the library
 	// reports it instead of aborting) and started again too.
-	when sk.SKALD_WGPU_REPORTS_LOSS {
-		sk.set_class(ui, box, "on", false)
-		sk.lose_gpu_device(&s, at_submit = true)
+	when gler.GLER_WGPU_REPORTS_LOSS {
+		gler.set_class(ui, box, "on", false)
+		gler.lose_gpu_device(&s, at_submit = true)
 		gpu_matches_cpu(t, ui, "frame after a loss at the submit", s = &s)
 		testing.expect_value(t, s.losses, 3)
 	} else {
@@ -85,11 +85,11 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 @(test)
 gpu_atlas_shrinks_after_a_reset :: proc(t: ^testing.T) {
 	ui := new_ui(`#t { font-size: 160px } #t.small { font-size: 12px }`, {1200, 900})
-	defer sk.destroy(ui)
-	text := sk.mount(ui, sk.text("ABCDEFG HIJKLMN OPQRSTU VWXYZab cdefghi jklmnop qrstuvw xyz0123 456789", id = "t"))
-	s: sk.Gpu_Session
-	defer sk.end_gpu_session(&s)
-	c, ok := sk.render_gpu(ui, session = &s)
+	defer gler.destroy(ui)
+	text := gler.mount(ui, gler.text("ABCDEFG HIJKLMN OPQRSTU VWXYZab cdefghi jklmnop qrstuvw xyz0123 456789", id = "t"))
+	s: gler.Gpu_Session
+	defer gler.end_gpu_session(&s)
+	c, ok := gler.render_gpu(ui, session = &s)
 	raster.destroy_canvas(&c)
 	if !ok {
 		no_gpu(t, "gpu_atlas_shrinks_after_a_reset")
@@ -97,9 +97,9 @@ gpu_atlas_shrinks_after_a_reset :: proc(t: ^testing.T) {
 	}
 	big := s.gpu.atlas_texture.rows
 	testing.expectf(t, big >= 512, "big glyphs take %d rows", big)
-	sk.set_class(ui, text, "small", true)
+	gler.set_class(ui, text, "small", true)
 	ui.fonts.atlas_epoch += 1 // as when the glyph cache frees masks
-	c, ok = sk.render_gpu(ui, session = &s)
+	c, ok = gler.render_gpu(ui, session = &s)
 	raster.destroy_canvas(&c)
 	testing.expect(t, ok)
 	testing.expectf(t, s.gpu.atlas_texture.rows < big / 2, "after the reset the atlas keeps %d rows (it had %d)", s.gpu.atlas_texture.rows, big)

@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // clip-path shapes and mask layers against Chromium 158: pixels away from
 // anti-aliased edges, and hit testing (clip-path clips the pointer, masks do
@@ -66,36 +66,36 @@ MASK_CSS :: `
 `
 
 @(private = "file")
-mask_scene :: proc() -> ^sk.UI {
+mask_scene :: proc() -> ^gler.UI {
 	ui := new_ui(MASK_CSS, {720, 460})
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "m0", class = "cell", children = {sk.col(id = "b0", class = "box", children = {sk.col(id = "k0", class = "kid")})}),
-		sk.col(id = "m1", class = "cell", children = {sk.col(id = "b1", class = "box", children = {sk.col(id = "k1", class = "kid")})}),
-		sk.col(id = "m2", class = "cell", children = {sk.col(id = "b2", class = "box", children = {sk.col(id = "k2", class = "kid")})}),
-		sk.col(id = "m3", class = "cell", children = {sk.col(id = "b3", class = "box", children = {sk.col(id = "k3", class = "kid")})}),
-		sk.col(id = "m4", class = "cell", children = {sk.col(id = "b4", class = "box", children = {sk.col(id = "k4", class = "kid")})}),
-		sk.col(id = "m5", class = "cell", children = {sk.col(id = "b5", class = "box", children = {sk.col(id = "k5", class = "kid")})}),
-		sk.col(id = "m6", class = "cell", children = {sk.col(id = "b6", class = "box", children = {sk.col(id = "k6", class = "kid")})}),
-		sk.col(id = "m7", class = "cell", children = {sk.col(id = "b7", class = "box", children = {sk.col(id = "k7", class = "kid")})}),
-		sk.col(id = "m8", class = "cell", children = {sk.col(id = "b8", class = "box", children = {sk.col(id = "k8", class = "kid")})}),
-		sk.col(id = "m9", class = "cell", children = {sk.col(id = "b9", class = "box", children = {sk.col(id = "k9", class = "kid")})}),
-		sk.col(id = "m10", class = "cell", children = {sk.col(id = "b10", class = "box", children = {sk.col(id = "k10", class = "kid")})}),
-		sk.col(id = "m11", class = "cell", children = {sk.col(id = "b11", class = "box", children = {sk.col(id = "k11", class = "kid")})}),
-		sk.col(id = "m12", class = "cell", children = {sk.col(id = "b12", class = "box", children = {sk.col(id = "k12", class = "kid")})}),
-		sk.col(id = "m13", class = "cell", children = {sk.col(id = "b13", class = "box", children = {sk.col(id = "k13", class = "kid")})}),
-		sk.col(id = "m14", class = "cell", children = {sk.col(id = "b14", class = "box", children = {sk.col(id = "k14", class = "kid")})}),
-		sk.col(id = "m15", class = "cell", children = {sk.col(id = "b15", class = "box", children = {sk.col(id = "k15", class = "kid")})}),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "m0", class = "cell", children = {gler.col(id = "b0", class = "box", children = {gler.col(id = "k0", class = "kid")})}),
+		gler.col(id = "m1", class = "cell", children = {gler.col(id = "b1", class = "box", children = {gler.col(id = "k1", class = "kid")})}),
+		gler.col(id = "m2", class = "cell", children = {gler.col(id = "b2", class = "box", children = {gler.col(id = "k2", class = "kid")})}),
+		gler.col(id = "m3", class = "cell", children = {gler.col(id = "b3", class = "box", children = {gler.col(id = "k3", class = "kid")})}),
+		gler.col(id = "m4", class = "cell", children = {gler.col(id = "b4", class = "box", children = {gler.col(id = "k4", class = "kid")})}),
+		gler.col(id = "m5", class = "cell", children = {gler.col(id = "b5", class = "box", children = {gler.col(id = "k5", class = "kid")})}),
+		gler.col(id = "m6", class = "cell", children = {gler.col(id = "b6", class = "box", children = {gler.col(id = "k6", class = "kid")})}),
+		gler.col(id = "m7", class = "cell", children = {gler.col(id = "b7", class = "box", children = {gler.col(id = "k7", class = "kid")})}),
+		gler.col(id = "m8", class = "cell", children = {gler.col(id = "b8", class = "box", children = {gler.col(id = "k8", class = "kid")})}),
+		gler.col(id = "m9", class = "cell", children = {gler.col(id = "b9", class = "box", children = {gler.col(id = "k9", class = "kid")})}),
+		gler.col(id = "m10", class = "cell", children = {gler.col(id = "b10", class = "box", children = {gler.col(id = "k10", class = "kid")})}),
+		gler.col(id = "m11", class = "cell", children = {gler.col(id = "b11", class = "box", children = {gler.col(id = "k11", class = "kid")})}),
+		gler.col(id = "m12", class = "cell", children = {gler.col(id = "b12", class = "box", children = {gler.col(id = "k12", class = "kid")})}),
+		gler.col(id = "m13", class = "cell", children = {gler.col(id = "b13", class = "box", children = {gler.col(id = "k13", class = "kid")})}),
+		gler.col(id = "m14", class = "cell", children = {gler.col(id = "b14", class = "box", children = {gler.col(id = "k14", class = "kid")})}),
+		gler.col(id = "m15", class = "cell", children = {gler.col(id = "b15", class = "box", children = {gler.col(id = "k15", class = "kid")})}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	return ui
 }
 
 @(test)
 masks_match_chromium :: proc(t: ^testing.T) {
 	ui := mask_scene()
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	canvas := sk.render(ui)
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	Sample :: struct {
 		x, y: int,
@@ -186,7 +186,7 @@ masks_match_chromium :: proc(t: ^testing.T) {
 @(test)
 clip_path_clips_hits :: proc(t: ^testing.T) {
 	ui := mask_scene()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	Probe :: struct {
 		p:  [2]f32,
 		id: string,
@@ -246,8 +246,8 @@ clip_path_clips_hits :: proc(t: ^testing.T) {
 		{{605, 380}, "k15"},
 	}
 	for pr in probes {
-		n, ok := sk.node_at(ui, pr.p)
-		got := sk.node_id(ui, n) if ok else ""
+		n, ok := gler.node_at(ui, pr.p)
+		got := gler.node_id(ui, n) if ok else ""
 		testing.expectf(t, got == pr.id, "hit at %v: got %q, want %q", pr.p, got, pr.id)
 	}
 }
@@ -267,8 +267,8 @@ clip_path_and_mask_errors :: proc(t: ^testing.T) {
 	}
 	for decl in bad {
 		ui := new_ui(strings.concatenate({"#a { ", decl, " }"}, context.temp_allocator))
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: expected one error, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s: expected one error, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -287,9 +287,9 @@ clip_path_numbers_after_close_are_an_error :: proc(t: ^testing.T) {
 	}
 	for d in bad {
 		ui := new_ui(strings.concatenate({`#a { clip-path: path("`, d, `") }`}, context.temp_allocator))
-		errs := sk.style_errors(ui)
+		errs := gler.style_errors(ui)
 		testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, "number after 'Z'"), "%s: %v", d, errs)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	good := [?]string {
 		"M0 0 L10 0 L10 10 Z M5 5 L6 6 Z",
@@ -298,8 +298,8 @@ clip_path_numbers_after_close_are_an_error :: proc(t: ^testing.T) {
 	}
 	for d in good {
 		ui := new_ui(strings.concatenate({`#a { clip-path: path("`, d, `") }`}, context.temp_allocator))
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", d, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", d, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -313,16 +313,16 @@ mask_clip_path_icon_keeps_opacity :: proc(t: ^testing.T) {
 		.icon { width: 40px; height: 40px; flex-shrink: 0; background: #ff0000; opacity: 0.5; clip-path: polygon(0 0, 100% 0, 0 100%) }
 		.wide { width: 40px; height: 40px; flex-shrink: 0; background: #00ff00; border: 2px solid #0000ff; clip-path: polygon(0 0, 100% 0, 0 100%) }
 	`, {100, 120})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "icon", id = "a"), sk.col(class = "wide", id = "b")}))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(class = "icon", id = "a"), gler.col(class = "wide", id = "b")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	a := sk.rect(ui, sk.find(ui, "a"))
+	a := gler.rect(ui, gler.find(ui, "a"))
 	in_a := raster.pixel(&c, int(a.x + 5), int(a.y + 5))
 	testing.expectf(t, abs(int(in_a[0]) - 128) <= 2 && in_a[1] == 0 && in_a[2] == 0, "inside the shape: half red over black, got %v", in_a)
 	out_a := raster.pixel(&c, int(a.x + a.w - 5), int(a.y + a.h - 5))
 	testing.expect_value(t, out_a, [4]u8{0, 0, 0, 255})
-	b := sk.rect(ui, sk.find(ui, "b"))
+	b := gler.rect(ui, gler.find(ui, "b"))
 	testing.expect_value(t, raster.pixel(&c, int(b.x + 1), int(b.y + 10)), [4]u8{0, 0, 255, 255}) // its border, inside the shape
 	testing.expect_value(t, raster.pixel(&c, int(b.x + b.w - 5), int(b.y + b.h - 5)), [4]u8{0, 0, 0, 255})
 }
@@ -341,8 +341,8 @@ mask_shorthand_rejects_stitched_and_foreign_keywords :: proc(t: ^testing.T) {
 	}
 	for decl in bad {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	good := []string {
 		"mask: luminance linear-gradient(black, transparent) exclude no-clip",
@@ -352,8 +352,8 @@ mask_shorthand_rejects_stitched_and_foreign_keywords :: proc(t: ^testing.T) {
 	}
 	for decl in good {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -364,10 +364,10 @@ mask_shorthand_rejects_stitched_and_foreign_keywords :: proc(t: ^testing.T) {
 clip_path_closest_side_with_the_center_outside :: proc(t: ^testing.T) {
 	for shape in ([]string{"circle(closest-side at 50% -20px)", "ellipse(closest-side closest-side at -30px 50%)", "circle(farthest-side at 50% -20px)"}) {
 		ui := new_ui(fmt.tprintf("#a {{ width: 100px; height: 100px; background: #ff0000; clip-path: %s }}", shape), {200, 200})
-		sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-		sk.update(ui)
-		c := sk.render(ui)
-		r := sk.rect(ui, sk.find(ui, "a"))
+		gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+		gler.update(ui)
+		c := gler.render(ui)
+		r := gler.rect(ui, gler.find(ui, "a"))
 		lit := 0
 		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
 			if c.pixels[y * c.w + x][0] == 255 && c.pixels[y * c.w + x][1] == 0 do lit += 1
@@ -378,7 +378,7 @@ clip_path_closest_side_with_the_center_outside :: proc(t: ^testing.T) {
 			testing.expectf(t, lit == 0, "%s: %d red pixels show", shape, lit)
 		}
 		raster.destroy_canvas(&c)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -394,9 +394,9 @@ clip_path_overlapping_contours_have_no_seams :: proc(t: ^testing.T) {
 		#squares { width: 100px; height: 100px; background: #203080; clip-path: path('M10 10 H60 V60 H10 Z M35.5 35.5 H90 V90 H35.5 Z') }
 		#star { width: 100px; height: 100px; background: #203080; clip-path: polygon(nonzero, 50% 2%, 79% 90%, 3% 35%, 97% 35%, 21% 90%) }
 	`, {200, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "squares"), sk.col(id = "star")}))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "squares"), gler.col(id = "star")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	FILL :: [4]u8{0x20, 0x30, 0x80, 255}
 	// The squares' union, a px in from its outline.

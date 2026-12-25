@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // The cascade only tests a node against the rules that can match it, keeps
 // the parses of var() values, and restyles after a change only what that
@@ -190,47 +190,47 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false, cq := false) -> string {
 RADIO_OPTIONS := []string{"S", "M", "L"}
 
 @(private = "file")
-random_desc :: proc(r: ^Rng, id: ^int, depth: int, rich := false) -> sk.Desc {
+random_desc :: proc(r: ^Rng, id: ^int, depth: int, rich := false) -> gler.Desc {
 	id^ += 1
 	name := fmt.tprintf("n%d", id^)
 	class := strings.join([]string{pick(r, CLASSES), pick(r, CLASSES)}, " ", context.temp_allocator) if next(r, 2) == 0 else pick(r, CLASSES)
 	if depth < 3 && next(r, 3) > 0 {
-		children := make([]sk.Desc, 1 + next(r, 4), context.temp_allocator)
+		children := make([]gler.Desc, 1 + next(r, 4), context.temp_allocator)
 		for &c in children do c = random_desc(r, id, depth + 1, rich)
-		if rich && next(r, 8) == 0 do return sk.dialog(id = name, class = class, children = children)
-		return sk.col(id = name, class = class, children = children) if next(r, 2) == 0 else sk.row(id = name, class = class, children = children)
+		if rich && next(r, 8) == 0 do return gler.dialog(id = name, class = class, children = children)
+		return gler.col(id = name, class = class, children = children) if next(r, 2) == 0 else gler.row(id = name, class = class, children = children)
 	}
-	if rich && next(r, 5) == 0 do return sk.radio_group(RADIO_OPTIONS, next(r, 4) - 1, id = name, class = class, disabled = next(r, 6) == 0)
+	if rich && next(r, 5) == 0 do return gler.radio_group(RADIO_OPTIONS, next(r, 4) - 1, id = name, class = class, disabled = next(r, 6) == 0)
 	switch next(r, 4) {
-	case 0: return sk.button("go", Msg.Inc, id = name, class = class)
-	case 1: return sk.checkbox("box", next(r, 2) == 0, id = name, class = class)
-	case 2: return sk.input("" if next(r, 2) == 0 else "v", placeholder = "p", id = name, class = class)
+	case 0: return gler.button("go", Msg.Inc, id = name, class = class)
+	case 1: return gler.checkbox("box", next(r, 2) == 0, id = name, class = class)
+	case 2: return gler.input("" if next(r, 2) == 0 else "v", placeholder = "p", id = name, class = class)
 	}
-	return sk.text("" if next(r, 3) == 0 else "t", id = name, class = class)
+	return gler.text("" if next(r, 3) == 0 else "t", id = name, class = class)
 }
 
 // The Desc that builds node `n` of `ui` as it is now.
 @(private = "file")
-desc_of :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
+desc_of :: proc(ui: ^gler.UI, n: gler.Node) -> gler.Desc {
 	classes := make([dynamic]string, context.temp_allocator)
-	for c in CLASSES do if sk.has_class(ui, n, c) do append(&classes, c)
-	for c in RARE_CLASSES do if sk.has_class(ui, n, c) do append(&classes, c)
+	for c in CLASSES do if gler.has_class(ui, n, c) do append(&classes, c)
+	for c in RARE_CLASSES do if gler.has_class(ui, n, c) do append(&classes, c)
 	class := strings.join(classes[:], " ", context.temp_allocator)
-	id := sk.node_id(ui, n)
-	disabled := sk.is_disabled(ui, n)
-	#partial switch sk.node_kind(ui, n) {
-	case .Button:   return sk.button("go", Msg.Inc, id = id, class = class, disabled = disabled)
-	case .Checkbox: return sk.checkbox("box", sk.is_checked(ui, n), id = id, class = class, disabled = disabled)
-	case .Input:    return sk.input(sk.get_text(ui, n), placeholder = "p", id = id, class = class, disabled = disabled)
-	case .Text:     return sk.text(sk.get_text(ui, n), id = id, class = class)
-	case .Radio_Group: return sk.radio_group(RADIO_OPTIONS, sk.selected_index(ui, n), id = id, class = class, disabled = disabled)
+	id := gler.node_id(ui, n)
+	disabled := gler.is_disabled(ui, n)
+	#partial switch gler.node_kind(ui, n) {
+	case .Button:   return gler.button("go", Msg.Inc, id = id, class = class, disabled = disabled)
+	case .Checkbox: return gler.checkbox("box", gler.is_checked(ui, n), id = id, class = class, disabled = disabled)
+	case .Input:    return gler.input(gler.get_text(ui, n), placeholder = "p", id = id, class = class, disabled = disabled)
+	case .Text:     return gler.text(gler.get_text(ui, n), id = id, class = class)
+	case .Radio_Group: return gler.radio_group(RADIO_OPTIONS, gler.selected_index(ui, n), id = id, class = class, disabled = disabled)
 	}
-	kids := sk.children(ui, n)
-	children := make([]sk.Desc, len(kids), context.temp_allocator)
+	kids := gler.children(ui, n)
+	children := make([]gler.Desc, len(kids), context.temp_allocator)
 	for c, k in kids do children[k] = desc_of(ui, c)
-	if sk.node_kind(ui, n) == .Dialog do return sk.dialog(id = id, class = class, children = children)
-	if sk.node_kind(ui, n) == .Row do return sk.row(id = id, class = class, children = children)
-	return sk.col(id = id, class = class, children = children)
+	if gler.node_kind(ui, n) == .Dialog do return gler.dialog(id = id, class = class, children = children)
+	if gler.node_kind(ui, n) == .Row do return gler.row(id = id, class = class, children = children)
+	return gler.col(id = id, class = class, children = children)
 }
 
 @(private = "file")
@@ -240,7 +240,7 @@ Sheet_Copy :: struct {
 
 @(private = "file")
 Scene :: struct {
-	ui:      ^sk.UI,
+	ui:      ^gler.UI,
 	sheets:  [dynamic]Sheet_Copy,
 	dark:    bool,
 	pointer: [2]f32,
@@ -254,49 +254,49 @@ Scene :: struct {
 // the fresh UI cannot focus: the live one lets it go too.
 @(private = "file")
 lost_focus :: proc(sc: ^Scene) {
-	sk.blur(sc.ui)
-	sk.update(sc.ui)
+	gler.blur(sc.ui)
+	gler.update(sc.ui)
 }
 
 // A UI built fresh from `sc`'s tree, sheets and states.
 @(private = "file")
-fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
+fresh_twin :: proc(sc: ^Scene) -> ^gler.UI {
 	twin := new_ui("", {240, 360})
-	sk.set_window_size(twin, sc.size)
-	for s in sc.sheets do sk.add_stylesheet(twin, s.name, s.source)
-	if sc.dark do _ = sk.emulate_media(twin, "prefers-color-scheme", "dark")
-	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
-	for c in RARE_CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
-	for c in sk.children(sc.ui, sk.root(sc.ui)) do sk.mount(twin, desc_of(sc.ui, c))
-	sk.update(twin)
-	for d in sc.opened do sk.open_dialog(twin, sk.find(twin, d))
-	if f, ok := sk.focused(sc.ui); ok {
-		if sk.node_kind(sc.ui, f) == .Radio {
+	gler.set_window_size(twin, sc.size)
+	for s in sc.sheets do gler.add_stylesheet(twin, s.name, s.source)
+	if sc.dark do _ = gler.emulate_media(twin, "prefers-color-scheme", "dark")
+	for c in CLASSES do if gler.has_class(sc.ui, gler.root(sc.ui), c) do gler.set_class(twin, gler.root(twin), c, true)
+	for c in RARE_CLASSES do if gler.has_class(sc.ui, gler.root(sc.ui), c) do gler.set_class(twin, gler.root(twin), c, true)
+	for c in gler.children(sc.ui, gler.root(sc.ui)) do gler.mount(twin, desc_of(sc.ui, c))
+	gler.update(twin)
+	for d in sc.opened do gler.open_dialog(twin, gler.find(twin, d))
+	if f, ok := gler.focused(sc.ui); ok {
+		if gler.node_kind(sc.ui, f) == .Radio {
 			// No id: the radio at its place in its group.
-			g, _ := sk.parent(sc.ui, f)
+			g, _ := gler.parent(sc.ui, f)
 			k := 0
-			for c, j in sk.children(sc.ui, g) do if c == f do k = j
-			if group, found := sk.try_find(twin, sk.node_id(sc.ui, g)); found && !sk.focus(twin, sk.children(twin, group)[k]) do lost_focus(sc)
-		} else if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found && !sk.focus(twin, node) {
+			for c, j in gler.children(sc.ui, g) do if c == f do k = j
+			if group, found := gler.try_find(twin, gler.node_id(sc.ui, g)); found && !gler.focus(twin, gler.children(twin, group)[k]) do lost_focus(sc)
+		} else if node, found := gler.try_find(twin, gler.node_id(sc.ui, f)); found && !gler.focus(twin, node) {
 			lost_focus(sc)
 		}
 	} else {
-		sk.blur(twin) // opening a dialog focused its first control; the live UI's focus has gone since
+		gler.blur(twin) // opening a dialog focused its first control; the live UI's focus has gone since
 	}
 	// Scrolled as far, 0 included: focusing scrolls what it focuses into view
 	// in the fresh UI, where the live one may have focused it before its box
 	// moved (seed 2056, and a 6 px shift with seed 2332).
-	nodes := make([dynamic]sk.Node, context.temp_allocator)
-	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
+	nodes := make([dynamic]gler.Node, context.temp_allocator)
+	all_nodes(sc.ui, gler.root(sc.ui), &nodes)
 	for n in nodes {
-		if sk.node_kind(sc.ui, n) == .Radio do continue // no id (and no scroll)
-		m := sk.root(twin)
-		if n != sk.root(sc.ui) do m = sk.find(twin, sk.node_id(sc.ui, n))
-		if offset := sk.scroll_offset(sc.ui, n); offset != sk.scroll_offset(twin, m) do sk.scroll_to(twin, m, offset)
+		if gler.node_kind(sc.ui, n) == .Radio do continue // no id (and no scroll)
+		m := gler.root(twin)
+		if n != gler.root(sc.ui) do m = gler.find(twin, gler.node_id(sc.ui, n))
+		if offset := gler.scroll_offset(sc.ui, n); offset != gler.scroll_offset(twin, m) do gler.scroll_to(twin, m, offset)
 	}
-	sk.update(twin)
-	if sc.hover do sk.pointer_move(twin, sc.pointer)
-	sk.update(twin)
+	gler.update(twin)
+	if sc.hover do gler.pointer_move(twin, sc.pointer)
+	gler.update(twin)
 	return twin
 }
 
@@ -304,7 +304,7 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 // fonts...): another UI numbers them in the order it met them. The render
 // compares what they hold.
 @(private)
-without_refs :: proc(s: sk.Style) -> sk.Style {
+without_refs :: proc(s: gler.Style) -> gler.Style {
 	s := s
 	s.bg_image, s.bg_size, s.bg_position, s.bg_repeat, s.bg_origin, s.bg_clip, s.bg_attachment = 0, 0, 0, 0, 0, 0, 0
 	s.mask_image, s.mask_mode, s.mask_repeat, s.mask_position, s.mask_size, s.mask_origin, s.mask_clip, s.mask_composite = 0, 0, 0, 0, 0, 0, 0, 0
@@ -318,12 +318,12 @@ without_refs :: proc(s: sk.Style) -> sk.Style {
 }
 
 @(private = "file")
-compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^sk.UI, a, b: sk.Node) -> bool {
-	what := sk.node_id(ui, a)
-	sa, sb := sk.computed_style(ui, a), sk.computed_style(twin, b)
-	same := sk.style_records(ui, sa) == sk.style_records(twin, sb) && without_records(without_refs(sa)) == without_records(without_refs(sb))
-	if !testing.expectf(t, same, "%s: #%s (%v) differs from a UI built fresh", at, what, sk.node_kind(ui, a)) do return false
-	ka, kb := sk.children(ui, a), sk.children(twin, b)
+compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^gler.UI, a, b: gler.Node) -> bool {
+	what := gler.node_id(ui, a)
+	sa, sb := gler.computed_style(ui, a), gler.computed_style(twin, b)
+	same := gler.style_records(ui, sa) == gler.style_records(twin, sb) && without_records(without_refs(sa)) == without_records(without_refs(sb))
+	if !testing.expectf(t, same, "%s: #%s (%v) differs from a UI built fresh", at, what, gler.node_kind(ui, a)) do return false
+	ka, kb := gler.children(ui, a), gler.children(twin, b)
 	if !testing.expectf(t, len(ka) == len(kb), "%s: #%s has %d children, %d in the fresh UI", at, what, len(ka), len(kb)) do return false
 	for c, k in ka do if !compare_styles(t, at, ui, twin, c, kb[k]) do return false
 	return true
@@ -332,23 +332,23 @@ compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^sk.UI, a, b: sk.Nod
 // Where the boxes of two UIs built alike first differ (in tree order), for
 // a render that differs while the styles do not.
 @(private = "file")
-first_rect_difference :: proc(ui, twin: ^sk.UI) -> string {
-	na := make([dynamic]sk.Node, context.temp_allocator)
-	nb := make([dynamic]sk.Node, context.temp_allocator)
-	all_nodes(ui, sk.root(ui), &na)
-	all_nodes(twin, sk.root(twin), &nb)
+first_rect_difference :: proc(ui, twin: ^gler.UI) -> string {
+	na := make([dynamic]gler.Node, context.temp_allocator)
+	nb := make([dynamic]gler.Node, context.temp_allocator)
+	all_nodes(ui, gler.root(ui), &na)
+	all_nodes(twin, gler.root(twin), &nb)
 	if len(na) != len(nb) do return fmt.tprintf(" (%d nodes, %d in the fresh UI)", len(na), len(nb))
 	for n, k in na {
-		ra, rb := sk.rect(ui, n), sk.rect(twin, nb[k])
-		if ra != rb do return fmt.tprintf(" (first box that differs: #%s %v at %v, %v fresh)", sk.node_id(ui, n), sk.node_kind(ui, n), ra, rb)
+		ra, rb := gler.rect(ui, n), gler.rect(twin, nb[k])
+		if ra != rb do return fmt.tprintf(" (first box that differs: #%s %v at %v, %v fresh)", gler.node_id(ui, n), gler.node_kind(ui, n), ra, rb)
 	}
 	return " (every box is the same)"
 }
 
 @(private = "file")
-all_nodes :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Node) {
+all_nodes :: proc(ui: ^gler.UI, n: gler.Node, out: ^[dynamic]gler.Node) {
 	append(out, n)
-	for c in sk.children(ui, n) do all_nodes(ui, c, out)
+	for c in gler.children(ui, n) do all_nodes(ui, c, out)
 }
 
 @(private = "file")
@@ -358,102 +358,102 @@ SHEET_NAMES := []string{"one.css", "two.css", "three.css"}
 @(private = "file")
 random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, cq := false) -> string {
 	ui := sc.ui
-	nodes := make([dynamic]sk.Node, context.temp_allocator)
-	all_nodes(ui, sk.root(ui), &nodes)
+	nodes := make([dynamic]gler.Node, context.temp_allocator)
+	all_nodes(ui, gler.root(ui), &nodes)
 	n := nodes[next(r, len(nodes))]
 	// A radio is its group's (it has no id of its own to rebuild it by).
-	if sk.node_kind(ui, n) == .Radio do n, _ = sk.parent(ui, n)
+	if gler.node_kind(ui, n) == .Radio do n, _ = gler.parent(ui, n)
 	if rich do switch next(r, 16) {
 	case 0:
-		if sk.node_kind(ui, n) == .Radio_Group {
-			sk.set_selected_index(ui, n, next(r, 4) - 1)
-			return fmt.tprintf("select %d in #%s", sk.selected_index(ui, n), sk.node_id(ui, n))
+		if gler.node_kind(ui, n) == .Radio_Group {
+			gler.set_selected_index(ui, n, next(r, 4) - 1)
+			return fmt.tprintf("select %d in #%s", gler.selected_index(ui, n), gler.node_id(ui, n))
 		}
 	case 1:
-		if sk.node_kind(ui, n) == .Dialog {
-			name := sk.node_id(ui, n)
-			if sk.is_dialog_open(ui, n) {
-				sk.close_dialog(ui, n)
+		if gler.node_kind(ui, n) == .Dialog {
+			name := gler.node_id(ui, n)
+			if gler.is_dialog_open(ui, n) {
+				gler.close_dialog(ui, n)
 				for d, k in sc.opened do if d == name {
 					ordered_remove(&sc.opened, k)
 					break
 				}
 				return fmt.tprintf("close #%s", name)
 			}
-			sk.open_dialog(ui, n)
+			gler.open_dialog(ui, n)
 			append(&sc.opened, name)
 			return fmt.tprintf("open #%s", name)
 		}
 	case 2:
-		#partial switch sk.node_kind(ui, n) {
+		#partial switch gler.node_kind(ui, n) {
 		case .Radio_Group, .Button, .Input, .Checkbox:
-			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
-			return fmt.tprintf("disabled %v on #%s", sk.is_disabled(ui, n), sk.node_id(ui, n))
+			gler.set_disabled(ui, n, !gler.is_disabled(ui, n))
+			return fmt.tprintf("disabled %v on #%s", gler.is_disabled(ui, n), gler.node_id(ui, n))
 		}
 	}
 	if cq && next(r, 8) == 0 {
 		SIZES := [][2]f32{{240, 360}, {400, 300}, {150, 500}, {320, 200}}
 		sc.size = SIZES[next(r, len(SIZES))]
-		sk.set_window_size(ui, sc.size)
+		gler.set_window_size(ui, sc.size)
 		return fmt.tprintf("window %v", sc.size)
 	}
 	switch next(r, 12) {
 	case 0, 1, 2:
 		c := pick(r, CLASSES)
-		on := !sk.has_class(ui, n, c)
-		sk.set_class(ui, n, c, on)
-		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
+		on := !gler.has_class(ui, n, c)
+		gler.set_class(ui, n, c, on)
+		return fmt.tprintf("class %s %v on #%s", c, on, gler.node_id(ui, n))
 	case 3:
-		#partial switch sk.node_kind(ui, n) {
+		#partial switch gler.node_kind(ui, n) {
 		case .Checkbox:
-			sk.set_checked(ui, n, !sk.is_checked(ui, n))
+			gler.set_checked(ui, n, !gler.is_checked(ui, n))
 			return "checked"
 		case .Button, .Input:
-			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
+			gler.set_disabled(ui, n, !gler.is_disabled(ui, n))
 			return "disabled"
 		case .Text:
-			sk.set_text(ui, n, "" if sk.get_text(ui, n) != "" else "t")
+			gler.set_text(ui, n, "" if gler.get_text(ui, n) != "" else "t")
 			return "text"
 		}
 	case 4:
 		if next(r, 4) == 0 {
-			sk.blur(ui)
+			gler.blur(ui)
 			return "blur"
 		}
-		sk.focus(ui, n)
-		return fmt.tprintf("focus #%s", sk.node_id(ui, n))
+		gler.focus(ui, n)
+		return fmt.tprintf("focus #%s", gler.node_id(ui, n))
 	case 5:
-		sk.update(ui)
-		rc := sk.rect(ui, n)
+		gler.update(ui)
+		rc := gler.rect(ui, n)
 		sc.pointer, sc.hover = {rc.x + rc.w / 2, rc.y + rc.h / 2}, true
-		return fmt.tprintf("hover #%s", sk.node_id(ui, n))
+		return fmt.tprintf("hover #%s", gler.node_id(ui, n))
 	case 6:
-		#partial switch sk.node_kind(ui, n) {
+		#partial switch gler.node_kind(ui, n) {
 		case .Root, .Col, .Row:
 			if len(nodes) < 60 {
-				sk.add(ui, n, random_desc(r, id, 2, rich))
-				return fmt.tprintf("add under #%s", sk.node_id(ui, n))
+				gler.add(ui, n, random_desc(r, id, 2, rich))
+				return fmt.tprintf("add under #%s", gler.node_id(ui, n))
 			}
 		}
 	case 7:
-		if n != sk.root(ui) {
-			what := fmt.tprintf("remove #%s", sk.node_id(ui, n))
-			sk.remove(ui, n)
+		if n != gler.root(ui) {
+			what := fmt.tprintf("remove #%s", gler.node_id(ui, n))
+			gler.remove(ui, n)
 			// Open dialogs that went with it leave the stack.
 			for k := len(sc.opened) - 1; k >= 0; k -= 1 {
-				if _, there := sk.try_find(ui, sc.opened[k]); !there do ordered_remove(&sc.opened, k)
+				if _, there := gler.try_find(ui, sc.opened[k]); !there do ordered_remove(&sc.opened, k)
 			}
 			return what
 		}
 	case 8:
-		if sk.node_kind(ui, n) == .Input {
-			sk.set_text(ui, n, "" if sk.get_text(ui, n) != "" else "v")
+		if gler.node_kind(ui, n) == .Input {
+			gler.set_text(ui, n, "" if gler.get_text(ui, n) != "" else "v")
 			return "value"
 		}
 	case 9:
 		name := pick(r, SHEET_NAMES)
 		source := random_sheet(r, has, rich, cq)
-		sk.add_stylesheet(ui, name, source)
+		gler.add_stylesheet(ui, name, source)
 		replaced := false
 		for &s in sc.sheets do if s.name == name {
 			s.source = source
@@ -464,13 +464,13 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 	case 10:
 		if len(sc.sheets) > 2 {
 			k := 1 + next(r, len(sc.sheets) - 1)
-			sk.remove_stylesheet(ui, sc.sheets[k].name)
+			gler.remove_stylesheet(ui, sc.sheets[k].name)
 			ordered_remove(&sc.sheets, k)
 			return "remove sheet"
 		}
 	case 11:
 		sc.dark = !sc.dark
-		_ = sk.emulate_media(ui, "prefers-color-scheme", "dark" if sc.dark else "light")
+		_ = gler.emulate_media(ui, "prefers-color-scheme", "dark" if sc.dark else "light")
 		return "media"
 	}
 	return "nothing"
@@ -485,29 +485,29 @@ SETTLE_MS :: 10_001
 run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := false, cq := false) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
 	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator), size = {240, 360}}
-	defer sk.destroy(sc.ui)
+	defer gler.destroy(sc.ui)
 	for k in 0 ..< 2 {
 		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has, rich, cq)}
 		append(&sc.sheets, s)
-		sk.add_stylesheet(sc.ui, s.name, s.source)
+		gler.add_stylesheet(sc.ui, s.name, s.source)
 	}
 	id := 0
-	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0, rich))
-	sk.update(sc.ui)
+	for _ in 0 ..< 3 do gler.mount(sc.ui, random_desc(&r, &id, 0, rich))
+	gler.update(sc.ui)
 	for step in 0 ..< steps {
 		what := ""
 		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has, rich, cq))
-		sk.update(sc.ui)
+		gler.update(sc.ui)
 		if sc.hover {
 			// The pointer rests: hover follows what is under it now.
-			sk.pointer_move(sc.ui, {-100, -100})
-			sk.update(sc.ui)
-			sk.pointer_move(sc.ui, sc.pointer)
-			sk.update(sc.ui)
+			gler.pointer_move(sc.ui, {-100, -100})
+			gler.update(sc.ui)
+			gler.pointer_move(sc.ui, sc.pointer)
+			gler.update(sc.ui)
 		}
 		twin := fresh_twin(&sc)
 		at := fmt.tprintf("seed %d step %d (%s)", seed, step, what)
-		ok := compare_styles(t, at, sc.ui, twin, sk.root(sc.ui), sk.root(twin))
+		ok := compare_styles(t, at, sc.ui, twin, gler.root(sc.ui), gler.root(twin))
 		// Styles are compared after every step; the two renders (the cost
 		// of this test) after every fifth and the last.
 		if ok && (step % 5 == 4 || step == steps - 1) {
@@ -518,17 +518,17 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := fals
 			// live one, which the fresh one never hovered), and a caret blinks
 			// from its last move. Both clocks step past the bars' fade and
 			// the caret's blinking first.
-			for u in ([]^sk.UI{sc.ui, twin}) {
-				sk.step_clock(u, SETTLE_MS)
-				sk.update(u)
+			for u in ([]^gler.UI{sc.ui, twin}) {
+				gler.step_clock(u, SETTLE_MS)
+				gler.update(u)
 			}
-			a := sk.render(sc.ui)
-			b := sk.render(twin)
+			a := gler.render(sc.ui)
+			b := gler.render(twin)
 			ok = testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s: the render differs from a UI built fresh%s", at, first_rect_difference(sc.ui, twin))
 			raster.destroy_canvas(&a)
 			raster.destroy_canvas(&b)
 		}
-		sk.destroy(twin)
+		gler.destroy(twin)
 		if !ok {
 			for s in sc.sheets do fmt.eprintfln("%s:\n%s", s.name, s.source)
 			return false
@@ -690,54 +690,54 @@ relational_sheet :: proc(r: ^Rng) -> string {
 @(private = "file")
 relational_change :: proc(r: ^Rng, sc: ^Scene, id: ^int) -> string {
 	ui := sc.ui
-	nodes := make([dynamic]sk.Node, context.temp_allocator)
-	all_nodes(ui, sk.root(ui), &nodes)
+	nodes := make([dynamic]gler.Node, context.temp_allocator)
+	all_nodes(ui, gler.root(ui), &nodes)
 	n := nodes[next(r, len(nodes))]
-	of_kind :: proc(r: ^Rng, ui: ^sk.UI, nodes: []sk.Node, kinds: bit_set[sk.Kind]) -> (sk.Node, bool) {
-		found := make([dynamic]sk.Node, context.temp_allocator)
-		for m in nodes do if sk.node_kind(ui, m) in kinds do append(&found, m)
+	of_kind :: proc(r: ^Rng, ui: ^gler.UI, nodes: []gler.Node, kinds: bit_set[gler.Kind]) -> (gler.Node, bool) {
+		found := make([dynamic]gler.Node, context.temp_allocator)
+		for m in nodes do if gler.node_kind(ui, m) in kinds do append(&found, m)
 		if len(found) == 0 do return {}, false
 		return found[next(r, len(found))], true
 	}
 	switch next(r, 12) {
 	case 0 ..= 5:
 		c := pick(r, RARE_CLASSES) if next(r, 3) == 0 else pick(r, CLASSES)
-		on := sk.toggle_class(ui, n, c)
-		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
+		on := gler.toggle_class(ui, n, c)
+		return fmt.tprintf("class %s %v on #%s", c, on, gler.node_id(ui, n))
 	case 6:
 		if box, ok := of_kind(r, ui, nodes[:], {.Checkbox}); ok {
-			sk.set_checked(ui, box, !sk.is_checked(ui, box))
-			return fmt.tprintf("checked %v on #%s", sk.is_checked(ui, box), sk.node_id(ui, box))
+			gler.set_checked(ui, box, !gler.is_checked(ui, box))
+			return fmt.tprintf("checked %v on #%s", gler.is_checked(ui, box), gler.node_id(ui, box))
 		}
 	case 7:
 		if c, ok := of_kind(r, ui, nodes[:], {.Button, .Checkbox, .Input}); ok {
-			sk.set_disabled(ui, c, !sk.is_disabled(ui, c))
-			return fmt.tprintf("disabled %v on #%s", sk.is_disabled(ui, c), sk.node_id(ui, c))
+			gler.set_disabled(ui, c, !gler.is_disabled(ui, c))
+			return fmt.tprintf("disabled %v on #%s", gler.is_disabled(ui, c), gler.node_id(ui, c))
 		}
 	case 8:
 		if c, ok := of_kind(r, ui, nodes[:], {.Button, .Checkbox, .Input}); ok && next(r, 4) > 0 {
-			sk.focus(ui, c)
-			return fmt.tprintf("focus #%s", sk.node_id(ui, c))
+			gler.focus(ui, c)
+			return fmt.tprintf("focus #%s", gler.node_id(ui, c))
 		}
-		sk.blur(ui)
+		gler.blur(ui)
 		return "blur"
 	case 9:
-		rc := sk.rect(ui, n)
+		rc := gler.rect(ui, n)
 		sc.pointer, sc.hover = {rc.x + rc.w / 2, rc.y + rc.h / 2}, true
-		sk.pointer_move(ui, sc.pointer)
-		return fmt.tprintf("hover #%s", sk.node_id(ui, n))
+		gler.pointer_move(ui, sc.pointer)
+		return fmt.tprintf("hover #%s", gler.node_id(ui, n))
 	case 10:
-		#partial switch sk.node_kind(ui, n) {
+		#partial switch gler.node_kind(ui, n) {
 		case .Root, .Col, .Row:
 			if len(nodes) < 50 {
-				sk.add(ui, n, random_desc(r, id, 2))
-				return fmt.tprintf("add under #%s", sk.node_id(ui, n))
+				gler.add(ui, n, random_desc(r, id, 2))
+				return fmt.tprintf("add under #%s", gler.node_id(ui, n))
 			}
 		}
 	case 11:
-		if n != sk.root(ui) {
-			what := fmt.tprintf("remove #%s", sk.node_id(ui, n))
-			sk.remove(ui, n)
+		if n != gler.root(ui) {
+			what := fmt.tprintf("remove #%s", gler.node_id(ui, n))
+			gler.remove(ui, n)
 			return what
 		}
 	}
@@ -751,31 +751,31 @@ relational_change :: proc(r: ^Rng, sc: ^Scene, id: ^int) -> string {
 run_relational :: proc(t: ^testing.T, seed: u64, steps: int) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
 	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator)}
-	defer sk.destroy(sc.ui)
+	defer gler.destroy(sc.ui)
 	for k in 0 ..< 2 {
 		s := Sheet_Copy{SHEET_NAMES[k], relational_sheet(&r)}
 		append(&sc.sheets, s)
-		sk.add_stylesheet(sc.ui, s.name, s.source)
+		gler.add_stylesheet(sc.ui, s.name, s.source)
 	}
-	if errors := sk.style_errors(sc.ui); !testing.expectf(t, len(errors) == 0, "seed %d: the generated sheets have errors: %v", seed, errors) do return false
+	if errors := gler.style_errors(sc.ui); !testing.expectf(t, len(errors) == 0, "seed %d: the generated sheets have errors: %v", seed, errors) do return false
 	id := 0
-	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0))
+	for _ in 0 ..< 3 do gler.mount(sc.ui, random_desc(&r, &id, 0))
 	// :nth-*(of .e) counts siblings of .e: a third of the nodes start with it.
-	nodes := make([dynamic]sk.Node, context.temp_allocator)
-	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
-	for n in nodes[1:] do if next(&r, 3) == 0 do sk.set_class(sc.ui, n, "e", true)
-	sk.update(sc.ui)
+	nodes := make([dynamic]gler.Node, context.temp_allocator)
+	all_nodes(sc.ui, gler.root(sc.ui), &nodes)
+	for n in nodes[1:] do if next(&r, 3) == 0 do gler.set_class(sc.ui, n, "e", true)
+	gler.update(sc.ui)
 	for step in 0 ..< steps {
 		what := relational_change(&r, &sc, &id)
-		sk.update(sc.ui)
+		gler.update(sc.ui)
 		if sc.hover {
 			// The pointer rests: hover follows what is under it now.
-			sk.pointer_move(sc.ui, sc.pointer)
-			sk.update(sc.ui)
+			gler.pointer_move(sc.ui, sc.pointer)
+			gler.update(sc.ui)
 		}
 		twin := fresh_twin(&sc)
-		ok := compare_styles(t, fmt.tprintf("seed %d step %d (%s)", seed, step, what), sc.ui, twin, sk.root(sc.ui), sk.root(twin))
-		sk.destroy(twin)
+		ok := compare_styles(t, fmt.tprintf("seed %d step %d (%s)", seed, step, what), sc.ui, twin, gler.root(sc.ui), gler.root(twin))
+		gler.destroy(twin)
 		if !ok {
 			for s in sc.sheets do fmt.eprintfln("%s:\n%s", s.name, s.source)
 			return false
@@ -812,24 +812,24 @@ LIST_CSS :: `
 `
 
 @(private = "file")
-track_row :: proc(k: int) -> sk.Desc {
-	return sk.row(id = fmt.tprintf("track-%d", k), class = "track", children = {
-		sk.text(fmt.tprintf("%d", k), class = "num"),
-		sk.text("Title", class = "title"),
-		sk.text("3:00", class = "len"),
+track_row :: proc(k: int) -> gler.Desc {
+	return gler.row(id = fmt.tprintf("track-%d", k), class = "track", children = {
+		gler.text(fmt.tprintf("%d", k), class = "num"),
+		gler.text("Title", class = "title"),
+		gler.text("3:00", class = "len"),
 	})
 }
 
 @(private = "file")
-mount_pages :: proc(ui: ^sk.UI) -> (tracks: sk.Node) {
-	rows := make([]sk.Desc, 40, context.temp_allocator)
+mount_pages :: proc(ui: ^gler.UI) -> (tracks: gler.Node) {
+	rows := make([]gler.Desc, 40, context.temp_allocator)
 	for &r, k in rows do r = track_row(k)
-	cards := make([]sk.Desc, 20, context.temp_allocator)
-	for &c, k in cards do c = sk.col(class = "card", children = {sk.text(fmt.tprintf("Album %d", k)), sk.text("x", class = "play")})
-	sk.mount(ui, sk.row(class = "eq", children = {sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar")}))
-	sk.mount(ui, sk.col(id = "home", class = "page", children = cards))
-	tracks = sk.mount(ui, sk.col(id = "library", class = "page hidden", children = rows))
-	sk.update(ui)
+	cards := make([]gler.Desc, 20, context.temp_allocator)
+	for &c, k in cards do c = gler.col(class = "card", children = {gler.text(fmt.tprintf("Album %d", k)), gler.text("x", class = "play")})
+	gler.mount(ui, gler.row(class = "eq", children = {gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar")}))
+	gler.mount(ui, gler.col(id = "home", class = "page", children = cards))
+	tracks = gler.mount(ui, gler.col(id = "library", class = "page hidden", children = rows))
+	gler.update(ui)
 	return
 }
 
@@ -838,15 +838,15 @@ mount_pages :: proc(ui: ^sk.UI) -> (tracks: sk.Node) {
 @(test)
 hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
 	ui := new_ui(LIST_CSS, {400, 3000})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_pages(ui)
-	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
-	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
-	sk.update(ui)
-	hover :: proc(ui: ^sk.UI, id: string) {
-		r := sk.rect(ui, sk.find(ui, id))
-		sk.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
-		sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "home"), "hidden", true)
+	gler.set_class(ui, gler.find(ui, "library"), "hidden", false)
+	gler.update(ui)
+	hover :: proc(ui: ^gler.UI, id: string) {
+		r := gler.rect(ui, gler.find(ui, id))
+		gler.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
+		gler.update(ui)
 	}
 	hover(ui, "track-3")
 	before := ui.cascades
@@ -855,28 +855,28 @@ hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
 	// track-3 and its number text lose :hover, track-4 and its number gain
 	// it; the root passes its custom property down (no style of its own).
 	testing.expectf(t, cascades <= 6, "%d cascades for a hover moving to the next row", cascades)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "track-4")).background, [4]u8{0x33, 0x33, 0x33, 255})
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "track-3")).background, [4]u8{})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "track-4")).background, [4]u8{0x33, 0x33, 0x33, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "track-3")).background, [4]u8{})
 
 	// A hover that reaches descendants (`.card:hover .play`) cascades the
 	// card and its `.play`, not the other cards.
-	sk.set_class(ui, sk.find(ui, "home"), "hidden", false)
-	sk.set_class(ui, sk.find(ui, "library"), "hidden", true)
-	sk.update(ui)
-	cards := sk.children(ui, sk.find(ui, "home"))
-	r := sk.rect(ui, cards[2])
-	sk.pointer_move(ui, {r.x + 2, r.y + 2})
-	sk.update(ui)
-	r = sk.rect(ui, cards[3])
+	gler.set_class(ui, gler.find(ui, "home"), "hidden", false)
+	gler.set_class(ui, gler.find(ui, "library"), "hidden", true)
+	gler.update(ui)
+	cards := gler.children(ui, gler.find(ui, "home"))
+	r := gler.rect(ui, cards[2])
+	gler.pointer_move(ui, {r.x + 2, r.y + 2})
+	gler.update(ui)
+	r = gler.rect(ui, cards[3])
 	before = ui.cascades
-	sk.pointer_move(ui, {r.x + 2, r.y + 2})
-	sk.update(ui)
+	gler.pointer_move(ui, {r.x + 2, r.y + 2})
+	gler.update(ui)
 	cascades = ui.cascades - before
 	// The two cards, the texts under the pointer, the two `.play` texts and
 	// the root's custom property.
 	testing.expectf(t, cascades <= 7, "%d cascades for a hover moving to the next card", cascades)
-	play := sk.children(ui, cards[3])[1]
-	testing.expect_value(t, sk.computed_style(ui, play).opacity, 1)
+	play := gler.children(ui, cards[3])[1]
+	testing.expect_value(t, gler.computed_style(ui, play).opacity, 1)
 }
 
 // With :has() in the sheets, a change no :has() argument tests restyles as
@@ -886,36 +886,36 @@ hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
 @(test)
 has_restyles_what_it_can_reach :: proc(t: ^testing.T) {
 	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(> .track.current) { padding: 3px }\n.card:has(+ .card:active) { padding: 1px }\n.card:has(+ .next) { padding: 2px }\n"}, context.temp_allocator), {400, 3000})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_pages(ui)
-	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
-	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
-	sk.update(ui)
-	hover :: proc(ui: ^sk.UI, id: string) {
-		r := sk.rect(ui, sk.find(ui, id))
-		sk.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
-		sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "home"), "hidden", true)
+	gler.set_class(ui, gler.find(ui, "library"), "hidden", false)
+	gler.update(ui)
+	hover :: proc(ui: ^gler.UI, id: string) {
+		r := gler.rect(ui, gler.find(ui, id))
+		gler.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
+		gler.update(ui)
 	}
 	hover(ui, "track-3")
 	before := ui.cascades
 	hover(ui, "track-4")
 	testing.expectf(t, ui.cascades - before <= 6, "%d cascades for a hover moving to the next row", ui.cascades - before)
 
-	library := sk.find(ui, "library")
-	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{})
+	library := gler.find(ui, "library")
+	testing.expect_value(t, gler.computed_style(ui, library).padding, [4]f32{})
 	before = ui.cascades
-	sk.set_class(ui, sk.find(ui, "track-7"), "current", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "track-7"), "current", true)
+	gler.update(ui)
 	// The row, its texts and its ancestors.
 	testing.expectf(t, ui.cascades - before <= 8, "%d cascades for a class a :has() argument tests", ui.cascades - before)
-	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{3, 3, 3, 3})
-	sk.set_class(ui, sk.find(ui, "track-7"), "current", false)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{})
+	testing.expect_value(t, gler.computed_style(ui, library).padding, [4]f32{3, 3, 3, 3})
+	gler.set_class(ui, gler.find(ui, "track-7"), "current", false)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, library).padding, [4]f32{})
 
 	before = ui.cascades
-	sk.set_class(ui, sk.find(ui, "track-7"), "next", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "track-7"), "next", true)
+	gler.update(ui)
 	testing.expectf(t, ui.cascades - before > 100, "%d cascades for a class :has(+ ...) tests", ui.cascades - before)
 }
 
@@ -924,21 +924,21 @@ has_restyles_what_it_can_reach :: proc(t: ^testing.T) {
 @(test)
 has_restyles_ancestors_as_rows_come_and_go :: proc(t: ^testing.T) {
 	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(.current) { padding: 3px }\n"}, context.temp_allocator), {400, 3000})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	tracks := mount_pages(ui)
-	page := sk.find(ui, "library")
+	page := gler.find(ui, "library")
 	row := track_row(40)
 	row.class = "track current"
 	before := ui.cascades
-	added := sk.add(ui, tracks, row)
-	sk.update(ui)
+	added := gler.add(ui, tracks, row)
+	gler.update(ui)
 	testing.expectf(t, ui.cascades - before <= 10, "%d cascades for adding a row of 4 nodes", ui.cascades - before)
-	testing.expect_value(t, sk.computed_style(ui, page).padding, [4]f32{3, 3, 3, 3})
+	testing.expect_value(t, gler.computed_style(ui, page).padding, [4]f32{3, 3, 3, 3})
 	before = ui.cascades
-	sk.remove(ui, added)
-	sk.update(ui)
+	gler.remove(ui, added)
+	gler.update(ui)
 	testing.expectf(t, ui.cascades - before <= 6, "%d cascades for removing a row", ui.cascades - before)
-	testing.expect_value(t, sk.computed_style(ui, page).padding, [4]f32{})
+	testing.expect_value(t, gler.computed_style(ui, page).padding, [4]f32{})
 }
 
 // Adding or removing a row restyles the rows a selector read the positions
@@ -947,32 +947,32 @@ has_restyles_ancestors_as_rows_come_and_go :: proc(t: ^testing.T) {
 @(test)
 adding_and_removing_rows_cascades_only_what_positions_reach :: proc(t: ^testing.T) {
 	ui := new_ui(LIST_CSS, {400, 3000})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	tracks := mount_pages(ui)
 	before := ui.cascades
-	row := sk.add(ui, tracks, track_row(40))
-	sk.update(ui)
+	row := gler.add(ui, tracks, track_row(40))
+	gler.update(ui)
 	cascades := ui.cascades - before
 	// The new row and its three texts (and the root's custom property).
 	testing.expectf(t, cascades <= 5, "%d cascades for adding a row of 4 nodes", cascades)
 	before = ui.cascades
-	sk.remove(ui, row)
-	sk.update(ui)
+	gler.remove(ui, row)
+	gler.update(ui)
 	testing.expectf(t, ui.cascades - before <= 1, "%d cascades for removing a row", ui.cascades - before)
 
 	// The bars: a selector reads their positions, so all of them restyle.
-	eq := sk.children(ui, sk.root(ui))[0]
+	eq := gler.children(ui, gler.root(ui))[0]
 	before = ui.cascades
-	bar := sk.add(ui, eq, sk.col(class = "bar"))
-	sk.update(ui)
+	bar := gler.add(ui, eq, gler.col(class = "bar"))
+	gler.update(ui)
 	cascades = ui.cascades - before
 	testing.expectf(t, cascades >= 4 && cascades <= 5, "%d cascades for adding a fourth bar", cascades)
 	before = ui.cascades
-	sk.remove(ui, sk.children(ui, eq)[0])
-	sk.update(ui)
+	gler.remove(ui, gler.children(ui, eq)[0])
+	gler.update(ui)
 	testing.expectf(t, ui.cascades - before >= 3 && ui.cascades - before <= 4, "%d cascades for removing the first bar", ui.cascades - before)
-	testing.expect_value(t, sk.computed_style(ui, bar).padding, [4]f32{})
-	testing.expect_value(t, sk.computed_style(ui, sk.children(ui, eq)[1]).padding, [4]f32{2, 2, 2, 2})
+	testing.expect_value(t, gler.computed_style(ui, bar).padding, [4]f32{})
+	testing.expect_value(t, gler.computed_style(ui, gler.children(ui, eq)[1]).padding, [4]f32{2, 2, 2, 2})
 }
 
 // Showing one page and hiding another (`.page.hidden { display: none }`)
@@ -981,17 +981,17 @@ adding_and_removing_rows_cascades_only_what_positions_reach :: proc(t: ^testing.
 @(test)
 hiding_a_page_cascades_the_pages :: proc(t: ^testing.T) {
 	ui := new_ui(LIST_CSS, {400, 3000})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_pages(ui)
 	before := ui.cascades
-	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
-	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "home"), "hidden", true)
+	gler.set_class(ui, gler.find(ui, "library"), "hidden", false)
+	gler.update(ui)
 	cascades := ui.cascades - before
 	testing.expectf(t, cascades <= 3, "%d cascades for switching pages", cascades)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "home")).display, sk.Display.None)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "library")).display, sk.Display.Flex)
-	r := sk.rect(ui, sk.find(ui, "track-0"))
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "home")).display, gler.Display.None)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "library")).display, gler.Display.Flex)
+	r := gler.rect(ui, gler.find(ui, "track-0"))
 	testing.expect(t, r.h > 0, "the shown page lays out")
 }
 
@@ -1007,34 +1007,34 @@ var_values_follow_their_custom_properties :: proc(t: ^testing.T) {
 .cover { background: linear-gradient(var(--c), #000000); color: var(--c); font-family: var(--f, Inter) }
 `
 	ui := new_ui(SHEET)
-	defer sk.destroy(ui)
-	covers := make([]sk.Desc, 9, context.temp_allocator)
-	for &c, k in covers do c = sk.col(id = fmt.tprintf("c%d", k), class = fmt.tprintf("cover p%d", k % 3))
-	sk.mount(ui, sk.row(children = covers))
-	sk.update(ui)
-	color :: proc(ui: ^sk.UI, k: int) -> [4]u8 {return sk.computed_style(ui, sk.find(ui, fmt.tprintf("c%d", k))).color}
+	defer gler.destroy(ui)
+	covers := make([]gler.Desc, 9, context.temp_allocator)
+	for &c, k in covers do c = gler.col(id = fmt.tprintf("c%d", k), class = fmt.tprintf("cover p%d", k % 3))
+	gler.mount(ui, gler.row(children = covers))
+	gler.update(ui)
+	color :: proc(ui: ^gler.UI, k: int) -> [4]u8 {return gler.computed_style(ui, gler.find(ui, fmt.tprintf("c%d", k))).color}
 	testing.expect_value(t, color(ui, 0), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, color(ui, 4), [4]u8{0, 255, 0, 255})
 	testing.expect_value(t, color(ui, 8), [4]u8{0, 0, 255, 255})
 
-	sk.set_class(ui, sk.find(ui, "c0"), "p0", false)
-	sk.set_class(ui, sk.find(ui, "c0"), "p2", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "c0"), "p0", false)
+	gler.set_class(ui, gler.find(ui, "c0"), "p2", true)
+	gler.update(ui)
 	testing.expect_value(t, color(ui, 0), [4]u8{0, 0, 255, 255})
 
 	// The sheet replaced: the declarations are new, so are their values.
-	sk.add_stylesheet(ui, "test.css", strings.concatenate({SHEET, ".p2 { --c: #ffff00 }"}, context.temp_allocator))
-	sk.update(ui)
+	gler.add_stylesheet(ui, "test.css", strings.concatenate({SHEET, ".p2 { --c: #ffff00 }"}, context.temp_allocator))
+	gler.update(ui)
 	testing.expect_value(t, color(ui, 0), [4]u8{255, 255, 0, 255})
 	testing.expect_value(t, color(ui, 3), [4]u8{255, 0, 0, 255})
 
 	// A family that was missing when the value first parsed is used once added.
-	sk.add_stylesheet(ui, "f.css", ".cover { --f: Extra, Inter }")
-	sk.update(ui)
-	without := sk.computed_style(ui, sk.find(ui, "c1")).font
-	testing.expect(t, sk.add_font(ui, "Extra", INTER_FOR_TEST) == "", "add_font")
-	sk.update(ui)
-	with := sk.computed_style(ui, sk.find(ui, "c1")).font
+	gler.add_stylesheet(ui, "f.css", ".cover { --f: Extra, Inter }")
+	gler.update(ui)
+	without := gler.computed_style(ui, gler.find(ui, "c1")).font
+	testing.expect(t, gler.add_font(ui, "Extra", INTER_FOR_TEST) == "", "add_font")
+	gler.update(ui)
+	with := gler.computed_style(ui, gler.find(ui, "c1")).font
 	testing.expect(t, with != without, "the added family is in the font list")
 }
 
@@ -1054,7 +1054,7 @@ nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
 :is(row, col):hover { color: #666666 }
 .empty { bogus-thing: 1 }
 `)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ri := &ui.style_index.rules[.None]
 	testing.expectf(t, len(ri.any) == 0, "%d selectors in the match-anything bucket", len(ri.any))
 	testing.expect(t, "card" in ri.classes)
@@ -1064,26 +1064,26 @@ nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
 	testing.expect(t, "empty" not_in ri.classes)
 
 	// And the cascade agrees with an unindexed match.
-	card := sk.mount(ui, sk.col(id = "card", class = "card", children = {sk.text("x", id = "kid")}))
-	sk.mount(ui, sk.col(id = "hero"))
-	sk.update(ui)
-	r := sk.rect(ui, card)
-	sk.pointer_move(ui, {r.x + 1, r.y + 1})
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, card).color, sk.Color{0x22, 0x22, 0x22, 255})
-	testing.expect_value(t, sk.computed_style(ui, card).opacity, 0.5)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "kid")).color, sk.Color{0x33, 0x33, 0x33, 255})
+	card := gler.mount(ui, gler.col(id = "card", class = "card", children = {gler.text("x", id = "kid")}))
+	gler.mount(ui, gler.col(id = "hero"))
+	gler.update(ui)
+	r := gler.rect(ui, card)
+	gler.pointer_move(ui, {r.x + 1, r.y + 1})
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, card).color, gler.Color{0x22, 0x22, 0x22, 255})
+	testing.expect_value(t, gler.computed_style(ui, card).opacity, 0.5)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "kid")).color, gler.Color{0x33, 0x33, 0x33, 255})
 
 	// Found in both its buckets, the rule of two parents applies (over the
 	// less specific :is(row, col):hover).
-	both := sk.mount(ui, sk.row(id = "both", class = "a b", children = {sk.text("both")}))
-	sk.update(ui)
-	r = sk.rect(ui, both)
-	sk.pointer_move(ui, {r.x + 1, r.y + 1})
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, both).color, sk.Color{0x55, 0x55, 0x55, 255})
-	sk.set_class(ui, both, "a", false)
-	sk.set_class(ui, both, "b", false)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, both).color, sk.Color{0x66, 0x66, 0x66, 255})
+	both := gler.mount(ui, gler.row(id = "both", class = "a b", children = {gler.text("both")}))
+	gler.update(ui)
+	r = gler.rect(ui, both)
+	gler.pointer_move(ui, {r.x + 1, r.y + 1})
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, both).color, gler.Color{0x55, 0x55, 0x55, 255})
+	gler.set_class(ui, both, "a", false)
+	gler.set_class(ui, both, "b", false)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, both).color, gler.Color{0x66, 0x66, 0x66, 255})
 }

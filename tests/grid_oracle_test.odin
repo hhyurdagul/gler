@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Expected rects are what Chromium lays out for the same CSS (items are fixed-size boxes).
 @(test)
@@ -31,19 +31,19 @@ grid_matches_chromium :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf("#g {{ display: grid }} %s", c.css), {780, 600})
-		root := sk.mount(ui, sk.col(id = "root"))
-		g := sk.add(ui, root, sk.col(id = "g"))
-		for k in 1 ..= c.n do sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", k)))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui))
+		root := gler.mount(ui, gler.col(id = "root"))
+		g := gler.add(ui, root, gler.col(id = "g"))
+		for k in 1 ..= c.n do gler.add(ui, g, gler.col(id = fmt.tprintf("c%d", k)))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.name, gler.style_errors(ui))
 		for w in c.want {
-			r := sk.rect(ui, sk.find(ui, w.id))
+			r := gler.rect(ui, gler.find(ui, w.id))
 			got := [4]f32{r.x, r.y, r.w, r.h}
 			ok := true
 			for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
 			testing.expectf(t, ok, "%s %s: got %v, want %v", c.name, w.id, got, w.r)
 		}
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -87,22 +87,22 @@ grid_spans_match_chromium :: proc(t: ^testing.T) {
 		for ws, i in c.kids do for w, j in ws do css = fmt.tprintf("%s #c%dk%d {{ width: %vpx; height: 10px; flex: none }}", css, i + 1, j + 1, w)
 		for k in 1 ..= c.marks do css = fmt.tprintf("%s #m%d {{ grid-row: 9; grid-column: %d }}", css, k, k)
 		ui := new_ui(css, {780, 600})
-		root := sk.mount(ui, sk.col(id = "root"))
-		g := sk.add(ui, root, sk.col(id = "g"))
+		root := gler.mount(ui, gler.col(id = "root"))
+		g := gler.add(ui, root, gler.col(id = "g"))
 		for ws, i in c.kids {
-			item := sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", i + 1)))
-			for _, j in ws do sk.add(ui, item, sk.col(id = fmt.tprintf("c%dk%d", i + 1, j + 1)))
+			item := gler.add(ui, g, gler.col(id = fmt.tprintf("c%d", i + 1)))
+			for _, j in ws do gler.add(ui, item, gler.col(id = fmt.tprintf("c%dk%d", i + 1, j + 1)))
 		}
-		for k in 1 ..= c.marks do sk.add(ui, g, sk.col(id = fmt.tprintf("m%d", k)))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui))
+		for k in 1 ..= c.marks do gler.add(ui, g, gler.col(id = fmt.tprintf("m%d", k)))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.name, gler.style_errors(ui))
 		for w in c.want {
-			r := sk.rect(ui, sk.find(ui, w.id))
+			r := gler.rect(ui, gler.find(ui, w.id))
 			got := [4]f32{r.x, r.y, r.w, r.h}
 			ok := true
 			for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
 			testing.expectf(t, ok, "%s %s: got %v, want %v", c.name, w.id, got, w.r)
 		}
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }

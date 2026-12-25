@@ -1,13 +1,13 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
-at :: proc(ui: ^sk.UI, pos: [2]f32) -> string {
-	n, ok := sk.node_at(ui, pos)
-	return sk.node_id(ui, n) if ok else ""
+at :: proc(ui: ^gler.UI, pos: [2]f32) -> string {
+	n, ok := gler.node_at(ui, pos)
+	return gler.node_id(ui, n) if ok else ""
 }
 
 @(test)
@@ -22,17 +22,17 @@ absolute_and_relative_boxes :: proc(t: ^testing.T) {
 #nudge { position: relative; top: 5px; left: 7px; width: 30px; height: 10px }
 #inner { width: 10px; height: 4px }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "box", children = {
-			sk.col(id = "first"),
-			sk.col(id = "pin"),
-			sk.col(id = "bar"),
-			sk.col(id = "second"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "box", children = {
+			gler.col(id = "first"),
+			gler.col(id = "pin"),
+			gler.col(id = "bar"),
+			gler.col(id = "second"),
 		}),
-		sk.col(id = "nudge", children = {sk.col(id = "inner")}),
+		gler.col(id = "nudge", children = {gler.col(id = "inner")}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	// Out of the flow: #second follows #first directly.
 	expect_rect(t, ui, "first", {16, 16, 50, 20})
 	expect_rect(t, ui, "second", {16, 36, 50, 20})
@@ -54,24 +54,24 @@ fixed_and_absolute_escape_scrolling :: proc(t: ^testing.T) {
 #popup { position: fixed; top: 150px; left: 0; width: 80px; height: 30px }
 #tip { position: absolute; top: 0; left: 0; width: 20px; height: 20px }
 `, {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "list", children = {
-			sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row"),
-			sk.col(id = "popup"), // fixed: in the window, outside the list's clip
-			sk.col(id = "tip"),   // absolute, containing block = the window: not clipped or scrolled by #list
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "list", children = {
+			gler.col(class = "row"), gler.col(class = "row"), gler.col(class = "row"), gler.col(class = "row"),
+			gler.col(id = "popup"), // fixed: in the window, outside the list's clip
+			gler.col(id = "tip"),   // absolute, containing block = the window: not clipped or scrolled by #list
 		}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	expect_rect(t, ui, "popup", {0, 150, 80, 30})
 	testing.expect_value(t, at(ui, {40, 165}), "popup") // visible and hit, though below the list's box
-	testing.expect(t, sk.pointer_wheel(ui, {10, 50}, {0, 30}))
+	testing.expect(t, gler.pointer_wheel(ui, {10, 50}, {0, 30}))
 	expect_rect(t, ui, "popup", {0, 150, 80, 30}) // the list scrolled; fixed boxes do not move
 	expect_rect(t, ui, "tip", {0, 0, 20, 20})
 
 	// With the list as containing block, the absolute box scrolls and clips with it.
-	sk.add_stylesheet(ui, "cb.css", `#list { position: relative }`)
-	sk.update(ui)
+	gler.add_stylesheet(ui, "cb.css", `#list { position: relative }`)
+	gler.update(ui)
 	expect_rect(t, ui, "tip", {0, -30, 20, 20})
 }
 
@@ -86,21 +86,21 @@ z_index_orders_layers :: proc(t: ^testing.T) {
 #high { background: #0000ff; z-index: 5 }
 #under { background: #000000; z-index: -1; top: 0; left: 0; width: 150px; height: 150px }
 `, {200, 200})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	// #high comes first in the tree but has the higher z-index.
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "flow"),
-		sk.col(id = "high", class = "layer"),
-		sk.col(id = "low", class = "layer"),
-		sk.col(id = "under"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "flow"),
+		gler.col(id = "high", class = "layer"),
+		gler.col(id = "low", class = "layer"),
+		gler.col(id = "under"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	testing.expect_value(t, at(ui, {30, 30}), "high")
 	testing.expect_value(t, at(ui, {50, 90}), "flow")   // above the negative layer
 	// A negative z-index layer paints under the flow's boxes: #root's
 	// (transparent) box covers it for the pointer, as in browsers.
 	testing.expect_value(t, at(ui, {120, 120}), "root")
-	canvas := sk.render(ui)
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	testing.expect_value(t, raster.pixel(&canvas, 30, 30), [4]u8{0, 0, 255, 255})
 	testing.expect_value(t, raster.pixel(&canvas, 50, 90), [4]u8{0, 255, 0, 255})
@@ -111,13 +111,13 @@ z_index_orders_layers :: proc(t: ^testing.T) {
 @(test)
 position_values :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { position: absolute; inset: 1px 2px }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	sk.update(ui)
-	s := sk.computed_style(ui, sk.find(ui, "a"))
-	testing.expect_value(t, s.position, sk.Position.Absolute)
-	testing.expect_value(t, s.inset, [4]sk.Length{{1, .Px}, {2, .Px}, {1, .Px}, {2, .Px}})
-	errs := sk.add_stylesheet(ui, "bad.css", `#a { z-index: 1.5 }`)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	gler.update(ui)
+	s := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, s.position, gler.Position.Absolute)
+	testing.expect_value(t, s.inset, [4]gler.Length{{1, .Px}, {2, .Px}, {1, .Px}, {2, .Px}})
+	errs := gler.add_stylesheet(ui, "bad.css", `#a { z-index: 1.5 }`)
 	testing.expect_value(t, len(errs), 1)
 }
 
@@ -130,9 +130,9 @@ absolute_percent_margin_resolves_against_the_containing_block :: proc(t: ^testin
 #p { width: 100px; height: 50px }
 #a { position: absolute; left: 0; top: 0; width: 20px; height: 10px; margin-left: 10% }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "wrap", children = {sk.col(id = "cb", children = {sk.col(id = "p", children = {sk.col(id = "a")})})}))
-	sk.update(ui)
-	cb := sk.rect(ui, sk.find(ui, "cb"))
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).x, cb.x + 20)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "wrap", children = {gler.col(id = "cb", children = {gler.col(id = "p", children = {gler.col(id = "a")})})}))
+	gler.update(ui)
+	cb := gler.rect(ui, gler.find(ui, "cb"))
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a")).x, cb.x + 20)
 }

@@ -1,6 +1,6 @@
 # Android
 
-A Skald app runs on Android 10 or later, on phones, tablets and the emulator,
+A Gler app runs on Android 10 or later, on phones, tablets and the emulator,
 from the same code as on a desktop. `tools/android.sh` makes its package:
 
 ```sh
@@ -36,7 +36,7 @@ yes to the question it asks. `adb devices` lists it.
   `Close_Request`, which an app with pages refuses to go back one (`refuse_close`).
 - In the background the app sleeps: no frames, no timers, and its GPU memory is
   given back. It may be ended there without a word, so save when things change.
-- What the app prints is in the phone's log: `adb logcat -s skald`.
+- What the app prints is in the phone's log: `adb logcat -s gler`.
 - Files: `HOME` and the working directory are the app's own directory, `TMPDIR` its
   cache. What the user picks (`pick_files`, `pick_save_file`) has an address
   (`content://...`) instead of a path: `read_file` and `write_file` take it. The
@@ -49,10 +49,10 @@ yes to the question it asks. `adb devices` lists it.
 ## Driving it
 
 A `--debug` build answers the same commands as an app on a desktop
-([DRIVING.md](DRIVING.md)), through adb. Any Skald app's `ctl` sends them:
+([DRIVING.md](DRIVING.md)), through adb. Any Gler app's `ctl` sends them:
 
 ```sh
-adb forward localfilesystem:/tmp/app.sock localabstract:skald-com.example.app
+adb forward localfilesystem:/tmp/app.sock localabstract:gler-com.example.app
 ./build/counter ctl --control /tmp/app.sock tree
 ./build/counter ctl --control /tmp/app.sock click '#inc'
 ```
@@ -64,7 +64,7 @@ Only the computer that debugs the phone gets in; a release build has no socket.
 The dev shell for Android is for Linux on x86_64, and only there have packages been
 built. On a Mac the way below should do, but nobody has tried it.
 
-The dev shell builds wgpu-native and SDL for phones itself, with only what Skald
+The dev shell builds wgpu-native and SDL for phones itself, with only what Gler
 uses (`flake.nix`): an example is a 6 MB package for one kind of processor. With
 their published libraries, as here, it is about 13 MB and works the same.
 
@@ -72,9 +72,9 @@ Install a JDK (17), `zip`, and Android Studio's SDK with a platform, build-tools
 and the NDK, and set:
 
 - `ANDROID_HOME`: the SDK.
-- `SKALD_ANDROID_SDL`: a directory with `SDL3-3.4.20.aar` unpacked, from
+- `GLER_ANDROID_SDL`: a directory with `SDL3-3.4.20.aar` unpacked, from
   <https://github.com/libsdl-org/SDL/releases> (`SDL3-devel-3.4.20-android.zip`).
-- `SKALD_ANDROID_WGPU`: a directory with `wgpu-android-aarch64-release/` (and
+- `GLER_ANDROID_WGPU`: a directory with `wgpu-android-aarch64-release/` (and
   `wgpu-android-x86_64-release/` for the emulator) unpacked, from
   <https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1>.
 - `ODIN_ROOT`: Odin's, with the patches of `nix/` in its vendored C libraries
@@ -82,11 +82,11 @@ and the NDK, and set:
 
 ## How it works
 
-The app is a library, `libmain.so`, that SDL's activity loads; Skald's activity
-(`android/SkaldActivity.java`) is a small subclass that tells what SDL does not:
+The app is a library, `libmain.so`, that SDL's activity loads; Gler's activity
+(`android/GlerActivity.java`) is a small subclass that tells what SDL does not:
 which edges the system keeps, and which icons it shows. Everything else is the
-same code (`skald/android.odin` has the rest): SDL's window and input,
+same code (`gler/android.odin` has the rest): SDL's window and input,
 wgpu-native on Vulkan, the system's fonts. What the graphics driver compiled is
-kept in the app's cache (`skald-pipelines`) from one start to the next, which
+kept in the app's cache (`gler-pipelines`) from one start to the next, which
 Android's drivers do not do by themselves (a first frame of 285 ms was 28 ms with
 it, on a laptop's driver without a cache of its own).

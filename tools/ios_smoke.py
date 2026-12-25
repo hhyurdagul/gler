@@ -50,7 +50,7 @@ class App:
     started = False  # one did, since the simulator began
 
     def __init__(self, device, name, work):
-        self.device, self.name, self.id = device, name, f'org.skald.{name}'
+        self.device, self.name, self.id = device, name, f'org.gler.{name}'
         self.sock, self.log = os.path.join(work, f'{name}.sock'), os.path.join(work, f'{name}.log')
         self.began = time.time()
         simctl('install', device, f'build/ios/{name}.app')
@@ -227,7 +227,7 @@ def widgets(app):
 
 
 def music(app):
-    app.shows('Skald Music')
+    app.shows('Gler Music')
     app.on_screen()
     app.shot()
 
@@ -260,7 +260,7 @@ def main():
                 except RuntimeError:
                     pass
             finally:
-                simctl('terminate', device, f'org.skald.{name}', check=False)
+                simctl('terminate', device, f'org.gler.{name}', check=False)
     if failed:
         raise SystemExit(f'ios_smoke: {failed} of {len(names)} examples failed')
 

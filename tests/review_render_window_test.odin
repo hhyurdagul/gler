@@ -1,5 +1,5 @@
 #+build !js
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:os"
@@ -7,8 +7,8 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import SDL "vendor:sdl3"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // A window without a screen (SDL's dummy driver keeps its surface in
 // memory), drawn by the CPU backend: what it shows is read back and compared
@@ -31,14 +31,14 @@ Turn :: enum {
 one_window: sync.Mutex // SDL is the process's: SDL.Quit takes every window
 
 @(private = "file")
-cpu_window :: proc(t: ^testing.T, css: string) -> ^sk.UI {
+cpu_window :: proc(t: ^testing.T, css: string) -> ^gler.UI {
 	sync.mutex_lock(&one_window)
 	err: string
 	for _ in 0 ..< 200 { // (another test may hold the driver hint for a moment)
-		ui: ^sk.UI
-		ui, err = sk.try_create({size = {200, 150}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, titlebar = .System, gpu = .Off, a11y_bus = "unix:path=/nonexistent/skald"})
+		ui: ^gler.UI
+		ui, err = gler.try_create({size = {200, 150}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, titlebar = .System, gpu = .Off, a11y_bus = "unix:path=/nonexistent/gler"})
 		if ui != nil {
-			sk.add_stylesheet(ui, "test.css", css)
+			gler.add_stylesheet(ui, "test.css", css)
 			return ui
 		}
 		time.sleep(10 * time.Millisecond)
@@ -49,35 +49,35 @@ cpu_window :: proc(t: ^testing.T, css: string) -> ^sk.UI {
 }
 
 @(private = "file")
-close_window :: proc(ui: ^sk.UI) {
-	sk.destroy(ui)
+close_window :: proc(ui: ^gler.UI) {
+	gler.destroy(ui)
 	sync.mutex_unlock(&one_window)
 }
 
 // The same for tests in other files.
-review_render_try_window :: proc(t: ^testing.T) -> ^sk.UI {
+review_render_try_window :: proc(t: ^testing.T) -> ^gler.UI {
 	return cpu_window(t, "")
 }
 
-review_render_done :: proc(ui: ^sk.UI) {
+review_render_done :: proc(ui: ^gler.UI) {
 	close_window(ui)
 }
 
 // Turns of the app's loop, each with a post waiting, until the window's
 // events are handled.
 @(private = "file")
-turns :: proc(ui: ^sk.UI, n := 12) {
+turns :: proc(ui: ^gler.UI, n := 12) {
 	for _ in 0 ..< n {
-		sk.post(ui, Turn.Go)
-		sk.wait(ui)
+		gler.post(ui, Turn.Go)
+		gler.wait(ui)
 	}
 }
 
 // The px of the window that differ from a screenshot's.
 @(private = "file")
-window_differs :: proc(ui: ^sk.UI) -> (n: int) {
+window_differs :: proc(ui: ^gler.UI) -> (n: int) {
 	s := SDL.GetWindowSurface(ui.window.os.handle)
-	c := sk.render(ui, context.temp_allocator)
+	c := gler.render(ui, context.temp_allocator)
 	if s == nil || int(s.w) != c.w || int(s.h) != c.h do return max(int)
 	for y in 0 ..< c.h do for x in 0 ..< c.w {
 		r, g, b, a: u8
@@ -95,10 +95,10 @@ review_render_cpu_window_resized_and_back :: proc(t: ^testing.T) {
 	ui := cpu_window(t, `:root { background: #fff } #a { width: 50px; height: 50px; margin: 10px; background: #f00 } #a.on { background: #00f }`)
 	if ui == nil do return
 	defer close_window(ui)
-	sk.mount(ui, sk.col(id = "a"))
+	gler.mount(ui, gler.col(id = "a"))
 	turns(ui)
 	testing.expect_value(t, window_differs(ui), 0)
-	there_and_back :: proc(ui: ^sk.UI) {
+	there_and_back :: proc(ui: ^gler.UI) {
 		_ = SDL.SetWindowSize(ui.window.os.handle, 120, 100)
 		_ = SDL.GetWindowSurface(ui.window.os.handle)
 		_ = SDL.SetWindowSize(ui.window.os.handle, 200, 150)
@@ -108,12 +108,12 @@ review_render_cpu_window_resized_and_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, window_differs(ui), 0)
 	// With a change that alone would draw a part of it.
 	there_and_back(ui)
-	sk.set_class(ui, sk.find(ui, "a"), "on", true)
+	gler.set_class(ui, gler.find(ui, "a"), "on", true)
 	turns(ui)
 	testing.expect_value(t, window_differs(ui), 0)
 	// A frame drawn for a size the window no longer has.
 	_ = SDL.SetWindowSize(ui.window.os.handle, 90, 80)
-	sk.set_class(ui, sk.find(ui, "a"), "on", false)
+	gler.set_class(ui, gler.find(ui, "a"), "on", false)
 	turns(ui)
 	testing.expect_value(t, window_differs(ui), 0)
 }
@@ -151,20 +151,20 @@ cpu_partial_frames_with_groups_and_filters :: proc(t: ^testing.T) {
 #plain { left: 150px; top: 100px }`)
 	if ui == nil do return
 	defer close_window(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "blur", class = "b"),
-		sk.col(id = "shadow", class = "b"),
-		sk.col(id = "fade", class = "b", children = {sk.col(id = "in", class = "b")}),
-		sk.col(id = "glass", class = "b"),
-		sk.col(id = "mask", class = "b"),
-		sk.col(id = "plain", class = "b"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "blur", class = "b"),
+		gler.col(id = "shadow", class = "b"),
+		gler.col(id = "fade", class = "b", children = {gler.col(id = "in", class = "b")}),
+		gler.col(id = "glass", class = "b"),
+		gler.col(id = "mask", class = "b"),
+		gler.col(id = "plain", class = "b"),
 	}))
 	turns(ui)
 	testing.expect_value(t, window_differs(ui), 0)
 	for id in ([]string{"plain", "blur", "in", "shadow", "mask", "fade", "plain", "blur"}) {
 		partial := ui.perf.partial
-		n := sk.find(ui, id)
-		sk.set_class(ui, n, "on", !sk.has_class(ui, n, "on"))
+		n := gler.find(ui, id)
+		gler.set_class(ui, n, "on", !gler.has_class(ui, n, "on"))
 		turns(ui)
 		testing.expectf(t, ui.perf.partial > partial, "%s: the frame was drawn whole", id)
 		testing.expectf(t, window_differs(ui) == 0, "%s: %d px differ from a whole frame", id, window_differs(ui))
@@ -198,9 +198,9 @@ cpu_partial_backdrop_in_a_filtered_group :: proc(t: ^testing.T) {
 #c.on { background: #35a }`)
 	if ui == nil do return
 	defer close_window(ui)
-	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b", children = {sk.col(id = "c")})}))
+	gler.mount(ui, gler.col(id = "a", children = {gler.col(id = "b", children = {gler.col(id = "c")})}))
 	turns(ui)
-	sk.set_class(ui, sk.find(ui, "c"), "on", true)
+	gler.set_class(ui, gler.find(ui, "c"), "on", true)
 	turns(ui)
 	testing.expect(t, ui.perf.partial > 0)
 	testing.expect_value(t, window_differs(ui), 0)

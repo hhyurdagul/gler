@@ -4,7 +4,7 @@
 package scale
 
 import "core:fmt"
-import sk "../../skald"
+import "../../gler"
 
 // 2,500 items: about 10,000 nodes.
 SCALE_ITEMS :: #config(SCALE_ITEMS, 2500)
@@ -29,32 +29,32 @@ STYLE :: `
 
 App :: struct {
 	counts: []int,
-	labels: []sk.Node,
+	labels: []gler.Node,
 }
 
 main :: proc() {
-	ui := sk.create({title = "Scale", size = {1200, 900}})
-	sk.add_stylesheet(ui, "scale.css", STYLE)
-	items := make([]sk.Desc, SCALE_ITEMS, context.temp_allocator)
+	ui := gler.create({title = "Scale", size = {1200, 900}})
+	gler.add_stylesheet(ui, "scale.css", STYLE)
+	items := make([]gler.Desc, SCALE_ITEMS, context.temp_allocator)
 	for &it, k in items {
-		it = sk.row(id = fmt.tprintf("i%d", k), class = "item", children = {
-			sk.text(fmt.tprintf("Item number %d", k), class = "name"),
-			sk.text("0", id = fmt.tprintf("n%d", k), class = "n"),
-			sk.button("+", Msg.Bump, data = k, id = fmt.tprintf("b%d", k)),
+		it = gler.row(id = fmt.tprintf("i%d", k), class = "item", children = {
+			gler.text(fmt.tprintf("Item number %d", k), class = "name"),
+			gler.text("0", id = fmt.tprintf("n%d", k), class = "n"),
+			gler.button("+", Msg.Bump, data = k, id = fmt.tprintf("b%d", k)),
 		})
 	}
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.row(id = "head", children = {sk.col(id = "spin"), sk.text(fmt.tprintf("%d items", SCALE_ITEMS), id = "title")}),
-		sk.row(id = "grid", children = items),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.row(id = "head", children = {gler.col(id = "spin"), gler.text(fmt.tprintf("%d items", SCALE_ITEMS), id = "title")}),
+		gler.row(id = "grid", children = items),
 	}))
-	app := App{counts = make([]int, SCALE_ITEMS), labels = make([]sk.Node, SCALE_ITEMS)}
-	for k in 0 ..< SCALE_ITEMS do app.labels[k] = sk.find(ui, fmt.tprintf("n%d", k))
-	sk.loop(ui, app, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+	app := App{counts = make([]int, SCALE_ITEMS), labels = make([]gler.Node, SCALE_ITEMS)}
+	for k in 0 ..< SCALE_ITEMS do app.labels[k] = gler.find(ui, fmt.tprintf("n%d", k))
+	gler.loop(ui, app, proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 		for ev in events {
-			_ = sk.action(ev, Msg) or_continue
+			_ = gler.action(ev, Msg) or_continue
 			k := ev.action.data
 			app.counts[k] += 1
-			sk.set_text(ui, app.labels[k], fmt.tprint(app.counts[k]))
+			gler.set_text(ui, app.labels[k], fmt.tprint(app.counts[k]))
 		}
 	})
 }

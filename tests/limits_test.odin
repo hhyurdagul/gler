@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
 import "core:testing"
 import "core:time"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Huge or non-finite lengths, huge fonts and huge blurs: all stay bounded in
 // size and time (docs/CSS.md "Limits").
@@ -18,12 +18,12 @@ BUDGET :: 10 * time.Second // minutes when nothing bounds it; a slow machine in 
 BIG :: "1000000000000000000000000000000000000000000000"
 
 @(private = "file")
-render_css :: proc(css: string, build: proc(ui: ^sk.UI), size := [2]int{320, 240}) -> (c: raster.Canvas, took: time.Duration) {
+render_css :: proc(css: string, build: proc(ui: ^gler.UI), size := [2]int{320, 240}) -> (c: raster.Canvas, took: time.Duration) {
 	ui := new_ui(css, size)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	build(ui)
 	start := time.tick_now()
-	c = sk.render(ui)
+	c = gler.render(ui)
 	took = time.tick_since(start)
 	return
 }
@@ -36,7 +36,7 @@ same_pixels :: proc(a, b: ^raster.Canvas) -> bool {
 }
 
 @(private = "file")
-finite_rect :: proc(r: sk.Rect) -> bool {
+finite_rect :: proc(r: gler.Rect) -> bool {
 	for v in ([4]f32{r.x, r.y, r.w, r.h}) do if math.is_nan(v) || math.is_inf(v) do return false
 	return true
 }
@@ -58,27 +58,27 @@ limits_huge_lengths_are_clamped :: proc(t: ^testing.T) {
 	flex-grow: %[0]s;
 }}
 `, BIG))
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.col(id = "a", children = {sk.text("x"), sk.text("y")}))
-	sk.update(ui)
-	s := sk.computed_style(ui, sk.find(ui, "a"))
-	testing.expect_value(t, s.width, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.height, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.margin[3], -sk.MAX_LENGTH)
-	testing.expect_value(t, s.padding[0], sk.MAX_LENGTH)
-	testing.expect_value(t, s.min_width, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.max_height, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.gap[0], sk.MAX_LENGTH)
-	testing.expect_value(t, s.flex_grow, sk.MAX_LENGTH)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.col(id = "a", children = {gler.text("x"), gler.text("y")}))
+	gler.update(ui)
+	s := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, s.width, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.height, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.margin[3], -gler.MAX_LENGTH)
+	testing.expect_value(t, s.padding[0], gler.MAX_LENGTH)
+	testing.expect_value(t, s.min_width, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.max_height, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.gap[0], gler.MAX_LENGTH)
+	testing.expect_value(t, s.flex_grow, gler.MAX_LENGTH)
 	for n in ([]string{"root", "a"}) {
-		r := sk.rect(ui, sk.find(ui, n))
+		r := gler.rect(ui, gler.find(ui, n))
 		testing.expectf(t, finite_rect(r), "%s: rect %v is not finite", n, r)
 	}
-	r := sk.rect(ui, sk.find(ui, "a"))
-	testing.expect_value(t, r.w, sk.MAX_LENGTH)
-	testing.expect_value(t, r.h, sk.MAX_LENGTH)
-	c := sk.render(ui)
+	r := gler.rect(ui, gler.find(ui, "a"))
+	testing.expect_value(t, r.w, gler.MAX_LENGTH)
+	testing.expect_value(t, r.h, gler.MAX_LENGTH)
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
 }
 
@@ -86,14 +86,14 @@ limits_huge_lengths_are_clamped :: proc(t: ^testing.T) {
 @(test)
 limits_exponent_lengths_are_clamped :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { width: 1e30px; height: 1e400px; margin-left: -1e+30px; padding-top: 1e1px }`)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.col(id = "a"))
-	sk.update(ui)
-	s := sk.computed_style(ui, sk.find(ui, "a"))
-	testing.expect_value(t, s.width, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.height, sk.Length{sk.MAX_LENGTH, .Px})
-	testing.expect_value(t, s.margin[3], -sk.MAX_LENGTH)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.col(id = "a"))
+	gler.update(ui)
+	s := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, s.width, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.height, gler.Length{gler.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.margin[3], -gler.MAX_LENGTH)
 	testing.expect_value(t, s.padding[0], 10)
 }
 
@@ -102,13 +102,13 @@ limits_exponent_lengths_are_clamped :: proc(t: ^testing.T) {
 @(test)
 limits_button_in_row_with_huge_height_renders :: proc(t: ^testing.T) {
 	ui := new_ui("#b1 { height: 999999999999999999999px }")
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.row(children = {sk.button("Go", Msg.Inc, id = "b1")}))
-	sk.update(ui)
-	r := sk.rect(ui, sk.find(ui, "b1"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.row(children = {gler.button("Go", Msg.Inc, id = "b1")}))
+	gler.update(ui)
+	r := gler.rect(ui, gler.find(ui, "b1"))
 	testing.expectf(t, finite_rect(r), "button rect %v is not finite", r)
-	testing.expect_value(t, r.h, sk.MAX_LENGTH)
-	c := sk.render(ui)
+	testing.expect_value(t, r.h, gler.MAX_LENGTH)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	testing.expect_value(t, c.w, 400)
 	testing.expect_value(t, c.h, 300)
@@ -166,17 +166,17 @@ limits_huge_font_sizes_render :: proc(t: ^testing.T) {
 	for size in ([]string{"100000px", "1000000px", BIG + "px", "99999999999999999999em", "10000px"}) {
 		css := fmt.tprintf("#t {{ font-size: %s; position: absolute; left: 0; top: 0 }}", size)
 		ui := new_ui(css, {320, 240})
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("Wg", id = "t")}))
-		sk.update(ui)
-		testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "t")).font_size, sk.MAX_FONT_SIZE)
-		r := sk.rect(ui, sk.find(ui, "t"))
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("Wg", id = "t")}))
+		gler.update(ui)
+		testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "t")).font_size, gler.MAX_FONT_SIZE)
+		r := gler.rect(ui, gler.find(ui, "t"))
 		testing.expectf(t, finite_rect(r), "%s: rect %v is not finite", size, r)
 		start := time.tick_now()
-		c := sk.render(ui)
+		c := gler.render(ui)
 		took := time.tick_since(start)
 		testing.expectf(t, took < BUDGET, "%s: render took %v", size, took)
 		raster.destroy_canvas(&c)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -184,10 +184,10 @@ limits_huge_font_sizes_render :: proc(t: ^testing.T) {
 @(test)
 limits_large_font_still_draws :: proc(t: ^testing.T) {
 	ui := new_ui("#root { background: #fff } #t { font-size: 1500px; line-height: 1; position: absolute; left: 0; top: -600px; color: #000 }", {320, 240})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("I", id = "t")}))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("I", id = "t")}))
 	start := time.tick_now()
-	c := sk.render(ui)
+	c := gler.render(ui)
 	took := time.tick_since(start)
 	defer raster.destroy_canvas(&c)
 	testing.expectf(t, took < BUDGET, "render took %v", took)
@@ -209,8 +209,8 @@ limits_filter_blur_is_clamped :: proc(t: ^testing.T) {
 		{"blur(" + BIG + "px)", "blur(532px)", true},
 		{"drop-shadow(0 0 100000px red)", "drop-shadow(0 0 532px red)", false},
 	}
-	build :: proc(ui: ^sk.UI) {
-		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "x", class = "box")}))
+	build :: proc(ui: ^gler.UI) {
+		gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "x", class = "box")}))
 	}
 	for cs in cases {
 		base := `#root { background: #fff } .box { position: absolute; left: 100px; top: 80px; width: 120px; height: 90px; background: #204080 }`
@@ -239,8 +239,8 @@ limits_filter_blur_is_clamped :: proc(t: ^testing.T) {
 // mirrored) in bounded time, as MAX_BLUR_SIGMA does.
 @(test)
 limits_backdrop_blur_is_clamped :: proc(t: ^testing.T) {
-	build :: proc(ui: ^sk.UI) {
-		sk.mount(ui, sk.row(id = "root", children = {sk.col(id = "l", class = "half"), sk.col(id = "r", class = "half"), sk.col(id = "glass")}))
+	build :: proc(ui: ^gler.UI) {
+		gler.mount(ui, gler.row(id = "root", children = {gler.col(id = "l", class = "half"), gler.col(id = "r", class = "half"), gler.col(id = "glass")}))
 	}
 	base := `
 #root { background: #fff; width: 320px; height: 240px }
@@ -323,11 +323,11 @@ limits_blur_matches_a_plain_convolution :: proc(t: ^testing.T) {
 // memory and time per glyph, a faint red haze where it falls.
 @(test)
 limits_text_shadow_blur_is_clamped :: proc(t: ^testing.T) {
-	build :: proc(ui: ^sk.UI) {
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("HH", id = "t")}))
+	build :: proc(ui: ^gler.UI) {
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("HH", id = "t")}))
 	}
 	base := `#root { background: #fff } #t { position: absolute; left: 20px; top: 20px; font-size: 110px; line-height: 1; color: transparent }`
-	limit := fmt.tprintf("%vpx", 2 * sk.MAX_TEXT_BLUR_SIGMA)
+	limit := fmt.tprintf("%vpx", 2 * gler.MAX_TEXT_BLUR_SIGMA)
 	a, took := render_css(fmt.tprintf("%s #t {{ text-shadow: 0 0 20000px red }}", base), build)
 	b, _ := render_css(fmt.tprintf("%s #t {{ text-shadow: 0 0 %s red }}", base, limit), build)
 	defer raster.destroy_canvas(&a)
@@ -344,11 +344,11 @@ limits_text_shadow_blur_is_clamped :: proc(t: ^testing.T) {
 @(test)
 limits_text_shadow_transition_does_not_fill_the_glyph_cache :: proc(t: ^testing.T) {
 	ui := new_ui("", {160, 60})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("I", id = "t")}))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("I", id = "t")}))
 	for k in 1 ..= 400 {
-		sk.add_stylesheet(ui, "a.css", fmt.tprintf("#t {{ font-size: 12px; text-shadow: 0 0 %vpx red }}", f32(k) / 4))
-		c := sk.render(ui)
+		gler.add_stylesheet(ui, "a.css", fmt.tprintf("#t {{ font-size: 12px; text-shadow: 0 0 %vpx red }}", f32(k) / 4))
+		c := gler.render(ui)
 		raster.destroy_canvas(&c)
 	}
 	blurred := 0
@@ -368,23 +368,23 @@ limits_huge_numbers_are_bounded :: proc(t: ^testing.T) {
 	filter: contrast(1e39) hue-rotate(1e39deg);
 	border-image: linear-gradient(red, blue) 10 / 1 / 1e39; counter-reset: c 1e39 }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("a\tb", id = "a"))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	s := sk.computed_style(ui, sk.find(ui, "a"))
-	testing.expect_value(t, s.tab_size, sk.Length{sk.MAX_LENGTH, .Auto})
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("a\tb", id = "a"))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	s := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, s.tab_size, gler.Length{gler.MAX_LENGTH, .Auto})
 	testing.expect_value(t, s.aspect_ratio, 1)
 	testing.expectf(t, s.z_index >= 2147483520, "z-index %v", s.z_index)
-	rec := sk.style_records(ui, s)
-	testing.expect_value(t, rec.filter.ops[0].amount, sk.MAX_LENGTH)
+	rec := gler.style_records(ui, s)
+	testing.expect_value(t, rec.filter.ops[0].amount, gler.MAX_LENGTH)
 	angle := rec.filter.ops[1].amount
 	testing.expectf(t, !math.is_nan(angle) && !math.is_inf(angle), "hue-rotate angle %v", angle)
-	testing.expect_value(t, rec.border_image.outset.lengths[0].value, sk.MAX_LENGTH)
-	r := sk.rect(ui, sk.find(ui, "a"))
+	testing.expect_value(t, rec.border_image.outset.lengths[0].value, gler.MAX_LENGTH)
+	r := gler.rect(ui, gler.find(ui, "a"))
 	testing.expectf(t, finite_rect(r), "rect %v is not finite", r)
-	c := sk.render(ui)
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
 }
 
@@ -395,7 +395,7 @@ limits_tiny_tiles_are_skipped :: proc(t: ^testing.T) {
 	for repeat in ([]string{"space", "round", "repeat"}) {
 		c, took := render_css(
 			fmt.tprintf("#a {{ width: 100px; height: 100px; background: linear-gradient(red, blue) 0 0 / 0.000000025px 0.000000025px %s; border: 10px solid; border-image: linear-gradient(red, blue) 0.0000000001 %s }}", repeat, repeat),
-			proc(ui: ^sk.UI) {sk.mount(ui, sk.col(id = "a"))},
+			proc(ui: ^gler.UI) {gler.mount(ui, gler.col(id = "a"))},
 		)
 		raster.destroy_canvas(&c)
 		testing.expectf(t, took < BUDGET, "%s: render took %v", repeat, took)
@@ -406,8 +406,8 @@ limits_tiny_tiles_are_skipped :: proc(t: ^testing.T) {
 // third red is a third red, wherever in the glass the red is.
 @(test)
 backdrop_of_a_small_box_is_its_average :: proc(t: ^testing.T) {
-	build :: proc(ui: ^sk.UI) {
-		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "red"), sk.col(id = "glass")}))
+	build :: proc(ui: ^gler.UI) {
+		gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "red"), gler.col(id = "glass")}))
 	}
 	for left in ([]string{"20px", "60px"}) {
 		c, _ := render_css(fmt.tprintf(`#root {{ background: #00f; width: 320px; height: 240px; }} #root > * {{ position: absolute; top: 100px; height: 60px; }}

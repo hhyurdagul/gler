@@ -1,4 +1,4 @@
-# ui.wgsl to SPIR-V (`make shaders`), with the naga of the wgpu-native Skald
+# ui.wgsl to SPIR-V (`make shaders`), with the naga of the wgpu-native Gler
 # links (AGENTS.md).
 [package]
 name = "ui-spirv"

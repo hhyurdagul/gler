@@ -3,10 +3,10 @@ package cube
 import "core:fmt"
 import "core:math/linalg"
 import "vendor:wgpu"
-import sk "../../skald"
+import "../../gler"
 
 // A GPU canvas: a 3D scene the app draws itself with wgpu, inside a window of
-// Skald's. It turns by the clock or with a drag, and CSS rounds its corners and
+// Gler's. It turns by the clock or with a drag, and CSS rounds its corners and
 // lays a label over it.
 
 CSS :: #load("cube.css", string)
@@ -45,53 +45,53 @@ App :: struct {
 }
 
 main :: proc() {
-	ui := sk.create({title = "Cube", size = {520, 560}, app_id = "dev.skald.cube"})
-	sk.add_stylesheet(ui, "examples/cube/cube.css", CSS)
+	ui := gler.create({title = "Cube", size = {520, 560}, app_id = "dev.gler.cube"})
+	gler.add_stylesheet(ui, "examples/cube/cube.css", CSS)
 	scene := new(Scene)
 	scene.turn, scene.zoom, scene.spinning = {0.7, 0.5}, 1, true
-	if err := sk.add_gpu_canvas(ui, "cube", draw, scene); err != "" do fmt.eprintln(err)
-	sk.mount(ui, sk.col(id = "stage", children = {
-		sk.canvas("cube", id = "view", label = "A cube with a color on each side"),
-		sk.text("Drag to turn, pinch to zoom", id = "hint"),
+	if err := gler.add_gpu_canvas(ui, "cube", draw, scene); err != "" do fmt.eprintln(err)
+	gler.mount(ui, gler.col(id = "stage", children = {
+		gler.canvas("cube", id = "view", label = "A cube with a color on each side"),
+		gler.text("Drag to turn, pinch to zoom", id = "hint"),
 	}))
-	sk.mount(ui, sk.row(class = "bar", children = {
-		sk.toggle("Spin", true, id = "spin"),
-		sk.button("Reset", Msg.Reset, id = "reset"),
-		sk.text("100%", id = "zoom"),
+	gler.mount(ui, gler.row(class = "bar", children = {
+		gler.toggle("Spin", true, id = "spin"),
+		gler.button("Reset", Msg.Reset, id = "reset"),
+		gler.text("100%", id = "zoom"),
 	}))
-	sk.set_track_pointer(ui, sk.find(ui, "view"), true)
-	sk.set_zoomable(ui, sk.find(ui, "view"), true)
-	sk.loop(ui, App{scene = scene}, update, done)
+	gler.set_track_pointer(ui, gler.find(ui, "view"), true)
+	gler.set_zoomable(ui, gler.find(ui, "view"), true)
+	gler.loop(ui, App{scene = scene}, update, done)
 }
 
-update :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+update :: proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 	s := app.scene
 	for ev in events {
 		#partial switch ev.kind {
 		case .Pointer_Down:
 			app.from = ev.pos
 		case .Pointer_Move:
-			if ev.node != sk.find(ui, "view") do continue
+			if ev.node != gler.find(ui, "view") do continue
 			s.turn += (ev.pos - app.from) * 0.01
 			app.from = ev.pos
 		case .Zoom:
 			s.zoom = clamp(s.zoom * ev.zoom, 0.3, 4)
 		case .Change:
-			s.spinning = sk.is_checked(ui, sk.find(ui, "spin"))
+			s.spinning = gler.is_checked(ui, gler.find(ui, "spin"))
 		}
-		if msg, ok := sk.action(ev, Msg); ok && msg == .Reset do s.turn, s.zoom = {0.7, 0.5}, 1
+		if msg, ok := gler.action(ev, Msg); ok && msg == .Reset do s.turn, s.zoom = {0.7, 0.5}, 1
 	}
-	sk.set_text(ui, sk.find(ui, "zoom"), fmt.tprintf("%.0f%%", s.zoom * 100))
-	sk.redraw_gpu_canvas(ui, "cube")
+	gler.set_text(ui, gler.find(ui, "zoom"), fmt.tprintf("%.0f%%", s.zoom * 100))
+	gler.redraw_gpu_canvas(ui, "cube")
 }
 
-done :: proc(ui: ^sk.UI, app: ^App) {
+done :: proc(ui: ^gler.UI, app: ^App) {
 	release(app.scene)
 	free(app.scene)
 }
 
-// Draws the cube: called by Skald when the canvas is to show something new.
-draw :: proc(d: ^sk.Gpu_Draw, s: ^Scene) {
+// Draws the cube: called by Gler when the canvas is to show something new.
+draw :: proc(d: ^gler.Gpu_Draw, s: ^Scene) {
 	if d.new_device {
 		release(s)
 		setup(s, d)
@@ -127,7 +127,7 @@ draw :: proc(d: ^sk.Gpu_Draw, s: ^Scene) {
 	wgpu.RenderPassEncoderRelease(pass)
 }
 
-setup :: proc(s: ^Scene, d: ^sk.Gpu_Draw) {
+setup :: proc(s: ^Scene, d: ^gler.Gpu_Draw) {
 	module := wgpu.DeviceCreateShaderModule(d.device, &{nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = #load("cube.wgsl", string)}})
 	defer wgpu.ShaderModuleRelease(module)
 	s.camera = wgpu.DeviceCreateBuffer(d.device, &{usage = {.Uniform, .CopyDst}, size = size_of(matrix[4, 4]f32)})

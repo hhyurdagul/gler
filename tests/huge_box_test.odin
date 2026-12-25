@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // The near edges of a box 20,000,000 px long (a long list's, or a huge
 // border's) lie where they are to the pixel, on the CPU and the GPU: what
@@ -23,11 +23,11 @@ huge_boxes_keep_their_near_edges :: proc(t: ^testing.T) {
 			long, _ := strings.replace(box, "SIZE", size, 1, context.temp_allocator)
 			css := fmt.tprintf("#a {{ margin: 21px 0 0 17px; flex-shrink: 0; width: 50px; %s }} #root {{ overflow: hidden; align-items: start }}", long)
 			ui := new_ui(css, {90, 70})
-			defer sk.destroy(ui)
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a")}))
-			shots[k][0] = sk.render(ui, context.temp_allocator).pixels
-			gpu, ok := sk.render_gpu(ui, context.temp_allocator)
-			testing.expect(t, max(sk.rect(ui, sk.find(ui, "a")).w, sk.rect(ui, sk.find(ui, "a")).h) >= 2000)
+			defer gler.destroy(ui)
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "a")}))
+			shots[k][0] = gler.render(ui, context.temp_allocator).pixels
+			gpu, ok := gler.render_gpu(ui, context.temp_allocator)
+			testing.expect(t, max(gler.rect(ui, gler.find(ui, "a")).w, gler.rect(ui, gler.find(ui, "a")).h) >= 2000)
 			if !ok {
 				no_gpu(t, "huge_boxes_keep_their_near_edges")
 				gpu.pixels = shots[k][0]

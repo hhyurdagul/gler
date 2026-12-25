@@ -1,6 +1,6 @@
 // ui-spirv ui.wgsl ui.spv ui.min.wgsl ui_spirv.odin
 //
-// Compiles Skald's shader as wgpu-hal does for Vulkan when it is given WGSL
+// Compiles Gler's shader as wgpu-hal does for Vulkan when it is given WGSL
 // (its adapter.rs), less what a shader of our own needs no guard against: a
 // loop that never ends, and a texture read past its end (the driver's robust
 // access answers those, and naga's check is invalid SPIR-V for unsigned
@@ -31,5 +31,5 @@ fn main() {
     naga::front::wgsl::parse_str(&small).unwrap();
     std::fs::write(&args[3], small).unwrap();
     let hash = source.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193)); // FNV-1a
-    std::fs::write(&args[4], format!("package skald\n\n// Made by `make shaders` from shaders/ui.wgsl, with ui.spv and ui.min.wgsl:\n// the hash of it.\n@(private)\nUI_SPIRV_SOURCE :: 0x{hash:08x}\n")).unwrap();
+    std::fs::write(&args[4], format!("package gler\n\n// Made by `make shaders` from shaders/ui.wgsl, with ui.spv and ui.min.wgsl:\n// the hash of it.\n@(private)\nUI_SPIRV_SOURCE :: 0x{hash:08x}\n")).unwrap();
 }

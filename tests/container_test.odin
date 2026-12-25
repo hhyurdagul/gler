@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Container queries and size containment. The expected boxes are what
 // Chromium 158 lays out for the same sheet on <div>s (`display: flex`,
@@ -48,28 +48,28 @@ CQ_SHEET :: `
 `
 
 @(private = "file")
-cq_tree :: proc() -> sk.Desc {
-	box :: proc(class: string, children: []sk.Desc = nil) -> sk.Desc {
-		return sk.col(id = class, class = class, children = children)
+cq_tree :: proc() -> gler.Desc {
+	box :: proc(class: string, children: []gler.Desc = nil) -> gler.Desc {
+		return gler.col(id = class, class = class, children = children)
 	}
-	return sk.col(id = "page", children = {
+	return gler.col(id = "page", children = {
 		box("a", {box("a-kid")}),
-		sk.row(id = "b-row", class = "b-row", children = {box("b1", {sk.col(class = "b-fill")}), box("b2", {sk.col(class = "b-fill")})}),
+		gler.row(id = "b-row", class = "b-row", children = {box("b1", {gler.col(class = "b-fill")}), box("b2", {gler.col(class = "b-fill")})}),
 		box("outer", {box("inner", {box("c-kid"), box("d-kid")})}),
 		box("e", {box("e-kid"), box("e-kid2")}),
 		box("g1", {box("g2", {box("leaf")})}),
 		box("h1", {box("h2", {box("hkid"), box("hkid2")})}),
-		sk.row(children = {box("v", {box("vkid"), box("vkid2")})}),
+		gler.row(children = {box("v", {box("vkid"), box("vkid2")})}),
 	})
 }
 
 @(test)
 container_queries_lay_out_as_in_chromium :: proc(t: ^testing.T) {
 	ui := new_ui(":root { display: flex } #page { flex: 1 }" + CQ_SHEET, {800, 600})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, cq_tree())
-	sk.update(ui)
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, cq_tree())
+	gler.update(ui)
 	Want :: struct {
 		id:         string,
 		x, y, w, h: f32,
@@ -97,14 +97,14 @@ container_queries_lay_out_as_in_chromium :: proc(t: ^testing.T) {
 		{"hkid2", 0, 336, 600, 12, "a query giving only a name finds any container with it"},
 	}
 	for w in wants {
-		got := sk.rect(ui, sk.find(ui, w.id))
-		testing.expectf(t, got == sk.Rect{w.x, w.y, w.w, w.h}, "#%s: got %v, want %v %v %v %v (%s)", w.id, got, w.x, w.y, w.w, w.h, w.why)
+		got := gler.rect(ui, gler.find(ui, w.id))
+		testing.expectf(t, got == gler.Rect{w.x, w.y, w.w, w.h}, "#%s: got %v, want %v %v %v %v (%s)", w.id, got, w.x, w.y, w.w, w.h, w.why)
 	}
 	// A vertical inline-size container measures its inline size along y; a
 	// width query skips it (its width is not contained).
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "v")).h, 100)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "vkid")).w, 9)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "vkid2")).width, sk.Length{0, .Auto})
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "v")).h, 100)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "vkid")).w, 9)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "vkid2")).width, gler.Length{0, .Auto})
 }
 
 // Container units in lengths, calc(), grid tracks and queries, against
@@ -139,23 +139,23 @@ col { flex-shrink: 0 }
 .q2 { height: 1px; }
 @container s (width < 70cqw) { .q2 { height: 4px; } }
 `, {800, 600})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	box :: proc(class: string, children: []sk.Desc = nil) -> sk.Desc {
-		return sk.col(id = class, class = class, children = children)
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	box :: proc(class: string, children: []gler.Desc = nil) -> gler.Desc {
+		return gler.col(id = class, class = class, children = children)
 	}
-	sk.mount(ui, sk.col(id = "page", children = {
+	gler.mount(ui, gler.col(id = "page", children = {
 		box("s", {box("o", {
 			box("a"), box("b"), box("c"), box("d"), box("e"), box("f"),
-			box("g", {sk.col(id = "g1"), sk.col(id = "g2")}),
+			box("g", {gler.col(id = "g1"), gler.col(id = "g2")}),
 			box("h"),
-			box("gr", {sk.col(id = "gr1"), sk.col(id = "gr2")}),
+			box("gr", {gler.col(id = "gr1"), gler.col(id = "gr2")}),
 			box("i", {box("k"), box("q"), box("q2")}),
 		})}),
 		box("n", {box("m")}),
 		box("v", {box("hz"), box("vk")}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	Want :: struct {
 		id:         string,
 		x, y, w, h: f32,
@@ -183,7 +183,7 @@ col { flex-shrink: 0 }
 		{"vk", 170, 303, 10, 20},      // ... a vertical one's, y
 	}
 	for w in wants {
-		got := sk.rect(ui, sk.find(ui, w.id))
+		got := gler.rect(ui, gler.find(ui, w.id))
 		close := abs(got.x - w.x) < 0.02 && abs(got.y - w.y) < 0.02 && abs(got.w - w.w) < 0.02 && abs(got.h - w.h) < 0.02
 		testing.expectf(t, close, "#%s: got %v, want %v %v %v %v", w.id, got, w.x, w.y, w.w, w.h)
 	}
@@ -221,20 +221,20 @@ col { flex-shrink: 0 }
 @container style(--x: 1) and (width > 0px) { .k { height: 10px; } }
 @container style(--X: 1) { .k { height: 12px; } }
 `, {800, 600})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	in_ :: proc(class: string, children: ..sk.Desc) -> sk.Desc {
-		return sk.col(class = class, children = children)
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	in_ :: proc(class: string, children: ..gler.Desc) -> gler.Desc {
+		return gler.col(class = class, children = children)
 	}
-	k :: proc(id: string) -> sk.Desc {
-		return sk.col(id = id, class = "k")
+	k :: proc(id: string) -> gler.Desc {
+		return gler.col(id = id, class = "k")
 	}
-	sk.mount(ui, sk.col(id = "page", children = {
+	gler.mount(ui, gler.col(id = "page", children = {
 		in_("p1", k("a")), in_("p2", k("b")), in_("p3", k("c")), in_("p4", k("d")),
 		in_("p5", in_("p6", k("e"))), in_("sz", k("f")), in_("p1", in_("p4", k("g"))),
-		sk.col(id = "h", class = "p7"), k("i"),
+		gler.col(id = "h", class = "p7"), k("i"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	Want :: struct {
 		id:         string,
 		x, y, w, h: f32,
@@ -252,12 +252,12 @@ col { flex-shrink: 0 }
 		{"i", 0, 64, 8, 9, "the root: nothing set; names are case-sensitive"},
 	}
 	for w in wants {
-		got := sk.rect(ui, sk.find(ui, w.id))
-		testing.expectf(t, got == sk.Rect{w.x, w.y, w.w, w.h}, "#%s: got %v, want %v %v %v %v (%s)", w.id, got, w.x, w.y, w.w, w.h, w.why)
+		got := gler.rect(ui, gler.find(ui, w.id))
+		testing.expectf(t, got == gler.Rect{w.x, w.y, w.w, w.h}, "#%s: got %v, want %v %v %v %v (%s)", w.id, got, w.x, w.y, w.w, w.h, w.why)
 	}
 }
 
-// Values Skald keeps with their units until paint (backgrounds, masks,
+// Values Gler keeps with their units until paint (backgrounds, masks,
 // clip-path, object-position) or that it computes into records (shadows,
 // radii, transforms, filters, outlines) draw with container units as with
 // the px they compute to: here 1cqw is 2px, 1cqh 1px.
@@ -286,12 +286,12 @@ container_units_paint_as_their_px :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	draw :: proc(t: ^testing.T, sheet: string, png: []byte) -> raster.Canvas {
 		ui := new_ui(sheet, {300, 200})
-		defer sk.destroy(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-		testing.expect_value(t, sk.add_image(ui, "dot", png), "")
-		sk.mount(ui, sk.col(class = "c", children = {sk.col(class = "x"), sk.col(class = "y"), sk.col(class = "z"), sk.image("dot", class = "i")}))
-		sk.update(ui)
-		return sk.render(ui)
+		defer gler.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+		testing.expect_value(t, gler.add_image(ui, "dot", png), "")
+		gler.mount(ui, gler.col(class = "c", children = {gler.col(class = "x"), gler.col(class = "y"), gler.col(class = "z"), gler.image("dot", class = "i")}))
+		gler.update(ui)
+		return gler.render(ui)
 	}
 	a := draw(t, fmt.tprintf(SHEET, ..CQ), png)
 	defer raster.destroy_canvas(&a)
@@ -316,29 +316,29 @@ container_queries_follow_size_changes :: proc(t: ^testing.T) {
 @container (width >= 300px) { .k { height: 20px; } }
 @container (width >= 500px) { .k { height: 30px; } }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "c", class = "c", children = {sk.col(id = "k", class = "k")}))
-	sk.update(ui)
-	height :: proc(ui: ^sk.UI, id: string) -> f32 {
-		return sk.rect(ui, sk.find(ui, id)).h
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "c", class = "c", children = {gler.col(id = "k", class = "k")}))
+	gler.update(ui)
+	height :: proc(ui: ^gler.UI, id: string) -> f32 {
+		return gler.rect(ui, gler.find(ui, id)).h
 	}
 	testing.expect_value(t, height(ui, "k"), 10) // 200px
-	sk.set_window_size(ui, {700, 300})
-	sk.update(ui)
+	gler.set_window_size(ui, {700, 300})
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 20) // 350px
-	sk.set_class(ui, sk.find(ui, "c"), "wide", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "c"), "wide", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 30) // 630px
-	sk.add(ui, sk.find(ui, "c"), sk.col(id = "k2", class = "k"))
-	sk.update(ui)
+	gler.add(ui, gler.find(ui, "c"), gler.col(id = "k2", class = "k"))
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k2"), 30)
-	sk.set_window_size(ui, {400, 300})
-	sk.update(ui)
+	gler.set_window_size(ui, {400, 300})
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 20) // 360px
 	testing.expect_value(t, height(ui, "k2"), 20)
 	// No longer a container: no query holds.
-	sk.add_stylesheet(ui, "more.css", ".c { container-type: normal }")
-	sk.update(ui)
+	gler.add_stylesheet(ui, "more.css", ".c { container-type: normal }")
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 10)
 }
 
@@ -355,13 +355,13 @@ container_queries_stop_after_bounded_rounds :: proc(t: ^testing.T) {
 @container (width > 300px) { .k { height: 180px; } }
 .s { height: 40px; width: 10px; }
 `, {800, 600})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "w", children = {sk.col(id = "c", class = "c", children = {sk.col(id = "k", class = "k")}), sk.col(id = "s", class = "s")}))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "w", children = {gler.col(id = "c", class = "c", children = {gler.col(id = "k", class = "k")}), gler.col(id = "s", class = "s")}))
 	styled := ui.nodes_styled
-	sk.update(ui)
+	gler.update(ui)
 	rounds := (ui.nodes_styled - styled - 5) / 2 // the whole tree once (root, w, c, k, s), then c and k each round
 	testing.expectf(t, rounds == 8, "%d rounds", rounds)
-	h := sk.rect(ui, sk.find(ui, "k")).h
+	h := gler.rect(ui, gler.find(ui, "k")).h
 	testing.expectf(t, h == 50 || h == 180, "k is %v tall", h)
 }
 
@@ -381,40 +381,40 @@ container_units_follow_size_changes :: proc(t: ^testing.T) {
 .gk { height: 1px; }
 .n { width: 10cqw; height: 1px; }
 `, {400, 300})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "c", class = "c", children = {
-			sk.col(id = "k", class = "k"),
-			sk.col(class = "i", children = {sk.col(id = "ik", class = "ik")}),
-			sk.col(class = "g", children = {sk.col(id = "gk", class = "gk")}),
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "c", class = "c", children = {
+			gler.col(id = "k", class = "k"),
+			gler.col(class = "i", children = {gler.col(id = "ik", class = "ik")}),
+			gler.col(class = "g", children = {gler.col(id = "gk", class = "gk")}),
 		}),
-		sk.col(id = "n", class = "n"),
+		gler.col(id = "n", class = "n"),
 	}))
-	sk.update(ui)
-	width :: proc(ui: ^sk.UI, id: string) -> f32 {
-		return sk.rect(ui, sk.find(ui, id)).w
+	gler.update(ui)
+	width :: proc(ui: ^gler.UI, id: string) -> f32 {
+		return gler.rect(ui, gler.find(ui, id)).w
 	}
-	check :: proc(t: ^testing.T, ui: ^sk.UI, c: f32, loc := #caller_location) {
+	check :: proc(t: ^testing.T, ui: ^gler.UI, c: f32, loc := #caller_location) {
 		testing.expect_value(t, width(ui, "k"), c / 2, loc)
 		testing.expect_value(t, width(ui, "ik"), c / 4, loc)
 		testing.expect_value(t, width(ui, "gk"), c / 4 + 1, loc)
 	}
 	check(t, ui, 200)
 	testing.expect_value(t, width(ui, "n"), 40)
-	sk.set_window_size(ui, {700, 300})
-	sk.update(ui)
+	gler.set_window_size(ui, {700, 300})
+	gler.update(ui)
 	check(t, ui, 350)
 	testing.expect_value(t, width(ui, "n"), 70)
-	sk.set_class(ui, sk.find(ui, "c"), "wide", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "c"), "wide", true)
+	gler.update(ui)
 	check(t, ui, 630)
-	sk.add(ui, sk.find(ui, "c"), sk.col(id = "k2", class = "k"))
-	sk.update(ui)
+	gler.add(ui, gler.find(ui, "c"), gler.col(id = "k2", class = "k"))
+	gler.update(ui)
 	testing.expect_value(t, width(ui, "k2"), 315)
 	// No longer a container: the window's.
-	sk.add_stylesheet(ui, "more.css", ".c { container-type: normal }")
-	sk.update(ui)
+	gler.add_stylesheet(ui, "more.css", ".c { container-type: normal }")
+	gler.update(ui)
 	testing.expect_value(t, width(ui, "k"), 350)
 }
 
@@ -430,10 +430,10 @@ container_units_stop_after_bounded_rounds :: proc(t: ^testing.T) {
 .k { height: 45cqw; }
 .s { height: 40px; width: 10px; }
 `, {800, 600})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "w", children = {sk.col(id = "c", class = "c", children = {sk.col(id = "k", class = "k")}), sk.col(id = "s", class = "s")}))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "w", children = {gler.col(id = "c", class = "c", children = {gler.col(id = "k", class = "k")}), gler.col(id = "s", class = "s")}))
 	styled := ui.nodes_styled
-	sk.update(ui)
+	gler.update(ui)
 	rounds := (ui.nodes_styled - styled - 5) / 2 // the whole tree once (root, w, c, k, s), then c and k each round
 	testing.expectf(t, rounds == 8, "%d rounds", rounds)
 }
@@ -453,31 +453,31 @@ style_queries_follow_custom_property_changes :: proc(t: ^testing.T) {
 .k2 { height: 1px; }
 @container card style(--x: 1) { .k2 { height: 3px; } }
 `, {800, 600})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "a", class = "a", children = {sk.col(children = {sk.col(id = "k", class = "k"), sk.col(id = "k2", class = "k2")})}),
-		sk.col(id = "b", class = "b", children = {sk.col(id = "p", class = "p", children = {sk.col(id = "pk", class = "k")})}),
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "a", class = "a", children = {gler.col(children = {gler.col(id = "k", class = "k"), gler.col(id = "k2", class = "k2")})}),
+		gler.col(id = "b", class = "b", children = {gler.col(id = "p", class = "p", children = {gler.col(id = "pk", class = "k")})}),
 	}))
-	sk.update(ui)
-	height :: proc(ui: ^sk.UI, id: string) -> f32 {
-		return sk.rect(ui, sk.find(ui, id)).h
+	gler.update(ui)
+	height :: proc(ui: ^gler.UI, id: string) -> f32 {
+		return gler.rect(ui, gler.find(ui, id)).h
 	}
 	testing.expect_value(t, height(ui, "k"), 1)
 	testing.expect_value(t, height(ui, "pk"), 1)
-	sk.set_class(ui, sk.find(ui, "a"), "on", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "a"), "on", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 2) // inherited by the nearest container
 	testing.expect_value(t, height(ui, "k2"), 1)
-	sk.set_class(ui, sk.find(ui, "a"), "named", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "a"), "named", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k2"), 3)
-	sk.set_class(ui, sk.find(ui, "b"), "on", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "b"), "on", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "pk"), 2) // through var()
-	sk.set_class(ui, sk.find(ui, "a"), "on", false)
-	sk.set_class(ui, sk.find(ui, "b"), "on", false)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "a"), "on", false)
+	gler.set_class(ui, gler.find(ui, "b"), "on", false)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 1)
 	testing.expect_value(t, height(ui, "k2"), 1)
 	testing.expect_value(t, height(ui, "pk"), 1)
@@ -495,24 +495,24 @@ container_queries_follow_container_changes :: proc(t: ^testing.T) {
 .k2 { height: 1px; }
 @container card (width > 200px) { .k2 { height: 3px; } }
 `, {800, 600})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "c", children = {sk.col(id = "k", class = "k"), sk.col(id = "k2", class = "k2")}))
-	sk.update(ui)
-	height :: proc(ui: ^sk.UI, id: string) -> f32 {
-		return sk.rect(ui, sk.find(ui, id)).h
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "c", children = {gler.col(id = "k", class = "k"), gler.col(id = "k2", class = "k2")}))
+	gler.update(ui)
+	height :: proc(ui: ^gler.UI, id: string) -> f32 {
+		return gler.rect(ui, gler.find(ui, id)).h
 	}
-	c := sk.find(ui, "c")
+	c := gler.find(ui, "c")
 	testing.expect_value(t, height(ui, "k"), 1)
-	sk.set_class(ui, c, "on", true)
-	sk.update(ui)
+	gler.set_class(ui, c, "on", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 2)
 	testing.expect_value(t, height(ui, "k2"), 1)
-	sk.set_class(ui, c, "named", true)
-	sk.update(ui)
+	gler.set_class(ui, c, "named", true)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k2"), 3)
-	sk.set_class(ui, c, "on", false)
-	sk.update(ui)
+	gler.set_class(ui, c, "on", false)
+	gler.update(ui)
 	testing.expect_value(t, height(ui, "k"), 1)
 	testing.expect_value(t, height(ui, "k2"), 1)
 }
@@ -525,17 +525,17 @@ container_properties_parse :: proc(t: ^testing.T) {
 #c { container-name: z; container-type: inline-size; }
 #d { container: none / inline-size; }
 `)
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c"), sk.col(id = "d")}))
-	sk.update(ui)
-	style :: proc(ui: ^sk.UI, id: string) -> sk.Style {
-		return sk.computed_style(ui, sk.find(ui, id))
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b"), gler.col(id = "c"), gler.col(id = "d")}))
+	gler.update(ui)
+	style :: proc(ui: ^gler.UI, id: string) -> gler.Style {
+		return gler.computed_style(ui, gler.find(ui, id))
 	}
-	testing.expect_value(t, style(ui, "a").container_type, sk.Container_Type.Size)
-	testing.expect_value(t, style(ui, "b").container_type, sk.Container_Type.Normal) // the shorthand resets it
-	testing.expect_value(t, style(ui, "c").container_type, sk.Container_Type.Inline_Size)
-	testing.expect_value(t, style(ui, "d").container_type, sk.Container_Type.Inline_Size)
+	testing.expect_value(t, style(ui, "a").container_type, gler.Container_Type.Size)
+	testing.expect_value(t, style(ui, "b").container_type, gler.Container_Type.Normal) // the shorthand resets it
+	testing.expect_value(t, style(ui, "c").container_type, gler.Container_Type.Inline_Size)
+	testing.expect_value(t, style(ui, "d").container_type, gler.Container_Type.Inline_Size)
 	testing.expect(t, style(ui, "a").container_name != 0 && style(ui, "b").container_name != 0)
 	testing.expect(t, style(ui, "a").container_name != style(ui, "b").container_name)
 	testing.expect_value(t, style(ui, "d").container_name, 0)
@@ -551,9 +551,9 @@ container_properties_parse :: proc(t: ^testing.T) {
 	}
 	for src in bad {
 		u := new_ui(src)
-		errs := sk.style_errors(u)
+		errs := gler.style_errors(u)
 		testing.expectf(t, len(errs) == 1, "%s: want one error, got %v", src, errs)
-		sk.destroy(u)
+		gler.destroy(u)
 	}
 }
 
@@ -579,12 +579,12 @@ container_rules_report_bad_queries :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(c.src)
-		errs := sk.style_errors(ui)
+		errs := gler.style_errors(ui)
 		msgs := make([dynamic]string, context.temp_allocator)
 		for e in errs do append(&msgs, e.message)
 		joined := strings.join(msgs[:], " | ", context.temp_allocator)
 		testing.expectf(t, len(errs) == 1 && strings.contains(joined, c.want), "%s: got %s, want %q", c.src, joined, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	// An unknown feature is neither true nor false: `or` still holds.
 	ui := new_ui(`
@@ -592,8 +592,8 @@ container_rules_report_bad_queries :: proc(t: ^testing.T) {
 .k { height: 1px; }
 @container (colour) or (width = 100px) { .k { height: 2px; } }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(class = "c", children = {sk.col(id = "k", class = "k")}))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "k")).h, 2)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(class = "c", children = {gler.col(id = "k", class = "k")}))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "k")).h, 2)
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts the Odin tree Skald builds with into DIR, for macOS (arm64) and Windows
+# Puts the Odin tree Gler builds with into DIR, for macOS (arm64) and Windows
 # (x86_64, in Git Bash) without Nix: `tools/setup_odin.sh DIR`. The Odin
 # release, wgpu-native's library where vendor:wgpu looks for it, and
 # kb_text_shape and stb_truetype built again with nix/*.patch, as flake.nix

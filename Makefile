@@ -7,9 +7,9 @@ VET   := -vet -strict-style -vet-nil-deref -vet-uninitialized
 BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
-RPATH_LD := $(if $(SKALD_RPATH),-Wl$(comma)-rpath$(comma)$(SKALD_RPATH))
+RPATH_LD := $(if $(GLER_RPATH),-Wl$(comma)-rpath$(comma)$(GLER_RPATH))
 # And: its wgpu-native takes SPIR-V as it is, so apps leave the shader's text out.
-SPIRV := $(if $(SKALD_WGPU_SPIRV),-define:SKALD_WGPU_SPIRV=true)
+SPIRV := $(if $(GLER_WGPU_SPIRV),-define:GLER_WGPU_SPIRV=true)
 RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)") $(SPIRV)
 # `make release OPT=size`: about 0.7 MB smaller, 5 to 10% more CPU time.
 OPT ?= speed
@@ -42,15 +42,15 @@ endif
 
 APPS := counter todo widgets music cube
 
-# What an app is built from: all of Skald, the app's own directory (of `call`'s
+# What an app is built from: all of Gler, the app's own directory (of `call`'s
 # second argument) and the flags, whose file changes when they do. (Odin builds
 # whole programs, so there is nothing finer to say.)
 # (With the directories, whose time changes when a file is added, removed or
 # renamed; and the sums of what Odin's root has patched, which can stay in place.)
 .DEFAULT_GOAL := all
-SKALD_FILES := $(shell find skald assets) Makefile tools/release.ld tools/windows.rc
+GLER_FILES := $(shell find gler assets) Makefile tools/release.ld tools/windows.rc
 FLAGS_FILE := $(BUILD)/flags
-app_files = $(SKALD_FILES) $(shell find $(1)) $(FLAGS_FILE)
+app_files = $(GLER_FILES) $(shell find $(1)) $(FLAGS_FILE)
 PATCHED := $(shell cksum "$(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h" "$(ODIN_ROOT)vendor/stb/src/stb_truetype.h" 2>/dev/null | cut -d' ' -f1,2)
 ALL_FLAGS = $(ODIN_ROOT) $(PATCHED) $(VET) $(RPATH) $(OPT) $(RELEASE_LINK) $(WASM_FLAGS)
 $(FLAGS_FILE): FORCE
@@ -60,17 +60,17 @@ $(FLAGS_FILE): FORCE
 all: check test
 
 check: check-darwin check-android
-	@! grep -rnE 'slice\.(sort|stable_sort|reverse_sort)' skald --include='*.odin' || { echo 'skald/: sort with sort_by or sort_by_ctx (skald/sort.odin), not core:slice: each element type would add its own sort, ~40 KB'; exit 1; }
-	$(ODIN) check skald -no-entry-point $(VET) -vet-atomic-access
-	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
-	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64
-	$(ODIN) check skald/hyphen -no-entry-point $(VET) -target:js_wasm32
-	$(ODIN) check skald/words -no-entry-point $(VET) -target:js_wasm32
-	for f in $(notdir $(wildcard skald/formats/*)); do for t in "" -target:js_wasm32 -target:windows_amd64; do $(ODIN) check skald/formats/$$f -no-entry-point $(VET) $$t || exit 1; done; done
+	@! grep -rnE 'slice\.(sort|stable_sort|reverse_sort)' gler --include='*.odin' || { echo 'gler/: sort with sort_by or sort_by_ctx (gler/sort.odin), not core:slice: each element type would add its own sort, ~40 KB'; exit 1; }
+	$(ODIN) check gler -no-entry-point $(VET) -vet-atomic-access
+	$(ODIN) check gler -no-entry-point $(VET) -target:js_wasm32
+	$(ODIN) check gler -no-entry-point $(VET) -target:windows_amd64
+	$(ODIN) check gler/hyphen -no-entry-point $(VET) -target:js_wasm32
+	$(ODIN) check gler/words -no-entry-point $(VET) -target:js_wasm32
+	for f in $(notdir $(wildcard gler/formats/*)); do for t in "" -target:js_wasm32 -target:windows_amd64; do $(ODIN) check gler/formats/$$f -no-entry-point $(VET) $$t || exit 1; done; done
 	$(ODIN) check examples/counter $(VET)
-	$(ODIN) check examples/counter $(VET) -define:SKALD_TOOLING=false
-	$(ODIN) check skald -no-entry-point $(VET) -define:SKALD_BOLD_FONTS=false
-	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32 -define:SKALD_TOOLING=false
+	$(ODIN) check examples/counter $(VET) -define:GLER_TOOLING=false
+	$(ODIN) check gler -no-entry-point $(VET) -define:GLER_BOLD_FONTS=false
+	$(ODIN) check gler -no-entry-point $(VET) -target:js_wasm32 -define:GLER_TOOLING=false
 	$(ODIN) check examples/todo $(VET)
 	$(ODIN) check examples/widgets $(VET)
 	$(ODIN) check examples/music $(VET)
@@ -103,14 +103,14 @@ check-darwin:
 		done; \
 	done
 	@[ -e $(DARWIN_WGPU) ] || { mkdir -p $(dir $(DARWIN_WGPU)) && touch $(DARWIN_WGPU); }
-	$(DARWIN_CHECK) skald -no-entry-point $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) gler -no-entry-point $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/counter $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/todo $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/widgets $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/cube $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) tests -no-entry-point $(VET) -target:darwin_arm64
-	for s in iphone iphonesimulator; do $(DARWIN_CHECK) skald -no-entry-point $(VET) -target:darwin_arm64 -subtarget:$$s && $(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64 -subtarget:$$s || exit 1; done
+	for s in iphone iphonesimulator; do $(DARWIN_CHECK) gler -no-entry-point $(VET) -target:darwin_arm64 -subtarget:$$s && $(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64 -subtarget:$$s || exit 1; done
 
 # The core and an example type-checked for Android, the same way: a check needs
 # none of the NDK, only its directory to be named.
@@ -124,15 +124,15 @@ check-android:
 	@for f in $(abspath $(ODIN_ROOT))/vendor/*; do case $${f##*/} in wgpu|miniaudio) ;; *) ln -s "$$f" $(ANDROID_ROOT)vendor/ ;; esac; done
 	@for d in wgpu miniaudio; do mkdir -p $(ANDROID_ROOT)vendor/$$d; for f in $(abspath $(ODIN_ROOT))/vendor/$$d/*; do [ $${f##*/} = lib ] || ln -s "$$f" $(ANDROID_ROOT)vendor/$$d/; done; done
 	@mkdir -p $(dir $(ANDROID_WGPU)) && touch $(ANDROID_WGPU) $(ANDROID_ROOT)vendor/miniaudio/lib/android/arm64-v8a/miniaudio.a
-	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android
-	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android -debug -define:SKALD_WGPU_SPIRV=true
+	$(ANDROID_CHECK) gler -no-entry-point $(VET) -target:linux_arm64 -subtarget:android
+	$(ANDROID_CHECK) gler -no-entry-point $(VET) -target:linux_arm64 -subtarget:android -debug -define:GLER_WGPU_SPIRV=true
 	$(ANDROID_CHECK) examples/music $(VET) -target:linux_arm64 -subtarget:android
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
-# log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
-# failure: `SKALD_REQUIRE_GPU=1 make test`.
-TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true)
+# log) when the machine has no GPU adapter; GLER_REQUIRE_GPU=1 makes that a
+# failure: `GLER_REQUIRE_GPU=1 make test`.
+TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:GLER_HOT_RELOAD=true $(if $(GLER_WGPU_REPORTS_LOSS),-define:GLER_WGPU_REPORTS_LOSS=true)
 
 # (-debug on Windows: a crash prints its stack, tests/crash_windows_test.odin.)
 test: # TEST_LOG=1: say which tests start and end (which one hangs)
@@ -152,10 +152,10 @@ fuzz:
 # The same under AddressSanitizer: a write past a buffer (C code included)
 # stops at the write, not at a heap check much later.
 fuzz-asan:
-	FUZZ_DIR=$(FUZZ_DIR) $(ODIN) test tests/fuzz $(VET) -define:ODIN_TEST_FANCY=false -define:SKALD_HOT_RELOAD=true -sanitize:address -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
+	FUZZ_DIR=$(FUZZ_DIR) $(ODIN) test tests/fuzz $(VET) -define:ODIN_TEST_FANCY=false -define:GLER_HOT_RELOAD=true -sanitize:address -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
 
 fuzz-repro:
-	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
+	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=gler_fuzz.fuzz_repro
 
 $(APPS): %: $(BUILD)/%$(EXE)
 
@@ -163,7 +163,7 @@ $(APPS): %: $(BUILD)/%$(EXE)
 $(APPS:%=$(BUILD)/%$(EXE)): $(BUILD)/%$(EXE): $$(call app_files,examples/$$*) $(SDL_DLL:%=$(BUILD)/%)
 	$(ODIN) build examples/$* -out:$@ $(VET) -debug $(RPATH)
 
-# Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
+# Optimized apps without stylesheet hot reload (GLER_HOT_RELOAD defaults to
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
 # (RELEASE_LINK): build/release/. One rule per app, so `make -j release`
 # builds them side by side.
@@ -171,7 +171,7 @@ release: $(APPS:%=$(BUILD)/release/%$(EXE))
 
 $(APPS:%=$(BUILD)/release/%$(EXE)): $(BUILD)/release/%$(EXE): $$(call app_files,examples/$$*) $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
-	$(ODIN) build examples/$* -out:$@ $(VET) -o:$(OPT) -define:SKALD_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
+	$(ODIN) build examples/$* -out:$@ $(VET) -o:$(OPT) -define:GLER_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
 
 # The examples for Android, for phones and tablets (arm64) and the emulator:
 # build/android/<app>.apk (tools/android.sh; `nix develop .#android` has the SDK).
@@ -206,12 +206,12 @@ smoke: counter todo widgets music cube
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
 	$(BUILD)/cube run examples/cube/smoke.txt --out screenshots/cube >/dev/null
 
-# Compiles skald/shaders/ui.wgsl to the SPIR-V apps on Linux carry; run it
+# Compiles gler/shaders/ui.wgsl to the SPIR-V apps on Linux carry; run it
 # after a change to the shader (a build fails until then).
 shaders:
 	nix build .#shaders -o $(BUILD)/shaders
-	cp --no-preserve=mode $(BUILD)/shaders/ui.spv $(BUILD)/shaders/ui.min.wgsl skald/shaders/
-	cp --no-preserve=mode $(BUILD)/shaders/ui_spirv.odin skald/
+	cp --no-preserve=mode $(BUILD)/shaders/ui.spv $(BUILD)/shaders/ui.min.wgsl gler/shaders/
+	cp --no-preserve=mode $(BUILD)/shaders/ui_spirv.odin gler/
 
 # A report, not a gate: the music example, a large tree (tools/scale,
 # about 10,000 nodes) and a long document (tools/doc), optimized as in `release`, run their bench files
@@ -230,11 +230,11 @@ bench-app: $(BUILD)/bench/music $(BUILD)/bench/scale $(BUILD)/bench/doc
 
 $(BUILD)/bench/music: $$(call app_files,examples/music)
 	@mkdir -p $(BUILD)/bench
-	$(ODIN) build examples/music -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+	$(ODIN) build examples/music -out:$@ $(VET) -o:speed -define:GLER_HOT_RELOAD=false $(RPATH)
 
 $(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: $$(call app_files,tools/$$*)
 	@mkdir -p $(BUILD)/bench
-	$(ODIN) build tools/$* -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+	$(ODIN) build tools/$* -out:$@ $(VET) -o:speed -define:GLER_HOT_RELOAD=false $(RPATH)
 
 # The gate: release and web sizes (raw, gzip, brotli), the bench counters and
 # gauges, and the bench's peak memory, against tools/budgets.json
@@ -260,21 +260,21 @@ budget-update:
 # -O2, 6-8 KB with brotli); odin.js and wgpu.js come from Odin's root.
 WEB := $(BUILD)/web
 WASM_FLAGS := -target:js_wasm32 -o:size -extra-linker-flags:"--export-table --import-memory --initial-memory=16777216 --max-memory=1073741824"
-# skald/shape_kbts_web.odin links this object by a fixed path (Odin's foreign
+# gler/shape_kbts_web.odin links this object by a fixed path (Odin's foreign
 # import paths are literal), so it lives in build/web whatever BUILD is.
 KBTS_WASM := build/web/kb_text_shape.wasm.o
 
 web: web-files $(APPS:%=$(WEB)/%.wasm)
 
 # Loads each web example in headless Chromium (SwiftShader's WebGPU, then
-# the CPU) and drives it with window.skald.run and real pointer input
+# the CPU) and drives it with window.gler.run and real pointer input
 # (tools/web_smoke.py; Chromium is in the `ci` dev shell).
 web-smoke: web
 	python3 tools/web_smoke.py $(WEB)
 
 web-files:
 	@mkdir -p $(WEB)
-	cp web/index.html web/skald.js $(WEB)/
+	cp web/index.html web/gler.js $(WEB)/
 	cp $(ODIN_ROOT)core/sys/wasm/js/odin.js $(ODIN_ROOT)vendor/wgpu/wgpu.js $(WEB)/
 	chmod u+w $(WEB)/*.js
 

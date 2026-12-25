@@ -1,7 +1,7 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Fonts whose 'GPOS' leaves out anchors: a base, a ligature's component or a
 // mark that takes no mark of a class, a cursive glyph nothing joins on one
@@ -125,13 +125,13 @@ font_without_some_anchors_shapes :: proc(t: ^testing.T) {
 			{"cursive, neither", ">=", {{2, 0, {}}, {1, 600, {}}}},
 		}},
 	}) {
-		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		defer sk.destroy(ui)
-		testing.expect_value(t, sk.add_font(ui, "Anchors", font.data), "")
-		sk.add_stylesheet(ui, "t.css", `text { font-family: Anchors }`)
+		ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer gler.destroy(ui)
+		testing.expect_value(t, gler.add_font(ui, "Anchors", font.data), "")
+		gler.add_stylesheet(ui, "t.css", `text { font-family: Anchors }`)
 		for c in font.cases {
-			sk.mount(ui, sk.text(c.text))
-			sk.update(ui)
+			gler.mount(ui, gler.text(c.text))
+			gler.update(ui)
 			shaped := false
 			for key, s in ui.fonts.shaped do if key.text == c.text {
 				shaped = true

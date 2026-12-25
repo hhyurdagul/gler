@@ -1,20 +1,20 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // A UI 200x200 px with #a (40x40 at 20,20; its hover recolors it) over #b
 // (40x40 at 20,100; nothing styles its hover), running `commands`.
 @(private = "file")
-perf_ui :: proc(commands: string) -> ^sk.UI {
-	ui := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = commands})
-	sk.add_stylesheet(ui, "perf.css", `
+perf_ui :: proc(commands: string) -> ^gler.UI {
+	ui := gler.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = commands})
+	gler.add_stylesheet(ui, "perf.css", `
 #a, #b { width: 40px; height: 40px; margin: 20px }
 #a { background: red }
 #a:hover { background: blue }
 `)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	for sk.wait(ui) do _ = sk.poll(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	for gler.wait(ui) do _ = gler.poll(ui)
 	return ui
 }
 
@@ -23,8 +23,8 @@ perf_ui :: proc(commands: string) -> ^sk.UI {
 @(test)
 perf_counts_a_restyle_without_layout :: proc(t: ^testing.T) {
 	ui := perf_ui("perf reset\nmove 40 40\nexpect #a:hover\n")
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
 	p := &ui.perf
 	testing.expect(t, p.stages[.Update].calls >= 1)
 	testing.expect_value(t, p.stages[.Update].calls, p.frames)
@@ -41,8 +41,8 @@ perf_counts_a_restyle_without_layout :: proc(t: ^testing.T) {
 @(test)
 perf_frames_present_changed_frames_and_skip_unchanged :: proc(t: ^testing.T) {
 	ui := perf_ui("perf frames on 2\nperf reset\nmove 40 120\nexpect #b:hover\nmove 40 40\nexpect #a:hover\n")
-	defer sk.destroy(ui) // frees the windowless frames' state: the test fails on a leak
-	testing.expect_value(t, sk.run_failure(ui), "")
+	defer gler.destroy(ui) // frees the windowless frames' state: the test fails on a leak
+	testing.expect_value(t, gler.run_failure(ui), "")
 	p := &ui.perf
 	testing.expect_value(t, p.frames, 2)
 	testing.expect_value(t, p.skipped, 1)
@@ -61,16 +61,16 @@ perf_frames_present_changed_frames_and_skip_unchanged :: proc(t: ^testing.T) {
 // last of them, and so do windowless frames.
 @(test)
 perf_frames_draw_once_per_command :: proc(t: ^testing.T) {
-	ui := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nclick #a\nexpect #a:hover\n"})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "perf.css", `
+	ui := gler.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nclick #a\nexpect #a:hover\n"})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "perf.css", `
 #a { width: 40px; height: 40px; margin: 20px; background: red }
 #a:hover { background: blue }
 #a:active { background: green }
 `)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	for sk.wait(ui) do _ = sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	for gler.wait(ui) do _ = gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
 	p := &ui.perf
 	testing.expect_value(t, p.frames, 2)
 	testing.expect_value(t, p.stages[.Paint].calls, 1)
@@ -84,16 +84,16 @@ perf_frames_draw_once_per_command :: proc(t: ^testing.T) {
 // only there.
 @(test)
 perf_frames_keep_the_drawn_frame_across_a_skipped_one :: proc(t: ^testing.T) {
-	ui := sk.create({size = {200, 260}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nmove 40 120\nexpect #b:hover\nmove 40 200\nexpect #c:hover\n"})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "perf.css", `
+	ui := gler.create({size = {200, 260}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nmove 40 120\nexpect #b:hover\nmove 40 200\nexpect #c:hover\n"})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "perf.css", `
 #a, #b, #c { width: 40px; height: 40px; margin: 20px }
 #a, #c { background: linear-gradient(red, blue) }
 #c:hover { background: linear-gradient(green, yellow) }
 `)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
-	for sk.wait(ui) do _ = sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b"), gler.col(id = "c")}))
+	for gler.wait(ui) do _ = gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
 	p := &ui.perf
 	testing.expect_value(t, p.frames, 2)
 	testing.expect_value(t, p.skipped, 1)
@@ -108,19 +108,19 @@ perf_frames_keep_the_drawn_frame_across_a_skipped_one :: proc(t: ^testing.T) {
 // values are not compared with the computed ones (IMP-26).
 @(test)
 perf_percent_edges_restyle_without_layout :: proc(t: ^testing.T) {
-	ui := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf reset\nmove 40 40\nexpect #a:hover\n"})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "perf.css", `
+	ui := gler.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf reset\nmove 40 40\nexpect #a:hover\n"})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "perf.css", `
 #a { width: 40px; height: 40px; padding: 10% 5px; margin: 5% 4px; background: red; transition: all 1s }
 #a:hover { background: blue }
 `)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
-	for sk.wait(ui) do _ = sk.poll(ui)
-	testing.expect_value(t, sk.run_failure(ui), "")
+	gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+	for gler.wait(ui) do _ = gler.poll(ui)
+	testing.expect_value(t, gler.run_failure(ui), "")
 	testing.expect_value(t, ui.perf.stages[.Layout].calls, 0)
-	a := sk.find(ui, "a")
+	a := gler.find(ui, "a")
 	// background-color only: no padding or margin transition from the used
 	// 20px to the computed 0px.
-	testing.expect_value(t, sk.transitions_running(ui, a), 1)
-	testing.expect_value(t, sk.computed_style(ui, a).padding, [4]f32{20, 5, 20, 5})
+	testing.expect_value(t, gler.transitions_running(ui, a), 1)
+	testing.expect_value(t, gler.computed_style(ui, a).padding, [4]f32{20, 5, 20, 5})
 }

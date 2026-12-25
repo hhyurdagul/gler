@@ -5,10 +5,10 @@
 // WOFF2 files, or the fonts FUZZ_FONTS lists; the image workers PNG, WebP
 // and JPEG files; the SVG workers the SVG fixtures of tests/data/svg. A
 // crash or hang leaves the input that caused it in $FUZZ_DIR (the
-// Makefile's: build/fuzz/), else $TMPDIR/skald-fuzz/; replay one with
+// Makefile's: build/fuzz/), else $TMPDIR/gler-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
-package skald_fuzz
+package gler_fuzz
 
 import "base:runtime"
 import "core:fmt"
@@ -17,13 +17,13 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import sk "../../skald"
-import _ "../../skald/formats/jpeg"
-import svg "../../skald/formats/svg"
-import _ "../../skald/formats/webp"
-import _ "../../skald/formats/woff"
-import _ "../../skald/formats/woff2"
-import raster "../../skald/raster"
+import "../../gler"
+import _ "../../gler/formats/jpeg"
+import svg "../../gler/formats/svg"
+import _ "../../gler/formats/webp"
+import _ "../../gler/formats/woff"
+import _ "../../gler/formats/woff2"
+import raster "../../gler/raster"
 
 FUZZ_SEED :: #config(FUZZ_SEED, 1)
 FUZZ_SECONDS :: #config(FUZZ_SECONDS, 30)
@@ -169,134 +169,134 @@ gen_css :: proc(r: ^Rng, c: ^Corpus, mode: int) -> [dynamic]u8 {
 	return buf
 }
 
-build_tree :: proc(ui: ^sk.UI, rich: bool) {
+build_tree :: proc(ui: ^gler.UI, rich: bool) {
 	second := "mixed \u0645\u0631\u062d\u0628\u0627 \u05e9\u05dc\u05d5\u05dd \u65e5\u672c\u8a9e e\u0301" if rich else "second text"
-	sk.mount(ui, sk.col(id = "root", class = "a", children = {
-		sk.row(id = "r1", class = "row a", children = {
-			sk.text("Hello world, this is a longer text\tthat wraps onto lines", id = "t1", class = "label"),
-			sk.button("Go", Msg.A, id = "b1", class = "b"),
-			sk.input("val", "ph", id = "i1"),
+	gler.mount(ui, gler.col(id = "root", class = "a", children = {
+		gler.row(id = "r1", class = "row a", children = {
+			gler.text("Hello world, this is a longer text\tthat wraps onto lines", id = "t1", class = "label"),
+			gler.button("Go", Msg.A, id = "b1", class = "b"),
+			gler.input("val", "ph", id = "i1"),
 		}),
-		sk.row(id = "r2", class = "row b", children = {
-			sk.checkbox("Check", id = "c1"),
-			sk.toggle("T", id = "tg"),
-			sk.dropdown({"one", "two", "three"}, id = "d1"),
-			sk.slider(id = "s1"),
-			sk.textarea("multi\nline", id = "ta"),
+		gler.row(id = "r2", class = "row b", children = {
+			gler.checkbox("Check", id = "c1"),
+			gler.toggle("T", id = "tg"),
+			gler.dropdown({"one", "two", "three"}, id = "d1"),
+			gler.slider(id = "s1"),
+			gler.textarea("multi\nline", id = "ta"),
 		}),
-		sk.radio_group({"x", "y"}, id = "rg"),
-		sk.tabs({"T1", "T2"}, {sk.text("p1"), sk.text("p2")}, id = "tabs"),
-		sk.list(50, 20, id = "list"),
-		sk.col(id = "box", class = "box", children = {sk.col(id = "inner", class = "inner b"), sk.text(second, id = "t2")}),
-		sk.clickable(sk.row(id = "ck", children = {sk.text("click")}), Msg.B),
-		sk.image("nope.png", id = "img"),
-		sk.para(id = "para", children = {sk.span("a ", id = "sp1"), sk.link("link", Msg.A, id = "lk"), sk.span(" end")}),
-		sk.dialog(id = "dlg", children = {sk.button("OK", Msg.A, id = "ok", tooltip = "Close it"), sk.input(id = "di")}),
-		sk.menu(id = "mn", items = {
-			sk.menu_item("One", Msg.A),
-			sk.menu_item("Two", Msg.B, disabled = true),
-			sk.separator(),
-			sk.submenu("More", id = "more", items = {sk.menu_item("Deep", Msg.A), sk.menu_item("Down", Msg.B)}),
+		gler.radio_group({"x", "y"}, id = "rg"),
+		gler.tabs({"T1", "T2"}, {gler.text("p1"), gler.text("p2")}, id = "tabs"),
+		gler.list(50, 20, id = "list"),
+		gler.col(id = "box", class = "box", children = {gler.col(id = "inner", class = "inner b"), gler.text(second, id = "t2")}),
+		gler.clickable(gler.row(id = "ck", children = {gler.text("click")}), Msg.B),
+		gler.image("nope.png", id = "img"),
+		gler.para(id = "para", children = {gler.span("a ", id = "sp1"), gler.link("link", Msg.A, id = "lk"), gler.span(" end")}),
+		gler.dialog(id = "dlg", children = {gler.button("OK", Msg.A, id = "ok", tooltip = "Close it"), gler.input(id = "di")}),
+		gler.menu(id = "mn", items = {
+			gler.menu_item("One", Msg.A),
+			gler.menu_item("Two", Msg.B, disabled = true),
+			gler.separator(),
+			gler.submenu("More", id = "more", items = {gler.menu_item("Deep", Msg.A), gler.menu_item("Down", Msg.B)}),
 		}),
-		sk.popover(id = "pp", children = {sk.text("Pop"), sk.input(id = "pi"), sk.button("Done", Msg.B, id = "pd")}),
+		gler.popover(id = "pp", children = {gler.text("Pop"), gler.input(id = "pi"), gler.button("Done", Msg.B, id = "pd")}),
 	}))
-	sk.set_tooltip(ui, sk.find(ui, "b1"), "Go there")
-	sk.set_labelled_by(ui, sk.find(ui, "i1"), sk.find(ui, "t1"))
+	gler.set_tooltip(ui, gler.find(ui, "b1"), "Go there")
+	gler.set_labelled_by(ui, gler.find(ui, "i1"), gler.find(ui, "t1"))
 }
 
 // Fills the list rows the batch asks for.
-fill :: proc(ui: ^sk.UI) {
-	for ev in sk.poll(ui) do if ev.kind == .Fill && sk.is_valid(ui, ev.node) {
-		sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+fill :: proc(ui: ^gler.UI) {
+	for ev in gler.poll(ui) do if ev.kind == .Fill && gler.is_valid(ui, ev.node) {
+		gler.add(ui, ev.node, gler.text(fmt.tprintf("Item %d", ev.index)))
 	}
 }
 
 // The same outside `wait` (driving the UI directly): the events are done.
-fill_now :: proc(ui: ^sk.UI) {
+fill_now :: proc(ui: ^gler.UI) {
 	fill(ui)
 	clear(&ui.events)
 }
 
-render :: proc(ui: ^sk.UI) {
-	c := sk.render(ui)
+render :: proc(ui: ^gler.UI) {
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
 }
 
 // Every so often a stylesheet's frames also go through the GPU renderer
 // (instances, passes, filters, the atlases), partial frames over whole ones
 // on one session, where a machine has an adapter (CI: Lavapipe).
-gpu_frames :: proc(ui: ^sk.UI) {
-	s: sk.Gpu_Session
-	defer sk.end_gpu_session(&s)
+gpu_frames :: proc(ui: ^gler.UI) {
+	s: gler.Gpu_Session
+	defer gler.end_gpu_session(&s)
 	for _ in 0 ..< 2 {
-		c, ok := sk.render_gpu(ui, session = &s)
+		c, ok := gler.render_gpu(ui, session = &s)
 		raster.destroy_canvas(&c)
 		if !ok do return
-		sk.pointer_move(ui, {120, 80})
-		sk.step_clock(ui, 50)
+		gler.pointer_move(ui, {120, 80})
+		gler.step_clock(ui, 50)
 		fill_now(ui)
 	}
 }
 
 exercise :: proc(css: string, rich: bool, gpu := false) {
-	ui := sk.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "fuzz.css", css)
+	ui := gler.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "fuzz.css", css)
 	build_tree(ui, rich)
-	sk.update(ui)
+	gler.update(ui)
 	fill_now(ui)
-	sk.pointer_move(ui, {50, 20})
-	sk.pointer_down(ui, {60, 20})
-	sk.pointer_up(ui, {60, 20})
-	sk.update(ui)
-	sk.pointer_wheel(ui, {100, 150}, {0, 40})
+	gler.pointer_move(ui, {50, 20})
+	gler.pointer_down(ui, {60, 20})
+	gler.pointer_up(ui, {60, 20})
+	gler.update(ui)
+	gler.pointer_wheel(ui, {100, 150}, {0, 40})
 	fill_now(ui)
-	sk.key_down(ui, .Tab)
-	sk.key_down(ui, .Tab)
-	sk.text_input(ui, "ab")
-	sk.step_clock(ui, 600) // the tooltip shows
-	sk.update(ui)
+	gler.key_down(ui, .Tab)
+	gler.key_down(ui, .Tab)
+	gler.text_input(ui, "ab")
+	gler.step_clock(ui, 600) // the tooltip shows
+	gler.update(ui)
 	render(ui)
-	_ = sk.snapshot_text(ui, context.temp_allocator)
-	_ = sk.explain(ui, sk.find(ui, "b1"), context.temp_allocator)
-	_ = sk.a11y_tree(ui)
-	_ = sk.check_usability(ui, {}, {}, context.temp_allocator)
-	sk.open_dialog(ui, sk.find(ui, "dlg"))
-	sk.key_down(ui, .Tab)
-	sk.update(ui)
+	_ = gler.snapshot_text(ui, context.temp_allocator)
+	_ = gler.explain(ui, gler.find(ui, "b1"), context.temp_allocator)
+	_ = gler.a11y_tree(ui)
+	_ = gler.check_usability(ui, {}, {}, context.temp_allocator)
+	gler.open_dialog(ui, gler.find(ui, "dlg"))
+	gler.key_down(ui, .Tab)
+	gler.update(ui)
 	render(ui)
-	_ = sk.a11y_tree(ui)
-	sk.key_down(ui, .Escape)
+	_ = gler.a11y_tree(ui)
+	gler.key_down(ui, .Escape)
 	// The menu at a point, its submenu by the pointer and the keys, then
 	// a popover against a node, dismissed by a press outside it.
-	sk.open_popover_at(ui, sk.find(ui, "mn"), {100, 100})
-	sk.update(ui)
-	more := sk.rect(ui, sk.find(ui, "more"))
-	sk.pointer_move(ui, {more.x + more.w / 2, more.y + more.h / 2})
-	sk.key_down(ui, .Right)
-	sk.key_down(ui, .D)
-	sk.update(ui)
+	gler.open_popover_at(ui, gler.find(ui, "mn"), {100, 100})
+	gler.update(ui)
+	more := gler.rect(ui, gler.find(ui, "more"))
+	gler.pointer_move(ui, {more.x + more.w / 2, more.y + more.h / 2})
+	gler.key_down(ui, .Right)
+	gler.key_down(ui, .D)
+	gler.update(ui)
 	render(ui)
-	_ = sk.a11y_tree(ui)
-	sk.key_down(ui, .Left)
-	sk.key_down(ui, .Enter)
-	sk.open_popover(ui, sk.find(ui, "pp"), sk.find(ui, "b1"), .End)
-	sk.update(ui)
+	_ = gler.a11y_tree(ui)
+	gler.key_down(ui, .Left)
+	gler.key_down(ui, .Enter)
+	gler.open_popover(ui, gler.find(ui, "pp"), gler.find(ui, "b1"), .End)
+	gler.update(ui)
 	render(ui)
-	sk.pointer_down(ui, {5, 235})
-	sk.pointer_up(ui, {5, 235})
-	sk.pointer_move(ui, {200, 120})
-	sk.pointer_down(ui, {200, 120})
-	sk.pointer_move(ui, {210, 160})
-	sk.pointer_up(ui, {210, 160})
-	sk.step_clock(ui, 700)
+	gler.pointer_down(ui, {5, 235})
+	gler.pointer_up(ui, {5, 235})
+	gler.pointer_move(ui, {200, 120})
+	gler.pointer_down(ui, {200, 120})
+	gler.pointer_move(ui, {210, 160})
+	gler.pointer_up(ui, {210, 160})
+	gler.step_clock(ui, 700)
 	fill_now(ui)
 	render(ui)
 	if gpu do gpu_frames(ui)
 }
 
 // $FUZZ_DIR (the Makefile sets build/fuzz, which outlives the dev shell's
-// own TMPDIR), else $TMPDIR/skald-fuzz: the workers' current directory, so
+// own TMPDIR), else $TMPDIR/gler-fuzz: the workers' current directory, so
 // commands that write files at relative paths (`record FILE`, `screenshot
 // NAME` past --out) write there and never among the sources. Every worker
 // enters it (the same directory, so the process-wide change is harmless).
@@ -305,7 +305,7 @@ work_dir :: proc() -> string {
 	if dir == "" {
 		tmp := os.get_env("TMPDIR", context.temp_allocator)
 		if tmp == "" do tmp = "/tmp"
-		dir = fmt.tprintf("%s/skald-fuzz", strings.trim_right(tmp, "/"))
+		dir = fmt.tprintf("%s/gler-fuzz", strings.trim_right(tmp, "/"))
 	}
 	_ = os.make_directory_all(dir)
 	return dir
@@ -442,33 +442,33 @@ mutate_binary :: proc(r: ^Rng, b: ^[dynamic]u8) {
 // A font that may be broken: registered (or refused), then text in it
 // laid out, rendered, selected and measured.
 exercise_font :: proc(data: []u8) {
-	ui := sk.create({size = {240, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	_ = sk.add_font(ui, "Fz", data)
-	_ = sk.add_font(ui, "Fz", data, weight = 700, italic = true)
-	sk.add_stylesheet(ui, "f.css", `#root { font-family: Fz; font-size: 17px } #b { font-weight: 700; font-style: italic; letter-spacing: 1px } #v { writing-mode: vertical-rl; height: 100px }`)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("Hello fi ffl Wörld 123 مرحبا é 日本", id = "t"),
-		sk.text("Bold italic AV To", id = "b"),
-		sk.text("日本語 ab", id = "v"),
-		sk.input("typed text", id = "i"),
+	ui := gler.create({size = {240, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	_ = gler.add_font(ui, "Fz", data)
+	_ = gler.add_font(ui, "Fz", data, weight = 700, italic = true)
+	gler.add_stylesheet(ui, "f.css", `#root { font-family: Fz; font-size: 17px } #b { font-weight: 700; font-style: italic; letter-spacing: 1px } #v { writing-mode: vertical-rl; height: 100px }`)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("Hello fi ffl Wörld 123 مرحبا é 日本", id = "t"),
+		gler.text("Bold italic AV To", id = "b"),
+		gler.text("日本語 ab", id = "v"),
+		gler.input("typed text", id = "i"),
 	}))
-	sk.update(ui)
-	sk.focus(ui, sk.find(ui, "i"))
-	sk.text_input(ui, "x́y")
+	gler.update(ui)
+	gler.focus(ui, gler.find(ui, "i"))
+	gler.text_input(ui, "x́y")
 	render(ui)
 }
 
 // An image that may be broken: registered (or refused) and drawn, scaled
 // and as a cursor.
 exercise_image :: proc(data: []u8) {
-	ui := sk.create({size = {200, 120}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
-	_ = sk.add_image(ui, "img", data)
-	sk.add_stylesheet(ui, "i.css", `#a { width: 37px; height: 21px; object-fit: cover; border-radius: 5px } #c { width: 50px; height: 30px; background-image: url(img); background-size: 13px 7px; cursor: url(img) 2 3, pointer }`)
-	sk.mount(ui, sk.row(children = {sk.image("img", id = "a"), sk.image("img"), sk.col(id = "c")}))
-	sk.update(ui)
-	_ = sk.cursor_at(ui, {150, 10})
+	ui := gler.create({size = {200, 120}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
+	_ = gler.add_image(ui, "img", data)
+	gler.add_stylesheet(ui, "i.css", `#a { width: 37px; height: 21px; object-fit: cover; border-radius: 5px } #c { width: 50px; height: 30px; background-image: url(img); background-size: 13px 7px; cursor: url(img) 2 3, pointer }`)
+	gler.mount(ui, gler.row(children = {gler.image("img", id = "a"), gler.image("img"), gler.col(id = "c")}))
+	gler.update(ui)
+	_ = gler.cursor_at(ui, {150, 10})
 	render(ui)
 }
 
@@ -616,11 +616,11 @@ button:focus-visible { outline: 2px solid #ff0000 }
 `
 
 run_commands :: proc(script, out_dir: string) {
-	ui := sk.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true, commands_name = "fuzz.txt", commands = script, out_dir = out_dir})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "fuzz.css", BASE_CSS)
+	ui := gler.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true, commands_name = "fuzz.txt", commands = script, out_dir = out_dir})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "fuzz.css", BASE_CSS)
 	build_tree(ui, false)
-	for waits := 0; sk.wait(ui) && waits < 5000; waits += 1 do fill(ui)
+	for waits := 0; gler.wait(ui) && waits < 5000; waits += 1 do fill(ui)
 }
 
 // A few valid commands, then one or two with random arguments.

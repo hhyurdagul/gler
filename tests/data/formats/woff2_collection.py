@@ -101,10 +101,10 @@ def encode(ttc, transform=True, hmtx=False):
 
 inter = 'assets/fonts/Inter-Regular.ttf'
 bold = 'assets/fonts/Inter-Bold.ttf'
-a = subset_of(inter, 'Skald éÅfi 12')
-b = subset_of(bold, 'Skald éÅfi 12')
+a = subset_of(inter, 'Salad k éÅfi 12')
+b = subset_of(bold, 'Salad k éÅfi 12')
 # A twin of a with another OS/2 weight: it shares a's other tables.
-f = TTFont(io.BytesIO(a)); f['OS/2'].usWeightClass = 500; f['name'].setName('Skald Twin', 1, 3, 1, 0x409)
+f = TTFont(io.BytesIO(a)); f['OS/2'].usWeightClass = 500; f['name'].setName('Gler Twin', 1, 3, 1, 0x409)
 bb = io.BytesIO(); f.save(bb); twin = canon(bb.getvalue())
 ttc = ttc_of([a, twin, b])
 assert ft_ttc_resave(ttc) == ttc, 'not a fixed point'

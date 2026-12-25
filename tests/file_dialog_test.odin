@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Pick :: enum {Open, Many, Folder, Save, Link, Opened, Saved}
@@ -13,54 +13,54 @@ Pick :: enum {Open, Many, Folder, Save, Link, Opened, Saved}
 // answer brought.
 @(private = "file")
 run_picks :: proc(commands: string, log: ^strings.Builder) -> (failure: string) {
-	ui := sk.create({quiet = true, ignore_args = true, no_window = true, commands = commands, commands_name = "pick.txt"})
-	defer sk.destroy(ui)
-	inner: sk.Node
-	widget := sk.widget(sk.col(id = "w", children = {sk.button("Mine", Pick.Open, id = "mine")}), new_clone(log, context.temp_allocator), proc(ui: ^sk.UI, node: sk.Node, log: ^^strings.Builder, ev: sk.Event) -> bool {
-		m, ok := sk.action(ev, Pick)
+	ui := gler.create({quiet = true, ignore_args = true, no_window = true, commands = commands, commands_name = "pick.txt"})
+	defer gler.destroy(ui)
+	inner: gler.Node
+	widget := gler.widget(gler.col(id = "w", children = {gler.button("Mine", Pick.Open, id = "mine")}), new_clone(log, context.temp_allocator), proc(ui: ^gler.UI, node: gler.Node, log: ^^strings.Builder, ev: gler.Event) -> bool {
+		m, ok := gler.action(ev, Pick)
 		if !ok do return false
-		if m == .Open do sk.pick_files(ui, Pick.Opened, owner = node)
+		if m == .Open do gler.pick_files(ui, Pick.Opened, owner = node)
 		if m == .Opened do fmt.sbprintf(log^, "widget:%d ", len(ev.files))
 		return true
 	})
 	widget.ref = &inner
-	sk.mount(ui, sk.col(children = {
-		sk.button("Open", Pick.Open, id = "open"),
-		sk.button("Many", Pick.Many, id = "many"),
-		sk.button("Folder", Pick.Folder, id = "folder"),
-		sk.button("Save", Pick.Save, id = "save"),
-		sk.button("Link", Pick.Link, id = "link"),
-		sk.text("", id = "status"),
+	gler.mount(ui, gler.col(children = {
+		gler.button("Open", Pick.Open, id = "open"),
+		gler.button("Many", Pick.Many, id = "many"),
+		gler.button("Folder", Pick.Folder, id = "folder"),
+		gler.button("Save", Pick.Save, id = "save"),
+		gler.button("Link", Pick.Link, id = "link"),
+		gler.text("", id = "status"),
 		widget,
 	}))
-	for sk.wait(ui) do for ev in sk.poll(ui) {
-		msg := sk.action(ev, Pick) or_continue
+	for gler.wait(ui) do for ev in gler.poll(ui) {
+		msg := gler.action(ev, Pick) or_continue
 		switch msg {
-		case .Open:   sk.pick_files(ui, Pick.Opened, {{"Text", "txt;md"}})
-		case .Many:   sk.pick_files(ui, Pick.Opened, many = true, data = 2)
-		case .Folder: sk.pick_folder(ui, Pick.Opened)
-		case .Save:   sk.pick_save_file(ui, Pick.Saved, "copy.txt")
-		case .Link:   sk.open_url(ui, "https://example.org/")
+		case .Open:   gler.pick_files(ui, Pick.Opened, {{"Text", "txt;md"}})
+		case .Many:   gler.pick_files(ui, Pick.Opened, many = true, data = 2)
+		case .Folder: gler.pick_folder(ui, Pick.Opened)
+		case .Save:   gler.pick_save_file(ui, Pick.Saved, "copy.txt")
+		case .Link:   gler.open_url(ui, "https://example.org/")
 		case .Opened:
 			fmt.sbprintf(log, "opened[%d]", ev.action.data)
 			for f in ev.files {
-				data, err := sk.read_file(f, context.temp_allocator)
+				data, err := gler.read_file(f, context.temp_allocator)
 				fmt.sbprintf(log, ":%s=%s", f.name[strings.last_index_byte(f.name, '/') + 1:], string(data) if err == "" else "unreadable")
 			}
 			strings.write_byte(log, ' ')
-			sk.set_text(ui, sk.find(ui, "status"), fmt.tprintf("%d picked", len(ev.files)))
+			gler.set_text(ui, gler.find(ui, "status"), fmt.tprintf("%d picked", len(ev.files)))
 		case .Saved:
-			for f in ev.files do fmt.sbprintf(log, "saved:%s ", sk.write_file(f, transmute([]byte)string("written")))
+			for f in ev.files do fmt.sbprintf(log, "saved:%s ", gler.write_file(f, transmute([]byte)string("written")))
 		}
 	}
-	return strings.clone(sk.run_failure(ui), context.temp_allocator)
+	return strings.clone(gler.run_failure(ui), context.temp_allocator)
 }
 
 // The `files` command answers the dialogs an app opens: what was picked
 // reaches the app, or the widget that asked, as its own enum.
 @(test)
 file_dialogs_are_answered_by_command :: proc(t: ^testing.T) {
-	dir := tmp_path("skald-files-%d", os.get_pid())
+	dir := tmp_path("gler-files-%d", os.get_pid())
 	testing.expect(t, os.make_directory(dir) == nil)
 	defer os.remove_all(dir)
 	a, b, c := fmt.tprintf("%s/a.txt", dir), fmt.tprintf("%s/b b.md", dir), fmt.tprintf("%s/c.txt", dir)

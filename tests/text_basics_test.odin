@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // The text caches belong to the UI's allocator, not to whatever allocator is
 // current when they first fill (a UI on an arena, its first update under a
@@ -16,16 +16,16 @@ text_caches_use_the_ui_allocator :: proc(t: ^testing.T) {
 	defer delete(backing)
 	arena: mem.Arena
 	mem.arena_init(&arena, backing)
-	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.arena_allocator(&arena))
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.text("Hello caches \u65e5\u672c")}))
+	ui := gler.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.arena_allocator(&arena))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.text("Hello caches \u65e5\u672c")}))
 	scratch: mem.Scratch
 	testing.expect_value(t, mem.scratch_init(&scratch, 4 * mem.Megabyte), nil)
 	defer mem.scratch_destroy(&scratch)
 	{
 		context.allocator = mem.scratch_allocator(&scratch)
-		sk.update(ui)
-		c := sk.render(ui)
+		gler.update(ui)
+		c := gler.render(ui)
 		raster.destroy_canvas(&c)
 	}
 	testing.expect(t, len(ui.fonts.breaks) > 0 && len(ui.fonts.shaped) > 0)
@@ -51,22 +51,22 @@ text_basics_change_widths :: proc(t: ^testing.T) {
 #ba { word-break: break-all }
 #ka { word-break: keep-all }
 `, {800, 600})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(class = "max", children = {sk.text("abc", id = "low")}),
-		sk.col(class = "max", children = {sk.text("abc", id = "up")}),
-		sk.col(class = "max", children = {sk.text("a b c", id = "plain")}),
-		sk.col(class = "max", children = {sk.text("a b c", id = "ws")}),
-		sk.col(class = "max", children = {sk.text("a\tb", id = "tab4")}),
-		sk.col(class = "max", children = {sk.text("a\tb", id = "tab8")}),
-		sk.col(class = "max", children = {sk.text("    ", id = "spaces")}),
-		sk.col(class = "min", children = {sk.text("abcdefgh", id = "ba")}),
-		sk.col(class = "max", children = {sk.text("abcdefgh", id = "ba_max")}),
-		sk.col(class = "min", children = {sk.text("日本語", id = "ka")}),
-		sk.col(class = "max", children = {sk.text("日本語", id = "ka_max")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(class = "max", children = {gler.text("abc", id = "low")}),
+		gler.col(class = "max", children = {gler.text("abc", id = "up")}),
+		gler.col(class = "max", children = {gler.text("a b c", id = "plain")}),
+		gler.col(class = "max", children = {gler.text("a b c", id = "ws")}),
+		gler.col(class = "max", children = {gler.text("a\tb", id = "tab4")}),
+		gler.col(class = "max", children = {gler.text("a\tb", id = "tab8")}),
+		gler.col(class = "max", children = {gler.text("    ", id = "spaces")}),
+		gler.col(class = "min", children = {gler.text("abcdefgh", id = "ba")}),
+		gler.col(class = "max", children = {gler.text("abcdefgh", id = "ba_max")}),
+		gler.col(class = "min", children = {gler.text("日本語", id = "ka")}),
+		gler.col(class = "max", children = {gler.text("日本語", id = "ka_max")}),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	testing.expectf(t, w(ui, "up") > w(ui, "low"), "uppercase is wider: %v vs %v", w(ui, "up"), w(ui, "low"))
 	testing.expectf(t, abs(w(ui, "ws") - w(ui, "plain") - 20) < 0.01, "two spaces 10px wider each: %v vs %v", w(ui, "ws"), w(ui, "plain"))
 	// The tab reaches the next stop: 4 spaces sooner with tab-size 4 than 8.
@@ -85,20 +85,20 @@ text_basics_place_lines :: proc(t: ^testing.T) {
 #clamp { line-clamp: 2 }
 #just { text-align: justify }
 `, {400, 400})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "Words wrap onto several lines in this paragraph of plain text here."
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text(TEXT, id = "ind", class = "p"),
-		sk.text(TEXT, id = "clamp", class = "p"),
-		sk.text(TEXT, id = "just", class = "p"),
-		sk.text(TEXT, id = "plain", class = "p"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text(TEXT, id = "ind", class = "p"),
+		gler.text(TEXT, id = "clamp", class = "p"),
+		gler.text(TEXT, id = "just", class = "p"),
+		gler.text(TEXT, id = "plain", class = "p"),
 	}))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "clamp")).h, 40)
-	c := sk.render(ui)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "clamp")).h, 40)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// The first ink column and the last on a node's first line.
-	extent :: proc(c: ^raster.Canvas, r: sk.Rect) -> (first, last: int) {
+	extent :: proc(c: ^raster.Canvas, r: gler.Rect) -> (first, last: int) {
 		first, last = -1, -1
 		for x in int(r.x) ..< int(r.x + r.w) {
 			for y in int(r.y) ..< int(r.y) + 20 do if raster.pixel(c, x, y).r < 128 {
@@ -109,11 +109,11 @@ text_basics_place_lines :: proc(t: ^testing.T) {
 		}
 		return
 	}
-	ind, plain := sk.rect(ui, sk.find(ui, "ind")), sk.rect(ui, sk.find(ui, "plain"))
+	ind, plain := gler.rect(ui, gler.find(ui, "ind")), gler.rect(ui, gler.find(ui, "plain"))
 	ind_first, _ := extent(&c, ind)
 	plain_first, plain_last := extent(&c, plain)
 	testing.expectf(t, ind_first - int(ind.x) >= 40 && plain_first - int(plain.x) < 5, "indent: first ink at %d vs %d", ind_first - int(ind.x), plain_first - int(plain.x))
-	just := sk.rect(ui, sk.find(ui, "just"))
+	just := gler.rect(ui, gler.find(ui, "just"))
 	_, just_last := extent(&c, just)
 	testing.expectf(t, just_last >= int(just.x + just.w) - 3 && plain_last < int(plain.x + plain.w) - 6, "justified line ends at %d of %v (plain %d)", just_last - int(just.x), just.w, plain_last - int(plain.x))
 }
@@ -129,22 +129,22 @@ text_basics_clamped_line_fits :: proc(t: ^testing.T) {
 #right { text-align: right }
 #center { text-align: center }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("abc def", id = "rtl", class = "c"),
-		sk.text("abc def", id = "right", class = "c"),
-		sk.text("abc def", id = "center", class = "c"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("abc def", id = "rtl", class = "c"),
+		gler.text("abc def", id = "right", class = "c"),
+		gler.text("abc def", id = "center", class = "c"),
 	}))
-	sk.update(ui)
-	c := sk.render(ui)
+	gler.update(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for id in ([]string{"rtl", "right", "center"}) {
-		r := sk.rect(ui, sk.find(ui, id))
+		r := gler.rect(ui, gler.find(ui, id))
 		first, last := ink_columns(&c, r, 120)
 		testing.expectf(t, first >= int(r.x) && last >= 0 && last < int(r.x + r.w), "%s: ink %d..%d in a box %v..%v", id, first, last, r.x, r.x + r.w)
 	}
 	// The right-aligned one ends at the box's end.
-	r := sk.rect(ui, sk.find(ui, "right"))
+	r := gler.rect(ui, gler.find(ui, "right"))
 	_, last := ink_columns(&c, r, 120)
 	testing.expectf(t, last >= int(r.x + r.w) - 3, "right-aligned \"…\" ends at %d of %v", last, r.x + r.w)
 }
@@ -152,7 +152,7 @@ text_basics_clamped_line_fits :: proc(t: ^testing.T) {
 // The first and last columns with dark ink on a node's first line (20px),
 // scanning `w` px from its left (-1 when none).
 @(private = "file")
-ink_columns :: proc(c: ^raster.Canvas, r: sk.Rect, w: int, line := 0) -> (first, last: int) {
+ink_columns :: proc(c: ^raster.Canvas, r: gler.Rect, w: int, line := 0) -> (first, last: int) {
 	first, last = -1, -1
 	for x in max(int(r.x) - w / 2, 0) ..< min(int(r.x) + w, c.w) {
 		for y in int(r.y) + 20 * line ..< int(r.y) + 20 * (line + 1) do if raster.pixel(c, x, y).r < 128 {
@@ -175,18 +175,18 @@ text_basics_justify_and_tabs_fit :: proc(t: ^testing.T) {
 #nbsp { width: 150px; text-align: justify }
 #tabs { width: 70px; tab-size: 4; text-align: right }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("aa\u00A0bb cc dd ee ff gg hh ii jj kk", id = "nbsp", class = "p"),
-		sk.text("abcdefg hij\tk", id = "tabs", class = "p"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("aa\u00A0bb cc dd ee ff gg hh ii jj kk", id = "nbsp", class = "p"),
+		gler.text("abcdefg hij\tk", id = "tabs", class = "p"),
 	}))
-	sk.update(ui)
-	c := sk.render(ui)
+	gler.update(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	nbsp := sk.rect(ui, sk.find(ui, "nbsp"))
+	nbsp := gler.rect(ui, gler.find(ui, "nbsp"))
 	_, last := ink_columns(&c, nbsp, 200)
 	testing.expectf(t, last < int(nbsp.x + nbsp.w) && last >= int(nbsp.x + nbsp.w) - 3, "justified line ends at %d of %v", last, nbsp.x + nbsp.w)
-	tabs := sk.rect(ui, sk.find(ui, "tabs"))
+	tabs := gler.rect(ui, gler.find(ui, "tabs"))
 	lines := int(tabs.h) / 20
 	testing.expectf(t, lines >= 2, "the tab text wraps: %v", tabs.h)
 	for k in 0 ..< lines {
@@ -205,15 +205,15 @@ text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
 .min { display: grid; grid-template-columns: min-content }
 .ba { word-break: break-all }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(class = "min", children = {sk.text("x\u00A0x", id = "nb_min", class = "ba")}),
-		sk.col(class = "max", children = {sk.text("x\u00A0x", id = "nb_max", class = "ba")}),
-		sk.col(class = "min", children = {sk.text("aa!", id = "p_min", class = "ba")}),
-		sk.col(class = "max", children = {sk.text("a!", id = "p_max", class = "ba")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(class = "min", children = {gler.text("x\u00A0x", id = "nb_min", class = "ba")}),
+		gler.col(class = "max", children = {gler.text("x\u00A0x", id = "nb_max", class = "ba")}),
+		gler.col(class = "min", children = {gler.text("aa!", id = "p_min", class = "ba")}),
+		gler.col(class = "max", children = {gler.text("a!", id = "p_max", class = "ba")}),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	testing.expectf(t, w(ui, "nb_min") == w(ui, "nb_max"), "no-break space glues: min %v, max %v", w(ui, "nb_min"), w(ui, "nb_max"))
 	testing.expectf(t, w(ui, "p_min") == w(ui, "p_max"), "no break before '!': min %v, \"a!\" %v", w(ui, "p_min"), w(ui, "p_max"))
 }
@@ -225,16 +225,16 @@ text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
 @(test)
 text_line_masks_stay_cached_while_drawn :: proc(t: ^testing.T) {
 	ui := new_ui("", {1800, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Kept", id = "keep"), sk.text("Hamburg", id = "t")}))
-	set_size :: proc(ui: ^sk.UI, k: int) {
-		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #keep {{ font-size: 40px; line-height: 1; color: #000000 }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("Kept", id = "keep"), gler.text("Hamburg", id = "t")}))
+	set_size :: proc(ui: ^gler.UI, k: int) {
+		gler.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #keep {{ font-size: 40px; line-height: 1; color: #000000 }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
 	}
-	masks :: proc(ui: ^sk.UI, out: ^map[rawptr]bool) {
+	masks :: proc(ui: ^gler.UI, out: ^map[rawptr]bool) {
 		for key, g in ui.fonts.glyphs do if key.size == 40 * 64 && len(g.alpha) > 0 do out[raw_data(g.alpha)] = true
 	}
 	set_size(ui, 0)
-	c := sk.render(ui)
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
 	before := make(map[rawptr]bool, context.temp_allocator)
 	masks(ui, &before)
@@ -242,7 +242,7 @@ text_line_masks_stay_cached_while_drawn :: proc(t: ^testing.T) {
 	epoch := ui.fonts.atlas_epoch
 	for k in 1 ..< 30 { // a size of #t is about 0.5 MB of masks: the budget is crossed within ten
 		set_size(ui, k)
-		c = sk.render(ui)
+		c = gler.render(ui)
 		raster.destroy_canvas(&c)
 	}
 	testing.expect(t, ui.fonts.atlas_epoch != epoch, "the glyph cache was trimmed")
@@ -257,22 +257,22 @@ text_line_masks_stay_cached_while_drawn :: proc(t: ^testing.T) {
 @(test)
 text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
 	ui := new_ui("", {1800, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Hamburg", id = "t")}))
-	set_size :: proc(ui: ^sk.UI, k: int) {
-		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("Hamburg", id = "t")}))
+	set_size :: proc(ui: ^gler.UI, k: int) {
+		gler.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
 	}
 	set_size(ui, 0)
-	first := sk.render(ui)
+	first := gler.render(ui)
 	defer raster.destroy_canvas(&first)
 	epoch := ui.fonts.atlas_epoch
 	evicted := false
 	for k in 1 ..< 30 { // a size is about 0.5 MB of masks: the budget is crossed within ten
 		set_size(ui, k)
-		sk.update(ui)
-		testing.expectf(t, ui.fonts.glyph_bytes <= sk.GLYPH_CACHE_BYTES, "size %d: %d bytes cached of %d", k, ui.fonts.glyph_bytes, sk.GLYPH_CACHE_BYTES)
+		gler.update(ui)
+		testing.expectf(t, ui.fonts.glyph_bytes <= gler.GLYPH_CACHE_BYTES, "size %d: %d bytes cached of %d", k, ui.fonts.glyph_bytes, gler.GLYPH_CACHE_BYTES)
 		evicted ||= ui.fonts.atlas_epoch != epoch
-		c := sk.render(ui)
+		c := gler.render(ui)
 		raster.destroy_canvas(&c)
 	}
 	testing.expect(t, evicted, "freed masks reach the atlases (atlas_epoch)")
@@ -282,7 +282,7 @@ text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, ui.fonts.glyph_bytes, bytes)
 	// The first size, long freed, rasterizes again to the same pixels.
 	set_size(ui, 0)
-	again := sk.render(ui)
+	again := gler.render(ui)
 	defer raster.destroy_canvas(&again)
 	testing.expect(t, slice.equal(first.pixels, again.pixels), "a re-rendered size shows the same pixels")
 }
@@ -294,25 +294,25 @@ text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
 @(test)
 text_caches_trim_only_stale_entries :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { width: 300px }`)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ui.fonts.shape_limit = 40
 	ui.fonts.break_limit = 1500
-	many := make([]sk.Desc, 120, context.temp_allocator)
-	for &d, i in many do d = sk.text(fmt.tprintf("distinct line %d of the working set", i))
-	sk.mount(ui, sk.col(id = "root", children = many))
-	sk.update(ui)
+	many := make([]gler.Desc, 120, context.temp_allocator)
+	for &d, i in many do d = gler.text(fmt.tprintf("distinct line %d of the working set", i))
+	gler.mount(ui, gler.col(id = "root", children = many))
+	gler.update(ui)
 	shapes, bytes := len(ui.fonts.shaped), ui.fonts.break_bytes
 	testing.expect(t, shapes > ui.fonts.shape_limit && bytes > ui.fonts.break_limit)
-	sk.update(ui) // idle: the working set of the last layout stays
+	gler.update(ui) // idle: the working set of the last layout stays
 	testing.expect_value(t, len(ui.fonts.shaped), shapes)
 	testing.expect_value(t, ui.fonts.break_bytes, bytes)
 
 	// A small tree replaces it; two frames on, the old entries are stale and
 	// go down to half the limit, the new tree's stay.
 	for _ in 0 ..< 3 {
-		sk.remove(ui, sk.find(ui, "root"))
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("small text")}))
-		sk.update(ui)
+		gler.remove(ui, gler.find(ui, "root"))
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("small text")}))
+		gler.update(ui)
 	}
 	testing.expectf(t, len(ui.fonts.shaped) <= ui.fonts.shape_limit / 2, "shapes %d", len(ui.fonts.shaped))
 	testing.expectf(t, ui.fonts.break_bytes <= ui.fonts.break_limit / 2, "break bytes %d", ui.fonts.break_bytes)
@@ -343,13 +343,13 @@ text_blends_through_the_text_contrast :: proc(t: ^testing.T) {
 	}
 	draw :: proc(color, background: string) -> raster.Canvas {
 		ui := new_ui(fmt.tprintf(":root {{ background: %s; color: %s }} #root {{ padding: 4px; align-items: flex-start }} .s {{ font-size: 9px }} .m {{ font-size: 12px }} .l {{ font-size: 16px }}", background, color), {720, 80})
-		defer sk.destroy(ui)
-		sk.mount(ui, sk.col(id = "root", children = {
-			sk.text("The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ", class = "s"),
-			sk.text("The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz", class = "m"),
-			sk.text("The quick brown fox jumps over the lazy dog 0123456789", class = "l"),
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(id = "root", children = {
+			gler.text("The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ", class = "s"),
+			gler.text("The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz", class = "m"),
+			gler.text("The quick brown fox jumps over the lazy dog 0123456789", class = "l"),
 		}))
-		return sk.render(ui, context.temp_allocator)
+		return gler.render(ui, context.temp_allocator)
 	}
 	white := draw("#ffffff", "#000000")
 	for c in cases {

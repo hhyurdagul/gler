@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
 close :: proc(a, b: [4]u8, tol := 2) -> bool {
@@ -12,11 +12,11 @@ close :: proc(a, b: [4]u8, tol := 2) -> bool {
 }
 
 @(private = "file")
-scene :: proc(css: string, size: [2]int = {200, 60}) -> ^sk.UI {
+scene :: proc(css: string, size: [2]int = {200, 60}) -> ^gler.UI {
 	ui := new_ui(fmt.tprintf(":root {{ background: #ffffff }} #root {{ align-items: flex-start }} %s", css), size)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.col(id = "b"))
-	sk.update(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.col(id = "b"))
+	gler.update(ui)
 	return ui
 }
 
@@ -45,12 +45,12 @@ gradients_paint_their_stops :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := scene(c.css)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		canvas := sk.render(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		canvas := gler.render(ui)
 		got := raster.pixel(&canvas, c.at.x, c.at.y)
 		testing.expectf(t, close(got, c.want, 4), "%s at %v: got %v, want %v", c.css, c.at, got, c.want)
 		raster.destroy_canvas(&canvas)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -69,18 +69,18 @@ background_tiles_position_and_clip :: proc(t: ^testing.T) {
 #corner { width: 40px; height: 40px; background: linear-gradient(#00f, #00f) right 5px bottom / 10px 10px no-repeat }
 #clip { width: 40px; height: 40px; padding: 10px; border: 5px solid transparent; background: #0f0 content-box }
 `, {200, 200})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "dot", png), "")
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.col(id = "tiles"))
-	sk.add(ui, root, sk.col(id = "corner"))
-	sk.add(ui, root, sk.col(id = "clip"))
-	sk.update(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	canvas := sk.render(ui)
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "dot", png), "")
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.col(id = "tiles"))
+	gler.add(ui, root, gler.col(id = "corner"))
+	gler.add(ui, root, gler.col(id = "clip"))
+	gler.update(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
-	at :: proc(c: ^raster.Canvas, ui: ^sk.UI, id: string, dx, dy: f32) -> [4]u8 {
-		r := sk.rect(ui, sk.find(ui, id))
+	at :: proc(c: ^raster.Canvas, ui: ^gler.UI, id: string, dx, dy: f32) -> [4]u8 {
+		r := gler.rect(ui, gler.find(ui, id))
 		return raster.pixel(c, int(r.x + dx), int(r.y + dy))
 	}
 	// Repeated over the whole box.
@@ -136,13 +136,13 @@ background_values_are_validated :: proc(t: ^testing.T) {
 	}
 	for decl in good {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl), {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	for decl in bad {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl), {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -151,7 +151,7 @@ background_values_are_validated :: proc(t: ^testing.T) {
 // Oklab when a stop is not a legacy color, else in sRGB. Colors over white
 // at seven points of a 400px line, from Chromium 158; the last two have an
 // achromatic stop, whose powerless hue takes the other stop's (CSS Color 4
-// §12.4, as Skald's color-mix()): from the spec's formulas, as Chromium
+// §12.4, as Gler's color-mix()): from the spec's formulas, as Chromium
 // keeps a gray's computed hue there.
 @(test)
 gradients_interpolate_in_their_color_space :: proc(t: ^testing.T) {
@@ -188,15 +188,15 @@ gradients_interpolate_in_their_color_space :: proc(t: ^testing.T) {
 	xs := [7]int{50, 100, 150, 200, 250, 300, 350}
 	for c in cases {
 		ui := scene(fmt.tprintf("#b {{ width: 400px; height: 8px; background: linear-gradient(%s) }}", c.gradient), {400, 8})
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.gradient, sk.style_errors(ui))
-		canvas := sk.render(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.gradient, gler.style_errors(ui))
+		canvas := gler.render(ui)
 		for x, k in xs {
 			got := raster.pixel(&canvas, x, 4)
 			w := c.want[k]
 			testing.expectf(t, close(got, {w.r, w.g, w.b, 255}), "%s at x %d: got %v, want %v", c.gradient, x, got, w)
 		}
 		raster.destroy_canvas(&canvas)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	// Radial and conic gradients interpolate the same way (Chromium 158).
 	Point :: struct {
@@ -215,12 +215,12 @@ gradients_interpolate_in_their_color_space :: proc(t: ^testing.T) {
 	}
 	for p in points {
 		ui := scene(fmt.tprintf("#b {{ width: 100px; height: 100px; background: %s }}", p.css), {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", p.css, sk.style_errors(ui))
-		canvas := sk.render(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", p.css, gler.style_errors(ui))
+		canvas := gler.render(ui)
 		got := raster.pixel(&canvas, p.at.x, p.at.y)
 		testing.expectf(t, close(got, {p.want.r, p.want.g, p.want.b, 255}), "%s at %v: got %v, want %v", p.css, p.at, got, p.want)
 		raster.destroy_canvas(&canvas)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -246,10 +246,10 @@ gradients_in_color_spaces_match_on_the_gpu :: proc(t: ^testing.T) {
 #g10 { background: repeating-linear-gradient(45deg in oklch, red 0 10px, blue 20px) }
 #g11 { background: linear-gradient(to right, red, oklch(0.5 0.2 260)); transform: rotate(10deg) scale(0.9) }
 `, {300, 200})
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for k in 0 ..< 12 do append(&kids, sk.col(id = fmt.tprintf("g%d", k), class = "g"))
-	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for k in 0 ..< 12 do append(&kids, gler.col(id = fmt.tprintf("g%d", k), class = "g"))
+	gler.mount(ui, gler.col(id = "root", children = kids[:]))
 	gpu_matches_cpu(t, ui)
 }

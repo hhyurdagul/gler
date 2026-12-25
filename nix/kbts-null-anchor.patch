@@ -5,7 +5,7 @@
              }
  
 -            if(LigatureComponentIndexPlusOne <= LigatureAttach_Count)
-+            // (Skald: a broken font has ligatures without components.)
++            // (Gler: a broken font has ligatures without components.)
 +            if(LigatureAttach_Count && LigatureComponentIndexPlusOne <= LigatureAttach_Count)
              {
                kbts_un AnchorIndex = LigatureComponentIndexPlusOne;
@@ -14,7 +14,7 @@
                }
  
                kbts__anchor *LigatureAnchor = kbts__GetLigatureAttachAnchor(Adjust, LigatureAttach, kbts__ReadU16Unaligned(&MarkInfo.Record->Class), AnchorIndex);
-+              // Skald: the component takes no mark of this class; the mark stays where it is.
++              // Gler: the component takes no mark of this class; the mark stays where it is.
 +              if(!LigatureAnchor)
 +              {
 +                break;

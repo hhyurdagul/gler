@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // A TrueType variable font built here (fvar, avar, gvar over a one-glyph
 // glyf), the way fallback_test.odin builds CFF2 and CBDT fonts, so the
@@ -196,8 +196,8 @@ Ink :: struct {
 
 // The dark pixels (black text on white) around text node `id`.
 @(private = "file")
-ink :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (k: Ink, r: sk.Rect) {
-	r = sk.rect(ui, sk.find(ui, id))
+ink :: proc(ui: ^gler.UI, c: ^raster.Canvas, id: string) -> (k: Ink, r: gler.Rect) {
+	r = gler.rect(ui, gler.find(ui, id))
 	k = {x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1}
 	for y in max(int(r.y) - 30, 0) ..< min(int(r.y + r.h) + 30, c.h) {
 		for x in max(int(r.x) - 2, 0) ..< min(int(r.x + r.w) + 2, c.w) {
@@ -210,17 +210,17 @@ ink :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (k: Ink, r: sk.Rect) {
 }
 
 @(private = "file")
-variable_ui :: proc(t: ^testing.T) -> ^sk.UI {
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+variable_ui :: proc(t: ^testing.T) -> ^gler.UI {
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	font := variable_font()
 	// One family, three instances of the same file (a variable face is
 	// instanced at the weight and width it is registered with).
-	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 650) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
-	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 100) == "")
-	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 125) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	testing.expect(t, gler.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 650) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 900) == "")
+	testing.expect(t, gler.add_font(ui, "W", font, 400, false, 100) == "")
+	testing.expect(t, gler.add_font(ui, "W", font, 400, false, 125) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-size: 100px; line-height: 100px; color: #000000 }
 .v { font-family: V }
@@ -231,13 +231,13 @@ text { position: absolute; top: 20px; font-size: 100px; line-height: 100px; colo
 #s100 { left: 10px; font-stretch: 100% }
 #s125 { left: 130px; font-stretch: 125% }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070", id = "w400", class = "v"),
-		sk.text("\uE070", id = "w650", class = "v"),
-		sk.text("\uE070", id = "w900", class = "v"),
-		sk.text("\uE070", id = "s100", class = "w"),
-		sk.text("\uE070", id = "s125", class = "w"),
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070", id = "w400", class = "v"),
+		gler.text("\uE070", id = "w650", class = "v"),
+		gler.text("\uE070", id = "w900", class = "v"),
+		gler.text("\uE070", id = "s100", class = "w"),
+		gler.text("\uE070", id = "s125", class = "w"),
 	}))
 	return ui
 }
@@ -248,8 +248,8 @@ text { position: absolute; top: 20px; font-size: 100px; line-height: 100px; colo
 @(test)
 variable_font_weight_follows_gvar_deltas :: proc(t: ^testing.T) {
 	ui := variable_ui(t)
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 
 	Want :: struct {
@@ -278,21 +278,21 @@ variable_font_weight_follows_gvar_deltas :: proc(t: ^testing.T) {
 // "\t" then the square measures 140 px.
 @(test)
 variable_font_space_sets_tab_stops :: proc(t: ^testing.T) {
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	font := variable_font(space = true)
-	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	testing.expect(t, gler.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 900) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-family: V; font-size: 100px; white-space: pre; tab-size: 1 }
 #bold { font-weight: 900 }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\t\uE070", id = "regular"), sk.text("\t\uE070", id = "bold")}))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "regular")).w, 120)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "bold")).w, 140)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\t\uE070", id = "regular"), gler.text("\t\uE070", id = "bold")}))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "regular")).w, 120)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "bold")).w, 140)
 }
 
 // An upright glyph of vertical text centers its advance at the face's
@@ -300,20 +300,20 @@ text { font-family: V; font-size: 100px; white-space: pre; tab-size: 1 }
 // 50 px square, 5 px into it, sits 5 px further left than at 400.
 @(test)
 variable_font_upright_vertical_glyph_centers_its_varied_advance :: proc(t: ^testing.T) {
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	font := variable_font()
-	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	testing.expect(t, gler.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 900) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-height: 100px; color: #000000; writing-mode: vertical-rl; text-orientation: upright }
 #w400 { left: 20px }
 #w900 { left: 250px; font-weight: 900 }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "w400"), sk.text("\uE070", id = "w900")}))
-	c := sk.render(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "w400"), gler.text("\uE070", id = "w900")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	regular, rr := ink(ui, &c, "w400")
 	bold, rb := ink(ui, &c, "w900")
@@ -334,15 +334,15 @@ text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-hei
 @(test)
 variable_font_face_weight_range :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-weight-range.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-weight-range.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
-	square := fmt.tprintf("%s/skald-%d-weight-range-square.ttf", tmp, os.get_pid())
+	square := fmt.tprintf("%s/gler-%d-weight-range-square.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(square, synthetic_glyf_font(0xE001)), nil)
 	defer os.remove(square)
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: V; src: url(%s); font-weight: 400 900 }}
 @font-face {{ font-family: P; src: url(%s); font-weight: 900 400; unicode-range: U+E070 }}
 @font-face {{ font-family: P; src: url(%s); font-weight: 400 900; unicode-range: U+E001 }}
@@ -355,21 +355,21 @@ text {{ font-family: V; font-size: 100px }}
 #w1000 {{ font-weight: 1000 }}
 #pieces {{ font-family: P; font-weight: 900 }}
 `, path, path, square))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070", id = "w300"),
-		sk.text("\uE070", id = "w400"),
-		sk.text("\uE070", id = "w650"),
-		sk.text("\uE070", id = "w900"),
-		sk.text("\uE070", id = "w1000"),
-		sk.text("\uE001\uE070", id = "pieces"),
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070", id = "w300"),
+		gler.text("\uE070", id = "w400"),
+		gler.text("\uE070", id = "w650"),
+		gler.text("\uE070", id = "w900"),
+		gler.text("\uE070", id = "w1000"),
+		gler.text("\uE001\uE070", id = "pieces"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	for want in ([?]struct {
 		id: string,
 		w:  f32,
 	}{{"w300", 60}, {"w400", 60}, {"w650", 62.5}, {"w900", 70}, {"w1000", 70}, {"pieces", 130}}) {
-		got := sk.rect(ui, sk.find(ui, want.id)).w
+		got := gler.rect(ui, gler.find(ui, want.id)).w
 		testing.expectf(t, got == want.w, "%s: %v px wide, want %v", want.id, got, want.w)
 	}
 }
@@ -380,27 +380,27 @@ text {{ font-family: V; font-size: 100px }}
 // one, and a font added after 2,500 styles still loads and draws.
 @(test)
 variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-instances.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-instances.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`@font-face {{ font-family: V; src: url(%s); font-weight: 400 900; font-stretch: 75%% 125%% }} #root {{ align-items: start }} #t {{ font-family: V; font-size: 100px }}`, path))
-	root := sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
-	t_node := sk.find(ui, "t")
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`@font-face {{ font-family: V; src: url(%s); font-weight: 400 900; font-stretch: 75%% 125%% }} #root {{ align-items: start }} #t {{ font-family: V; font-size: 100px }}`, path))
+	root := gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "t")}))
+	t_node := gler.find(ui, "t")
 	for s in ([?]int{100, 80, 90, 110, 120}) do for w in 400 ..= 900 {
-		sk.add_stylesheet(ui, "w.css", fmt.tprintf("#t {{ font-weight: %d; font-stretch: %d%% }}", w, s))
-		sk.update(ui)
-		got := sk.rect(ui, t_node).w
+		gler.add_stylesheet(ui, "w.css", fmt.tprintf("#t {{ font-weight: %d; font-stretch: %d%% }}", w, s))
+		gler.update(ui)
+		got := gler.rect(ui, t_node).w
 		testing.expectf(t, got >= 50 && got <= 90, "weight %d, stretch %d%%: %v px wide", w, s, got)
 	}
-	testing.expect(t, sk.add_font(ui, "Square", synthetic_glyf_font(0xE001)) == "")
-	sk.add_stylesheet(ui, "w.css", `#t { font-weight: 900 } #s { font-family: Square; font-size: 100px }`)
-	sk.add(ui, root, sk.text("\uE001", id = "s"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, t_node).w, 70)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "s")).w, 60)
+	testing.expect(t, gler.add_font(ui, "Square", synthetic_glyf_font(0xE001)) == "")
+	gler.add_stylesheet(ui, "w.css", `#t { font-weight: 900 } #s { font-family: Square; font-size: 100px }`)
+	gler.add(ui, root, gler.text("\uE001", id = "s"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, t_node).w, 70)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "s")).w, 60)
 }
 
 // kb_text_shape normalizes coordinates for 32 axes at most: a font whose
@@ -408,8 +408,8 @@ variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
 // variation tables instead of writing past the shaper's stack, and draws.
 @(test)
 variable_font_with_more_axes_than_the_shaper_takes :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	font := variable_font()
 	for k in 0 ..< int(font[4]) << 8 | int(font[5]) {
 		rec := font[12 + 16 * k:]
@@ -417,10 +417,10 @@ variable_font_with_more_axes_than_the_shaper_takes :: proc(t: ^testing.T) {
 		at := int(rec[8]) << 24 | int(rec[9]) << 16 | int(rec[10]) << 8 | int(rec[11])
 		font[at + 8], font[at + 9] = 0xC0, 0 // axisCount
 	}
-	testing.expect(t, sk.add_font(ui, "V", font) == "")
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: V; font-size: 100px; line-height: 100px; color: #000000 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
-	c := sk.render(ui)
+	testing.expect(t, gler.add_font(ui, "V", font) == "")
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: V; font-size: 100px; line-height: 100px; color: #000000 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	k, _ := ink(ui, &c, "t")
 	testing.expectf(t, k.dark > 0, "no glyph drawn: %v", k)
@@ -432,8 +432,8 @@ variable_font_with_more_axes_than_the_shaper_takes :: proc(t: ^testing.T) {
 @(test)
 variable_font_width_infers_untouched_points :: proc(t: ^testing.T) {
 	ui := variable_ui(t)
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 
 	narrow, rn := ink(ui, &c, "s100")
@@ -454,23 +454,23 @@ variable_font_width_infers_untouched_points :: proc(t: ^testing.T) {
 // phantom deltas, still grows by 100, and the square sits 10 px further left.
 @(test)
 variable_font_origin_phantom_point_shifts_the_outline :: proc(t: ^testing.T) {
-	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 900) == "")
-	testing.expect(t, sk.add_font(ui, "O", variable_font(100), 900) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "V", variable_font(), 900) == "")
+	testing.expect(t, gler.add_font(ui, "O", variable_font(100), 900) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; left: 50px; font-size: 100px; line-height: 100px; color: #000000; font-weight: 900 }
 #plain { font-family: V }
 #moved { font-family: O; top: 190px }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "plain"), sk.text("\uE070", id = "moved")}))
-	c := sk.render(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "plain"), gler.text("\uE070", id = "moved")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// The dark pixels' columns of the text box's rows (ink() looks only just
 	// beside the box, which the shifted square leaves).
-	columns :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (x0, x1: int, r: sk.Rect) {
-		r = sk.rect(ui, sk.find(ui, id))
+	columns :: proc(ui: ^gler.UI, c: ^raster.Canvas, id: string) -> (x0, x1: int, r: gler.Rect) {
+		r = gler.rect(ui, gler.find(ui, id))
 		x0, x1 = 1 << 30, -1
 		for y in int(r.y) ..< int(r.y + r.h) do for x in 0 ..< c.w {
 			if raster.pixel(c, x, y).r >= 128 do continue
@@ -493,13 +493,13 @@ text { position: absolute; top: 20px; left: 50px; font-size: 100px; line-height:
 // by VVAR (1125 and 1500).
 @(test)
 variable_font_vertical_advances_follow_vvar_or_gvar :: proc(t: ^testing.T) {
-	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	for w in ([3]u16{400, 650, 900}) {
-		testing.expect(t, sk.add_font(ui, "G", variable_font(vmtx = true), w) == "")
-		testing.expect(t, sk.add_font(ui, "V", variable_font(vmtx = true, vvar = true), w) == "")
+		testing.expect(t, gler.add_font(ui, "G", variable_font(vmtx = true), w) == "")
+		testing.expect(t, gler.add_font(ui, "V", variable_font(vmtx = true, vvar = true), w) == "")
 	}
-	sk.add_stylesheet(ui, "t.css", `
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start; flex-direction: row }
 text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-orientation: upright }
 .g { font-family: G }
@@ -507,21 +507,21 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 .w650 { font-weight: 650 }
 .w900 { font-weight: 900 }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070\uE070", id = "g400", class = "g"),
-		sk.text("\uE070\uE070", id = "g650", class = "g w650"),
-		sk.text("\uE070\uE070", id = "g900", class = "g w900"),
-		sk.text("\uE070\uE070", id = "v400", class = "v"),
-		sk.text("\uE070\uE070", id = "v650", class = "v w650"),
-		sk.text("\uE070\uE070", id = "v900", class = "v w900"),
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070\uE070", id = "g400", class = "g"),
+		gler.text("\uE070\uE070", id = "g650", class = "g w650"),
+		gler.text("\uE070\uE070", id = "g900", class = "g w900"),
+		gler.text("\uE070\uE070", id = "v400", class = "v"),
+		gler.text("\uE070\uE070", id = "v650", class = "v w650"),
+		gler.text("\uE070\uE070", id = "v900", class = "v w900"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	for want in ([?]struct {
 		id: string,
 		h:  f32,
 	}{{"g400", 200}, {"g650", 210}, {"g900", 240}, {"v400", 200}, {"v650", 225}, {"v900", 300}}) {
-		got := sk.rect(ui, sk.find(ui, want.id)).h
+		got := gler.rect(ui, gler.find(ui, want.id)).h
 		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
 	}
 }
@@ -574,8 +574,8 @@ lean_font :: proc(tag: string, lo, hi, peak: int, advance := 0) -> []byte {
 // How far right of the bottom row's leftmost dark pixel the top row's is
 // in text node `id` (black on white): the square's slant in px.
 @(private = "file")
-lean :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
-	r := sk.rect(ui, sk.find(ui, id))
+lean :: proc(ui: ^gler.UI, c: ^raster.Canvas, id: string) -> int {
+	r := gler.rect(ui, gler.find(ui, id))
 	left :: proc(c: ^raster.Canvas, y, x0, x1: int) -> int {
 		for x in x0 ..< x1 do if raster.pixel(c, x, y).r < 128 do return x
 		return -1
@@ -596,7 +596,7 @@ lean :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
 @(test)
 variable_font_slnt_angle_change_relayouts :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-slnt-advance.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-slnt-advance.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, slant_font(advance = 400)), nil)
 	defer os.remove(path)
 	css := fmt.tprintf(`
@@ -606,18 +606,18 @@ text {{ font-family: A; font-size: 100px; line-height: 100px }}
 .o20 {{ font-style: oblique 20deg }}
 `, path)
 	width :: proc(css, class: string, switch_to := "") -> f32 {
-		ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		defer sk.destroy(ui)
-		sk.add_stylesheet(ui, "t.css", css)
-		sk.mount(ui, sk.row(children = {sk.text("\uE070\uE070", id = "t", class = class)}))
-		sk.update(ui)
+		ui := gler.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer gler.destroy(ui)
+		gler.add_stylesheet(ui, "t.css", css)
+		gler.mount(ui, gler.row(children = {gler.text("\uE070\uE070", id = "t", class = class)}))
+		gler.update(ui)
 		if switch_to != "" {
-			n := sk.find(ui, "t")
-			sk.set_class(ui, n, class, false)
-			sk.set_class(ui, n, switch_to, true)
-			sk.update(ui)
+			n := gler.find(ui, "t")
+			gler.set_class(ui, n, class, false)
+			gler.set_class(ui, n, switch_to, true)
+			gler.update(ui)
 		}
-		return sk.rect(ui, sk.find(ui, "t")).w
+		return gler.rect(ui, gler.find(ui, "t")).w
 	}
 	w5, w20 := width(css, "o5"), width(css, "o20")
 	testing.expectf(t, w20 > w5, "the 20deg instance advances wider: %v vs %v px", w20, w5)
@@ -640,12 +640,12 @@ text {{ font-family: A; font-size: 100px; line-height: 100px }}
 @(test)
 variable_font_slnt_axis_serves_oblique_angles :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-slnt.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-slnt.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, slant_font()), nil)
 	defer os.remove(path)
-	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	ui := gler.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: A; src: url(%s) }}
 @font-face {{ font-family: E; src: url(%s); font-style: oblique 5deg 15deg }}
 #root {{ background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }}
@@ -657,13 +657,13 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 #e30 {{ font-family: E; font-style: oblique 30deg }}
 #enormal {{ font-family: E }}
 `, path, path))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	ids := [?]string{"normal", "o10", "o30", "it", "neg", "e30", "enormal"}
 	want := [?]f32{0, 12.75, 25.5, 14.025, -12.2, 19.125, 6.375}
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for id in ids do append(&kids, sk.text("\uE070", id = id))
-	sk.mount(ui, sk.row(id = "root", children = kids[:]))
-	c := sk.render(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for id in ids do append(&kids, gler.text("\uE070", id = id))
+	gler.mount(ui, gler.row(id = "root", children = kids[:]))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for id, k in ids {
 		got := lean(ui, &c, id)
@@ -677,10 +677,10 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 // font-weight: 900, and an axis named twice takes the last value.
 @(test)
 variable_font_variation_settings_override_weight_and_width :: proc(t: ^testing.T) {
-	ui := sk.create({size = {700, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {700, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "V", variable_font(), 400) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
 #plain { left: 10px }
@@ -690,12 +690,12 @@ text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-hei
 #last { left: 490px; font-variation-settings: "wght" 900, "wght" 400 }
 #normal { left: 580px; font-variation-settings: "wght" 900; font-variation-settings: normal }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070", id = "plain"), sk.text("\uE070", id = "wght"), sk.text("\uE070", id = "wdth"),
-		sk.text("\uE070", id = "beats"), sk.text("\uE070", id = "last"), sk.text("\uE070", id = "normal"),
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070", id = "plain"), gler.text("\uE070", id = "wght"), gler.text("\uE070", id = "wdth"),
+		gler.text("\uE070", id = "beats"), gler.text("\uE070", id = "last"), gler.text("\uE070", id = "normal"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for want in ([?]struct {
 		id:   string,
@@ -712,34 +712,34 @@ text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-hei
 // target's.
 @(test)
 variable_font_variation_settings_transition :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "V", variable_font(), 400) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; left: 10px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
 #t { font-variation-settings: "wght" 400; transition: font-variation-settings 1000ms linear }
 #t.on { font-variation-settings: "wght" 900 }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
-	sk.update(ui)
-	n := sk.find(ui, "t")
-	rows :: proc(ui: ^sk.UI) -> int {
-		c := sk.render(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "t")}))
+	gler.update(ui)
+	n := gler.find(ui, "t")
+	rows :: proc(ui: ^gler.UI) -> int {
+		c := gler.render(ui)
 		defer raster.destroy_canvas(&c)
 		k, _ := ink(ui, &c, "t")
 		return k.y1 - k.y0
 	}
 	testing.expect_value(t, rows(ui), 70)
-	sk.set_class(ui, n, "on", true)
-	sk.update(ui)
+	gler.set_class(ui, n, "on", true)
+	gler.update(ui)
 	testing.expect_value(t, rows(ui), 70)
-	sk.step_clock(ui, 500)
-	sk.update(ui)
+	gler.step_clock(ui, 500)
+	gler.update(ui)
 	testing.expect_value(t, rows(ui), 75)
-	sk.step_clock(ui, 600)
-	sk.update(ui)
+	gler.step_clock(ui, 600)
+	gler.update(ui)
 	testing.expect_value(t, rows(ui), 90)
 }
 
@@ -748,9 +748,9 @@ text { position: absolute; top: 20px; left: 10px; font-family: V; font-size: 100
 // than a list holds; `normal` and plain lists are fine.
 @(test)
 variable_font_variation_settings_errors :: proc(t: ^testing.T) {
-	ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	errs := sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	errs := gler.add_stylesheet(ui, "t.css", `
 #a { font-variation-settings: wght 400 }
 #b { font-variation-settings: "wght" }
 #c { font-variation-settings: "wgh" 400 }
@@ -771,23 +771,23 @@ variable_font_variation_settings_errors :: proc(t: ^testing.T) {
 // font-optical-sizing: none or "opsz" 10.
 @(test)
 variable_font_optical_size_follows_font_size :: proc(t: ^testing.T) {
-	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "O", lean_font("opsz", 10, 100, 0x4000)) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "O", lean_font("opsz", 10, 100, 0x4000)) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }
 text { font-family: O; font-size: 100px; line-height: 100px; color: #000000 }
 #none { font-optical-sizing: none }
 #set { font-variation-settings: "opsz" 10 }
 #half { font-size: 50px; line-height: 50px }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	ids := [?]string{"auto", "none", "set", "half"}
 	want := [?]f32{25.5, 0, 0, 5.67}
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for id in ids do append(&kids, sk.text("\uE070", id = id))
-	sk.mount(ui, sk.row(id = "root", children = kids[:]))
-	c := sk.render(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for id in ids do append(&kids, gler.text("\uE070", id = id))
+	gler.mount(ui, gler.row(id = "root", children = kids[:]))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for id, k in ids {
 		got := lean(ui, &c, id)
@@ -804,12 +804,12 @@ text { font-family: O; font-size: 100px; line-height: 100px; color: #000000 }
 @(test)
 variable_font_ital_axis_is_the_italic :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-ital.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-ital.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, lean_font("ital", 0, 1, 0x4000)), nil)
 	defer os.remove(path)
-	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	ui := gler.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: A; src: url(%s) }}
 @font-face {{ font-family: I; src: url(%s); font-style: italic }}
 #root {{ background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }}
@@ -818,13 +818,13 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 #only {{ font-family: I }}
 #oblique {{ font-style: oblique 10deg }}
 `, path, path))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	ids := [?]string{"normal", "italic", "only", "oblique"}
 	want := [?]f32{0, 25.5, 25.5, 12.2}
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for id in ids do append(&kids, sk.text("\uE070", id = id))
-	sk.mount(ui, sk.row(id = "root", children = kids[:]))
-	c := sk.render(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for id in ids do append(&kids, gler.text("\uE070", id = id))
+	gler.mount(ui, gler.row(id = "root", children = kids[:]))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for id, k in ids {
 		got := lean(ui, &c, id)
@@ -841,12 +841,12 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 @(test)
 font_style_left_and_right_match_italic_faces_by_slant :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-left-right.ttf", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-left-right.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
-	ui := sk.create({size = {800, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	errs := sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	ui := gler.create({size = {800, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	errs := gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: F; src: url(%s); font-style: left; font-weight: 400 }}
 @font-face {{ font-family: F; src: url(%s); font-style: right; font-weight: 900 }}
 @font-face {{ font-family: Bad; src: url(%s); font-style: left 10deg }}
@@ -858,10 +858,10 @@ text {{ position: absolute; top: 20px; font-family: F; font-size: 100px; line-he
 #short {{ left: 370px; font: right 100px/100px F }}
 `, path, path, path))
 	testing.expectf(t, len(errs) == 1, "%d style errors, want the one for left with an angle: %v", len(errs), errs)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070", id = "left"), sk.text("\uE070", id = "right"), sk.text("\uE070", id = "italic"), sk.text("\uE070", id = "short"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070", id = "left"), gler.text("\uE070", id = "right"), gler.text("\uE070", id = "italic"), gler.text("\uE070", id = "short"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for want in ([?]struct {
 		id: string,
@@ -870,10 +870,10 @@ text {{ position: absolute; top: 20px; font-family: F; font-size: 100px; line-he
 		k, _ := ink(ui, &c, want.id)
 		testing.expectf(t, k.y1 - k.y0 == want.h, "%s: %d px tall, want %d", want.id, k.y1 - k.y0, want.h)
 	}
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "left")).font_style, sk.Font_Style.Left)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "left")).oblique_angle, 14)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "right")).font_style, sk.Font_Style.Right)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "right")).oblique_angle, -14)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "left")).font_style, gler.Font_Style.Left)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "left")).oblique_angle, 14)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "right")).font_style, gler.Font_Style.Right)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "right")).oblique_angle, -14)
 }
 
 // A variable font without 'vmtx' has its vertical advance from its ascent
@@ -882,31 +882,31 @@ text {{ position: absolute; top: 20px; font-family: F; font-size: 100px; line-he
 // 20), and with the table 240 at wght 900 (90 + 30 each); without it 200.
 @(test)
 variable_font_vertical_advance_without_vmtx_follows_mvar :: proc(t: ^testing.T) {
-	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	for w in ([2]u16{400, 900}) {
-		testing.expect(t, sk.add_font(ui, "M", variable_font(mvar = true), w) == "")
-		testing.expect(t, sk.add_font(ui, "N", variable_font(), w) == "")
+		testing.expect(t, gler.add_font(ui, "M", variable_font(mvar = true), w) == "")
+		testing.expect(t, gler.add_font(ui, "N", variable_font(), w) == "")
 	}
-	sk.add_stylesheet(ui, "t.css", `
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start; flex-direction: row }
 text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-orientation: upright }
 .m { font-family: M }
 .n { font-family: N }
 .w900 { font-weight: 900 }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE070\uE070", id = "m400", class = "m"),
-		sk.text("\uE070\uE070", id = "m900", class = "m w900"),
-		sk.text("\uE070\uE070", id = "n900", class = "n w900"),
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE070\uE070", id = "m400", class = "m"),
+		gler.text("\uE070\uE070", id = "m900", class = "m w900"),
+		gler.text("\uE070\uE070", id = "n900", class = "n w900"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	for want in ([?]struct {
 		id: string,
 		h:  f32,
 	}{{"m400", 200}, {"m900", 240}, {"n900", 200}}) {
-		got := sk.rect(ui, sk.find(ui, want.id)).h
+		got := gler.rect(ui, gler.find(ui, want.id)).h
 		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
 	}
 }
@@ -917,23 +917,23 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 // at wght 900).
 @(test)
 colr_var_paints_and_outlines_follow_the_instance :: proc(t: ^testing.T) {
-	ui := sk.create({size = {500, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {500, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	font := variable_font(colr = true)
-	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	testing.expect(t, gler.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 900) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
 #a { left: 20px }
 #b { left: 200px; font-weight: 900 }
 #c { left: 380px; font-variation-settings: "wght" 900 }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "a"), sk.text("\uE070", id = "b"), sk.text("\uE070", id = "c")}))
-	c := sk.render(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE070", id = "a"), gler.text("\uE070", id = "b"), gler.text("\uE070", id = "c")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	red :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (x0, y0, x1, y1: int) {
-		r := sk.rect(ui, sk.find(ui, id))
+	red :: proc(ui: ^gler.UI, c: ^raster.Canvas, id: string) -> (x0, y0, x1, y1: int) {
+		r := gler.rect(ui, gler.find(ui, id))
 		x0, y0, x1, y1 = 1 << 30, 1 << 30, -1, -1
 		for y in 0 ..< c.h do for x in max(int(r.x) - 45, 0) ..< min(int(r.x) + 100, c.w) {
 			if raster.pixel(c, x, y) != {255, 0, 0, 255} do continue
@@ -945,10 +945,10 @@ text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-hei
 	testing.expectf(t, ax1 - ax0 == 50 && ay1 - ay0 == 70, "wght 400: %d × %d px of red", ax1 - ax0, ay1 - ay0)
 	for id in ([?]string{"b", "c"}) {
 		x0, y0, x1, y1 := red(ui, &c, id)
-		r := sk.rect(ui, sk.find(ui, id))
+		r := gler.rect(ui, gler.find(ui, id))
 		testing.expectf(t, x1 - x0 == 50 && y1 - y0 == 90, "%s: %d × %d px of red, want 50 × 90", id, x1 - x0, y1 - y0)
 		// The square starts 5 px into the glyph, and 30 px further with the delta.
 		testing.expectf(t, x0 - int(r.x) == 35, "%s: the square starts %d px right of the pen, want 35", id, x0 - int(r.x))
 	}
-	testing.expect_value(t, ax0 - int(sk.rect(ui, sk.find(ui, "a")).x), 5)
+	testing.expect_value(t, ax0 - int(gler.rect(ui, gler.find(ui, "a")).x), 5)
 }

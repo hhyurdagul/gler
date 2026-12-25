@@ -1,17 +1,17 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import jpeg "../skald/formats/jpeg"
-import webp "../skald/formats/webp"
-import _ "../skald/formats/woff"
-import woff2 "../skald/formats/woff2"
-import raster "../skald/raster"
+import "../gler"
+import jpeg "../gler/formats/jpeg"
+import webp "../gler/formats/webp"
+import _ "../gler/formats/woff"
+import woff2 "../gler/formats/woff2"
+import raster "../gler/raster"
 
-// The opt-in file formats (skald/formats): JPEG and WebP images, WOFF and
+// The opt-in file formats (gler/formats): JPEG and WebP images, WOFF and
 // WOFF2 fonts, each registered by importing its package (as this one
 // does), and what an app that did not import one is told.
 //
@@ -84,12 +84,12 @@ webp_animation_first_frame :: proc(t: ^testing.T) {
 @(test)
 webp_through_add_image :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: flex-start }`)
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "pic", #load(DATA + "lossy-alpha.webp")), "")
-	sk.mount(ui, sk.col(id = "root", children = {sk.image("pic", id = "pic")}))
-	sk.update(ui)
-	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "pic")), [2]int{33, 17})
-	img, err := raster.decode_image(#load(DATA + "lossy-alpha.webp"), sk.MAX_IMAGE_SIDE, context.temp_allocator)
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "pic", #load(DATA + "lossy-alpha.webp")), "")
+	gler.mount(ui, gler.col(id = "root", children = {gler.image("pic", id = "pic")}))
+	gler.update(ui)
+	testing.expect_value(t, gler.image_size(ui, gler.find(ui, "pic")), [2]int{33, 17})
+	img, err := raster.decode_image(#load(DATA + "lossy-alpha.webp"), gler.MAX_IMAGE_SIDE, context.temp_allocator)
 	if !testing.expectf(t, err == "", "%s", err) do return
 	want := #load(DATA + "lossy-alpha.webp.rgba")
 	ok := true
@@ -143,10 +143,10 @@ jpeg_opt_in :: proc(t: ^testing.T) {
 		testing.expectf(t, near(left, {255, 0, 0}) && near(right, {0, 0, 255}), "%v %v", left, right)
 	}
 	ui := new_ui()
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "j", #load(DATA + "halves.jpg")), "")
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "j", #load(DATA + "halves.jpg")), "")
 	cut := #load(DATA + "halves.jpg")
-	testing.expect(t, strings.has_prefix(sk.add_image(ui, "k", cut[:100]), "damaged JPEG"))
+	testing.expect(t, strings.has_prefix(gler.add_image(ui, "k", cut[:100]), "damaged JPEG"))
 }
 
 // An image or font of a format whose package is not imported is refused
@@ -154,21 +154,21 @@ jpeg_opt_in :: proc(t: ^testing.T) {
 @(test)
 format_not_enabled :: proc(t: ^testing.T) {
 	_, err := raster.decode_image_with(#load(DATA + "halves.jpg"), nil, 64, context.temp_allocator)
-	testing.expect_value(t, err, "format not enabled: import skald/formats/jpeg")
+	testing.expect_value(t, err, "format not enabled: import gler/formats/jpeg")
 	_, err = raster.decode_image_with(#load(DATA + "lossless.webp"), nil, 64, context.temp_allocator)
-	testing.expect_value(t, err, "format not enabled: import skald/formats/webp")
+	testing.expect_value(t, err, "format not enabled: import gler/formats/webp")
 	_, err = raster.decode_image_with({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, nil, 64, context.temp_allocator)
-	testing.expect(t, strings.has_prefix(err, "not an image of a format Skald reads"))
+	testing.expect(t, strings.has_prefix(err, "not an image of a format Gler reads"))
 	// Registered formats are read.
 	_, err = raster.decode_image_with(#load(DATA + "lossless.webp"), raster.registered_image_formats(), 64, context.temp_allocator)
 	testing.expect_value(t, err, "")
-	_, ferr := sk.decode_font_file_with(#load(DATA + "inter.woff2"), nil, context.temp_allocator)
-	testing.expect_value(t, ferr, "format not enabled: import skald/formats/woff2")
-	_, ferr = sk.decode_font_file_with(#load(DATA + "inter.woff"), nil, context.temp_allocator)
-	testing.expect_value(t, ferr, "format not enabled: import skald/formats/woff")
+	_, ferr := gler.decode_font_file_with(#load(DATA + "inter.woff2"), nil, context.temp_allocator)
+	testing.expect_value(t, ferr, "format not enabled: import gler/formats/woff2")
+	_, ferr = gler.decode_font_file_with(#load(DATA + "inter.woff"), nil, context.temp_allocator)
+	testing.expect_value(t, ferr, "format not enabled: import gler/formats/woff")
 	// An sfnt is itself, not copied.
 	ttf := #load(DATA + "inter.ttf")
-	same, serr := sk.decode_font_file(ttf, context.temp_allocator)
+	same, serr := gler.decode_font_file(ttf, context.temp_allocator)
 	testing.expect(t, serr == "" && raw_data(same) == raw_data(ttf))
 }
 
@@ -193,7 +193,7 @@ FONT_CASES := [?]struct {
 @(test)
 woff_decodes_to_the_original :: proc(t: ^testing.T) {
 	for c in FONT_CASES {
-		out, err := sk.decode_font_file(c.file, context.temp_allocator)
+		out, err := gler.decode_font_file(c.file, context.temp_allocator)
 		if !testing.expectf(t, err == "", "%s: %s", c.name, err) do continue
 		if len(out) != len(c.sfnt) {
 			testing.expectf(t, false, "%s: %d bytes, %d expected", c.name, len(out), len(c.sfnt))
@@ -215,32 +215,32 @@ woff_decodes_to_the_original :: proc(t: ^testing.T) {
 collection_fonts_share_tables :: proc(t: ^testing.T) {
 	for file in ([2][]u8{#load(DATA + "collection.ttc"), #load(DATA + "collection.woff2")}) {
 		ui := new_ui()
-		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Regular", #load(DATA + "inter.ttf")) == "")
-		testing.expect(t, sk.add_font(ui, "Bold", #load("../assets/fonts/Inter-Bold.ttf"), 700) == "")
-		testing.expect(t, sk.add_font(ui, "Skald Twin", file) == "")
-		testing.expect(t, sk.add_font(ui, "Inter", file, 700) == "")
-		sk.add_stylesheet(ui, "t.css", `
+		defer gler.destroy(ui)
+		testing.expect(t, gler.add_font(ui, "Regular", #load(DATA + "inter.ttf")) == "")
+		testing.expect(t, gler.add_font(ui, "Bold", #load("../assets/fonts/Inter-Bold.ttf"), 700) == "")
+		testing.expect(t, gler.add_font(ui, "Gler Twin", file) == "")
+		testing.expect(t, gler.add_font(ui, "Inter", file, 700) == "")
+		gler.add_stylesheet(ui, "t.css", `
 #root { align-items: flex-start }
 text { font-size: 30px }
 #regular { font-family: Regular }
-#twin { font-family: "Skald Twin" }
+#twin { font-family: "Gler Twin" }
 #bold { font-family: Bold; font-weight: 700 }
 #inter-bold { font-family: Inter; font-weight: 700 }
 `)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-		sk.mount(ui, sk.col(id = "root", children = {
-			sk.text("Skald fi", id = "regular"),
-			sk.text("Skald fi", id = "twin"),
-			sk.text("Skald fi", id = "bold"),
-			sk.text("Skald fi", id = "inter-bold"),
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+		gler.mount(ui, gler.col(id = "root", children = {
+			gler.text("Salad fi", id = "regular"),
+			gler.text("Salad fi", id = "twin"),
+			gler.text("Salad fi", id = "bold"),
+			gler.text("Salad fi", id = "inter-bold"),
 		}))
-		sk.update(ui)
+		gler.update(ui)
 		for pair in ([2][2]string{{"twin", "regular"}, {"inter-bold", "bold"}}) {
-			got, want := sk.rect(ui, sk.find(ui, pair[0])), sk.rect(ui, sk.find(ui, pair[1]))
+			got, want := gler.rect(ui, gler.find(ui, pair[0])), gler.rect(ui, gler.find(ui, pair[1]))
 			testing.expectf(t, got.w == want.w && got.h == want.h, "%s: %v, as %s: %v", pair[0], got, pair[1], want)
 		}
-		testing.expect(t, sk.rect(ui, sk.find(ui, "bold")).w > sk.rect(ui, sk.find(ui, "regular")).w)
+		testing.expect(t, gler.rect(ui, gler.find(ui, "bold")).w > gler.rect(ui, gler.find(ui, "regular")).w)
 	}
 }
 
@@ -263,16 +263,16 @@ brotli_decompresses :: proc(t: ^testing.T) {
 @(test)
 woff_fonts_load :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-inter.woff2", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-%d-inter.woff2", tmp, os.get_pid())
 	testing.expect(t, os.write_entire_file(path, #load(DATA + "inter.woff2")) == nil)
 	defer os.remove(path)
 	ui := new_ui()
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Ttf", #load(DATA + "inter.ttf")) == "")
-	testing.expect(t, sk.add_font(ui, "Web1", #load(DATA + "inter.woff")) == "")
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Ttf", #load(DATA + "inter.ttf")) == "")
+	testing.expect(t, gler.add_font(ui, "Web1", #load(DATA + "inter.woff")) == "")
 	// A collection: its first font, as no font of it names this family.
-	testing.expect(t, sk.add_font(ui, "Web Collection", #load(DATA + "collection.woff2")) == "")
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	testing.expect(t, gler.add_font(ui, "Web Collection", #load(DATA + "collection.woff2")) == "")
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: Web2; src: url(%s) format("woff2") }}
 #root {{ align-items: flex-start }}
 text {{ font-size: 30px }}
@@ -281,13 +281,13 @@ text {{ font-size: 30px }}
 #w2 {{ font-family: Web2 }}
 #coll {{ font-family: "Web Collection" }}
 `, path))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Skald fi", id = "ttf"), sk.text("Skald fi", id = "w1"), sk.text("Skald fi", id = "w2"), sk.text("Skald fi", id = "coll")}))
-	sk.update(ui)
-	want := sk.rect(ui, sk.find(ui, "ttf"))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("Salad fi", id = "ttf"), gler.text("Salad fi", id = "w1"), gler.text("Salad fi", id = "w2"), gler.text("Salad fi", id = "coll")}))
+	gler.update(ui)
+	want := gler.rect(ui, gler.find(ui, "ttf"))
 	testing.expect(t, want.w > 50)
 	for id in ([3]string{"w1", "w2", "coll"}) {
-		r := sk.rect(ui, sk.find(ui, id))
+		r := gler.rect(ui, gler.find(ui, id))
 		testing.expectf(t, r.w == want.w && r.h == want.h, "%s: %v, %v expected", id, r, want)
 	}
 }
@@ -299,7 +299,7 @@ woff_damaged :: proc(t: ^testing.T) {
 	for c in FONT_CASES {
 		// Cut short of the last table (past the padding after it): refused.
 		for n in 4 ..< len(c.file) - 3 {
-			_, err := sk.decode_font_file(c.file[:n], context.temp_allocator)
+			_, err := gler.decode_font_file(c.file[:n], context.temp_allocator)
 			testing.expectf(t, err != "", "%s cut to %d bytes decoded", c.name, n)
 			free_all(context.temp_allocator)
 		}
@@ -308,13 +308,13 @@ woff_damaged :: proc(t: ^testing.T) {
 		buf := make([]u8, len(c.file))
 		defer delete(buf)
 		ui := new_ui()
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		for k in 0 ..< len(c.file) {
 			copy(buf, c.file)
 			buf[k] ~= 0x5a
-			out, err := sk.decode_font_file(buf, context.temp_allocator)
+			out, err := gler.decode_font_file(buf, context.temp_allocator)
 			if k < 4 do testing.expectf(t, err == "" && raw_data(out) == raw_data(buf), "%s: its signature changed, still read as WOFF", c.name)
-			if err == "" && k % 16 == 0 do _ = sk.add_font(ui, "Damaged", out)
+			if err == "" && k % 16 == 0 do _ = gler.add_font(ui, "Damaged", out)
 			free_all(context.temp_allocator)
 		}
 	}

@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // An unblurred shadow under transparent text is the text itself, moved.
 @(test)
@@ -14,11 +14,11 @@ text_shadow_offsets_the_glyphs :: proc(t: ^testing.T) {
 #shadow { left: 10px; color: transparent; text-shadow: 7px 5px 0 #ff0000 }
 #solid { left: 217px; top: 15px; color: #ff0000 }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("Hag", id = "shadow", class = "t"))
-	sk.add(ui, root, sk.text("Hag", id = "solid", class = "t"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("Hag", id = "shadow", class = "t"))
+	gler.add(ui, root, gler.text("Hag", id = "solid", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	ink := 0
 	for y in 0 ..< 80 do for x in 0 ..< 150 {
@@ -42,11 +42,11 @@ text_shadow_blurs :: proc(t: ^testing.T) {
 #sharp { left: 10px; text-shadow: 0 0 0 #000000 }
 #soft { left: 210px; text-shadow: 0 0 8px #000000 }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("Hag", id = "sharp", class = "t"))
-	sk.add(ui, root, sk.text("Hag", id = "soft", class = "t"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("Hag", id = "sharp", class = "t"))
+	gler.add(ui, root, gler.text("Hag", id = "soft", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	Stats :: struct {
 		ink:      f32,
@@ -77,10 +77,10 @@ text_shadow_inherits_currentcolor :: proc(t: ^testing.T) {
 #root { background: #ffffff; color: #ff0000; text-shadow: 30px 0 }
 #child { position: absolute; left: 10px; top: 10px; font-size: 30px; color: #0000ff }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	child := sk.add(ui, root, sk.text("I", id = "child"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	child := gler.add(ui, root, gler.text("I", id = "child"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// The shadow takes the child's color (CSS keeps currentcolor), not red.
 	blue := 0
@@ -90,13 +90,13 @@ text_shadow_inherits_currentcolor :: proc(t: ^testing.T) {
 		if p.b == 255 && p.r < 64 do blue += 1
 	}
 	testing.expect(t, blue > 20)
-	testing.expect_value(t, sk.computed_records(ui, child).text_shadows.items[0].color, sk.Color{0, 0, 255, 255})
+	testing.expect_value(t, gler.computed_records(ui, child).text_shadows.items[0].color, gler.Color{0, 0, 255, 255})
 }
 
 @(test)
 text_shadow_parse_errors :: proc(t: ^testing.T) {
 	ui := new_ui("")
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for css in ([]string{
 		"text { text-shadow: inset 1px 1px red }",
 		"text { text-shadow: 1px 1px 1px 1px red }",
@@ -104,9 +104,9 @@ text_shadow_parse_errors :: proc(t: ^testing.T) {
 		"text { text-shadow: 1px }",
 		"text { text-shadow: 1px 1px, }",
 	}) {
-		testing.expectf(t, len(sk.add_stylesheet(ui, "bad.css", css)) == 1, "%s", css)
+		testing.expectf(t, len(gler.add_stylesheet(ui, "bad.css", css)) == 1, "%s", css)
 	}
-	testing.expect_value(t, len(sk.add_stylesheet(ui, "ok.css", "text { text-shadow: none } col { text-shadow: red 1px 2px 3px, 0 0 1em }")), 0)
+	testing.expect_value(t, len(gler.add_stylesheet(ui, "ok.css", "text { text-shadow: none } col { text-shadow: red 1px 2px 3px, 0 0 1em }")), 0)
 }
 
 // Decoration rows Chromium paints for Inter (the column through the spaces
@@ -137,15 +137,15 @@ decorations_match_chromium :: proc(t: ^testing.T) {
 	for cs in cases {
 		lh := cs.font_size * 3 / 2
 		ui := new_ui(fmt.tprintf("#root {{ background: #ffffff }} #d {{ position: absolute; left: 20px; top: 20px; white-space: pre; color: #000000; font-size: %dpx; line-height: %dpx; text-decoration: %s }}", cs.font_size, lh, cs.deco))
-		root := sk.mount(ui, sk.col(id = "root"))
-		sk.add(ui, root, sk.text("x\u00a0\u00a0\u00a0\u00a0\u00a0x", id = "d"))
-		c := sk.render(ui)
+		root := gler.mount(ui, gler.col(id = "root"))
+		gler.add(ui, root, gler.text("x\u00a0\u00a0\u00a0\u00a0\u00a0x", id = "d"))
+		c := gler.render(ui)
 		rows: [dynamic]int
 		defer delete(rows)
 		for y in 0 ..< lh do if raster.pixel(&c, 20 + cs.font_size, 20 + y).r < 250 do append(&rows, y)
 		testing.expectf(t, slice_equal(rows[:], cs.rows), "%dpx %s: rows %v, want %v", cs.font_size, cs.deco, rows[:], cs.rows)
 		raster.destroy_canvas(&c)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 

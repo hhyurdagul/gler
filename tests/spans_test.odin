@@ -1,12 +1,12 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
-// Paragraphs of spans (`para`, `span`, `link`; skald/runs.odin): one inline
+// Paragraphs of spans (`para`, `span`, `link`; gler/runs.odin): one inline
 // text across its spans, each a node for selectors, hit testing, focus,
 // accessibility and incremental layout.
 
@@ -25,26 +25,26 @@ CSS :: `
 `
 
 @(private = "file")
-para_ui :: proc(css := CSS) -> ^sk.UI {
+para_ui :: proc(css := CSS) -> ^gler.UI {
 	ui := new_ui(css, {400, 300})
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "p", children = {
-			sk.span("Some ", id = "s1"),
-			sk.span("bold text", id = "s2", class = "b"),
-			sk.span(" and ", id = "s3"),
-			sk.link("a link here", Msg.Open, data = 7, id = "l"),
-			sk.span(" end.", id = "s4"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "p", children = {
+			gler.span("Some ", id = "s1"),
+			gler.span("bold text", id = "s2", class = "b"),
+			gler.span(" and ", id = "s3"),
+			gler.link("a link here", Msg.Open, data = 7, id = "l"),
+			gler.span(" end.", id = "s4"),
 		}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	return ui
 }
 
 @(private = "file")
-r_of :: proc(ui: ^sk.UI, id: string) -> sk.Rect {return sk.rect(ui, sk.find(ui, id))}
+r_of :: proc(ui: ^gler.UI, id: string) -> gler.Rect {return gler.rect(ui, gler.find(ui, id))}
 
 @(private = "file")
-center :: proc(r: sk.Rect) -> [2]f32 {return {r.x + r.w / 2, r.y + r.h / 2}}
+center :: proc(r: gler.Rect) -> [2]f32 {return {r.x + r.w / 2, r.y + r.h / 2}}
 
 // One text wraps across span boundaries: the spans sit on its lines in
 // order, a span that wraps spans two lines, and the paragraph is as tall as
@@ -52,7 +52,7 @@ center :: proc(r: sk.Rect) -> [2]f32 {return {r.x + r.w / 2, r.y + r.h / 2}}
 @(test)
 spans_wrap_as_one_text :: proc(t: ^testing.T) {
 	ui := para_ui(CSS + "#p { width: 90px }")
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	p := r_of(ui, "p")
 	testing.expectf(t, p.h >= 60 && p.h <= 100, "several lines of 20px: %v", p.h)
 	s1, s2, s4 := r_of(ui, "s1"), r_of(ui, "s2"), r_of(ui, "s4")
@@ -73,23 +73,23 @@ spans_wrap_as_one_text :: proc(t: ^testing.T) {
 @(test)
 spans_share_a_baseline :: proc(t: ^testing.T) {
 	ui := new_ui(CSS, {400, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "q", children = {sk.span("xx ", id = "small"), sk.span("XX", id = "large", class = "big"), sk.span(" xx", id = "after")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "q", children = {gler.span("xx ", id = "small"), gler.span("XX", id = "large", class = "big"), gler.span(" xx", id = "after")}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	q := r_of(ui, "q")
 	testing.expectf(t, abs(q.h - 40) < 0.5, "one line as tall as the large span's: %v", q.h)
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	bottom :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+	bottom :: proc(c: ^raster.Canvas, r: gler.Rect) -> int {
 		b := -1
 		for y in max(int(r.y), 0) ..< min(int(r.y + r.h), c.h) do for x in max(int(r.x), 0) ..< min(int(r.x + r.w), c.w) {
 			if raster.pixel(c, x, y).r < 128 do b = y
 		}
 		return b
 	}
-	band := sk.Rect{0, q.y, 0, q.h}
+	band := gler.Rect{0, q.y, 0, q.h}
 	small, large, after := r_of(ui, "small"), r_of(ui, "large"), r_of(ui, "after")
 	bs := bottom(&c, {small.x, band.y, small.w, band.h})
 	bl := bottom(&c, {large.x, band.y, large.w, band.h})
@@ -102,11 +102,11 @@ spans_share_a_baseline :: proc(t: ^testing.T) {
 @(test)
 spans_right_to_left_order :: proc(t: ^testing.T) {
 	ui := new_ui(CSS + "#r { direction: rtl; width: 300px }", {400, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "r", children = {sk.span("one ", id = "a"), sk.span("two ", id = "b", class = "b"), sk.span("three", id = "c")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "r", children = {gler.span("one ", id = "a"), gler.span("two ", id = "b", class = "b"), gler.span("three", id = "c")}),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	a, b, c, r := r_of(ui, "a"), r_of(ui, "b"), r_of(ui, "c"), r_of(ui, "r")
 	testing.expectf(t, a.x > b.x && b.x > c.x, "reading order right to left: %v %v %v", a.x, b.x, c.x)
 	testing.expectf(t, abs(a.x + a.w - (r.x + r.w)) < 1, "the first span at the right edge: %v in %v", a, r)
@@ -117,28 +117,28 @@ spans_right_to_left_order :: proc(t: ^testing.T) {
 @(test)
 spans_hit_and_links :: proc(t: ^testing.T) {
 	ui := para_ui()
-	defer sk.destroy(ui)
-	pn, l := sk.find(ui, "p"), sk.find(ui, "l")
+	defer gler.destroy(ui)
+	pn, l := gler.find(ui, "p"), gler.find(ui, "l")
 	s1 := r_of(ui, "s1")
-	hit, ok := sk.node_at(ui, center(s1))
-	testing.expect(t, ok && hit == sk.find(ui, "s1"), "the span under its center")
-	hit, ok = sk.node_at(ui, center(r_of(ui, "l")))
+	hit, ok := gler.node_at(ui, center(s1))
+	testing.expect(t, ok && hit == gler.find(ui, "s1"), "the span under its center")
+	hit, ok = gler.node_at(ui, center(r_of(ui, "l")))
 	testing.expect(t, ok && hit == l, "the link under its center")
 	p := r_of(ui, "p")
-	hit, ok = sk.node_at(ui, {p.x + p.w - 1, p.y + p.h - 2})
+	hit, ok = gler.node_at(ui, {p.x + p.w - 1, p.y + p.h - 2})
 	testing.expectf(t, ok && hit == pn, "past the last line's text: the paragraph, got %v", hit)
 	n := len(without_focus(ui))
-	testing.expect_value(t, sk.click(ui, l), sk.Click_Result.Clicked)
+	testing.expect_value(t, gler.click(ui, l), gler.Click_Result.Clicked)
 	evs := without_focus(ui)
 	testing.expect_value(t, len(evs), n + 1)
 	if len(evs) > n {
-		msg, is := sk.action(evs[n], Msg)
+		msg, is := gler.action(evs[n], Msg)
 		testing.expect(t, is && msg == .Open && evs[n].action.data == 7 && evs[n].node == l, "the link's action")
 	}
-	f, has := sk.focused(ui)
+	f, has := gler.focused(ui)
 	testing.expect(t, has && f == l, "a click focuses the link")
-	testing.expect_value(t, sk.cursor_at(ui, center(r_of(ui, "l"))), sk.Cursor.Pointer)
-	testing.expect_value(t, sk.cursor_at(ui, center(s1)), sk.Cursor.Text)
+	testing.expect_value(t, gler.cursor_at(ui, center(r_of(ui, "l"))), gler.Cursor.Pointer)
+	testing.expect_value(t, gler.cursor_at(ui, center(s1)), gler.Cursor.Text)
 }
 
 // Tab reaches a link (:focus-visible), Enter activates it; a disabled link
@@ -146,22 +146,22 @@ spans_hit_and_links :: proc(t: ^testing.T) {
 @(test)
 spans_link_keyboard :: proc(t: ^testing.T) {
 	ui := new_ui(CSS + "link:focus-visible { color: #ff0000 }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(children = {sk.span("see "), sk.link("off", Msg.Open, id = "off", disabled = true), sk.span(" and "), sk.link("here", Msg.Open, data = 2, id = "on")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(children = {gler.span("see "), gler.link("off", Msg.Open, id = "off", disabled = true), gler.span(" and "), gler.link("here", Msg.Open, data = 2, id = "on")}),
 	}))
-	sk.update(ui)
-	on := sk.find(ui, "on")
-	sk.key_down(ui, .Tab)
-	f, has := sk.focused(ui)
+	gler.update(ui)
+	on := gler.find(ui, "on")
+	gler.key_down(ui, .Tab)
+	f, has := gler.focused(ui)
 	testing.expect(t, has && f == on, "Tab skips the disabled link, reaches the other")
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, on).color, sk.Color{255, 0, 0, 255})
-	n := len(sk.poll(ui))
-	sk.key_down(ui, .Enter)
-	evs := sk.poll(ui)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, on).color, gler.Color{255, 0, 0, 255})
+	n := len(gler.poll(ui))
+	gler.key_down(ui, .Enter)
+	evs := gler.poll(ui)
 	testing.expect(t, len(evs) == n + 1 && evs[n].kind == .Action && evs[n].action.data == 2 && evs[n].key == .Enter, "Enter activates the link")
-	testing.expect(t, !sk.focus(ui, sk.find(ui, "off")), "a disabled link takes no focus")
+	testing.expect(t, !gler.focus(ui, gler.find(ui, "off")), "a disabled link takes no focus")
 }
 
 // Selectors match spans: type, class, :hover on the span under the pointer
@@ -175,16 +175,16 @@ span:hover { color: #ff0000 }
 text:hover { background: #eeeeee }
 link:hover { text-decoration-color: #00ff00 }
 `)
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s1")).color, sk.Color{0, 0, 255, 255})
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s2")).letter_spacing, 1)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s2")).font_weight, 700)
-	sk.pointer_move(ui, center(r_of(ui, "s3")))
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s3")).color, sk.Color{255, 0, 0, 255})
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "s4")).color, sk.Color{0, 0, 0, 255})
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "p")).background, sk.Color{0xee, 0xee, 0xee, 255})
-	sel, err := sk.find_all(ui, "#p span")
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "s1")).color, gler.Color{0, 0, 255, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "s2")).letter_spacing, 1)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "s2")).font_weight, 700)
+	gler.pointer_move(ui, center(r_of(ui, "s3")))
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "s3")).color, gler.Color{255, 0, 0, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "s4")).color, gler.Color{0, 0, 0, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "p")).background, gler.Color{0xee, 0xee, 0xee, 255})
+	sel, err := gler.find_all(ui, "#p span")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(sel), 4)
 }
@@ -196,41 +196,41 @@ link:hover { text-decoration-color: #00ff00 }
 @(test)
 spans_edit_lays_out_the_paragraph :: proc(t: ^testing.T) {
 	ui := new_ui(CSS + ".red { color: #ff0000 }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("before", id = "t0"),
-		sk.para(id = "q", children = {sk.span("one ", id = "a"), sk.span("two", id = "b")}),
-		sk.text("after", id = "t1"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("before", id = "t0"),
+		gler.para(id = "q", children = {gler.span("one ", id = "a"), gler.span("two", id = "b")}),
+		gler.text("after", id = "t1"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	// What the next layout lays out again (layout.odin, mark_layout).
-	marked :: proc(ui: ^sk.UI, id: string) -> bool {
-		n := sk.find(ui, id).index
+	marked :: proc(ui: ^gler.UI, id: string) -> bool {
+		n := gler.find(ui, id).index
 		return ui.nodes[n].lay_epoch == ui.lay_epoch && ui.nodes[n].lay & {.Self, .Style} != {}
 	}
 	b0 := r_of(ui, "b")
-	sk.set_text(ui, sk.find(ui, "a"), "one longer ")
+	gler.set_text(ui, gler.find(ui, "a"), "one longer ")
 	testing.expect(t, marked(ui, "q") && !marked(ui, "t0") && !marked(ui, "t1") && !marked(ui, "root") && !marked(ui, "b"), "only the paragraph (and the span itself) is laid out again")
-	sk.update(ui)
+	gler.update(ui)
 	testing.expectf(t, r_of(ui, "b").x > b0.x, "the next span moved along: %v -> %v", b0, r_of(ui, "b"))
 	// A style change of a span (its font size) relays the paragraph out.
-	sk.set_class(ui, sk.find(ui, "b"), "big", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "b"), "big", true)
+	gler.update(ui)
 	testing.expectf(t, abs(r_of(ui, "q").h - 40) < 0.5, "the line grew to the large span: %v", r_of(ui, "q"))
 	// A color is no layout.
 	layouts := ui.perf.stages[.Layout].calls
-	sk.set_class(ui, sk.find(ui, "a"), "red", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "a"), "red", true)
+	gler.update(ui)
 	testing.expect_value(t, ui.perf.stages[.Layout].calls, layouts)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).color, sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "a")).color, gler.Color{255, 0, 0, 255})
 	// Spans added and removed.
-	sk.add(ui, sk.find(ui, "q"), sk.span(" three", id = "c"))
+	gler.add(ui, gler.find(ui, "q"), gler.span(" three", id = "c"))
 	testing.expect(t, marked(ui, "q") && !marked(ui, "t0") && !marked(ui, "t1"), "an added span lays out its paragraph")
-	sk.update(ui)
+	gler.update(ui)
 	testing.expect(t, r_of(ui, "c").x > r_of(ui, "b").x, "an added span follows")
-	sk.remove(ui, sk.find(ui, "a"))
+	gler.remove(ui, gler.find(ui, "a"))
 	testing.expect(t, marked(ui, "q") && !marked(ui, "t0") && !marked(ui, "t1"), "a removed span lays out its paragraph")
-	sk.update(ui)
+	gler.update(ui)
 	testing.expectf(t, abs(r_of(ui, "b").x - r_of(ui, "q").x) < 0.5, "the next span takes the removed one's place: %v", r_of(ui, "b"))
 }
 
@@ -239,25 +239,25 @@ spans_edit_lays_out_the_paragraph :: proc(t: ^testing.T) {
 @(test)
 spans_accessibility :: proc(t: ^testing.T) {
 	ui := para_ui()
-	defer sk.destroy(ui)
-	tree := sk.a11y_tree(ui)
-	p, l := sk.find(ui, "p"), sk.find(ui, "l")
+	defer gler.destroy(ui)
+	tree := gler.a11y_tree(ui)
+	p, l := gler.find(ui, "p"), gler.find(ui, "l")
 	pk, lk := -1, -1
 	for a, k in tree {
 		if a.node == p do pk = k
 		if a.node == l do lk = k
-		testing.expectf(t, sk.node_kind(ui, a.node) != .Span, "a plain span is part of its paragraph")
+		testing.expectf(t, gler.node_kind(ui, a.node) != .Span, "a plain span is part of its paragraph")
 	}
 	testing.expect(t, pk >= 0 && lk >= 0)
 	if pk < 0 || lk < 0 do return
-	testing.expect_value(t, tree[pk].role, sk.Role.Label)
+	testing.expect_value(t, tree[pk].role, gler.Role.Label)
 	testing.expect_value(t, tree[pk].name, "Some bold text and a link here end.")
-	testing.expect_value(t, tree[lk].role, sk.Role.Link)
+	testing.expect_value(t, tree[lk].role, gler.Role.Link)
 	testing.expect_value(t, tree[lk].name, "a link here")
 	testing.expect_value(t, tree[lk].parent, i32(pk))
-	testing.expect(t, .Focusable in tree[lk].states && .Activate in sk.a11y_actions_of(ui, l))
+	testing.expect(t, .Focusable in tree[lk].states && .Activate in gler.a11y_actions_of(ui, l))
 	n := len(without_focus(ui))
-	testing.expect(t, sk.a11y_do(ui, l, .Activate))
+	testing.expect(t, gler.a11y_do(ui, l, .Activate))
 	testing.expect_value(t, len(without_focus(ui)), n + 1)
 }
 
@@ -267,23 +267,23 @@ spans_accessibility :: proc(t: ^testing.T) {
 @(test)
 spans_select_across :: proc(t: ^testing.T) {
 	ui := para_ui()
-	defer sk.destroy(ui)
-	sk.add(ui, sk.find(ui, "root"), sk.para(id = "w", children = {sk.span("half", id = "w1"), sk.span("way", id = "w2", class = "b"), sk.span(" there")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.add(ui, gler.find(ui, "root"), gler.para(id = "w", children = {gler.span("half", id = "w1"), gler.span("way", id = "w2", class = "b"), gler.span(" there")}))
+	gler.update(ui)
 	s1, s2 := r_of(ui, "s1"), r_of(ui, "s2")
-	sk.pointer_down(ui, {s1.x + 1, s1.y + s1.h / 2})
-	sk.pointer_move(ui, {s2.x + s2.w - 0.5, s2.y + s2.h / 2})
-	sk.pointer_up(ui, {s2.x + s2.w - 0.5, s2.y + s2.h / 2})
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	gler.pointer_down(ui, {s1.x + 1, s1.y + s1.h / 2})
+	gler.pointer_move(ui, {s2.x + s2.w - 0.5, s2.y + s2.h / 2})
+	gler.pointer_up(ui, {s2.x + s2.w - 0.5, s2.y + s2.h / 2})
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "Some bold text")
 	w1 := r_of(ui, "w1")
-	sk.pointer_down(ui, center(w1), 2)
-	sk.pointer_up(ui, center(w1))
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	gler.pointer_down(ui, center(w1), 2)
+	gler.pointer_up(ui, center(w1))
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "halfway")
 	// Editing a span drops the selection (its offsets moved): nothing to copy.
-	sk.set_text(ui, sk.find(ui, "w1"), "mid")
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	gler.set_text(ui, gler.find(ui, "w1"), "mid")
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "halfway")
 }
 
@@ -292,12 +292,12 @@ spans_select_across :: proc(t: ^testing.T) {
 @(test)
 spans_paint_boxes :: proc(t: ^testing.T) {
 	ui := new_ui(CSS, {400, 120})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(children = {sk.span("call "), sk.span("f(x)", id = "code", class = "code"), sk.span(" now")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(children = {gler.span("call "), gler.span("f(x)", id = "code", class = "code"), gler.span(" now")}),
 	}))
-	sk.update(ui)
-	c := sk.render(ui)
+	gler.update(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	code := r_of(ui, "code")
 	reds, greens := 0, 0
@@ -320,29 +320,29 @@ alignment_alone_moves_span_boxes :: proc(t: ^testing.T) {
 	for prop in ([]string{"text-align: right", "text-align-last: center"}) {
 		css := strings.concatenate({CSS, "#p { width: 300px } #p.moved { ", prop, " }"}, context.temp_allocator)
 		ui := para_ui(css)
-		sk.set_class(ui, sk.find(ui, "p"), "moved", true)
-		sk.update(ui)
+		gler.set_class(ui, gler.find(ui, "p"), "moved", true)
+		gler.update(ui)
 		// A fresh UI with the class from the start.
 		twin := new_ui(css, {400, 300})
-		sk.mount(twin, sk.col(id = "root", children = {
-			sk.para(id = "p", class = "moved", children = {
-				sk.span("Some ", id = "s1"),
-				sk.span("bold text", id = "s2", class = "b"),
-				sk.span(" and ", id = "s3"),
-				sk.link("a link here", Msg.Open, data = 7, id = "l"),
-				sk.span(" end.", id = "s4"),
+		gler.mount(twin, gler.col(id = "root", children = {
+			gler.para(id = "p", class = "moved", children = {
+				gler.span("Some ", id = "s1"),
+				gler.span("bold text", id = "s2", class = "b"),
+				gler.span(" and ", id = "s3"),
+				gler.link("a link here", Msg.Open, data = 7, id = "l"),
+				gler.span(" end.", id = "s4"),
 			}),
 		}))
-		sk.update(twin)
+		gler.update(twin)
 		for id in ([]string{"s1", "s2", "l", "s4"}) {
 			got, want := r_of(ui, id), r_of(twin, id)
 			testing.expectf(t, got == want, "%s: #%s is at %v, %v in a fresh UI", prop, id, got, want)
 		}
 		l := r_of(twin, "l")
-		hit, ok := sk.node_at(ui, center(l))
-		testing.expectf(t, ok && hit == sk.find(ui, "l"), "%s: the link is not hit where it shows", prop)
-		sk.destroy(ui)
-		sk.destroy(twin)
+		hit, ok := gler.node_at(ui, center(l))
+		testing.expectf(t, ok && hit == gler.find(ui, "l"), "%s: the link is not hit where it shows", prop)
+		gler.destroy(ui)
+		gler.destroy(twin)
 	}
 }
 
@@ -351,19 +351,19 @@ alignment_alone_moves_span_boxes :: proc(t: ^testing.T) {
 @(test)
 hiding_a_span_drops_the_selection :: proc(t: ^testing.T) {
 	ui := new_ui(`.gone { display: none }`, {300, 100})
-	defer sk.destroy(ui)
-	p := sk.mount(ui, sk.para(id = "p", children = {sk.span("a", id = "a"), sk.span("é", id = "e")}))
-	sk.update(ui)
-	r := sk.rect(ui, p)
-	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3) // select all
-	sk.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
+	defer gler.destroy(ui)
+	p := gler.mount(ui, gler.para(id = "p", children = {gler.span("a", id = "a"), gler.span("é", id = "e")}))
+	gler.update(ui)
+	r := gler.rect(ui, p)
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3) // select all
+	gler.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
 	ui.nodes[p.index].anchor, ui.nodes[p.index].caret = 0, 1 // just "a"
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "a")
 	for hide in ([]bool{true, false}) {
-		sk.set_class(ui, sk.find(ui, "a"), "gone", hide)
-		sk.update(ui)
-		sk.key_down(ui, .C, {sk.PRIMARY_MOD}) // nothing selected: the clipboard keeps "a"
+		gler.set_class(ui, gler.find(ui, "a"), "gone", hide)
+		gler.update(ui)
+		gler.key_down(ui, .C, {gler.PRIMARY_MOD}) // nothing selected: the clipboard keeps "a"
 		testing.expectf(t, ui.clipboard == "a", "hidden %v: copied %q", hide, ui.clipboard)
 	}
 }
@@ -373,18 +373,18 @@ hiding_a_span_drops_the_selection :: proc(t: ^testing.T) {
 @(test)
 selection_recolors_every_span :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #ffffff } #p { white-space: nowrap; color: #000000; font-size: 20px } .s:nth-child(odd) { font-weight: 700 } #p::selection { color: #ff0000; background-color: transparent }`, {600, 100})
-	defer sk.destroy(ui)
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for k in 0 ..< 12 do append(&kids, sk.span(fmt.tprintf("w%d ", k), class = "s", id = fmt.tprintf("s%d", k)))
-	p := sk.mount(ui, sk.para(id = "p", children = kids[:]))
-	sk.update(ui)
-	r := sk.rect(ui, p)
-	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3)
-	sk.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
-	canvas := sk.render(ui)
+	defer gler.destroy(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for k in 0 ..< 12 do append(&kids, gler.span(fmt.tprintf("w%d ", k), class = "s", id = fmt.tprintf("s%d", k)))
+	p := gler.mount(ui, gler.para(id = "p", children = kids[:]))
+	gler.update(ui)
+	r := gler.rect(ui, p)
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3)
+	gler.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	for k in 0 ..< 12 {
-		b := sk.rect(ui, sk.find(ui, fmt.tprintf("s%d", k)))
+		b := gler.rect(ui, gler.find(ui, fmt.tprintf("s%d", k)))
 		red, black := 0, 0
 		for y in int(b.y) ..< int(b.y + b.h) do for x in int(b.x) ..< int(b.x + b.w) {
 			px := canvas.pixels[y * canvas.w + x]
@@ -409,17 +409,17 @@ spans_box_edges_at_breaks :: proc(t: ^testing.T) {
 #w { width: 70px }
 .min { display: grid; grid-template-columns: min-content }
 `, {400, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "p", children = {sk.span("ab\n", id = "e", class = "end"), sk.span("cd", id = "after")}),
-		sk.para(id = "q", children = {sk.span("ab", id = "before"), sk.span("\ncd", id = "s", class = "start")}),
-		sk.para(id = "w", children = {sk.span("x aaaa ", id = "pad", class = "end"), sk.span("bbbb", id = "next")}),
-		sk.col(class = "min", children = {sk.para(id = "m", children = {sk.span("x aaaa ", class = "end"), sk.span("bbbb")})}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "p", children = {gler.span("ab\n", id = "e", class = "end"), gler.span("cd", id = "after")}),
+		gler.para(id = "q", children = {gler.span("ab", id = "before"), gler.span("\ncd", id = "s", class = "start")}),
+		gler.para(id = "w", children = {gler.span("x aaaa ", id = "pad", class = "end"), gler.span("bbbb", id = "next")}),
+		gler.col(class = "min", children = {gler.para(id = "m", children = {gler.span("x aaaa ", class = "end"), gler.span("bbbb")})}),
 	}))
-	sk.update(ui)
-	c := sk.render(ui)
+	gler.update(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	red_to :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+	red_to :: proc(c: ^raster.Canvas, r: gler.Rect) -> int {
 		x1 := -1
 		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
 			p := raster.pixel(c, x, y)
@@ -458,18 +458,18 @@ spans_paint_line_by_line :: proc(t: ^testing.T) {
 .bg { background: #ff0000 }
 .sh { text-shadow: -16px 0 #00ff00 }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "two", class = "p", children = {sk.span("gggg gggg", class = "bg")}),
-		sk.para(id = "one", class = "p", children = {sk.span("gggg", class = "bg")}),
-		sk.para(children = {sk.span("gg", id = "first"), sk.span("gg", class = "sh")}),
-		sk.para(children = {sk.span("gg", id = "plain"), sk.span("gg")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "two", class = "p", children = {gler.span("gggg gggg", class = "bg")}),
+		gler.para(id = "one", class = "p", children = {gler.span("gggg", class = "bg")}),
+		gler.para(children = {gler.span("gg", id = "first"), gler.span("gg", class = "sh")}),
+		gler.para(children = {gler.span("gg", id = "plain"), gler.span("gg")}),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// Black pixels (glyphs' insides: their edges blend with what is under
 	// them) in the first 14 px rows of `r`.
-	black :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+	black :: proc(c: ^raster.Canvas, r: gler.Rect) -> int {
 		n := 0
 		for y in int(r.y) ..< int(r.y + 14) do for x in int(r.x) ..< int(r.x + r.w) {
 			p := raster.pixel(c, x, y)

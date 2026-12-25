@@ -6,7 +6,7 @@ import "core:sync"
 // (synth.odin) sample by sample, with the pause, resume, seek and track-change
 // fades and the volume. The desktop calls `renderer_fill` from miniaudio's
 // callback thread (audio.odin), the browser from a Web Audio node's callback
-// (audio_web.odin, through skald.js). The app owns the position (the UI clock);
+// (audio_web.odin, through gler.js). The app owns the position (the UI clock);
 // the renderer follows it. Everything the app tells it goes through atomics,
 // and `renderer_fill` never allocates or locks.
 

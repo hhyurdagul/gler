@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:os"
@@ -8,7 +8,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Post :: enum {Load, Loaded, Quit, Step}
@@ -18,13 +18,13 @@ POSTS_EACH :: 2000
 
 @(private = "file")
 Poster :: struct {
-	ui: ^sk.UI,
+	ui: ^gler.UI,
 	k:  int,
 }
 
 @(private = "file")
 run_poster :: proc(p: ^Poster) {
-	for n in 0 ..< POSTS_EACH do sk.post(p.ui, Post.Step, p.k * POSTS_EACH + n)
+	for n in 0 ..< POSTS_EACH do gler.post(p.ui, Post.Step, p.k * POSTS_EACH + n)
 }
 
 // Posts of several threads at once all arrive, each thread's in order, as
@@ -32,8 +32,8 @@ run_poster :: proc(p: ^Poster) {
 @(test)
 post_from_threads_arrives_in_order :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col())
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col())
 	posters: [POSTERS]Poster
 	threads: [POSTERS]^thread.Thread
 	for k in 0 ..< POSTERS {
@@ -44,9 +44,9 @@ post_from_threads_arrives_in_order :: proc(t: ^testing.T) {
 	total := 0
 	start := time.tick_now()
 	for total < POSTERS * POSTS_EACH && time.tick_since(start) < 20 * time.Second {
-		sk.update(ui)
-		for ev in sk.poll(ui) {
-			msg, ok := sk.action(ev, Post)
+		gler.update(ui)
+		for ev in gler.poll(ui) {
+			msg, ok := gler.action(ev, Post)
 			testing.expect(t, ok && msg == .Step && ev.node == {} && ev.timer == 0)
 			k, n := ev.action.data / POSTS_EACH, ev.action.data % POSTS_EACH
 			testing.expect_value(t, n, next[k])
@@ -66,46 +66,46 @@ post_from_threads_arrives_in_order :: proc(t: ^testing.T) {
 // reports back 30 ms later.
 @(private = "file")
 Loader :: struct {
-	ui:     ^sk.UI,
+	ui:     ^gler.UI,
 	worker: ^thread.Thread,
 	waits:  int, // turns of the app's loop
 }
 
 @(private = "file")
-loader_ui :: proc(config: sk.Config) -> ^sk.UI {
+loader_ui :: proc(config: gler.Config) -> ^gler.UI {
 	cfg := config
 	cfg.quiet, cfg.ignore_args, cfg.no_window, cfg.no_system_fonts = true, true, true, true
 	cfg.size = {200, 100}
-	ui := sk.create(cfg)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("idle", id = "status"),
-		sk.button("Load", Post.Load, id = "load"),
-		sk.button("Quit", Post.Quit, id = "leave"),
+	ui := gler.create(cfg)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("idle", id = "status"),
+		gler.button("Load", Post.Load, id = "load"),
+		gler.button("Quit", Post.Quit, id = "leave"),
 	}))
 	return ui
 }
 
 @(private = "file")
-loader_loop :: proc(ui: ^sk.UI) -> Loader {
+loader_loop :: proc(ui: ^gler.UI) -> Loader {
 	l := Loader{ui = ui}
-	status := sk.find(ui, "status")
-	for sk.wait(ui) {
+	status := gler.find(ui, "status")
+	for gler.wait(ui) {
 		l.waits += 1
-		for ev in sk.poll(ui) {
-			msg := sk.action(ev, Post) or_continue
+		for ev in gler.poll(ui) {
+			msg := gler.action(ev, Post) or_continue
 			switch msg {
 			case .Load:
 				if l.worker != nil do continue
-				sk.set_text(ui, status, "loading")
-				l.worker = thread.create_and_start_with_poly_data(ui, proc(ui: ^sk.UI) {
+				gler.set_text(ui, status, "loading")
+				l.worker = thread.create_and_start_with_poly_data(ui, proc(ui: ^gler.UI) {
 					time.sleep(30 * time.Millisecond)
-					sk.post(ui, Post.Loaded, 7)
+					gler.post(ui, Post.Loaded, 7)
 				})
 			case .Loaded:
-				sk.set_text(ui, status, fmt.tprintf("loaded %d", ev.action.data))
-				sk.add(ui, sk.find(ui, "root"), sk.text("row", class = "row"))
+				gler.set_text(ui, status, fmt.tprintf("loaded %d", ev.action.data))
+				gler.add(ui, gler.find(ui, "root"), gler.text("row", class = "row"))
 			case .Quit:
-				sk.quit(ui)
+				gler.quit(ui)
 			case .Step:
 			}
 		}
@@ -146,9 +146,9 @@ wait_command_in_a_file :: proc(t: ^testing.T) {
 		ui := loader_ui({commands = c.commands, commands_name = "wait.txt"})
 		start := time.tick_now()
 		loader_loop(ui)
-		testing.expect_value(t, sk.run_failure(ui), c.failure)
+		testing.expect_value(t, gler.run_failure(ui), c.failure)
 		testing.expectf(t, time.tick_since(start) < 4 * time.Second, "%q waited past its condition", c.commands)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -156,10 +156,10 @@ wait_command_in_a_file :: proc(t: ^testing.T) {
 @(test)
 wait_command_names_the_paused_clock :: proc(t: ^testing.T) {
 	ui := loader_ui({commands = "wait --timeout 0.02 #status loaded\n", commands_name = "wait.txt"})
-	defer sk.destroy(ui)
-	sk.after(ui, 1000, Post.Loaded)
+	defer gler.destroy(ui)
+	gler.after(ui, 1000, Post.Loaded)
 	loader_loop(ui)
-	testing.expectf(t, strings.contains(sk.run_failure(ui), "`clock step MS` fires timers"), "%s", sk.run_failure(ui))
+	testing.expectf(t, strings.contains(gler.run_failure(ui), "`clock step MS` fires timers"), "%s", gler.run_failure(ui))
 }
 
 @(private = "file")
@@ -173,12 +173,12 @@ Wait_Clients :: struct {
 
 @(private = "file")
 run_wait_client :: proc(c: ^Wait_Clients) {
-	conn, err := sk.connect_control(c.path, 5000)
+	conn, err := gler.connect_control(c.path, 5000)
 	sync.sema_post(&c.began)
 	if err != "" do return
-	defer sk.disconnect(&conn)
+	defer gler.disconnect(&conn)
 	start := time.tick_now()
-	reply, _ := sk.round_trip(&conn, `wait --timeout 15 #status "loaded 7"`, 20_000)
+	reply, _ := gler.round_trip(&conn, `wait --timeout 15 #status "loaded 7"`, 20_000)
 	c.took = time.tick_since(start)
 	c.waited = strings.clone(reply, runtime.heap_allocator())
 }
@@ -187,31 +187,31 @@ run_wait_client :: proc(c: ^Wait_Clients) {
 run_other_client :: proc(c: ^Wait_Clients) {
 	sync.sema_wait(&c.began)
 	time.sleep(50 * time.Millisecond) // the other client's `wait` has begun
-	conn, err := sk.connect_control(c.path, 5000)
+	conn, err := gler.connect_control(c.path, 5000)
 	if err != "" do return
-	defer sk.disconnect(&conn)
-	reply, _ := sk.round_trip(&conn, c.last, 5000)
+	defer gler.disconnect(&conn)
+	reply, _ := gler.round_trip(&conn, c.last, 5000)
 	c.clicked = strings.clone(reply, runtime.heap_allocator())
 	if c.last != "click #load" do return
 	// Quit once the first client has its answer.
 	for _ in 0 ..< 300 {
-		seen, _ := sk.round_trip(&conn, `expect #status "loaded 7"`, 5000)
+		seen, _ := gler.round_trip(&conn, `expect #status "loaded 7"`, 5000)
 		if strings.has_prefix(seen, `{"ok":true`) do break
 		time.sleep(10 * time.Millisecond)
 	}
-	sk.round_trip(&conn, "quit", 5000)
+	gler.round_trip(&conn, "quit", 5000)
 }
 
 @(private = "file")
 wait_over_socket :: proc(t: ^testing.T, name, last: string) -> (c: Wait_Clients, l: Loader) {
-	c.path = strings.clone(tmp_path("skald-%s-test-%d.sock", name, os.get_pid()))
+	c.path = strings.clone(tmp_path("gler-%s-test-%d.sock", name, os.get_pid()))
 	defer delete(c.path)
 	c.last = last
 	ui := loader_ui({control = c.path})
 	a := thread.create_and_start_with_poly_data(&c, run_wait_client)
 	b := thread.create_and_start_with_poly_data(&c, run_other_client)
 	l = loader_loop(ui)
-	sk.destroy(ui) // closes the connections: nobody waits for an answer that never comes
+	gler.destroy(ui) // closes the connections: nobody waits for an answer that never comes
 	for th in ([]^thread.Thread{a, b}) {
 		thread.join(th)
 		thread.destroy(th)
@@ -246,8 +246,8 @@ wait_command_is_answered_when_the_app_quits :: proc(t: ^testing.T) {
 // `ctl` gives a `wait` its own time on top of what any command gets.
 @(test)
 wait_command_extends_ctl_timeout :: proc(t: ^testing.T) {
-	testing.expect_value(t, sk.reply_timeout_ms(`wait --timeout 60 --not "#a b"`, 30_000), 90_000)
-	testing.expect_value(t, sk.reply_timeout_ms(`wait #a`, 30_000), 35_000)
-	testing.expect_value(t, sk.reply_timeout_ms(`wait --timeout x #a`, 30_000), 30_000)
-	testing.expect_value(t, sk.reply_timeout_ms(`click #a`, 30_000), 30_000)
+	testing.expect_value(t, gler.reply_timeout_ms(`wait --timeout 60 --not "#a b"`, 30_000), 90_000)
+	testing.expect_value(t, gler.reply_timeout_ms(`wait #a`, 30_000), 35_000)
+	testing.expect_value(t, gler.reply_timeout_ms(`wait --timeout x #a`, 30_000), 30_000)
+	testing.expect_value(t, gler.reply_timeout_ms(`click #a`, 30_000), 30_000)
 }

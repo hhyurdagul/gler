@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // A 30x30 image of nine 10px cells, each in four shades (so stretched,
 // repeated, rounded and spaced slices differ).
@@ -41,17 +41,17 @@ border_image_matches_chromium :: proc(t: ^testing.T) {
 	}
 	for cs in cases {
 		ui := new_ui(fmt.tprintf("#root {{ align-items: flex-start; padding: 20px; background: #ffffff }} #b {{ width: 137px; height: 83px; %s }}", cs.css), {200, 140})
-		testing.expect_value(t, sk.add_image(ui, "nine.png", nine_png()), "")
-		root := sk.mount(ui, sk.col(id = "root"))
-		sk.add(ui, root, sk.col(id = "b"))
-		c := sk.render(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", cs.css, sk.style_errors(ui))
+		testing.expect_value(t, gler.add_image(ui, "nine.png", nine_png()), "")
+		root := gler.mount(ui, gler.col(id = "root"))
+		gler.add(ui, root, gler.col(id = "b"))
+		c := gler.render(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", cs.css, gler.style_errors(ui))
 		for p in cs.px {
 			got := raster.pixel(&c, 20 + p[0], 20 + p[1])
 			testing.expectf(t, got.rgb == [3]u8{u8(p[2]), u8(p[3]), u8(p[4])}, "%s at %d,%d: %v, want %v %v %v", cs.css, p[0], p[1], got.rgb, p[2], p[3], p[4])
 		}
 		raster.destroy_canvas(&c)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -62,18 +62,18 @@ border_image_falls_back_and_resets :: proc(t: ^testing.T) {
 #missing { width: 40px; height: 40px; border: 4px solid #0000ff; border-image: url(nope.png) 10 }
 #reset { width: 40px; height: 40px; border-image: linear-gradient(red, red) 1; border: 4px solid #00ff00 }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.col(id = "missing"))
-	sk.add(ui, root, sk.col(id = "reset"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.col(id = "missing"))
+	gler.add(ui, root, gler.col(id = "reset"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// A missing image: the border's own style draws.
 	testing.expect_value(t, raster.pixel(&c, 20, 1).rgb, [3]u8{0, 0, 255})
 	// `border` after `border-image` resets it (CSS).
 	testing.expect_value(t, raster.pixel(&c, 20, 41).rgb, [3]u8{0, 255, 0})
 
-	errs := sk.add_stylesheet(ui, "bad.css", `col { border-image-slice: 10px }
+	errs := gler.add_stylesheet(ui, "bad.css", `col { border-image-slice: 10px }
 col { border-image-repeat: stretch stretch stretch }
 col { border-image: url(a.png) url(b.png) }
 col { border-image-width: -1 }`)
@@ -86,12 +86,12 @@ col { border-image-width: -1 }`)
 border_image_slash_forms :: proc(t: ^testing.T) {
 	for decl in ([]string{"border-image: 27 / 10px url(a.png) round", "border-image: url(a.png) 27 / 1 / 2px stretch", "border-image: 27 / / 4px url(a.png)"}) {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	for decl in ([]string{"border-image: url(a.png) 27 /", "border-image: linear-gradient(red, blue) 27 / / ", "border-image: 27 / round url(a.png)"}) {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }

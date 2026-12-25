@@ -1,10 +1,10 @@
 #+build !js
-package skald_tests
+package gler_tests
 
 import "core:testing"
 import "core:thread"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Msg :: enum {
@@ -20,16 +20,16 @@ review_close_ends_without_a_compositor :: proc(t: ^testing.T) {
 	if ui == nil do return
 	defer review_render_done(ui)
 	for _ in 0 ..< 12 {
-		sk.post(ui, Msg.Go)
-		sk.wait(ui)
+		gler.post(ui, Msg.Go)
+		gler.wait(ui)
 	}
 	ui.window.os.gone = true
-	late := thread.create_and_start_with_poly_data(ui, proc(ui: ^sk.UI) {
+	late := thread.create_and_start_with_poly_data(ui, proc(ui: ^gler.UI) {
 		time.sleep(500 * time.Millisecond)
-		sk.post(ui, Msg.Go)
+		gler.post(ui, Msg.Go)
 	})
 	from := time.tick_now()
-	testing.expect(t, !sk.wait(ui))
+	testing.expect(t, !gler.wait(ui))
 	testing.expect(t, time.tick_since(from) < 400 * time.Millisecond, "it waited for an event")
 	thread.destroy(late)
 }

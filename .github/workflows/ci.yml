@@ -25,8 +25,8 @@ jobs:
       # tools/ci_step.sh puts the end of a failing step's output into an
       # annotation, readable without signing in (job logs are not).
       # The `ci` shell has Mesa's software Vulkan (Lavapipe) and sets
-      # SKALD_REQUIRE_GPU=1: the CPU/GPU parity tests run and must pass. The
-      # tests set no_system_fonts and SKALD_A11Y=0, so they do not depend on
+      # GLER_REQUIRE_GPU=1: the CPU/GPU parity tests run and must pass. The
+      # tests set no_system_fonts and GLER_A11Y=0, so they do not depend on
       # the runner. `make check` type-checks for macOS (darwin_arm64) and
       # Windows here too: a check links nothing, so no Mac runner is needed.
       - name: check, test, smoke
@@ -34,7 +34,7 @@ jobs:
       # Sizes, bench counters and peak memory against tools/budgets.json.
       - name: budget
         run: nix develop .#ci -c tools/ci_step.sh budget make budget
-      # Each web example in headless Chromium, driven with skald.run.
+      # Each web example in headless Chromium, driven with gler.run.
       - name: web smoke
         run: nix develop .#ci -c tools/ci_step.sh web-smoke make web-smoke
       # Random stylesheets and commands files against every widget, briefly

@@ -1,15 +1,15 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Expected values are what Chromium paints for the same CSS.
 @(test)
 color_functions_match_chromium :: proc(t: ^testing.T) {
 	Case :: struct {
 		css:  string,
-		want: sk.Color,
+		want: gler.Color,
 	}
 	cases := []Case {
 		{"hsl(120, 50%, 50%)", {64, 191, 64, 255}},
@@ -50,15 +50,15 @@ color_functions_match_chromium :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
 		tol := 2 if c.want[3] == 255 else 3
 		ok := true
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > tol do ok = false
 		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	bad := []string {
 		"hsl(120 50% 50%, 1)",
@@ -77,8 +77,8 @@ color_functions_match_chromium :: proc(t: ^testing.T) {
 	}
 	for decl in bad {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }
 
@@ -100,15 +100,15 @@ color_mix_powerless_hues_follow_the_other_color :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }} #y {{ color: %s }}", c.mix, c.want))
-		root := sk.mount(ui, sk.col(id = "x", children = {sk.col(id = "y")}))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.mix, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
-		want := sk.computed_style(ui, sk.find(ui, "y")).color
+		root := gler.mount(ui, gler.col(id = "x", children = {gler.col(id = "y")}))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.mix, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
+		want := gler.computed_style(ui, gler.find(ui, "y")).color
 		ok := true
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(want[k])) > 2 do ok = false
 		testing.expectf(t, ok, "%s: got %v, want %v (%s)", c.mix, got, want, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -117,26 +117,26 @@ color_mix_powerless_hues_follow_the_other_color :: proc(t: ^testing.T) {
 color_mix_spaces_and_hue_methods :: proc(t: ^testing.T) {
 	for decl in ([]string{"color-mix(in srgb shorter hue, red, blue)", "color-mix(in oklab longer hue, red, blue)"}) {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", decl))
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail once, got %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	Case :: struct {
 		css:  string,
-		want: sk.Color,
+		want: gler.Color,
 	}
 	for c in ([]Case{
 		{"color-mix(in display-p3, #336699, #336699)", {0x33, 0x66, 0x99, 255}},
 		{"color-mix(in display-p3, black, white)", {128, 128, 128, 255}},
 	}) {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
 		ok := true
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > 1 do ok = false
 		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -155,12 +155,12 @@ color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
 	}
 	for p in pairs {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }} #y {{ color: %s }}", p[0], p[1]))
-		root := sk.mount(ui, sk.col(id = "x", children = {sk.col(id = "y")}))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", p[0], sk.style_errors(ui))
-		got, want := sk.computed_style(ui, root).color, sk.computed_style(ui, sk.find(ui, "y")).color
+		root := gler.mount(ui, gler.col(id = "x", children = {gler.col(id = "y")}))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", p[0], gler.style_errors(ui))
+		got, want := gler.computed_style(ui, root).color, gler.computed_style(ui, gler.find(ui, "y")).color
 		testing.expectf(t, got == want, "%s: got %v, want %v (%s)", p[0], got, want, p[1])
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -172,7 +172,7 @@ color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
 color_mix_carries_missing_components_forward :: proc(t: ^testing.T) {
 	Case :: struct {
 		css:  string,
-		want: sk.Color,
+		want: gler.Color,
 	}
 	for c in ([]Case{
 		{"color-mix(in srgb, rgb(none 0 0), red)", {255, 0, 0, 255}},
@@ -183,14 +183,14 @@ color_mix_carries_missing_components_forward :: proc(t: ^testing.T) {
 		{"color-mix(in oklch, oklch(0.6 0 0), oklch(0.6 0.2 200))", {13, 146, 152, 255}},
 	}) {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
 		ok := true
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > 1 do ok = false
 		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -203,7 +203,7 @@ color_mix_carries_missing_components_forward :: proc(t: ^testing.T) {
 color_mix_mixes_exact_colors :: proc(t: ^testing.T) {
 	Case :: struct {
 		css:  string,
-		want: sk.Color,
+		want: gler.Color,
 	}
 	for c in ([]Case{
 		{"color-mix(in lab, lab(50 100 0), lab(50 -100 0))", {119, 119, 119, 255}},
@@ -213,12 +213,12 @@ color_mix_mixes_exact_colors :: proc(t: ^testing.T) {
 		{"color-mix(in oklab, color-mix(in oklab, #3b82f6 40%, white), black 30%)", {108, 128, 158, 255}},
 	}) {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
 		testing.expectf(t, got == c.want, "%s: got %v, want %v", c.css, got, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -230,7 +230,7 @@ color_mix_mixes_exact_colors :: proc(t: ^testing.T) {
 relative_colors_match_chromium :: proc(t: ^testing.T) {
 	Case :: struct {
 		css:  string,
-		want: sk.Color,
+		want: gler.Color,
 	}
 	cases := []Case {
 		{"rgb(from #336699 r g b)", {51, 102, 153, 255}},
@@ -296,15 +296,15 @@ relative_colors_match_chromium :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
-		got := sk.computed_style(ui, root).color
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", c.css, gler.style_errors(ui))
+		got := gler.computed_style(ui, root).color
 		tol := 2 if c.want[3] == 255 else 3
 		ok := true
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > tol do ok = false
 		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -326,11 +326,11 @@ relative_colors_report_errors :: proc(t: ^testing.T) {
 	}
 	for css in bad {
 		ui := new_ui(fmt.tprintf("#x {{ color: #123456; color: %s }}", css))
-		root := sk.mount(ui, sk.col(id = "x"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: %v", css, sk.style_errors(ui))
-		testing.expect_value(t, sk.computed_style(ui, root).color, sk.Color{0x12, 0x34, 0x56, 255})
-		sk.destroy(ui)
+		root := gler.mount(ui, gler.col(id = "x"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s: %v", css, gler.style_errors(ui))
+		testing.expect_value(t, gler.computed_style(ui, root).color, gler.Color{0x12, 0x34, 0x56, 255})
+		gler.destroy(ui)
 	}
 }
 
@@ -344,14 +344,14 @@ relative_colors_derive_from_variables :: proc(t: ^testing.T) {
 #b { --accent: #ff0000; color: oklch(from var(--accent) l c h); background: rgb(from var(--accent) r g b / 50%) }
 #c { color: hsl(from var(--accent) h s calc(l + var(--step) * 100)) }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	get := proc(ui: ^sk.UI, id: string) -> sk.Style {
-		return sk.computed_style(ui, sk.find(ui, id))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b"), gler.col(id = "c")}))
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	get := proc(ui: ^gler.UI, id: string) -> gler.Style {
+		return gler.computed_style(ui, gler.find(ui, id))
 	}
-	near :: proc(a, b: sk.Color) -> bool {
+	near :: proc(a, b: gler.Color) -> bool {
 		for k in 0 ..< 4 do if abs(int(a[k]) - int(b[k])) > 2 do return false
 		return true
 	}
@@ -377,19 +377,19 @@ currentcolor_inside_color_functions :: proc(t: ^testing.T) {
 #e { color: #336699; --c: rgb(from currentcolor b g r); background: var(--c); text-decoration: underline color-mix(in srgb, currentcolor, white) }
 #in { background-color: color-mix(in srgb, currentcolor, #ffffff) }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b", class = "x"), sk.col(id = "c"), sk.col(id = "d"), sk.col(id = "e", children = {sk.col(id = "in")})}))
-	sk.update(ui)
-	for e in sk.style_errors(ui) do fmt.println(e)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	near :: proc(t: ^testing.T, got, want: sk.Color, what: string) {
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b", class = "x"), gler.col(id = "c"), gler.col(id = "d"), gler.col(id = "e", children = {gler.col(id = "in")})}))
+	gler.update(ui)
+	for e in gler.style_errors(ui) do fmt.println(e)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	near :: proc(t: ^testing.T, got, want: gler.Color, what: string) {
 		for k in 0 ..< 4 do if abs(int(got[k]) - int(want[k])) > 2 {
 			testing.expectf(t, false, "%s: got %v, want %v", what, got, want)
 			return
 		}
 	}
-	get := proc(ui: ^sk.UI, id: string) -> sk.Style {
-		return sk.computed_style(ui, sk.find(ui, id))
+	get := proc(ui: ^gler.UI, id: string) -> gler.Style {
+		return gler.computed_style(ui, gler.find(ui, id))
 	}
 	a := get(ui, "a")
 	near(t, a.background, {128, 0, 128, 255}, "color-mix(currentcolor, blue) of red") // Chromium: rgb(128 0 128)
@@ -417,7 +417,7 @@ currentcolor_color_functions_report_errors :: proc(t: ^testing.T) {
 	}
 	for css in bad {
 		ui := new_ui(css)
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: %v", css, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s: %v", css, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 }

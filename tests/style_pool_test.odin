@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:slice"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Large style values (filters, transforms, shadows, border-image sizes,
 // decorations, radii, object-position) are records the UI interns; a style
@@ -26,22 +26,22 @@ style_pools_stay_bounded_under_animation :: proc(t: ^testing.T) {
 .d2 { animation-delay: -270ms }
 .d3 { animation-delay: -410ms }
 `
-	build :: proc(css: string) -> ^sk.UI {
+	build :: proc(css: string) -> ^gler.UI {
 		ui := new_ui(css)
-		root := sk.mount(ui, sk.col())
-		for k in 0 ..< 12 do sk.add(ui, root, sk.text("x", id = fmt.tprintf("n%d", k), class = fmt.tprintf("w d%d", k % 4)))
-		sk.update(ui)
+		root := gler.mount(ui, gler.col())
+		for k in 0 ..< 12 do gler.add(ui, root, gler.text("x", id = fmt.tprintf("n%d", k), class = fmt.tprintf("w d%d", k % 4)))
+		gler.update(ui)
 		return ui
 	}
 	ui := build(CSS)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TICKS :: 5000
 	STEP :: 7
 	most := 0
 	for _ in 0 ..< TICKS {
-		sk.step_clock(ui, STEP)
-		sk.update(ui)
-		most = max(most, sk.pool_records(ui))
+		gler.step_clock(ui, STEP)
+		gler.update(ui)
+		most = max(most, gler.pool_records(ui))
 	}
 	// Every frame interns new values (five per node), 300,000 records in
 	// all without reclaiming them.
@@ -49,14 +49,14 @@ style_pools_stay_bounded_under_animation :: proc(t: ^testing.T) {
 	// What the sweeps kept is what the nodes show: the same as a UI that
 	// jumped there at once.
 	twin := build(CSS)
-	defer sk.destroy(twin)
-	sk.step_clock(twin, TICKS * STEP)
-	sk.update(twin)
+	defer gler.destroy(twin)
+	gler.step_clock(twin, TICKS * STEP)
+	gler.update(twin)
 	for k in 0 ..< 12 {
 		id := fmt.tprintf("n%d", k)
-		testing.expectf(t, same_style_across(ui, twin, sk.find(ui, id), sk.find(twin, id)), "#%s differs from a UI that jumped to the same time", id)
+		testing.expectf(t, same_style_across(ui, twin, gler.find(ui, id), gler.find(twin, id)), "#%s differs from a UI that jumped to the same time", id)
 	}
-	rec := sk.computed_records(ui, sk.find(ui, "n0"))
+	rec := gler.computed_records(ui, gler.find(ui, "n0"))
 	testing.expect_value(t, rec.filter.count, 2)
 	testing.expect_value(t, rec.shadows.count, 1)
 }
@@ -64,22 +64,22 @@ style_pools_stay_bounded_under_animation :: proc(t: ^testing.T) {
 @(test)
 style_pools_stay_bounded_across_reloads :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	a := sk.add(ui, root, sk.col(id = "a"))
-	b := sk.add(ui, root, sk.col(id = "b"))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	a := gler.add(ui, root, gler.col(id = "a"))
+	b := gler.add(ui, root, gler.col(id = "b"))
 	RELOADS :: 2000
 	most := 0
 	for k in 0 ..< RELOADS {
 		// A new value each time, as written and through var().
 		css := fmt.tprintf(`#a {{ box-shadow: %dpx 0 0 #000000; transform: rotate(%ddeg); filter: blur(%dpx); border-radius: %dpx; border-image-outset: %dpx }}
 #b {{ --x: %dpx; text-shadow: var(--x) 1px 0 #000000; translate: var(--x); backdrop-filter: blur(var(--x)) }}`, k, k, k, k, k, k)
-		sk.add_stylesheet(ui, "live.css", css)
-		sk.update(ui)
-		most = max(most, sk.pool_records(ui))
+		gler.add_stylesheet(ui, "live.css", css)
+		gler.update(ui)
+		most = max(most, gler.pool_records(ui))
 	}
 	testing.expectf(t, most <= POOL_BOUND, "the pools grew to %d records over %d reloads", most, RELOADS)
-	ra, rb := sk.computed_records(ui, a), sk.computed_records(ui, b)
+	ra, rb := gler.computed_records(ui, a), gler.computed_records(ui, b)
 	last :: f32(RELOADS - 1)
 	testing.expect_value(t, ra.shadows.items[0].offset.x, last)
 	testing.expect_value(t, ra.transform.list.ops[0].v[0], last)
@@ -88,9 +88,9 @@ style_pools_stay_bounded_across_reloads :: proc(t: ^testing.T) {
 	testing.expect_value(t, rb.transform.translate[0].value, last)
 	testing.expect_value(t, rb.backdrop_filter.count, 1)
 	// The sheet's values went with it: nothing but the initial records.
-	sk.remove_stylesheet(ui, "live.css")
-	for _ in 0 ..< 2 do sk.update(ui)
-	sa := sk.computed_style(ui, a)
+	gler.remove_stylesheet(ui, "live.css")
+	for _ in 0 ..< 2 do gler.update(ui)
+	sa := gler.computed_style(ui, a)
 	testing.expect(t, sa.shadows == 0 && sa.transform == 0 && sa.filter == 0 && sa.radius == 0 && sa.border_image_sizes == 0)
 }
 
@@ -107,36 +107,36 @@ style_records_equal_values_share_an_index :: proc(t: ^testing.T) {
 #c.on { box-shadow: 2px 3px 4px #ff0000 }
 #p { text-shadow: 1px 1px 2px #00ff00 }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	a := sk.add(ui, root, sk.col(id = "a"))
-	b := sk.add(ui, root, sk.col(id = "b", class = "same"))
-	none := sk.add(ui, root, sk.col(id = "none"))
-	zero := sk.add(ui, root, sk.col(id = "zero"))
-	c := sk.add(ui, root, sk.col(id = "c"))
-	p := sk.add(ui, root, sk.col(id = "p"))
-	child := sk.add(ui, p, sk.text("t", id = "child"))
-	sk.update(ui)
-	sa, sb := sk.computed_style(ui, a), sk.computed_style(ui, b)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	a := gler.add(ui, root, gler.col(id = "a"))
+	b := gler.add(ui, root, gler.col(id = "b", class = "same"))
+	none := gler.add(ui, root, gler.col(id = "none"))
+	zero := gler.add(ui, root, gler.col(id = "zero"))
+	c := gler.add(ui, root, gler.col(id = "c"))
+	p := gler.add(ui, root, gler.col(id = "p"))
+	child := gler.add(ui, p, gler.text("t", id = "child"))
+	gler.update(ui)
+	sa, sb := gler.computed_style(ui, a), gler.computed_style(ui, b)
 	testing.expect(t, sa.transform != 0 && sa.transform == sb.transform)
 	testing.expect(t, sa.shadows != 0 && sa.shadows == sb.shadows)
 	testing.expect(t, sa.radius != 0 && sa.radius == sb.radius) // the shorthand and four longhands
-	sn := sk.computed_style(ui, none)
+	sn := gler.computed_style(ui, none)
 	testing.expect(t, sn.transform == 0 && sn.shadows == 0 && sn.filter == 0 && sn.decorations == 0)
-	testing.expect(t, sk.computed_style(ui, zero).transform != 0) // rotate(0deg) is a value, not none
+	testing.expect(t, gler.computed_style(ui, zero).transform != 0) // rotate(0deg) is a value, not none
 	// A transition's end shows the same record as the value it ran to.
-	sk.set_class(ui, c, "on", true)
-	sk.update(ui)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
-	mid := sk.computed_style(ui, c).shadows
+	gler.set_class(ui, c, "on", true)
+	gler.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	mid := gler.computed_style(ui, c).shadows
 	testing.expect(t, mid != 0 && mid != sa.shadows)
-	sk.step_clock(ui, 60)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, c).shadows, sa.shadows)
+	gler.step_clock(ui, 60)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, c).shadows, sa.shadows)
 	// An inherited value is the parent's record.
-	testing.expect(t, sk.computed_style(ui, p).text_shadows != 0)
-	testing.expect_value(t, sk.computed_style(ui, child).text_shadows, sk.computed_style(ui, p).text_shadows)
+	testing.expect(t, gler.computed_style(ui, p).text_shadows != 0)
+	testing.expect_value(t, gler.computed_style(ui, child).text_shadows, gler.computed_style(ui, p).text_shadows)
 }
 
 // A sheet that is reloaded leaves the lists of its values (backgrounds,
@@ -168,12 +168,12 @@ lists_sheet :: proc(k: int) -> string {
 }
 
 @(private = "file")
-lists_ui :: proc(k: int) -> ^sk.UI {
+lists_ui :: proc(k: int) -> ^gler.UI {
 	ui := new_ui(lists_sheet(k), {160, 80})
-	root := sk.mount(ui, sk.col())
-	sk.add(ui, root, sk.col(id = "a", children = {sk.text("Hi")}))
-	sk.add(ui, root, sk.col(id = "b"))
-	sk.update(ui)
+	root := gler.mount(ui, gler.col())
+	gler.add(ui, root, gler.col(id = "a", children = {gler.text("Hi")}))
+	gler.add(ui, root, gler.col(id = "b"))
+	gler.update(ui)
 	return ui
 }
 
@@ -181,45 +181,45 @@ lists_ui :: proc(k: int) -> ^sk.UI {
 list_pools_stay_bounded_across_reloads :: proc(t: ^testing.T) {
 	RELOADS :: 1000
 	ui := lists_ui(0)
-	defer sk.destroy(ui)
-	a, b := sk.find(ui, "a"), sk.find(ui, "b")
-	base := sk.list_records(ui)
+	defer gler.destroy(ui)
+	a, b := gler.find(ui, "a"), gler.find(ui, "b")
+	base := gler.list_records(ui)
 	most := base
 	for k in 1 ..< RELOADS {
-		sk.add_stylesheet(ui, "test.css", lists_sheet(k))
-		sk.update(ui)
-		most = max(most, sk.list_records(ui))
+		gler.add_stylesheet(ui, "test.css", lists_sheet(k))
+		gler.update(ui)
+		most = max(most, gler.list_records(ui))
 	}
 	// Each reload's lists were unreachable by the next: what a sheet
 	// holds is all that stays.
 	testing.expectf(t, most <= base + 8, "the list pools grew from %d to %d over %d reloads", base, most, RELOADS)
 	// The styles are what a UI that loaded the last sheet at once shows.
 	twin := lists_ui(RELOADS - 1)
-	defer sk.destroy(twin)
-	ta, tb := sk.find(twin, "a"), sk.find(twin, "b")
-	for pair in ([][2]sk.Node{{a, ta}, {b, tb}}) {
-		sa, sb := sk.computed_style(ui, pair[0]), sk.computed_style(twin, pair[1])
+	defer gler.destroy(twin)
+	ta, tb := gler.find(twin, "a"), gler.find(twin, "b")
+	for pair in ([][2]gler.Node{{a, ta}, {b, tb}}) {
+		sa, sb := gler.computed_style(ui, pair[0]), gler.computed_style(twin, pair[1])
 		testing.expect(t, without_records(without_refs(sa)) == without_records(without_refs(sb)), "a style differs from a UI that loaded the last sheet at once")
-		testing.expect_value(t, sk.rect(ui, pair[0]), sk.rect(twin, pair[1]))
+		testing.expect_value(t, gler.rect(ui, pair[0]), gler.rect(twin, pair[1]))
 	}
-	testing.expect_value(t, sk.rect(ui, a).w, 120)
-	testing.expect_value(t, sk.rect(ui, b).h, 20)
-	canvas, twin_canvas := sk.render(ui), sk.render(twin)
+	testing.expect_value(t, gler.rect(ui, a).w, 120)
+	testing.expect_value(t, gler.rect(ui, b).h, 20)
+	canvas, twin_canvas := gler.render(ui), gler.render(twin)
 	defer delete(canvas.pixels)
 	defer delete(twin_canvas.pixels)
 	testing.expect(t, len(canvas.pixels) > 0 && slice.equal(canvas.pixels, twin_canvas.pixels), "the render differs from a UI that loaded the last sheet at once")
 
 	// The same sheet again finds its lists where they were: the same refs.
-	before := sk.computed_style(ui, a)
-	sk.add_stylesheet(ui, "test.css", lists_sheet(RELOADS - 1))
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, a) == before, "a reload of the same sheet changed a style")
-	testing.expectf(t, sk.list_records(ui) <= most, "a reload of the same sheet grew the lists from %d to %d", most, sk.list_records(ui))
+	before := gler.computed_style(ui, a)
+	gler.add_stylesheet(ui, "test.css", lists_sheet(RELOADS - 1))
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, a) == before, "a reload of the same sheet changed a style")
+	testing.expectf(t, gler.list_records(ui) <= most, "a reload of the same sheet grew the lists from %d to %d", most, gler.list_records(ui))
 
 	// The sheet's lists went with it.
-	sk.remove_stylesheet(ui, "test.css")
-	sk.update(ui)
-	testing.expectf(t, sk.list_records(ui) < base, "%d lists stay without a sheet (%d with one)", sk.list_records(ui), base)
+	gler.remove_stylesheet(ui, "test.css")
+	gler.update(ui)
+	testing.expectf(t, gler.list_records(ui) < base, "%d lists stay without a sheet (%d with one)", gler.list_records(ui), base)
 }
 
 // A transition over font-variation-settings makes a list for every value it
@@ -230,34 +230,34 @@ list_pools_stay_bounded_under_a_transition :: proc(t: ^testing.T) {
 #v { font-variation-settings: "wght" 100; transition: font-variation-settings 1000ms linear }
 #v.on { font-variation-settings: "wght" 900 }
 `
-	build :: proc() -> ^sk.UI {
+	build :: proc() -> ^gler.UI {
 		ui := new_ui(CSS)
-		root := sk.mount(ui, sk.col())
-		sk.add(ui, root, sk.text("Hamburg", id = "v"))
-		sk.update(ui)
+		root := gler.mount(ui, gler.col())
+		gler.add(ui, root, gler.text("Hamburg", id = "v"))
+		gler.update(ui)
 		return ui
 	}
 	ui := build()
-	defer sk.destroy(ui)
-	v := sk.find(ui, "v")
-	sk.set_class(ui, v, "on", true)
+	defer gler.destroy(ui)
+	v := gler.find(ui, "v")
+	gler.set_class(ui, v, "on", true)
 	most := 0
 	for _ in 0 ..< 1000 {
-		sk.step_clock(ui, 1)
-		sk.update(ui)
-		most = max(most, sk.list_records(ui))
+		gler.step_clock(ui, 1)
+		gler.update(ui)
+		most = max(most, gler.list_records(ui))
 	}
 	// 800 distinct values (more, at 1/32) were passed over: without
 	// sweeping, every one stays.
 	testing.expectf(t, most <= 2 * 256 + 64, "the lists grew to %d", most)
 	twin := build()
-	defer sk.destroy(twin)
-	sk.set_class(twin, sk.find(twin, "v"), "on", true)
-	sk.step_clock(twin, 1000)
-	sk.update(twin)
-	sa, sb := sk.computed_style(ui, v), sk.computed_style(twin, sk.find(twin, "v"))
+	defer gler.destroy(twin)
+	gler.set_class(twin, gler.find(twin, "v"), "on", true)
+	gler.step_clock(twin, 1000)
+	gler.update(twin)
+	sa, sb := gler.computed_style(ui, v), gler.computed_style(twin, gler.find(twin, "v"))
 	testing.expect(t, without_records(without_refs(sa)) == without_records(without_refs(sb)))
-	canvas, twin_canvas := sk.render(ui), sk.render(twin)
+	canvas, twin_canvas := gler.render(ui), gler.render(twin)
 	defer delete(canvas.pixels)
 	defer delete(twin_canvas.pixels)
 	testing.expect(t, slice.equal(canvas.pixels, twin_canvas.pixels), "the render differs from a UI that jumped to the end")
@@ -274,19 +274,19 @@ animation_survives_the_sweep_of_its_lists :: proc(t: ^testing.T) {
 `, k % 100, 10 + k)
 	}
 	ui := new_ui(sheet(0))
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	a := sk.add(ui, root, sk.col(id = "a"))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	a := gler.add(ui, root, gler.col(id = "a"))
+	gler.update(ui)
 	for k in 1 ..< 60 {
-		sk.step_clock(ui, 10)
-		sk.add_stylesheet(ui, "test.css", sheet(k))
-		sk.update(ui)
+		gler.step_clock(ui, 10)
+		gler.add_stylesheet(ui, "test.css", sheet(k))
+		gler.update(ui)
 	}
-	sk.step_clock(ui, 10)
-	sk.update(ui)
+	gler.step_clock(ui, 10)
+	gler.update(ui)
 	// 600 of its 1000 ms: still the one animation it started, at 0.6.
-	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.6)
+	testing.expect_value(t, gler.computed_style(ui, a).opacity, 0.6)
 }
 
 // Grid line and area names are interned in a table of the UI: those no style,
@@ -302,11 +302,11 @@ names_sheet :: proc(k: int) -> string {
 }
 
 @(private = "file")
-names_ui :: proc(k: int) -> ^sk.UI {
+names_ui :: proc(k: int) -> ^gler.UI {
 	ui := new_ui(names_sheet(k), {400, 200})
-	g := sk.mount(ui, sk.col(id = "g"))
-	for id in ([]string{"i", "j", "k"}) do sk.add(ui, g, sk.col(id = id))
-	sk.update(ui)
+	g := gler.mount(ui, gler.col(id = "g"))
+	for id in ([]string{"i", "j", "k"}) do gler.add(ui, g, gler.col(id = id))
+	gler.update(ui)
 	return ui
 }
 
@@ -314,25 +314,25 @@ names_ui :: proc(k: int) -> ^sk.UI {
 grid_names_stay_bounded_across_reloads :: proc(t: ^testing.T) {
 	RELOADS :: 1000
 	ui := names_ui(0)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	base := len(ui.grid_names)
 	most := base
 	for k in 1 ..< RELOADS {
-		sk.add_stylesheet(ui, "test.css", names_sheet(k))
-		sk.update(ui)
+		gler.add_stylesheet(ui, "test.css", names_sheet(k))
+		gler.update(ui)
 		most = max(most, len(ui.grid_names))
 	}
 	// A reload's names are unreachable by the next one.
 	testing.expectf(t, most <= base + 600, "the grid names grew from %d to %d over %d reloads", base, most, RELOADS)
 	testing.expectf(t, len(ui.grid_name_index) <= len(ui.grid_names), "the name index holds %d names of a table of %d", len(ui.grid_name_index), len(ui.grid_names))
 	twin := names_ui(RELOADS - 1)
-	defer sk.destroy(twin)
+	defer gler.destroy(twin)
 	for id in ([]string{"g", "i", "j", "k"}) {
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, id)), sk.rect(twin, sk.find(twin, id)))
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, id)), gler.rect(twin, gler.find(twin, id)))
 	}
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "i")).x, 100)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "j")).x, 0)
-	sk.remove_stylesheet(ui, "test.css")
-	sk.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "i")).x, 100)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "j")).x, 0)
+	gler.remove_stylesheet(ui, "test.css")
+	gler.update(ui)
 	testing.expect_value(t, len(ui.grid_names) - len(ui.grid_name_free), 0)
 }

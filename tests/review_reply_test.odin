@@ -1,5 +1,5 @@
 #+build linux, darwin
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:encoding/json"
@@ -9,7 +9,7 @@ import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 // What replies tell an agent, and in how much space.
 
@@ -36,7 +36,7 @@ Client :: struct {
 @(private = "file")
 run_replies :: proc(c: ^Client) {
 	s := connect_socket(c.path)
-	defer sk.socket_close(s)
+	defer gler.socket_close(s)
 	in_buf := make([dynamic]u8, context.temp_allocator)
 	for r in c.requests {
 		if !send_all(s, fmt.tprintf("%s\n", r)) do return
@@ -55,47 +55,47 @@ run_replies :: proc(c: ^Client) {
 }
 
 @(private = "file")
-row :: proc(ui: ^sk.UI, k: int) -> sk.Desc {
-	return sk.row(children = {sk.checkbox("", id = fmt.tprintf("done-%d", k)), sk.text(fmt.tprintf("Song %d", k)), sk.text("3:20"), sk.button("×", Act.Go)}, id = fmt.tprintf("song-%d", k), class = "row")
+row :: proc(ui: ^gler.UI, k: int) -> gler.Desc {
+	return gler.row(children = {gler.checkbox("", id = fmt.tprintf("done-%d", k)), gler.text(fmt.tprintf("Song %d", k)), gler.text("3:20"), gler.button("×", Act.Go)}, id = fmt.tprintf("song-%d", k), class = "row")
 }
 
 // Runs `requests` in turn and returns their replies (temp-allocated).
 @(private = "file")
 replies :: proc(name: string, requests: []string) -> []string {
-	path := tmp_path("skald-reply-%s-%d.sock", name, os.get_pid())
-	ui := sk.create({size = {700, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "test.css", SHEET)
-	songs := make([dynamic]sk.Desc, context.temp_allocator)
+	path := tmp_path("gler-reply-%s-%d.sock", name, os.get_pid())
+	ui := gler.create({size = {700, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "test.css", SHEET)
+	songs := make([dynamic]gler.Desc, context.temp_allocator)
 	for k in 0 ..< 200 do append(&songs, row(ui, k))
-	sk.mount(ui, sk.col(children = {
-		sk.row(children = {
-			sk.button("A", Act.Page_A, id = "to-a"), sk.button("B", Act.Page_B, id = "to-b"), sk.button("Add", Act.Add, id = "add"),
-			sk.button("Replace", Act.Replace, id = "replace"), sk.button("Clear", Act.Clear, id = "clear"),
-			sk.button("Theme", Act.Theme, id = "theme"), sk.button("Fold", Act.Fold, id = "fold"),
+	gler.mount(ui, gler.col(children = {
+		gler.row(children = {
+			gler.button("A", Act.Page_A, id = "to-a"), gler.button("B", Act.Page_B, id = "to-b"), gler.button("Add", Act.Add, id = "add"),
+			gler.button("Replace", Act.Replace, id = "replace"), gler.button("Clear", Act.Clear, id = "clear"),
+			gler.button("Theme", Act.Theme, id = "theme"), gler.button("Fold", Act.Fold, id = "fold"),
 		}),
-		sk.col(id = "shift"),
-		sk.col(children = {sk.text("Home", id = "home"), sk.input("", id = "field"), sk.col(id = "few")}, id = "a"),
-		sk.col(children = {sk.text("Songs"), sk.col(children = songs[:], id = "songs")}, id = "b", class = "off"),
+		gler.col(id = "shift"),
+		gler.col(children = {gler.text("Home", id = "home"), gler.input("", id = "field"), gler.col(id = "few")}, id = "a"),
+		gler.col(children = {gler.text("Songs"), gler.col(children = songs[:], id = "songs")}, id = "b", class = "off"),
 	}))
 	c := Client{path = path, requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
 	th := thread.create_and_start_with_poly_data(&c, run_replies)
-	songs_node, few, shift := sk.find(ui, "songs"), sk.find(ui, "few"), sk.find(ui, "shift")
-	for sk.wait(ui) do for ev in sk.poll(ui) {
-		act := sk.action(ev, Act) or_continue
+	songs_node, few, shift := gler.find(ui, "songs"), gler.find(ui, "few"), gler.find(ui, "shift")
+	for gler.wait(ui) do for ev in gler.poll(ui) {
+		act := gler.action(ev, Act) or_continue
 		switch act {
 		case .Page_A, .Page_B:
-			sk.set_class(ui, sk.find(ui, "a"), "off", act == .Page_B)
-			sk.set_class(ui, sk.find(ui, "b"), "off", act == .Page_A)
+			gler.set_class(ui, gler.find(ui, "a"), "off", act == .Page_B)
+			gler.set_class(ui, gler.find(ui, "b"), "off", act == .Page_A)
 		case .Add:
-			for k in 0 ..< 3 do sk.add(ui, few, row(ui, 1000 + k))
+			for k in 0 ..< 3 do gler.add(ui, few, row(ui, 1000 + k))
 		case .Replace:
-			sk.clear_children(ui, few)
-			for k in 0 ..< 3 do sk.add(ui, few, row(ui, 1000 + k))
-		case .Clear: sk.clear_children(ui, songs_node)
+			gler.clear_children(ui, few)
+			for k in 0 ..< 3 do gler.add(ui, few, row(ui, 1000 + k))
+		case .Clear: gler.clear_children(ui, songs_node)
 		case .Theme:
-			for k in 0 ..< 200 do sk.set_class(ui, sk.find(ui, fmt.tprintf("song-%d", k)), "dark", true)
-		case .Fold:  sk.set_class(ui, shift, "down", true)
+			for k in 0 ..< 200 do gler.set_class(ui, gler.find(ui, fmt.tprintf("song-%d", k)), "dark", true)
+		case .Fold:  gler.set_class(ui, shift, "down", true)
 		case .Go:
 		}
 	}
@@ -203,14 +203,14 @@ review_reply_sums_up :: proc(t: ^testing.T) {
 // once, not once a span: this was minutes and gigabytes.
 @(test)
 review_reply_many_spans :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	spans := make([]sk.Desc, 3000, context.temp_allocator)
-	for &s, k in spans do s = sk.span(fmt.tprintf("w%d ", k))
-	sk.mount(ui, sk.para(children = spans, id = "code"))
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	spans := make([]gler.Desc, 3000, context.temp_allocator)
+	for &s, k in spans do s = gler.span(fmt.tprintf("w%d ", k))
+	gler.mount(ui, gler.para(children = spans, id = "code"))
 	start := time.tick_now()
-	nodes := sk.take_snapshot(ui, context.temp_allocator)
-	text := sk.snapshot_text(ui, context.temp_allocator)
+	nodes := gler.take_snapshot(ui, context.temp_allocator)
+	text := gler.snapshot_text(ui, context.temp_allocator)
 	took := time.tick_since(start)
 	testing.expectf(t, took < 2 * time.Second, "took %v", took)
 	first, last := nodes[2], nodes[len(nodes) - 1]
@@ -223,11 +223,11 @@ review_reply_many_spans :: proc(t: ^testing.T) {
 // in the tree as in what takes a key.
 @(test)
 review_reply_keys_skip_the_title_bar :: proc(t: ^testing.T) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	ui.titlebar = sk.mount(ui, sk.row(id = "bar"))
-	mine := sk.mount(ui, sk.row(children = {sk.text("Mine")}))
-	nodes := sk.take_snapshot(ui, context.temp_allocator)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	ui.titlebar = gler.mount(ui, gler.row(id = "bar"))
+	mine := gler.mount(ui, gler.row(children = {gler.text("Mine")}))
+	nodes := gler.take_snapshot(ui, context.temp_allocator)
 	for n in nodes do if n.node == mine {
 		testing.expect_value(t, n.key, "window/row[0]")
 		return
@@ -243,11 +243,11 @@ review_reply_commands_during_an_animation :: proc(t: ^testing.T) {
 	lines := strings.builder_make(context.temp_allocator)
 	strings.write_string(&lines, "clock run\n")
 	for k in 0 ..< 3000 do fmt.sbprintf(&lines, "move %d 5\n", 1 + k % 2)
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = strings.to_string(lines)})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "a.css", "#grow { height: 20px; animation: grow 1s linear infinite } @keyframes grow { from { width: 0 } to { width: 100000px } }")
-	sk.mount(ui, sk.row(id = "grow"))
-	for sk.wait(ui) {}
-	testing.expect_value(t, sk.run_failure(ui), "")
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = strings.to_string(lines)})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "a.css", "#grow { height: 20px; animation: grow 1s linear infinite } @keyframes grow { from { width: 0 } to { width: 100000px } }")
+	gler.mount(ui, gler.row(id = "grow"))
+	for gler.wait(ui) {}
+	testing.expect_value(t, gler.run_failure(ui), "")
 	testing.expect_value(t, ui.run.commands, 3001)
 }

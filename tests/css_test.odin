@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import css "../skald/css"
+import "../gler"
+import css "../gler/css"
 
 @(test)
 css_parses_rules_selectors_and_declarations :: proc(t: ^testing.T) {
@@ -523,14 +523,14 @@ css_units_and_function_names_ignore_case :: proc(t: ^testing.T) {
 a_bare_declaration_in_a_conditional_block_ends_at_its_semicolon :: proc(t: ^testing.T) {
 	for at in ([]string{"@supports (nope: 1)", "@media (min-width: 5000px)", "@media all"}) {
 		ui := new_ui(fmt.tprintf("%s {{ color: red; }}\n.b {{ color: #0000ff }}\n.c {{ color: #00ff00 }}\n", at))
-		sk.mount(ui, sk.col(children = {sk.text("b", class = "b", id = "b"), sk.text("c", class = "c", id = "c")}))
-		sk.update(ui)
-		testing.expectf(t, sk.computed_style(ui, sk.find(ui, "b")).color == {0, 0, 255, 255}, "%s: .b does not apply", at)
-		testing.expectf(t, sk.computed_style(ui, sk.find(ui, "c")).color == {0, 255, 0, 255}, "%s: .c does not apply", at)
-		errs := sk.style_errors(ui)
+		gler.mount(ui, gler.col(children = {gler.text("b", class = "b", id = "b"), gler.text("c", class = "c", id = "c")}))
+		gler.update(ui)
+		testing.expectf(t, gler.computed_style(ui, gler.find(ui, "b")).color == {0, 0, 255, 255}, "%s: .b does not apply", at)
+		testing.expectf(t, gler.computed_style(ui, gler.find(ui, "c")).color == {0, 255, 0, 255}, "%s: .c does not apply", at)
+		errs := gler.style_errors(ui)
 		if at != "@supports (nope: 1)" { // a false @supports block's errors are not reported
 			testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, "declaration"), "%s: errors %v", at, errs)
 		}
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }

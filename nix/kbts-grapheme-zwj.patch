@@ -1,7 +1,7 @@
 kb_text_shape's grapheme break table ends an emoji ZWJ sequence's GB11 run after its
 first joined pictograph (ExtPict after ExtendR_ZWJ goes to START, not back to
 ExtendedPictographic), so a second ZWJ broke before the next pictograph:
-"👩‍👩‍👧" was two graphemes. Skald: the transition goes back to
+"👩‍👩‍👧" was two graphemes. Gler: the transition goes back to
 ExtendedPictographic, so Extend* ZWJ × ExtPict applies again (UAX #29 GB11).
 
 --- a/kb_text_shape.h
@@ -11,7 +11,7 @@ ExtendedPictographic, so Extend* ZWJ × ExtPict applies again (UAX #29 GB11).
    /* 14 */ { 0,16, 0, 0, 0, 6, 6, 7, 9, 9, 0, 0, 0},
    /* 15 */ { 5,21, 5, 5, 5, 7, 7, 7, 5, 5, 5, 5, 5},
 -  /* 16 */ {24,24,24,24,24,24,24,16,24,24, 0,24, 8},
-+  /* 16 */ {24,24,24,24,24,24,24,16,24,24, 8,24, 8}, // Skald: GB11 again after an emoji ZWJ sequence
++  /* 16 */ {24,24,24,24,24,24,24,16,24,24, 8,24, 8}, // Gler: GB11 again after an emoji ZWJ sequence
    /* 17 */ {27,27,27,27,27,27,27,27,27,27,27, 0,11},
  };
  

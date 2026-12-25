@@ -1,12 +1,12 @@
 #+build windows
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import win "core:sys/windows"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 foreign import console_kernel32 "system:Kernel32.lib"
 
@@ -23,18 +23,18 @@ console_app :: proc(window: bool) {
 	if err != nil do fmt.println("no console to begin with:", err)
 	os.stderr = console
 	SetStdHandle(win.STD_ERROR_HANDLE, win.HANDLE(os.fd(console)))
-	ui, why := sk.try_create({title = "Console", no_window = !window, gpu = .Off, titlebar = .System, ignore_args = true, no_control = true, no_system_fonts = true})
+	ui, why := gler.try_create({title = "Console", no_window = !window, gpu = .Off, titlebar = .System, ignore_args = true, no_control = true, no_system_fonts = true})
 	if ui == nil do fmt.println("no UI:", why)
 	fmt.eprintln("said")
 	list: [4]win.DWORD
 	fmt.printfln("console of %d, stderr %s", GetConsoleProcessList(&list[0], len(list)), "kept" if os.stderr == console && win.GetStdHandle(win.STD_ERROR_HANDLE) == win.HANDLE(os.fd(console)) else "let go")
-	if ui != nil do sk.destroy(ui)
+	if ui != nil do gler.destroy(ui)
 }
 
 // Starts a window app on its own console, as a shell does.
 console_shell :: proc() {
 	exe, _ := os.get_executable_path(context.temp_allocator)
-	_ = os.set_env("SKALD_TEST_APP", "window")
+	_ = os.set_env("GLER_TEST_APP", "window")
 	app, err := os.process_start({command = {exe}, stdout = os.stdout})
 	if err != nil do fmt.println("cannot start:", err)
 	_, _ = os.process_wait(app)
@@ -50,11 +50,11 @@ windows_app_lets_its_own_console_go :: proc(t: ^testing.T) {
 		defer os.close(r)
 		exe, _ := os.get_executable_path(context.temp_allocator)
 		// (Its environment is ours with the mode in it: set for the moment.)
-		_ = os.set_env("SKALD_TEST_APP", mode)
+		_ = os.set_env("GLER_TEST_APP", mode)
 		info: win.PROCESS_INFORMATION
 		startup := win.STARTUPINFOW{cb = size_of(win.STARTUPINFOW), dwFlags = win.STARTF_USESTDHANDLES | win.STARTF_USESHOWWINDOW, wShowWindow = u16(win.SW_HIDE), hStdOutput = win.HANDLE(os.fd(w))}
 		ok := win.CreateProcessW(nil, win.utf8_to_wstring(fmt.tprintf("\"%s\"", exe), context.temp_allocator), nil, nil, true, win.CREATE_NEW_CONSOLE, nil, nil, &startup, &info)
-		_ = os.unset_env("SKALD_TEST_APP")
+		_ = os.unset_env("GLER_TEST_APP")
 		os.close(w)
 		if !testing.expectf(t, bool(ok), "cannot start it: %d", win.GetLastError()) do return ""
 		defer {

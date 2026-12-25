@@ -1,12 +1,12 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
-import svg_format "../skald/formats/svg"
+import "../gler"
+import raster "../gler/raster"
+import svg_format "../gler/formats/svg"
 
 // Bugs found by a review of the painting, the two renderers and the image
 // formats.
@@ -21,10 +21,10 @@ div { width: 100px; height: 40px }
 #a { width: 100px; height: 40px; background: linear-gradient(#f00, #f00) right calc(10px + 1em) top 0px / 20px 20px no-repeat; font-size: 10px }
 #b { width: 100px; height: 40px; background: linear-gradient(#f00, #f00) right min(5% + 6px, 1000px) bottom calc(50% - 5px) / 20px 20px no-repeat }
 `, {120, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
-	c := sk.render(ui, context.temp_allocator)
-	red :: proc(c: ^raster.Canvas, r: sk.Rect) -> (box: [4]int) {
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	c := gler.render(ui, context.temp_allocator)
+	red :: proc(c: ^raster.Canvas, r: gler.Rect) -> (box: [4]int) {
 		box = {1000, 1000, -1, -1}
 		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
 			if raster.pixel(c, x, y) != {255, 0, 0, 255} do continue
@@ -33,8 +33,8 @@ div { width: 100px; height: 40px }
 		return
 	}
 	// 100 - 20 less 20px of offset; 5% of the 80px left is 4px: 10px.
-	testing.expect_value(t, red(&c, sk.rect(ui, sk.find(ui, "a"))), [4]int{60, 0, 80, 20})
-	testing.expect_value(t, red(&c, sk.rect(ui, sk.find(ui, "b"))), [4]int{70, 55, 90, 75})
+	testing.expect_value(t, red(&c, gler.rect(ui, gler.find(ui, "a"))), [4]int{60, 0, 80, 20})
+	testing.expect_value(t, red(&c, gler.rect(ui, gler.find(ui, "b"))), [4]int{70, 55, 90, 75})
 }
 
 // Container units mixed with a percentage leave a computed calc() in the
@@ -52,29 +52,29 @@ review_render_container_calcs_in_lists_survive_a_sweep :: proc(t: ^testing.T) {
 .cell { height: 20px; background: #00f }
 .w { height: 1px; width: calc(10% + 1cqw); min-width: calc(1% + 1cqw); margin-left: calc(2% + 1cqw) }
 `, {400, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "still", children = {sk.col(id = "bg"), sk.col(id = "clip"), sk.col(id = "grid", children = {sk.col(id = "c0", class = "cell"), sk.col(class = "cell")})}),
-		sk.col(id = "box", children = {sk.col(class = "w")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "still", children = {gler.col(id = "bg"), gler.col(id = "clip"), gler.col(id = "grid", children = {gler.col(id = "c0", class = "cell"), gler.col(class = "cell")})}),
+		gler.col(id = "box", children = {gler.col(class = "w")}),
 	}))
-	first := sk.render(ui, context.temp_allocator)
+	first := gler.render(ui, context.temp_allocator)
 	for k in 0 ..< 400 {
-		sk.set_window_size(ui, {401 + f32(k), 200})
-		sk.update(ui)
+		gler.set_window_size(ui, {401 + f32(k), 200})
+		gler.update(ui)
 	}
-	sk.set_window_size(ui, {400, 200})
-	last := sk.render(ui, context.temp_allocator)
+	gler.set_window_size(ui, {400, 200})
+	last := gler.render(ui, context.temp_allocator)
 	worst, at := max_diff(&first, &last)
 	testing.expectf(t, worst == 0, "(%d,%d): %v, then %v", at % first.w, at / first.w, first.pixels[at], last.pixels[at])
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c0")).w, 40)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "c0")).w, 40)
 }
 
 // A large blur's pyramid reaches past the box: in a small window its levels
 // are larger than the window, and so must the GPU's textures of them be.
 @(test)
 review_render_gpu_large_blur_in_a_small_window_matches_cpu :: proc(t: ^testing.T) {
-	s: sk.Gpu_Session
-	defer sk.end_gpu_session(&s)
+	s: gler.Gpu_Session
+	defer gler.end_gpu_session(&s)
 	for css in ([]string {
 		`#a { filter: blur(20px) }`,
 		`#a { filter: blur(60px) }`,
@@ -83,9 +83,9 @@ review_render_gpu_large_blur_in_a_small_window_matches_cpu :: proc(t: ^testing.T
 		`#b { backdrop-filter: blur(24px) }`,
 	}) {
 		ui := new_ui(`:root { background: #fff } #a { width: 30px; height: 34px; background: #f00 } #b { width: 30px; height: 20px; margin-top: -25px; opacity: 0.9 }`, {40, 44})
-		defer sk.destroy(ui)
-		sk.add_stylesheet(ui, "more.css", css)
-		sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+		defer gler.destroy(ui)
+		gler.add_stylesheet(ui, "more.css", css)
+		gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
 		if _, ok := gpu_matches_cpu(t, ui, css, s = &s); !ok do return
 	}
 }
@@ -101,8 +101,8 @@ review_render_gpu_gradients_with_fractional_edges_match_cpu :: proc(t: ^testing.
 #b { width: 61px; height: 37px; border: 10px solid red; border-image: linear-gradient(red, blue) 13.4% / 7.3px 5.6px 6.7px 4.4px round }
 #c { width: 60px; height: 30px; padding: 2.7px; background: radial-gradient(#f00, #0f0) content-box, conic-gradient(#00f, #ff0) }
 `, {120, 130})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b"), gler.col(id = "c")}))
 	gpu_matches_cpu(t, ui)
 }
 
@@ -112,11 +112,11 @@ review_render_gpu_gradients_with_fractional_edges_match_cpu :: proc(t: ^testing.
 review_render_far_drop_shadow_keeps_its_box :: proc(t: ^testing.T) {
 	for shadow in ([]string{"-99999999px 0px", "0px -99999999px", "-30000001px -30000001px", "99999999px 99999999px"}) {
 		ui := new_ui(`:root { background: #fff } #a { margin: 10px; width: 50px; height: 50px; background: #f00 }`, {80, 80})
-		defer sk.destroy(ui)
-		sk.mount(ui, sk.col(id = "a"))
-		plain := sk.render(ui, context.temp_allocator)
-		sk.add_stylesheet(ui, "shadow.css", fmt.tprintf("#a {{ filter: drop-shadow(%s 0px #00f) }}", shadow))
-		c := sk.render(ui, context.temp_allocator)
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(id = "a"))
+		plain := gler.render(ui, context.temp_allocator)
+		gler.add_stylesheet(ui, "shadow.css", fmt.tprintf("#a {{ filter: drop-shadow(%s 0px #00f) }}", shadow))
+		c := gler.render(ui, context.temp_allocator)
 		worst, at := max_diff(&plain, &c)
 		testing.expectf(t, worst == 0, "%s: (%d,%d) is %v, not %v", shadow, at % c.w, at / c.w, c.pixels[at], plain.pixels[at])
 		if _, ok := gpu_matches_cpu(t, ui, shadow); !ok do return
@@ -134,13 +134,13 @@ review_render_partial_frame_after_a_far_drop_shadow :: proc(t: ^testing.T) {
 #b { width: 20px; height: 20px; margin: 20px; background: #f00; position: relative; z-index: 1 }
 #b.on { background: #00f }
 `, {400, 400})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	FAR :: "drop-shadow(-33554400px -33554400px 0px #00f) "
-	sk.add_stylesheet(ui, "far.css", "#far { filter: " + FAR + FAR + FAR + FAR + FAR + FAR + FAR + FAR + " }")
-	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "far"), sk.col(id = "b")}))
-	partial_equals_whole(t, ui, "far shadow", {proc(ui: ^sk.UI) {
-		n := sk.find(ui, "b")
-		sk.set_class(ui, n, "on", !sk.has_class(ui, n, "on"))
+	gler.add_stylesheet(ui, "far.css", "#far { filter: " + FAR + FAR + FAR + FAR + FAR + FAR + FAR + FAR + " }")
+	gler.mount(ui, gler.col(id = "g", children = {gler.col(id = "far"), gler.col(id = "b")}))
+	partial_equals_whole(t, ui, "far shadow", {proc(ui: ^gler.UI) {
+		n := gler.find(ui, "b")
+		gler.set_class(ui, n, "on", !gler.has_class(ui, n, "on"))
 	}})
 }
 
@@ -148,19 +148,19 @@ review_render_partial_frame_after_a_far_drop_shadow :: proc(t: ^testing.T) {
 // GPU and whole on another, and expects the same px (a blur's to 2 levels:
 // it works in a box of what the frame draws, which moves its samples).
 @(private = "file")
-partial_equals_whole :: proc(t: ^testing.T, ui: ^sk.UI, what: string, steps: []proc(ui: ^sk.UI), loc := #caller_location) {
-	part_s, whole_s: sk.Gpu_Session
-	defer sk.end_gpu_session(&part_s)
-	defer sk.end_gpu_session(&whole_s)
+partial_equals_whole :: proc(t: ^testing.T, ui: ^gler.UI, what: string, steps: []proc(ui: ^gler.UI), loc := #caller_location) {
+	part_s, whole_s: gler.Gpu_Session
+	defer gler.end_gpu_session(&part_s)
+	defer gler.end_gpu_session(&whole_s)
 	whole_s.full = true
 	for k in 0 ..= len(steps) {
 		if k > 0 do steps[k - 1](ui)
-		part, ok := sk.render_gpu(ui, context.temp_allocator, session = &part_s)
+		part, ok := gler.render_gpu(ui, context.temp_allocator, session = &part_s)
 		if !ok {
 			no_gpu(t, loc.procedure)
 			return
 		}
-		whole, whole_ok := sk.render_gpu(ui, context.temp_allocator, session = &whole_s)
+		whole, whole_ok := gler.render_gpu(ui, context.temp_allocator, session = &whole_s)
 		if !testing.expect(t, whole_ok && len(part.pixels) == len(whole.pixels), what, loc = loc) do return
 		worst, at := max_diff(&whole, &part)
 		testing.expectf(t, worst <= 2, "%s, step %d: (%d,%d) is %v drawn in part, %v whole", what, k, at % part.w, at / part.w, part.pixels[at], whole.pixels[at], loc = loc)
@@ -180,12 +180,12 @@ review_render_luminosity_of_grays_is_a_number :: proc(t: ^testing.T) {
 .mid {{ background: rgba(128, 128, 128, 0.004) }}
 .light {{ background: rgba(255, 255, 255, 0.004) }}
 `, mode), {256, 8})
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		grays: [256 * 8 * 4]u8
 		for k in 0 ..< 256 * 8 do grays[4 * k], grays[4 * k + 1], grays[4 * k + 2], grays[4 * k + 3] = u8(k), u8(k), u8(k), 255
-		testing.expect_value(t, sk.add_rgba_image(ui, "grays", 256, 8, grays[:]), "")
-		sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "over"), sk.col(class = "over mid"), sk.col(class = "over light")}))
-		cpu := sk.render(ui, context.temp_allocator)
+		testing.expect_value(t, gler.add_rgba_image(ui, "grays", 256, 8, grays[:]), "")
+		gler.mount(ui, gler.col(id = "root", children = {gler.col(class = "over"), gler.col(class = "over mid"), gler.col(class = "over light")}))
+		cpu := gler.render(ui, context.temp_allocator)
 		bad := 0
 		for p, k in cpu.pixels do if abs(int(p[0]) - k % 256) > 2 do bad += 1
 		testing.expectf(t, bad == 0, "%s: %d px far from the gray under them", mode, bad)
@@ -219,9 +219,9 @@ review_render_radial_gradients_of_no_size :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ width: 101px; height: 101px; background: %s }}`, c.image), {110, 110})
-		defer sk.destroy(ui)
-		sk.mount(ui, sk.col(id = "a"))
-		cpu := sk.render(ui, context.temp_allocator)
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(id = "a"))
+		cpu := gler.render(ui, context.temp_allocator)
 		testing.expectf(t, raster.pixel(&cpu, c.at.x, c.at.y) == c.want, "%s at %v: %v, not %v", c.image, c.at, raster.pixel(&cpu, c.at.x, c.at.y), c.want)
 		if _, ok := gpu_matches_cpu(t, ui, c.image); !ok do return
 	}
@@ -282,20 +282,20 @@ review_render_cmyk_jpeg_is_converted :: proc(t: ^testing.T) {
 // its own, where the fifth on showed the natural raster, black and scaled.
 @(test)
 review_render_svg_in_many_colors_at_once :: proc(t: ^testing.T) {
-	COLORS := [?]sk.Color{{255, 0, 0, 255}, {0, 200, 0, 255}, {0, 0, 255, 255}, {255, 200, 0, 255}, {0, 200, 200, 255}, {200, 0, 200, 255}, {120, 60, 0, 255}}
+	COLORS := [?]gler.Color{{255, 0, 0, 255}, {0, 200, 0, 255}, {0, 0, 255, 255}, {255, 200, 0, 255}, {0, 200, 200, 255}, {200, 0, 200, 255}, {120, 60, 0, 255}}
 	ui := new_ui(`:root { background: #fff } #root { flex-direction: row } image { width: 16px; height: 16px }`, {200, 40})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "dot", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>`)), "")
-	icons: [len(COLORS)]sk.Desc
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "dot", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>`)), "")
+	icons: [len(COLORS)]gler.Desc
 	for c, k in COLORS {
-		sk.add_stylesheet(ui, fmt.tprintf("c%d.css", k), fmt.tprintf("#i%d {{ color: rgb(%d, %d, %d) }}", k, c.r, c.g, c.b))
-		icons[k] = sk.image("dot", id = fmt.tprintf("i%d", k))
+		gler.add_stylesheet(ui, fmt.tprintf("c%d.css", k), fmt.tprintf("#i%d {{ color: rgb(%d, %d, %d) }}", k, c.r, c.g, c.b))
+		icons[k] = gler.image("dot", id = fmt.tprintf("i%d", k))
 	}
-	sk.mount(ui, sk.row(id = "root", children = icons[:]))
+	gler.mount(ui, gler.row(id = "root", children = icons[:]))
 	for _ in 0 ..< 3 {
-		canvas := sk.render(ui, context.temp_allocator)
+		canvas := gler.render(ui, context.temp_allocator)
 		for c, k in COLORS {
-			r := sk.rect(ui, sk.find(ui, fmt.tprintf("i%d", k)))
+			r := gler.rect(ui, gler.find(ui, fmt.tprintf("i%d", k)))
 			testing.expect_value(t, raster.pixel(&canvas, int(r.x) + 8, int(r.y) + 8), c)
 		}
 	}
@@ -306,15 +306,15 @@ review_render_svg_in_many_colors_at_once :: proc(t: ^testing.T) {
 @(test)
 review_render_drop_shadow_at_the_window_edge :: proc(t: ^testing.T) {
 	for shadow in ([]string{"10px 12px 3px #f00", "9px 14px 8px #f00", "-8px -9px 4px #00f", "-12px -8px 9px #00f", "6px 5px 0px #0a0"}) {
-		crop :: proc(shadow: string, window, at: int) -> (ui: ^sk.UI) {
+		crop :: proc(shadow: string, window, at: int) -> (ui: ^gler.UI) {
 			ui = new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ position: absolute; left: %dpx; top: %dpx; width: 24px; height: 20px; background: #888; filter: drop-shadow(%s) }}`, at, at + 2, shadow), {window, window})
-			sk.mount(ui, sk.col(id = "a"))
+			gler.mount(ui, gler.col(id = "a"))
 			return
 		}
 		small, large := crop(shadow, 40, 9), crop(shadow, 120, 9 + 40)
-		defer sk.destroy(small)
-		defer sk.destroy(large)
-		a, b := sk.render(small, context.temp_allocator), sk.render(large, context.temp_allocator)
+		defer gler.destroy(small)
+		defer gler.destroy(large)
+		a, b := gler.render(small, context.temp_allocator), gler.render(large, context.temp_allocator)
 		worst, at := 0, [2]int{}
 		for y in 0 ..< 40 do for x in 0 ..< 40 {
 			p, q := a.pixels[y * 40 + x], b.pixels[(y + 40) * 120 + x + 40]
@@ -331,9 +331,9 @@ review_render_drop_shadow_at_the_window_edge :: proc(t: ^testing.T) {
 review_render_gpu_frames_of_odd_sizes :: proc(t: ^testing.T) {
 	for size in ([][2]f32{{9000, 12}, {12, 9000}, {0.4, 0.4}, {30.5, 20.25}}) {
 		ui := new_ui(`:root { background: #fff } #a { width: 100%; height: 100%; background: linear-gradient(to right, #f00, #00f) }`, {30, 20})
-		defer sk.destroy(ui)
-		sk.set_window_size(ui, size)
-		sk.mount(ui, sk.col(id = "a"))
+		defer gler.destroy(ui)
+		gler.set_window_size(ui, size)
+		gler.mount(ui, gler.col(id = "a"))
 		if _, ok := gpu_matches_cpu(t, ui, fmt.tprint(size)); !ok do return
 	}
 }
@@ -380,15 +380,15 @@ review_render_huge_arcs_are_not_chords :: proc(t: ^testing.T) {
 @(test)
 review_render_canvas_path_mirrored :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	PATH :: "M0 -1 C 0.6 -1 1 -0.6 1 0 C 1 0.6 0.6 1 0 1 C -0.6 1 -1 0.6 -1 0 C -1 -0.6 -0.6 -1 0 -1 Z"
-	plain, err := sk.add_canvas(ui, "plain", 120, 120)
-	mirrored, err2 := sk.add_canvas(ui, "mirrored", 120, 120)
+	plain, err := gler.add_canvas(ui, "plain", 120, 120)
+	mirrored, err2 := gler.add_canvas(ui, "mirrored", 120, 120)
 	testing.expect(t, err == "" && err2 == "")
-	testing.expect_value(t, sk.canvas_path(plain, PATH, {255, 0, 0, 255}, {60, 60}, 50), "")
-	testing.expect_value(t, sk.canvas_path(mirrored, PATH, {255, 0, 0, 255}, {60, 60}, -50), "")
-	a, _, _ := sk.canvas_pixels(plain)
-	b, _, _ := sk.canvas_pixels(mirrored)
+	testing.expect_value(t, gler.canvas_path(plain, PATH, {255, 0, 0, 255}, {60, 60}, 50), "")
+	testing.expect_value(t, gler.canvas_path(mirrored, PATH, {255, 0, 0, 255}, {60, 60}, -50), "")
+	a, _, _ := gler.canvas_pixels(plain)
+	b, _, _ := gler.canvas_pixels(mirrored)
 	worst := 0
 	for p, k in a do for c in 0 ..< 4 do worst = max(worst, abs(int(p[c]) - int(b[k][c])))
 	testing.expectf(t, worst <= 2, "the two differ by %d", worst)
@@ -398,9 +398,9 @@ review_render_canvas_path_mirrored :: proc(t: ^testing.T) {
 @(private = "file")
 pixel_of :: proc(css: string, x, y: int) -> [4]u8 {
 	ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	return c.pixels[y * c.w + x]
 }
 
@@ -444,10 +444,10 @@ review_render_edges_of_repeated_backgrounds :: proc(t: ^testing.T) {
 			"background: linear-gradient(red 50%, blue 50%); transform: translate(.4px, .4px)",
 		}) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
-		defer sk.destroy(ui)
-		_ = sk.add_rgba_image(ui, "two", 1, 2, pixels[:])
-		sk.mount(ui, sk.col(id = "a"))
-		c := sk.render(ui, context.temp_allocator)
+		defer gler.destroy(ui)
+		_ = gler.add_rgba_image(ui, "two", 1, 2, pixels[:])
+		gler.mount(ui, gler.col(id = "a"))
+		c := gler.render(ui, context.temp_allocator)
 		// Above the middle (along the box's own y) all is red over white.
 		sn, cs: f32 = 0.5, 0.8660254
 		if strings.contains(css, "translate") do sn, cs = 0, 1
@@ -473,11 +473,11 @@ review_render_edges_of_repeated_backgrounds :: proc(t: ^testing.T) {
 review_render_svg_without_a_viewbox_stretches :: proc(t: ^testing.T) {
 	for box in ([]string{"", `viewBox="0 0 20 20"`}) {
 		ui := new_ui(`:root { background: #fff } #a { width: 80px; height: 20px; background: url(sq) 0 0 / 100% 100% }`, {80, 20})
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		svg := fmt.tprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" %s><rect width="20" height="20" fill="red"/></svg>`, box)
-		testing.expect_value(t, sk.add_image(ui, "sq", transmute([]u8)svg), "")
-		sk.mount(ui, sk.col(id = "a"))
-		c := sk.render(ui, context.temp_allocator)
+		testing.expect_value(t, gler.add_image(ui, "sq", transmute([]u8)svg), "")
+		gler.mount(ui, gler.col(id = "a"))
+		c := gler.render(ui, context.temp_allocator)
 		testing.expect_value(t, raster.pixel(&c, 5, 10), [4]u8{255, 0, 0, 255} if box == "" else [4]u8{255, 255, 255, 255})
 		testing.expect_value(t, raster.pixel(&c, 40, 10), [4]u8{255, 0, 0, 255})
 	}
@@ -487,9 +487,9 @@ review_render_svg_without_a_viewbox_stretches :: proc(t: ^testing.T) {
 @(private = "file")
 render_of :: proc(t: ^testing.T, css: string) -> raster.Canvas {
 	ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	gpu_matches_cpu(t, ui, css, 4)
 	return c
 }
@@ -620,11 +620,11 @@ review_render_svg_keeps_its_shape_at_any_size :: proc(t: ^testing.T) {
 	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="red"/></svg>`
 	for size in ([][2]int{{120, 90}, {90, 120}, {200, 150}, {1000, 750}}) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: %dpx; height: %dpx }}", size.x, size.y), size)
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		svg := SVG if size.x > size.y else `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 4"><rect width="3" height="4" fill="red"/></svg>`
-		testing.expect_value(t, sk.add_image(ui, "pic", transmute([]u8)svg), "")
-		sk.mount(ui, sk.image("pic", id = "a"))
-		c := sk.render(ui, context.temp_allocator)
+		testing.expect_value(t, gler.add_image(ui, "pic", transmute([]u8)svg), "")
+		gler.mount(ui, gler.image("pic", id = "a"))
+		c := gler.render(ui, context.temp_allocator)
 		other := 0
 		for p in c.pixels do if p != {255, 0, 0, 255} do other += 1
 		testing.expectf(t, other == 0, "%v: %d px not fully red", size, other)
@@ -635,11 +635,11 @@ review_render_svg_keeps_its_shape_at_any_size :: proc(t: ^testing.T) {
 @(test)
 review_render_svg_closed_point_is_a_dot :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff } #a { width: 40px; height: 40px }`, {40, 40})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" stroke="red" stroke-width="10" stroke-linecap="round"><path d="M10 10z"/><path d="M30 30"/></svg>`
-	testing.expect_value(t, sk.add_image(ui, "dot", transmute([]u8)string(SVG)), "")
-	sk.mount(ui, sk.image("dot", id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, gler.add_image(ui, "dot", transmute([]u8)string(SVG)), "")
+	gler.mount(ui, gler.image("dot", id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	testing.expect_value(t, raster.pixel(&c, 10, 10), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&c, 30, 30), [4]u8{255, 255, 255, 255})
 }
@@ -649,11 +649,11 @@ review_render_svg_closed_point_is_a_dot :: proc(t: ^testing.T) {
 @(test)
 review_render_svg_first_dot_of_a_dotted_line :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff } #a { width: 40px; height: 20px }`, {40, 20})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><path d="M10 10h25" stroke="red" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 10"/></svg>`
-	testing.expect_value(t, sk.add_image(ui, "dots", transmute([]u8)string(SVG)), "")
-	sk.mount(ui, sk.image("dots", id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, gler.add_image(ui, "dots", transmute([]u8)string(SVG)), "")
+	gler.mount(ui, gler.image("dots", id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	for x in ([]int{10, 20, 30}) do testing.expect_value(t, raster.pixel(&c, x, 10), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&c, 15, 10), [4]u8{255, 255, 255, 255})
 }
@@ -663,10 +663,10 @@ review_render_svg_first_dot_of_a_dotted_line :: proc(t: ^testing.T) {
 review_render_image_in_uneven_corners :: proc(t: ^testing.T) {
 	for css in ([]string{"border-radius: 50px 0; border: 5px solid blue", "border-radius: 0 100% 0 100%; padding: 6px; border: 3px solid blue", "border-radius: 9999px; border: 2.5px solid blue"}) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 10px; %s }}", css), {100, 70})
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		RED := [4]u8{255, 0, 0, 255}
-		_ = sk.add_rgba_image(ui, "red", 1, 1, RED[:])
-		sk.mount(ui, sk.image("red", id = "a"))
+		_ = gler.add_rgba_image(ui, "red", 1, 1, RED[:])
+		gler.mount(ui, gler.image("red", id = "a"))
 		if _, ok := gpu_matches_cpu(t, ui, css, 4); !ok do return
 	}
 }
@@ -700,13 +700,13 @@ review_render_border_image_over_a_color :: proc(t: ^testing.T) {
 @(test)
 review_render_blending_over_a_backdrop_filter :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff } #a { width: 60px; height: 40px; backdrop-filter: blur(3px) } #b { width: 30px; height: 40px; background: #0a0; mix-blend-mode: overlay } #a.on { background: white }`, {60, 40})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b")}))
-	c := sk.render(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "a", children = {gler.col(id = "b")}))
+	c := gler.render(ui, context.temp_allocator)
 	testing.expect_value(t, raster.pixel(&c, 10, 20), [4]u8{0, 170, 0, 255})
 	gpu_matches_cpu(t, ui)
-	sk.set_class(ui, sk.find(ui, "a"), "on", true)
-	c = sk.render(ui, context.temp_allocator)
+	gler.set_class(ui, gler.find(ui, "a"), "on", true)
+	c = gler.render(ui, context.temp_allocator)
 	testing.expect_value(t, raster.pixel(&c, 10, 20), [4]u8{255, 255, 255, 255})
 }
 
@@ -727,9 +727,9 @@ review_render_filters_under_a_transform :: proc(t: ^testing.T) {
 	pics: [2]raster.Canvas
 	for &pic, k in pics {
 		ui := new_ui(page, {100, 80})
-		defer sk.destroy(ui)
-		sk.mount(ui, sk.col(id = "out", children = {sk.col(id = "a")}) if k == 0 else sk.col(id = "b"))
-		pic = sk.render(ui, context.temp_allocator)
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(id = "out", children = {gler.col(id = "a")}) if k == 0 else gler.col(id = "b"))
+		pic = gler.render(ui, context.temp_allocator)
 		gpu_matches_cpu(t, ui, "a scaled blur", 3)
 	}
 	worst, at := max_diff(&pics[0], &pics[1])
@@ -741,12 +741,12 @@ review_render_filters_under_a_transform :: proc(t: ^testing.T) {
 @(test)
 review_render_border_image_middle_lines_up :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff } #a { width: 80px; height: 50px; border: 4px solid; border-image: url(rows) 1 2 fill / 6.5px / 0 stretch repeat }`, {80, 50})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	rows: [8 * 8][4]u8
 	for &p, k in rows do p = {u8(k / 8 * 30), 0, 0, 255}
-	testing.expect_value(t, sk.add_rgba_image(ui, "rows", 8, 8, ([^]u8)(&rows)[:size_of(rows)]), "")
-	sk.mount(ui, sk.col(id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, gler.add_rgba_image(ui, "rows", 8, 8, ([^]u8)(&rows)[:size_of(rows)]), "")
+	gler.mount(ui, gler.col(id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	for y in 8 ..< 42 do testing.expectf(t, raster.pixel(&c, 2, y) == raster.pixel(&c, 40, y), "row %d: %v at the edge, %v in the middle", y, raster.pixel(&c, 2, y), raster.pixel(&c, 40, y))
 }
 
@@ -756,9 +756,9 @@ review_render_border_image_middle_lines_up :: proc(t: ^testing.T) {
 @(test)
 review_render_gradient_ends_at_a_rounded_edge :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff } #a { width: 100%; height: 100%; background: linear-gradient(to right, #f00, #00f) }`, {30, 20})
-	defer sk.destroy(ui)
-	sk.set_window_size(ui, {30.5, 20})
-	sk.mount(ui, sk.col(id = "a"))
-	c := sk.render(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	gler.set_window_size(ui, {30.5, 20})
+	gler.mount(ui, gler.col(id = "a"))
+	c := gler.render(ui, context.temp_allocator)
 	testing.expectf(t, c.pixels[30][2] > 240, "the last column: %v", c.pixels[30])
 }

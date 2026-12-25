@@ -4,7 +4,7 @@ Each debug package (build/android/<app>.apk) is installed and started, and
 driven two ways at once: by Android itself (`adb shell input`: fingers, the
 keyboard, the back button, the home screen, turning the screen) and by its own
 control socket, which adb forwards to this computer, to say what came of it.
-Without a device it starts an emulator (SKALD_AVD_SDK, in the `android-ci` dev
+Without a device it starts an emulator (GLER_AVD_SDK, in the `android-ci` dev
 shell) and stops it after.
 """
 
@@ -55,7 +55,7 @@ class App:
     """One example on the device."""
 
     def __init__(self, name, work):
-        self.name, self.id, self.sock = name, f'org.skald.{name}', os.path.join(work, f'{name}.sock')
+        self.name, self.id, self.sock = name, f'org.gler.{name}', os.path.join(work, f'{name}.sock')
         adb('uninstall', self.id, check=False)
         adb('install', '-r', f'build/android/{name}.apk')
         adb('logcat', '-c')
@@ -67,10 +67,10 @@ class App:
     def forward(self):
         if os.path.exists(self.sock):
             os.remove(self.sock)
-        adb('forward', f'localfilesystem:{self.sock}', f'localabstract:skald-{self.id}')
+        adb('forward', f'localfilesystem:{self.sock}', f'localabstract:gler-{self.id}')
 
     def start(self, *args):
-        adb('shell', 'am', 'start', '-n', f'{self.id}/org.skald.SkaldActivity', *(('--esa', 'args', ','.join(args)) if args else ()))
+        adb('shell', 'am', 'start', '-n', f'{self.id}/org.gler.GlerActivity', *(('--esa', 'args', ','.join(args)) if args else ()))
 
     def ctl(self, line):
         """One command's reply ({} while the app does not answer)."""
@@ -258,7 +258,7 @@ def widgets(app):
 
 
 def music(app):
-    app.shows('Skald Music')
+    app.shows('Gler Music')
     app.on_screen()
 
 
@@ -295,8 +295,8 @@ def emulator(sdk, work):
     image = os.path.join(sdk, 'system-images')
     level = sorted(os.listdir(image))[-1]
     kind = os.listdir(os.path.join(image, level))[0]
-    subprocess.run([os.path.join(tools, 'avdmanager'), 'create', 'avd', '-n', 'skald', '-k', f'system-images;{level};{kind};x86_64', '-d', 'pixel_7', '--force'], input=b'no\n', env=env, check=True, stdout=subprocess.DEVNULL)
-    proc = subprocess.Popen([os.path.join(sdk, 'emulator', 'emulator'), '-avd', 'skald', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-memory', '2048', '-gpu', 'swiftshader_indirect'], env=env, stdout=open(os.path.join(work, 'emulator.log'), 'w'), stderr=subprocess.STDOUT)
+    subprocess.run([os.path.join(tools, 'avdmanager'), 'create', 'avd', '-n', 'gler', '-k', f'system-images;{level};{kind};x86_64', '-d', 'pixel_7', '--force'], input=b'no\n', env=env, check=True, stdout=subprocess.DEVNULL)
+    proc = subprocess.Popen([os.path.join(sdk, 'emulator', 'emulator'), '-avd', 'gler', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-memory', '2048', '-gpu', 'swiftshader_indirect'], env=env, stdout=open(os.path.join(work, 'emulator.log'), 'w'), stderr=subprocess.STDOUT)
     until = time.monotonic() + 300
     while time.monotonic() < until and proc.poll() is None:
         if adb('shell', 'getprop', 'sys.boot_completed', check=False) == '1':
@@ -315,7 +315,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         proc = None
         if not connected():
-            sdk = os.environ.get('SKALD_AVD_SDK')
+            sdk = os.environ.get('GLER_AVD_SDK')
             if not sdk:
                 raise SystemExit('android_smoke: no device (adb devices), and no emulator to start (nix develop .#android-ci)')
             proc = emulator(sdk, work)
@@ -338,7 +338,7 @@ def main():
                     with open(f'screenshots/android/{name}-failed.png', 'wb') as f:
                         f.write(adb('exec-out', 'screencap', '-p', binary=True, check=False))
                     print(adb('shell', 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"', check=False), flush=True)
-                    print(adb('logcat', '-d', '-s', 'skald', 'DEBUG', check=False)[-3000:], flush=True)
+                    print(adb('logcat', '-d', '-s', 'gler', 'DEBUG', check=False)[-3000:], flush=True)
                 finally:
                     if app:
                         app.stop()

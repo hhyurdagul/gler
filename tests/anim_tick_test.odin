@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // An animation frame advances transitions and animations on each node's
 // stored cascaded style instead of cascading again, and restyles the
@@ -18,7 +18,7 @@ import raster "../skald/raster"
 @(private = "file")
 Tick_Step :: struct {
 	ms:     i64,
-	action: proc(ui: ^sk.UI), // nil: a frame where only the clock moved
+	action: proc(ui: ^gler.UI), // nil: a frame where only the clock moved
 }
 
 // How a scene's frames where only the clock moved must be computed.
@@ -37,12 +37,12 @@ Tick_Scene :: struct {
 }
 
 @(private = "file")
-compare_nodes :: proc(t: ^testing.T, scene, at: string, fast, full: ^sk.UI, a, b: sk.Node) {
-	what := sk.node_id(fast, a)
-	testing.expectf(t, same_style_across(fast, full, a, b), "%s, %s: #%s (%v) style differs from a full cascade", scene, at, what, sk.node_kind(fast, a))
-	testing.expectf(t, sk.transitions_running(fast, a) == sk.transitions_running(full, b), "%s, %s: #%s transitions differ", scene, at, what)
-	testing.expectf(t, sk.animations_running(fast, a) == sk.animations_running(full, b), "%s, %s: #%s animations differ", scene, at, what)
-	ka, kb := sk.children(fast, a), sk.children(full, b)
+compare_nodes :: proc(t: ^testing.T, scene, at: string, fast, full: ^gler.UI, a, b: gler.Node) {
+	what := gler.node_id(fast, a)
+	testing.expectf(t, same_style_across(fast, full, a, b), "%s, %s: #%s (%v) style differs from a full cascade", scene, at, what, gler.node_kind(fast, a))
+	testing.expectf(t, gler.transitions_running(fast, a) == gler.transitions_running(full, b), "%s, %s: #%s transitions differ", scene, at, what)
+	testing.expectf(t, gler.animations_running(fast, a) == gler.animations_running(full, b), "%s, %s: #%s animations differ", scene, at, what)
+	ka, kb := gler.children(fast, a), gler.children(full, b)
 	if !testing.expectf(t, len(ka) == len(kb), "%s, %s: #%s has %d children, %d in the full cascade", scene, at, what, len(ka), len(kb)) do return
 	for c, k in ka do compare_nodes(t, scene, at, fast, full, c, kb[k])
 }
@@ -50,18 +50,18 @@ compare_nodes :: proc(t: ^testing.T, scene, at: string, fast, full: ^sk.UI, a, b
 @(private = "file")
 run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 	fast := new_ui(sc.css, {160, 120})
-	defer sk.destroy(fast)
+	defer gler.destroy(fast)
 	full := new_ui(sc.css, {160, 120})
-	defer sk.destroy(full)
+	defer gler.destroy(full)
 	// The twin's root class flips every step; a rule testing it before a
 	// descendant combinator (with a custom property nothing reads) makes
 	// that restyle the whole tree.
-	sk.add_stylesheet(full, "full-cascade.css", ".full-cascade * { --full-cascade: 1 }")
-	testing.expectf(t, len(sk.style_errors(fast)) == 0, "%s: %v", sc.name, sk.style_errors(fast))
+	gler.add_stylesheet(full, "full-cascade.css", ".full-cascade * { --full-cascade: 1 }")
+	testing.expectf(t, len(gler.style_errors(fast)) == 0, "%s: %v", sc.name, gler.style_errors(fast))
 	mount_boxes(fast)
 	mount_boxes(full)
-	sk.update(fast)
-	sk.update(full)
+	gler.update(fast)
+	gler.update(full)
 	flip := false
 	restyled := false
 	for step, k in sc.steps {
@@ -70,26 +70,26 @@ run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 			step.action(fast)
 			step.action(full)
 		}
-		sk.step_clock(fast, step.ms)
-		sk.step_clock(full, step.ms)
+		gler.step_clock(fast, step.ms)
+		gler.step_clock(full, step.ms)
 		flip = !flip
-		sk.set_class(full, sk.root(full), "full-cascade", flip)
+		gler.set_class(full, gler.root(full), "full-cascade", flip)
 		before := fast.cascades
 		before_full := full.cascades
-		sk.update(fast)
-		sk.update(full)
+		gler.update(fast)
+		gler.update(full)
 		// Every node of the twin cascaded again: it is a full cascade.
-		nodes := count_nodes(full, sk.root(full))
+		nodes := count_nodes(full, gler.root(full))
 		testing.expectf(t, int(full.cascades - before_full) >= nodes, "%s, %s: the twin cascaded %d times for %d nodes", sc.name, at, full.cascades - before_full, nodes)
 		if step.action == nil {
 			cascades := fast.cascades - before
 			if sc.path == .Fast do testing.expectf(t, cascades == 0, "%s, %s: %d cascades on an animation frame", sc.name, at, cascades)
 			restyled ||= cascades > 0
 		}
-		compare_nodes(t, sc.name, at, fast, full, sk.root(fast), sk.root(full))
-		a := sk.render(fast)
+		compare_nodes(t, sc.name, at, fast, full, gler.root(fast), gler.root(full))
+		a := gler.render(fast)
 		defer raster.destroy_canvas(&a)
-		b := sk.render(full)
+		b := gler.render(full)
 		defer raster.destroy_canvas(&b)
 		testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s, %s: the render differs from a full cascade", sc.name, at)
 	}
@@ -97,9 +97,9 @@ run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 }
 
 @(private = "file")
-count_nodes :: proc(ui: ^sk.UI, n: sk.Node) -> int {
+count_nodes :: proc(ui: ^gler.UI, n: gler.Node) -> int {
 	count := 1
-	for c in sk.children(ui, n) do count += count_nodes(ui, c)
+	for c in gler.children(ui, n) do count += count_nodes(ui, c)
 	return count
 }
 
@@ -118,7 +118,7 @@ steps :: proc(parts: ..[]Tick_Step) -> []Tick_Step {
 }
 
 @(private = "file")
-act :: proc(ms: i64, action: proc(ui: ^sk.UI)) -> []Tick_Step {
+act :: proc(ms: i64, action: proc(ui: ^gler.UI)) -> []Tick_Step {
 	out := make([]Tick_Step, 1, context.temp_allocator)
 	out[0] = {ms, action}
 	return out
@@ -131,18 +131,18 @@ BOXES :: `
 
 // Each scene's tree: four boxes in a row, the first two with text.
 @(private = "file")
-mount_boxes :: proc(ui: ^sk.UI) {
-	sk.mount(ui, sk.row(id = "wrap", children = {
-		sk.col(id = "a", class = "box", children = {sk.text("a", id = "ta")}),
-		sk.col(id = "b", class = "box", children = {sk.text("b", id = "tb")}),
-		sk.col(id = "c", class = "box"),
-		sk.col(id = "d", class = "box"),
+mount_boxes :: proc(ui: ^gler.UI) {
+	gler.mount(ui, gler.row(id = "wrap", children = {
+		gler.col(id = "a", class = "box", children = {gler.text("a", id = "ta")}),
+		gler.col(id = "b", class = "box", children = {gler.text("b", id = "tb")}),
+		gler.col(id = "c", class = "box"),
+		gler.col(id = "d", class = "box"),
 	}))
 }
 
 @(private = "file")
-set :: proc(ui: ^sk.UI, id, class: string, on: bool) {
-	sk.set_class(ui, sk.find(ui, id), class, on)
+set :: proc(ui: ^gler.UI, id, class: string, on: bool) {
+	gler.set_class(ui, gler.find(ui, id), class, on)
 }
 
 @(test)
@@ -182,7 +182,7 @@ anim_tick_inherited_values_restyle_the_subtree :: proc(t: ^testing.T) {
 #a { font-size: 12px; transition: font-size 300ms linear }
 #a.big { font-size: 24px }
 `,
-		steps = steps(act(0, proc(ui: ^sk.UI) {set(ui, "a", "big", true)}), ticks(40, 9)),
+		steps = steps(act(0, proc(ui: ^gler.UI) {set(ui, "a", "big", true)}), ticks(40, 9)),
 		path = .Restyle,
 	})
 	run_scene(t, {
@@ -258,9 +258,9 @@ anim_tick_transition_retargeted_mid_flight :: proc(t: ^testing.T) {
 #a.narrow { width: 40px; opacity: 0.6 }
 `,
 		steps = steps(
-			act(0, proc(ui: ^sk.UI) {set(ui, "a", "wide", true)}),
+			act(0, proc(ui: ^gler.UI) {set(ui, "a", "wide", true)}),
 			ticks(40, 3),
-			act(10, proc(ui: ^sk.UI) {
+			act(10, proc(ui: ^gler.UI) {
 				set(ui, "a", "wide", false)
 				set(ui, "a", "narrow", true)
 			}),
@@ -281,9 +281,9 @@ anim_tick_play_state_delay_fill_direction :: proc(t: ^testing.T) {
 `,
 		steps = steps(
 			ticks(40, 3),
-			act(10, proc(ui: ^sk.UI) {set(ui, "a", "hold", true)}),
+			act(10, proc(ui: ^gler.UI) {set(ui, "a", "hold", true)}),
 			ticks(50, 3),
-			act(10, proc(ui: ^sk.UI) {set(ui, "a", "hold", false)}),
+			act(10, proc(ui: ^gler.UI) {set(ui, "a", "hold", false)}),
 			ticks(40, 5),
 		),
 		path = .Fast,
@@ -326,12 +326,12 @@ anim_tick_tree_and_class_changes :: proc(t: ^testing.T) {
 `,
 		steps = steps(
 			ticks(40, 2),
-			act(10, proc(ui: ^sk.UI) {sk.remove(ui, sk.find(ui, "b"))}),
+			act(10, proc(ui: ^gler.UI) {gler.remove(ui, gler.find(ui, "b"))}),
 			ticks(40, 2),
 			// New nodes take the freed slots: one with nothing running, one animating.
-			act(10, proc(ui: ^sk.UI) {
-				sk.add(ui, sk.find(ui, "wrap"), sk.col(id = "n1", class = "box"))
-				sk.add(ui, sk.find(ui, "wrap"), sk.col(id = "n2", class = "box late"))
+			act(10, proc(ui: ^gler.UI) {
+				gler.add(ui, gler.find(ui, "wrap"), gler.col(id = "n1", class = "box"))
+				gler.add(ui, gler.find(ui, "wrap"), gler.col(id = "n2", class = "box late"))
 			}),
 			ticks(40, 5),
 		),
@@ -346,9 +346,9 @@ anim_tick_tree_and_class_changes :: proc(t: ^testing.T) {
 `,
 		steps = steps(
 			ticks(40, 3),
-			act(5, proc(ui: ^sk.UI) {set(ui, "a", "blue", true)}),
+			act(5, proc(ui: ^gler.UI) {set(ui, "a", "blue", true)}),
 			ticks(40, 3),
-			act(5, proc(ui: ^sk.UI) {set(ui, "a", "blue", false)}),
+			act(5, proc(ui: ^gler.UI) {set(ui, "a", "blue", false)}),
 			ticks(40, 3),
 		),
 		path = .Fast,
@@ -362,12 +362,12 @@ anim_tick_tree_and_class_changes :: proc(t: ^testing.T) {
 `,
 		steps = steps(
 			ticks(40, 2),
-			act(5, proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "a"))
-				sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+			act(5, proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "a"))
+				gler.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
 			}),
 			ticks(40, 3),
-			act(5, proc(ui: ^sk.UI) {sk.pointer_move(ui, {150, 110})}),
+			act(5, proc(ui: ^gler.UI) {gler.pointer_move(ui, {150, 110})}),
 			ticks(40, 6),
 		),
 		path = .Fast,
@@ -382,7 +382,7 @@ anim_tick_tree_and_class_changes :: proc(t: ^testing.T) {
 `,
 		steps = steps(
 			ticks(40, 3),
-			act(5, proc(ui: ^sk.UI) {set(ui, "wrap", "big", true)}),
+			act(5, proc(ui: ^gler.UI) {set(ui, "wrap", "big", true)}),
 			ticks(40, 5),
 		),
 		path = .Fast,
@@ -405,33 +405,33 @@ anim_tick_cost :: proc(t: ^testing.T) {
 #tint { animation: tint 1s linear infinite; animation-play-state: paused }
 #tint.go { animation-play-state: running }
 `, {400, 300})
-	defer sk.destroy(ui)
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for _ in 0 ..< 150 do append(&kids, sk.col(class = "x"), sk.col(class = "y"))
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "spin", children = {sk.text("s")}),
-		sk.col(id = "fade"),
-		sk.col(id = "tint", children = {sk.text("t1"), sk.text("t2")}),
-		sk.col(children = kids[:]),
+	defer gler.destroy(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for _ in 0 ..< 150 do append(&kids, gler.col(class = "x"), gler.col(class = "y"))
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "spin", children = {gler.text("s")}),
+		gler.col(id = "fade"),
+		gler.col(id = "tint", children = {gler.text("t1"), gler.text("t2")}),
+		gler.col(children = kids[:]),
 	}))
-	sk.update(ui)
-	sk.set_class(ui, sk.find(ui, "fade"), "on", true)
-	sk.update(ui)
+	gler.update(ui)
+	gler.set_class(ui, gler.find(ui, "fade"), "on", true)
+	gler.update(ui)
 	styled, cascades := ui.nodes_styled, ui.cascades
-	sk.step_clock(ui, 250)
-	testing.expect(t, sk.update(ui)) // a frame
+	gler.step_clock(ui, 250)
+	testing.expect(t, gler.update(ui)) // a frame
 	testing.expectf(t, ui.nodes_styled == styled, "%d node styles for one animation frame", ui.nodes_styled - styled)
 	testing.expectf(t, ui.cascades == cascades, "%d cascades for one animation frame", ui.cascades - cascades)
-	testing.expectf(t, abs(sk.computed_records(ui, sk.find(ui, "spin")).transform.scale[0] - 1.25) < 1e-3, "scale %v", sk.computed_records(ui, sk.find(ui, "spin")).transform.scale)
-	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "fade")).opacity - 0.75) < 1e-3, "opacity %v", sk.computed_style(ui, sk.find(ui, "fade")).opacity)
+	testing.expectf(t, abs(gler.computed_records(ui, gler.find(ui, "spin")).transform.scale[0] - 1.25) < 1e-3, "scale %v", gler.computed_records(ui, gler.find(ui, "spin")).transform.scale)
+	testing.expectf(t, abs(gler.computed_style(ui, gler.find(ui, "fade")).opacity - 0.75) < 1e-3, "opacity %v", gler.computed_style(ui, gler.find(ui, "fade")).opacity)
 
 	// A color animation restyles its node and its text children, no more.
-	sk.set_class(ui, sk.find(ui, "tint"), "go", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "tint"), "go", true)
+	gler.update(ui)
 	styled = ui.nodes_styled
-	sk.step_clock(ui, 250)
-	testing.expect(t, sk.update(ui))
+	gler.step_clock(ui, 250)
+	testing.expect(t, gler.update(ui))
 	testing.expectf(t, ui.nodes_styled - styled == 3, "%d node styles for a color animation frame", ui.nodes_styled - styled)
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "#spin animating"), "%s", tree)
 }

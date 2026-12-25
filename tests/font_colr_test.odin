@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
@@ -6,8 +6,8 @@ import "core:log"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // COLR/CPAL color fonts against small fonts built here: a TrueType font of
 // rectangle glyphs and a COLR table (version 0 layers, or version 1 paint
@@ -132,7 +132,7 @@ Box :: struct {
 }
 
 @(private = "file")
-box_of :: proc(c: ^raster.Canvas, r: sk.Rect, colors: ..[4]u8) -> (b: Box) {
+box_of :: proc(c: ^raster.Canvas, r: gler.Rect, colors: ..[4]u8) -> (b: Box) {
 	b = {1 << 30, 1 << 30, -1, -1, 0}
 	for y in max(int(r.y) - 40, 0) ..< min(int(r.y + r.h) + 40, c.h) do for x in max(int(r.x) - 45, 0) ..< min(int(r.x + r.w) + 50, c.w) {
 		p := raster.pixel(c, x, y)
@@ -148,25 +148,25 @@ box_of :: proc(c: ^raster.Canvas, r: sk.Rect, colors: ..[4]u8) -> (b: Box) {
 // A UI of text nodes, one per base glyph `ids[k]` (U+E000 + ids[k]) in a row
 // 160px apart, `colors[k]` the text color of each (black without).
 @(private = "file")
-colr_ui :: proc(t: ^testing.T, font: []byte, ids: []int, colors: [][4]u8 = nil) -> ^sk.UI {
-	ui := sk.create({size = {2700, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	testing.expect(t, sk.add_font(ui, "C", font) == "")
+colr_ui :: proc(t: ^testing.T, font: []byte, ids: []int, colors: [][4]u8 = nil) -> ^gler.UI {
+	ui := gler.create({size = {2700, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	testing.expect(t, gler.add_font(ui, "C", font) == "")
 	css := "#root { background: #ffffff }\ntext { position: absolute; top: 20px; font-family: C; font-size: 100px; line-height: 100px; color: #000000 }\n"
 	for k in 0 ..< len(ids) {
 		c := colors[k] if colors != nil else [4]u8{0, 0, 0, 255}
 		css = fmt.tprintf("%s#n%d {{ left: %dpx; color: rgb(%d, %d, %d) }}\n", css, k, 20 + 160 * k, c.r, c.g, c.b)
 	}
-	sk.add_stylesheet(ui, "t.css", css)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
-	for id, k in ids do append(&kids, sk.text(fmt.tprintf("%c", rune(0xE000 + id)), id = fmt.tprintf("n%d", k)))
-	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	gler.add_stylesheet(ui, "t.css", css)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for id, k in ids do append(&kids, gler.text(fmt.tprintf("%c", rune(0xE000 + id)), id = fmt.tprintf("n%d", k)))
+	gler.mount(ui, gler.col(id = "root", children = kids[:]))
 	return ui
 }
 
 @(private = "file")
-node_rect :: proc(ui: ^sk.UI, k: int) -> sk.Rect {
-	return sk.rect(ui, sk.find(ui, fmt.tprintf("n%d", k)))
+node_rect :: proc(ui: ^gler.UI, k: int) -> gler.Rect {
+	return gler.rect(ui, gler.find(ui, fmt.tprintf("n%d", k)))
 }
 
 // Layers draw in order, in their palette colors: base glyph 1's red 40 px
@@ -178,8 +178,8 @@ node_rect :: proc(ui: ^sk.UI, k: int) -> sk.Rect {
 colr_v0_layers_draw_in_palette_and_text_colors :: proc(t: ^testing.T) {
 	green := [4]u8{0, 128, 0, 255}
 	ui := colr_ui(t, colr_font(colr_v0()), {1, 1, 2}, {MAGENTA, green, MAGENTA})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for k in 0 ..< 2 {
 		want := MAGENTA if k == 0 else green
@@ -479,8 +479,8 @@ near :: proc(t: ^testing.T, got: [4]u8, want: [3]f32, what: string, tol: f32 = 2
 @(test)
 colr_v1_layers_and_alpha :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {1, 2})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	red := box_of(&c, node_rect(ui, 0), RED)
 	green := box_of(&c, node_rect(ui, 0), GREEN)
@@ -496,8 +496,8 @@ colr_v1_layers_and_alpha :: proc(t: ^testing.T) {
 @(test)
 colr_v1_gradients :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {3, 4, 5})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	lin := box_of(&c, node_rect(ui, 0))
 	testing.expectf(t, lin.x1 - lin.x0 == 100 && lin.y1 - lin.y0 == 60, "linear: %v", lin)
@@ -528,10 +528,10 @@ colr_v1_gradients :: proc(t: ^testing.T) {
 @(test)
 colr_v1_transforms :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {6, 7, 8, 9, 15, 16})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	rel :: proc(ui: ^sk.UI, k: int, b: Box) -> [4]int {
+	rel :: proc(ui: ^gler.UI, k: int, b: Box) -> [4]int {
 		r := node_rect(ui, k)
 		return {b.x0 - int(r.x), b.y0, b.x1 - int(r.x), b.y1}
 	}
@@ -560,8 +560,8 @@ colr_v1_transforms :: proc(t: ^testing.T) {
 @(test)
 colr_v1_composites :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {10, 11, 12})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	r := node_rect(ui, 0)
 	srcin_red, srcin_blue := box_of(&c, r, RED), box_of(&c, r, BLUE)
@@ -579,8 +579,8 @@ colr_v1_composites :: proc(t: ^testing.T) {
 @(test)
 colr_v1_clip_box_and_colr_glyph :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {13, 14, 1})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	clipped := box_of(&c, node_rect(ui, 0), RED)
 	testing.expectf(t, clipped.n == 900 && clipped.x1 - clipped.x0 == 30 && clipped.y1 - clipped.y0 == 30, "clipped: %v", clipped)
@@ -645,7 +645,7 @@ sbix_table :: proc(extra_strike: bool) -> []byte {
 // Where the baseline lies near node rect `r` (the bottom of its black
 // reference square U+E020, 40 units tall, sitting on it).
 @(private = "file")
-baseline_of :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+baseline_of :: proc(c: ^raster.Canvas, r: gler.Rect) -> int {
 	return box_of(c, r, [4]u8{0, 0, 0, 255}).y1
 }
 
@@ -657,10 +657,10 @@ baseline_of :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
 @(test)
 sbix_glyphs_draw_their_strike_at_the_origin_offset :: proc(t: ^testing.T) {
 	font := color_font({"sbix"}, {sbix_table(false)})
-	ui := sk.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "C", font) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "C", font) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: C; font-size: 20px; line-height: 20px; color: #000000 }
 #a { left: 20px }
@@ -670,29 +670,29 @@ text { position: absolute; top: 20px; font-family: C; font-size: 20px; line-heig
 #ra { left: 420px }
 #rb { left: 520px; font-size: 40px; line-height: 40px }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE001", id = "a"), sk.text("\uE001", id = "b"), sk.text("\uE003", id = "c"), sk.text("\uE004", id = "d"),
-		sk.text("\uE020", id = "ra"), sk.text("\uE020", id = "rb"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE001", id = "a"), gler.text("\uE001", id = "b"), gler.text("\uE003", id = "c"), gler.text("\uE004", id = "d"),
+		gler.text("\uE020", id = "ra"), gler.text("\uE020", id = "rb"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for case_ in ([?]struct {
 		id:       string,
 		size, ox: int, // the node's font size, the offset's px
 	}{{"a", 20, 5}, {"b", 40, 10}}) {
-		r := sk.rect(ui, sk.find(ui, case_.id))
+		r := gler.rect(ui, gler.find(ui, case_.id))
 		red := box_of(&c, r, RED)
-		base := baseline_of(&c, sk.rect(ui, sk.find(ui, "ra" if case_.id == "a" else "rb")))
+		base := baseline_of(&c, gler.rect(ui, gler.find(ui, "ra" if case_.id == "a" else "rb")))
 		testing.expectf(t, red.n == case_.size * case_.size && red.x1 - red.x0 == case_.size, "%s: %v", case_.id, red)
 		testing.expectf(t, red.x0 - int(r.x) == case_.ox, "%s: the image starts %d px right of the pen, want %d", case_.id, red.x0 - int(r.x), case_.ox)
 		// The image's bottom edge is 3 units (scaled) above the baseline.
 		testing.expectf(t, base - red.y1 == 3 * case_.size / 20, "%s: the image ends %d px above the baseline, want %d", case_.id, base - red.y1, 3 * case_.size / 20)
 	}
-	dupe := box_of(&c, sk.rect(ui, sk.find(ui, "c")), RED)
-	testing.expectf(t, dupe.n == 400 && dupe.x0 - int(sk.rect(ui, sk.find(ui, "c")).x) == 5, "dupe: %v", dupe)
-	// Glyph 4's record is of a type Skald does not draw, and the glyph has no
+	dupe := box_of(&c, gler.rect(ui, gler.find(ui, "c")), RED)
+	testing.expectf(t, dupe.n == 400 && dupe.x0 - int(gler.rect(ui, gler.find(ui, "c")).x) == 5, "dupe: %v", dupe)
+	// Glyph 4's record is of a type Gler does not draw, and the glyph has no
 	// outline either: nothing.
-	nothing := box_of(&c, sk.rect(ui, sk.find(ui, "d")))
+	nothing := box_of(&c, gler.rect(ui, gler.find(ui, "d")))
 	testing.expectf(t, nothing.n == 0, "a record of an unknown type draws %d px", nothing.n)
 }
 
@@ -702,10 +702,10 @@ text { position: absolute; top: 20px; font-family: C; font-size: 20px; line-heig
 @(test)
 sbix_scales_its_largest_strike_to_the_size :: proc(t: ^testing.T) {
 	font := color_font({"sbix"}, {sbix_table(true)})
-	ui := sk.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "C", font) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "C", font) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: C; color: #000000 }
 #s10 { left: 20px; font-size: 10px; line-height: 10px }
@@ -713,17 +713,17 @@ text { position: absolute; top: 20px; font-family: C; color: #000000 }
 #s30 { left: 220px; font-size: 30px; line-height: 30px }
 #s40 { left: 320px; font-size: 40px; line-height: 40px }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE001", id = "s10"), sk.text("\uE001", id = "s20"), sk.text("\uE001", id = "s30"), sk.text("\uE001", id = "s40"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE001", id = "s10"), gler.text("\uE001", id = "s20"), gler.text("\uE001", id = "s30"), gler.text("\uE001", id = "s40"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for want in ([?]struct {
 		id:    string,
 		color: [4]u8,
 		side:  int,
 	}{{"s10", BLUE, 10}, {"s20", BLUE, 20}, {"s30", BLUE, 30}, {"s40", BLUE, 40}}) {
-		b := box_of(&c, sk.rect(ui, sk.find(ui, want.id)), want.color)
+		b := box_of(&c, gler.rect(ui, gler.find(ui, want.id)), want.color)
 		testing.expectf(t, b.x1 - b.x0 == want.side && b.y1 - b.y0 == want.side && b.n == want.side * want.side, "%s: %v, want a %d px square", want.id, b, want.side)
 	}
 }
@@ -734,8 +734,8 @@ text { position: absolute; top: 20px; font-family: C; color: #000000 }
 @(test)
 colr_gpu_matches_cpu :: proc(t: ^testing.T) {
 	ui := colr_ui(t, paint_font(), {1, 3, 4, 5, 10, 11, 14}, {MAGENTA, MAGENTA, MAGENTA, MAGENTA, MAGENTA, MAGENTA, MAGENTA})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "more.css", `
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "more.css", `
 #n1 { opacity: 0.6 }
 #n2 { text-shadow: 6px 8px 3px #4488ff }
 #n6 { transform: rotate(7deg) }
@@ -759,14 +759,14 @@ synthetic_colr_emoji_font :: proc(cp: rune) -> []byte {
 // family, Inter, which has none), as a color bitmap font does.
 @(test)
 colr_font_in_the_family_list_draws_emoji :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", synthetic_colr_emoji_font(0x1F600)) == "")
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #000000; font-family: Inter, Emo }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\U0001F600", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Emo", synthetic_colr_emoji_font(0x1F600)) == "")
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #000000; font-family: Inter, Emo }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\U0001F600", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	red := box_of(&c, sk.rect(ui, sk.find(ui, "t")), RED)
+	red := box_of(&c, gler.rect(ui, gler.find(ui, "t")), RED)
 	testing.expectf(t, red.n == 1600, "%d red px, want a 40 px square", red.n)
 }
 
@@ -809,8 +809,8 @@ colr_damaged_and_hostile_tables_draw_nothing :: proc(t: ^testing.T) {
 		append(&p.bases, [2]int{4, p_rect_with(&p, 2, at)})
 	}
 	ui := colr_ui(t, colr_font(colr_v1(&p)), {1, 2, 3, 4})
-	defer sk.destroy(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for k in 0 ..< 4 {
 		b := box_of(&c, node_rect(ui, k))
@@ -820,17 +820,17 @@ colr_damaged_and_hostile_tables_draw_nothing :: proc(t: ^testing.T) {
 	whole := colr_v0()
 	for cut in ([?]int{0, 2, 13, 20, 30}) {
 		font := colr_font(whole[:cut])
-		testing.expect(t, sk.add_font(ui, fmt.tprintf("Cut%d", cut), font) == "")
+		testing.expect(t, gler.add_font(ui, fmt.tprintf("Cut%d", cut), font) == "")
 	}
 }
 
-// Real color fonts, when the machine has one (a path in SKALD_COLR_FONTS, a
+// Real color fonts, when the machine has one (a path in GLER_COLR_FONTS, a
 // list separated by ':', or the usual places): every glyph of a COLR or
 // sbix font that has color draws in more than the text color.
 @(test)
 colr_real_fonts_draw_in_color :: proc(t: ^testing.T) {
 	paths := make([dynamic]string, context.temp_allocator)
-	if list, ok := os.lookup_env("SKALD_COLR_FONTS", context.temp_allocator); ok {
+	if list, ok := os.lookup_env("GLER_COLR_FONTS", context.temp_allocator); ok {
 		for part in strings.split(list, ":", context.temp_allocator) do if part != "" do append(&paths, part)
 	}
 	known := [?]string {
@@ -839,21 +839,21 @@ colr_real_fonts_draw_in_color :: proc(t: ^testing.T) {
 	}
 	for path in known do if os.exists(path) do append(&paths, path)
 	if len(paths) == 0 {
-		log.warn("colr_real_fonts_draw_in_color: no COLR or sbix font found (set SKALD_COLR_FONTS=path[:path...]): skipped")
+		log.warn("colr_real_fonts_draw_in_color: no COLR or sbix font found (set GLER_COLR_FONTS=path[:path...]): skipped")
 		return
 	}
 	for path in paths {
 		data, err := os.read_entire_file(path, context.temp_allocator)
 		if err != nil do continue
-		ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		defer sk.destroy(ui)
-		if sk.add_font(ui, "Real", data) != "" {
+		ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer gler.destroy(ui)
+		if gler.add_font(ui, "Real", data) != "" {
 			testing.expectf(t, false, "%s did not load", path)
 			continue
 		}
-		sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 120px; color: #3366cc; font-family: Real }`)
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("\U0001F600\U0001F389", id = "t")}))
-		c := sk.render(ui)
+		gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 120px; color: #3366cc; font-family: Real }`)
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("\U0001F600\U0001F389", id = "t")}))
+		c := gler.render(ui)
 		defer raster.destroy_canvas(&c)
 		colors := make(map[[3]u8]int, context.temp_allocator)
 		for p in c.pixels do if p[3] == 255 do colors[raster.unpremultiply(p).rgb] += 1

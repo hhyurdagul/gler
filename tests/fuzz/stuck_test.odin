@@ -1,5 +1,5 @@
 #+build linux
-package skald_fuzz
+package gler_fuzz
 
 import "base:intrinsics"
 import "base:runtime"

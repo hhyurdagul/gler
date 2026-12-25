@@ -1,82 +1,82 @@
-package skald_tests
+package gler_tests
 
 import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Moves by word: Option on macOS, Ctrl elsewhere.
 @(private = "file")
-WORD :: sk.Mods{.Alt} when ODIN_OS == .Darwin else sk.Mods{.Ctrl}
+WORD :: gler.Mods{.Alt} when ODIN_OS == .Darwin else gler.Mods{.Ctrl}
 
 @(private = "file")
-events_of :: proc(ui: ^sk.UI, kind: sk.Event_Kind) -> int {
+events_of :: proc(ui: ^gler.UI, kind: gler.Event_Kind) -> int {
 	n := 0
-	for ev in sk.poll(ui) do if ev.kind == kind do n += 1
+	for ev in gler.poll(ui) do if ev.kind == kind do n += 1
 	return n
 }
 
 // The events to handle but focus moves (Focus and Blur events), which most
 // tests of other things do not count (temp-allocated).
-without_focus :: proc(ui: ^sk.UI) -> []sk.Event {
-	out := make([dynamic]sk.Event, context.temp_allocator)
-	for ev in sk.poll(ui) do if ev.kind != .Focus && ev.kind != .Blur do append(&out, ev)
+without_focus :: proc(ui: ^gler.UI) -> []gler.Event {
+	out := make([dynamic]gler.Event, context.temp_allocator)
+	for ev in gler.poll(ui) do if ev.kind != .Focus && ev.kind != .Blur do append(&out, ev)
 	return out[:]
 }
 
 @(test)
 tab_moves_focus_in_tree_order :: proc(t: ^testing.T) {
 	ui := new_ui(`#gone, .gone { display: none }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.button("A", Msg.Inc, id = "a"),
-		sk.button("B", Msg.Inc, id = "b", disabled = true),
-		sk.input(id = "c"),
-		sk.text("not focusable", id = "label"),
-		sk.button("D", Msg.Inc, id = "d", class = "gone"),
-		sk.col(id = "gone", children = {sk.button("hidden", Msg.Inc, id = "inner")}),
-		sk.button("E", Msg.Dec, id = "e"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.button("A", Msg.Inc, id = "a"),
+		gler.button("B", Msg.Inc, id = "b", disabled = true),
+		gler.input(id = "c"),
+		gler.text("not focusable", id = "label"),
+		gler.button("D", Msg.Inc, id = "d", class = "gone"),
+		gler.col(id = "gone", children = {gler.button("hidden", Msg.Inc, id = "inner")}),
+		gler.button("E", Msg.Dec, id = "e"),
 	}))
-	focused_id :: proc(ui: ^sk.UI) -> string {
-		n, ok := sk.focused(ui)
-		return sk.node_id(ui, n) if ok else ""
+	focused_id :: proc(ui: ^gler.UI) -> string {
+		n, ok := gler.focused(ui)
+		return gler.node_id(ui, n) if ok else ""
 	}
 
 	order := []string{"a", "c", "e", "a"}
 	for want in order {
-		sk.key_down(ui, .Tab)
+		gler.key_down(ui, .Tab)
 		testing.expect_value(t, focused_id(ui), want)
 	}
-	sk.key_down(ui, .Tab, {.Shift})
+	gler.key_down(ui, .Tab, {.Shift})
 	testing.expect_value(t, focused_id(ui), "e")
 
 	// Keyboard focus shows the focus ring (:focus-visible); a click does not.
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, sk.find(ui, "e")).outline_width > 0)
-	a := sk.rect(ui, sk.find(ui, "a"))
-	sk.pointer_down(ui, {a.x + 2, a.y + 2})
-	sk.pointer_up(ui, {a.x + 2, a.y + 2})
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, gler.find(ui, "e")).outline_width > 0)
+	a := gler.rect(ui, gler.find(ui, "a"))
+	gler.pointer_down(ui, {a.x + 2, a.y + 2})
+	gler.pointer_up(ui, {a.x + 2, a.y + 2})
 	testing.expect_value(t, focused_id(ui), "a")
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).outline_width, 0)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "a")).outline_width, 0)
 
 	// Enter presses the focused button; clicking empty space removes focus.
 	clear_events(ui)
-	sk.key_down(ui, .Enter)
+	gler.key_down(ui, .Enter)
 	testing.expect_value(t, events_of(ui, .Action), 1)
-	sk.pointer_down(ui, {390, 290})
+	gler.pointer_down(ui, {390, 290})
 	testing.expect_value(t, focused_id(ui), "")
 
 	// Removing or disabling the focused node removes focus.
-	testing.expect(t, sk.focus(ui, sk.find(ui, "e")))
-	sk.set_disabled(ui, sk.find(ui, "e"), true)
+	testing.expect(t, gler.focus(ui, gler.find(ui, "e")))
+	gler.set_disabled(ui, gler.find(ui, "e"), true)
 	testing.expect_value(t, focused_id(ui), "")
-	testing.expect(t, !sk.focus(ui, sk.find(ui, "label")))
+	testing.expect(t, !gler.focus(ui, gler.find(ui, "label")))
 }
 
 @(private = "file")
-clear_events :: proc(ui: ^sk.UI) {
+clear_events :: proc(ui: ^gler.UI) {
 	// A test that drives the UI itself reads the events with `poll` and
 	// drops them here; `wait` keeps what nobody handled.
 	clear(&ui.events)
@@ -85,93 +85,93 @@ clear_events :: proc(ui: ^sk.UI) {
 @(test)
 typing_and_editing_keys :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(id = "name", placeholder = "Your name"))
-	testing.expect(t, !sk.text_input(ui, "ignored")) // nothing focused
-	testing.expect(t, sk.focus(ui, field))
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(id = "name", placeholder = "Your name"))
+	testing.expect(t, !gler.text_input(ui, "ignored")) // nothing focused
+	testing.expect(t, gler.focus(ui, field))
 
-	sk.text_input(ui, "hello world")
-	testing.expect_value(t, sk.get_text(ui, field), "hello world")
+	gler.text_input(ui, "hello world")
+	testing.expect_value(t, gler.get_text(ui, field), "hello world")
 	testing.expect_value(t, events_of(ui, .Change), 1)
 
-	sk.key_down(ui, .Left, WORD)
-	anchor, caret := sk.selection(ui, field)
+	gler.key_down(ui, .Left, WORD)
+	anchor, caret := gler.selection(ui, field)
 	testing.expect_value(t, caret, 6)
 	testing.expect_value(t, anchor, 6)
-	sk.key_down(ui, .End, {.Shift})
-	sk.text_input(ui, "there")
-	testing.expect_value(t, sk.get_text(ui, field), "hello there")
+	gler.key_down(ui, .End, {.Shift})
+	gler.text_input(ui, "there")
+	testing.expect_value(t, gler.get_text(ui, field), "hello there")
 
-	sk.key_down(ui, .Backspace, WORD)
-	testing.expect_value(t, sk.get_text(ui, field), "hello ")
-	sk.key_down(ui, .Home)
-	sk.key_down(ui, .Delete)
-	testing.expect_value(t, sk.get_text(ui, field), "ello ")
+	gler.key_down(ui, .Backspace, WORD)
+	testing.expect_value(t, gler.get_text(ui, field), "hello ")
+	gler.key_down(ui, .Home)
+	gler.key_down(ui, .Delete)
+	testing.expect_value(t, gler.get_text(ui, field), "ello ")
 
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "hello ")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "hello there")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
-	testing.expect_value(t, sk.get_text(ui, field), "hello ")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "hello ")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "hello there")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift})
+	testing.expect_value(t, gler.get_text(ui, field), "hello ")
 
 	// Typing keys stay in the input; shortcuts and Escape reach the app.
 	clear_events(ui)
-	sk.key_down(ui, .A)
-	sk.key_down(ui, .Space, {.Shift})
-	testing.expect_value(t, len(sk.poll(ui)), 0)
-	sk.key_down(ui, .S, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .Escape)
-	sk.key_down(ui, .Enter)
-	evs := sk.poll(ui)
+	gler.key_down(ui, .A)
+	gler.key_down(ui, .Space, {.Shift})
+	testing.expect_value(t, len(gler.poll(ui)), 0)
+	gler.key_down(ui, .S, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .Escape)
+	gler.key_down(ui, .Enter)
+	evs := gler.poll(ui)
 	testing.expect_value(t, len(evs), 3)
 	if len(evs) == 3 {
-		testing.expect(t, sk.is_key(evs[0], .S, {sk.PRIMARY_MOD}))
-		testing.expect(t, sk.is_key(evs[1], .Escape))
+		testing.expect(t, gler.is_key(evs[0], .S, {gler.PRIMARY_MOD}))
+		testing.expect(t, gler.is_key(evs[1], .Escape))
 		testing.expect_value(t, evs[1].node, field)
-		testing.expect_value(t, evs[2].kind, sk.Event_Kind.Submit)
+		testing.expect_value(t, evs[2].kind, gler.Event_Kind.Submit)
 	}
 
 	// Multi-byte text: the caret moves by character, never inside one.
-	sk.set_text(ui, field, "añb")
-	sk.key_down(ui, .Left)
-	sk.key_down(ui, .Backspace)
-	testing.expect_value(t, sk.get_text(ui, field), "ab")
-	sk.text_input(ui, "x\ny")
-	testing.expect_value(t, sk.get_text(ui, field), "axyb") // single line
+	gler.set_text(ui, field, "añb")
+	gler.key_down(ui, .Left)
+	gler.key_down(ui, .Backspace)
+	testing.expect_value(t, gler.get_text(ui, field), "ab")
+	gler.text_input(ui, "x\ny")
+	testing.expect_value(t, gler.get_text(ui, field), "axyb") // single line
 }
 
 @(test)
 clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(value = "copy me", id = "f"))
-	sk.update(ui)
-	r := sk.rect(ui, field)
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(value = "copy me", id = "f"))
+	gler.update(ui)
+	r := gler.rect(ui, field)
 
 	// Double click selects the word under the pointer, triple click everything.
-	sk.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 2)
-	sk.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
-	anchor, caret := sk.selection(ui, field)
+	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 2)
+	gler.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
+	anchor, caret := gler.selection(ui, field)
 	testing.expect_value(t, [2]int{min(caret, anchor), max(caret, anchor)}, [2]int{0, 4})
 
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .End)
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "copy mecopy")
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .End)
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "copy mecopy")
 
-	sk.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 3)
-	sk.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
-	sk.key_down(ui, .X, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "")
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "copy mecopy")
+	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 3)
+	gler.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
+	gler.key_down(ui, .X, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "")
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "copy mecopy")
 
 	// A drag from the start selects up to the pointer.
-	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2})
-	sk.pointer_move(ui, {r.x + r.w - 2, r.y + r.h / 2})
-	sk.pointer_up(ui, {r.x + r.w - 2, r.y + r.h / 2})
-	anchor, caret = sk.selection(ui, field)
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2})
+	gler.pointer_move(ui, {r.x + r.w - 2, r.y + r.h / 2})
+	gler.pointer_up(ui, {r.x + r.w - 2, r.y + r.h / 2})
+	anchor, caret = gler.selection(ui, field)
 	testing.expect_value(t, anchor, 0)
 	testing.expect_value(t, caret, len("copy mecopy"))
 }
@@ -179,18 +179,18 @@ clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 @(test)
 ime_composition_is_not_committed :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(id = "f"))
-	sk.focus(ui, field)
-	sk.set_preedit(ui, "にほ")
-	testing.expect_value(t, sk.get_text(ui, field), "")
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(id = "f"))
+	gler.focus(ui, field)
+	gler.set_preedit(ui, "にほ")
+	testing.expect_value(t, gler.get_text(ui, field), "")
 	testing.expect_value(t, len(without_focus(ui)), 0)
-	sk.text_input(ui, "日本")
-	testing.expect_value(t, sk.get_text(ui, field), "日本")
-	sk.blur(ui)
-	sk.focus(ui, field)
-	sk.set_preedit(ui, "ご")
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	gler.text_input(ui, "日本")
+	testing.expect_value(t, gler.get_text(ui, field), "日本")
+	gler.blur(ui)
+	gler.focus(ui, field)
+	gler.set_preedit(ui, "ご")
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expect(t, strings.contains(tree, "focus caret=2"))
 }
 
@@ -201,15 +201,15 @@ input_text_is_clipped_to_its_box :: proc(t: ^testing.T) {
 #root { padding: 10px; align-items: flex-start }
 #f { width: 80px; border: none; outline: none; background: #ffffff; padding: 0 }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.input(id = "f")}))
-	field := sk.find(ui, "f")
-	sk.focus(ui, field)
-	sk.text_input(ui, "a long line of text that cannot fit in eighty pixels")
-	canvas := sk.render(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input(id = "f")}))
+	field := gler.find(ui, "f")
+	gler.focus(ui, field)
+	gler.text_input(ui, "a long line of text that cannot fit in eighty pixels")
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 
-	r := sk.rect(ui, field)
+	r := gler.rect(ui, field)
 	ink_inside, ink_outside := 0, 0
 	for y in int(r.y) ..< int(r.y + r.h) {
 		for x in 0 ..< canvas.w {
@@ -238,54 +238,54 @@ text_nodes_can_be_selected_and_copied :: proc(t: ^testing.T) {
 #plain { user-select: none }
 #code { user-select: all }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("hello world\nsecond line", id = "label"),
-		sk.text("not selectable", id = "plain"),
-		sk.text("ABC-123", id = "code"),
-		sk.input(id = "f"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("hello world\nsecond line", id = "label"),
+		gler.text("not selectable", id = "plain"),
+		gler.text("ABC-123", id = "code"),
+		gler.input(id = "f"),
 	}))
-	sk.update(ui)
-	label, field := sk.find(ui, "label"), sk.find(ui, "f")
-	r := sk.rect(ui, label)
+	gler.update(ui)
+	label, field := gler.find(ui, "label"), gler.find(ui, "f")
+	r := gler.rect(ui, label)
 	line_h := r.h / 2
-	tree :: proc(ui: ^sk.UI) -> string {
-		return sk.snapshot_text(ui, context.temp_allocator)
+	tree :: proc(ui: ^gler.UI) -> string {
+		return gler.snapshot_text(ui, context.temp_allocator)
 	}
 
 	// Double click selects the word, primary+c copies it.
-	sk.pointer_down(ui, {r.x + 3, r.y + line_h / 2}, 2)
-	sk.pointer_up(ui, {r.x + 3, r.y + line_h / 2})
+	gler.pointer_down(ui, {r.x + 3, r.y + line_h / 2}, 2)
+	gler.pointer_up(ui, {r.x + 3, r.y + line_h / 2})
 	testing.expect(t, strings.contains(tree(ui), `text #label "hello world\nsecond line" hover selection=0-5`))
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	sk.focus(ui, field)
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, field), "hello")
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	gler.focus(ui, field)
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "hello")
 
 	// A drag from the first line into the second selects across the line break.
-	sk.pointer_down(ui, {r.x + 1, r.y + line_h / 2})
-	sk.pointer_move(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
-	sk.pointer_up(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
+	gler.pointer_down(ui, {r.x + 1, r.y + line_h / 2})
+	gler.pointer_move(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
+	gler.pointer_up(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
 	testing.expect(t, strings.contains(tree(ui), "selection=0-23"))
-	_, has_focus := sk.focused(ui)
+	_, has_focus := gler.focused(ui)
 	testing.expect(t, !has_focus) // pressing text removes focus, like clicking a page
 
 	// user-select: none does not select (primary+c then reaches the app);
 	// user-select: all selects everything on one click.
 	clear_events(ui)
-	p := sk.rect(ui, sk.find(ui, "plain"))
-	sk.pointer_down(ui, {p.x + 5, p.y + 5})
-	sk.pointer_up(ui, {p.x + 5, p.y + 5})
+	p := gler.rect(ui, gler.find(ui, "plain"))
+	gler.pointer_down(ui, {p.x + 5, p.y + 5})
+	gler.pointer_up(ui, {p.x + 5, p.y + 5})
 	testing.expect(t, !strings.contains(tree(ui), "selection="))
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	testing.expect_value(t, len(sk.poll(ui)), 1)
-	c := sk.rect(ui, sk.find(ui, "code"))
-	sk.pointer_down(ui, {c.x + 5, c.y + 5})
-	sk.pointer_up(ui, {c.x + 5, c.y + 5})
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	testing.expect_value(t, len(gler.poll(ui)), 1)
+	c := gler.rect(ui, gler.find(ui, "code"))
+	gler.pointer_down(ui, {c.x + 5, c.y + 5})
+	gler.pointer_up(ui, {c.x + 5, c.y + 5})
 	testing.expect(t, strings.contains(tree(ui), `text #code "ABC-123" hover selection=0-7`))
 
 	// Changing the text drops the selection.
-	sk.set_text(ui, sk.find(ui, "code"), "XYZ")
+	gler.set_text(ui, gler.find(ui, "code"), "XYZ")
 	testing.expect(t, !strings.contains(tree(ui), "selection="))
 }
 
@@ -294,34 +294,34 @@ text_nodes_can_be_selected_and_copied :: proc(t: ^testing.T) {
 @(test)
 caret_goal_resets_with_focus :: proc(t: ^testing.T) {
 	ui := new_ui(`textarea { width: 200px; height: 80px }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.textarea(value = "0123456789\n0123456789", id = "a"), sk.textarea(value = "ab\nabcdefghij", id = "b")}))
-	sk.update(ui)
-	a, b := sk.find(ui, "a"), sk.find(ui, "b")
-	sk.focus(ui, a)
-	sk.set_selection(ui, a, 21, 21)
-	sk.key_down(ui, .Up) // remembers the x of column 10
-	sk.focus(ui, b)
-	sk.set_selection(ui, b, 0, 0)
-	sk.key_down(ui, .Down)
-	_, caret := sk.selection(ui, b)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.textarea(value = "0123456789\n0123456789", id = "a"), gler.textarea(value = "ab\nabcdefghij", id = "b")}))
+	gler.update(ui)
+	a, b := gler.find(ui, "a"), gler.find(ui, "b")
+	gler.focus(ui, a)
+	gler.set_selection(ui, a, 21, 21)
+	gler.key_down(ui, .Up) // remembers the x of column 10
+	gler.focus(ui, b)
+	gler.set_selection(ui, b, 0, 0)
+	gler.key_down(ui, .Down)
+	_, caret := gler.selection(ui, b)
 	testing.expect_value(t, caret, 3) // column 0 of the second line
 }
 
 // Two side-by-side scrollers for the window's pointer coalescing.
 @(private = "file")
-two_scrollers :: proc() -> (ui: ^sk.UI, a, b: [2]f32) {
+two_scrollers :: proc() -> (ui: ^gler.UI, a, b: [2]f32) {
 	ui = new_ui(`
 		#row { flex-direction: row }
 		.pane { width: 100px; height: 100px; flex-shrink: 0; overflow: auto }
 		.tall { height: 400px; flex-shrink: 0 }
 	`)
-	sk.mount(ui, sk.row(id = "row", children = {
-		sk.col(id = "a", class = "pane", children = {sk.col(class = "tall")}),
-		sk.col(id = "b", class = "pane", children = {sk.col(class = "tall")}),
+	gler.mount(ui, gler.row(id = "row", children = {
+		gler.col(id = "a", class = "pane", children = {gler.col(class = "tall")}),
+		gler.col(id = "b", class = "pane", children = {gler.col(class = "tall")}),
 	}))
-	sk.update(ui)
-	ra, rb := sk.rect(ui, sk.find(ui, "a")), sk.rect(ui, sk.find(ui, "b"))
+	gler.update(ui)
+	ra, rb := gler.rect(ui, gler.find(ui, "a")), gler.rect(ui, gler.find(ui, "b"))
 	return ui, {ra.x + 10, ra.y + 10}, {rb.x + 10, rb.y + 10}
 }
 
@@ -331,14 +331,14 @@ two_scrollers :: proc() -> (ui: ^sk.UI, a, b: [2]f32) {
 @(test)
 pointer_batch_keeps_wheel_and_motion_in_order :: proc(t: ^testing.T) {
 	ui, pos_a, pos_b := two_scrollers()
-	defer sk.destroy(ui)
-	batch: sk.Pointer_Batch
-	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 30})
-	sk.pointer_batch_move(ui, &batch, pos_b)
-	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 20})
-	sk.pointer_batch_flush(ui, &batch)
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 30})
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 20})
+	defer gler.destroy(ui)
+	batch: gler.Pointer_Batch
+	gler.pointer_batch_wheel(ui, &batch, pos_a, {0, 30})
+	gler.pointer_batch_move(ui, &batch, pos_b)
+	gler.pointer_batch_wheel(ui, &batch, pos_b, {0, 20})
+	gler.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "a")), [2]f32{0, 30})
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "b")), [2]f32{0, 20})
 }
 
 // Turns of the wheel at different positions with no motion between: also
@@ -346,16 +346,16 @@ pointer_batch_keeps_wheel_and_motion_in_order :: proc(t: ^testing.T) {
 @(test)
 pointer_batch_merges_only_wheel_turns_at_one_position :: proc(t: ^testing.T) {
 	ui, pos_a, pos_b := two_scrollers()
-	defer sk.destroy(ui)
-	batch: sk.Pointer_Batch
-	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 10})
-	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 15})
-	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 7})
-	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 5})
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 25}) // the first two turns went out
-	sk.pointer_batch_flush(ui, &batch)
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 30})
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 7})
+	defer gler.destroy(ui)
+	batch: gler.Pointer_Batch
+	gler.pointer_batch_wheel(ui, &batch, pos_a, {0, 10})
+	gler.pointer_batch_wheel(ui, &batch, pos_a, {0, 15})
+	gler.pointer_batch_wheel(ui, &batch, pos_b, {0, 7})
+	gler.pointer_batch_wheel(ui, &batch, pos_a, {0, 5})
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "a")), [2]f32{0, 25}) // the first two turns went out
+	gler.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "a")), [2]f32{0, 30})
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "b")), [2]f32{0, 7})
 }
 
 // A run of motion acts once, at the last position; a wheel turn after it
@@ -363,14 +363,14 @@ pointer_batch_merges_only_wheel_turns_at_one_position :: proc(t: ^testing.T) {
 @(test)
 pointer_batch_merges_motion :: proc(t: ^testing.T) {
 	ui, pos_a, pos_b := two_scrollers()
-	defer sk.destroy(ui)
-	batch: sk.Pointer_Batch
-	sk.pointer_batch_move(ui, &batch, pos_a)
-	sk.pointer_batch_move(ui, &batch, pos_b)
-	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 12})
-	sk.pointer_batch_flush(ui, &batch)
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 0})
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 12})
+	defer gler.destroy(ui)
+	batch: gler.Pointer_Batch
+	gler.pointer_batch_move(ui, &batch, pos_a)
+	gler.pointer_batch_move(ui, &batch, pos_b)
+	gler.pointer_batch_wheel(ui, &batch, pos_b, {0, 12})
+	gler.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "a")), [2]f32{0, 0})
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "b")), [2]f32{0, 12})
 }
 
 // Each field undoes its own edits, whoever made them and wherever the focus
@@ -378,39 +378,39 @@ pointer_batch_merges_motion :: proc(t: ^testing.T) {
 @(test)
 undo_history_belongs_to_its_field :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.input("one", id = "a"), sk.input("two", id = "b")}))
-	a, b := sk.find(ui, "a"), sk.find(ui, "b")
-	testing.expect(t, sk.focus(ui, a))
-	sk.text_input(ui, "!")
-	testing.expect_value(t, sk.get_text(ui, a), "one!")
-	testing.expect(t, sk.a11y_set_text(ui, b, "two plus"))
-	testing.expect_value(t, sk.get_text(ui, b), "two plus")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, a), "one")
-	testing.expect_value(t, sk.get_text(ui, b), "two plus")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // nothing left to undo
-	testing.expect_value(t, sk.get_text(ui, a), "one")
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.input("one", id = "a"), gler.input("two", id = "b")}))
+	a, b := gler.find(ui, "a"), gler.find(ui, "b")
+	testing.expect(t, gler.focus(ui, a))
+	gler.text_input(ui, "!")
+	testing.expect_value(t, gler.get_text(ui, a), "one!")
+	testing.expect(t, gler.a11y_set_text(ui, b, "two plus"))
+	testing.expect_value(t, gler.get_text(ui, b), "two plus")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, a), "one")
+	testing.expect_value(t, gler.get_text(ui, b), "two plus")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD}) // nothing left to undo
+	testing.expect_value(t, gler.get_text(ui, a), "one")
 	// Its own edit while focused is a step as before.
-	testing.expect(t, sk.a11y_set_text(ui, a, "uno"))
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, a), "one")
+	testing.expect(t, gler.a11y_set_text(ui, a, "uno"))
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, a), "one")
 
 	// Typing in another field and coming back (a search field, a dialog's)
 	// loses nothing, redo included.
-	sk.text_input(ui, "!")
-	sk.focus(ui, b)
-	sk.text_input(ui, "?")
-	sk.focus(ui, a)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect_value(t, sk.get_text(ui, a), "one")
-	sk.focus(ui, b)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // the accessibility API's edit above
-	testing.expect_value(t, sk.get_text(ui, b), "two")
-	sk.focus(ui, a)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
-	testing.expect_value(t, sk.get_text(ui, a), "one!")
+	gler.text_input(ui, "!")
+	gler.focus(ui, b)
+	gler.text_input(ui, "?")
+	gler.focus(ui, a)
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, a), "one")
+	gler.focus(ui, b)
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD}) // the accessibility API's edit above
+	testing.expect_value(t, gler.get_text(ui, b), "two")
+	gler.focus(ui, a)
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift})
+	testing.expect_value(t, gler.get_text(ui, a), "one!")
 }
 
 // An app that shows another record in its editor while something else has
@@ -419,29 +419,29 @@ undo_history_belongs_to_its_field :: proc(t: ^testing.T) {
 @(test)
 set_text_leaves_nothing_to_undo :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	editor, para, button: sk.Node
-	sk.mount(ui, sk.col(children = {
-		sk.textarea("first note", ref = &editor),
-		sk.para(editable = true, children = {sk.span("first note")}, ref = &para),
-		sk.button("Next", Msg.Inc, ref = &button),
+	defer gler.destroy(ui)
+	editor, para, button: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.textarea("first note", ref = &editor),
+		gler.para(editable = true, children = {gler.span("first note")}, ref = &para),
+		gler.button("Next", Msg.Inc, ref = &button),
 	}))
-	for field in ([]sk.Node{editor, para}) {
-		text :: proc(ui: ^sk.UI, field: sk.Node) -> string {
-			return sk.get_text(ui, field) if sk.node_kind(ui, field) == .Textarea else sk.rich_text(ui, field)
+	for field in ([]gler.Node{editor, para}) {
+		text :: proc(ui: ^gler.UI, field: gler.Node) -> string {
+			return gler.get_text(ui, field) if gler.node_kind(ui, field) == .Textarea else gler.rich_text(ui, field)
 		}
-		sk.focus(ui, field)
-		sk.text_input(ui, "typed")
-		sk.focus(ui, button)
-		sk.set_text(ui, field, "second note")
-		sk.focus(ui, field)
-		for shift in ([]sk.Mods{{}, {.Shift}}) {
-			sk.key_down(ui, .Z, {sk.PRIMARY_MOD} + shift)
+		gler.focus(ui, field)
+		gler.text_input(ui, "typed")
+		gler.focus(ui, button)
+		gler.set_text(ui, field, "second note")
+		gler.focus(ui, field)
+		for shift in ([]gler.Mods{{}, {.Shift}}) {
+			gler.key_down(ui, .Z, {gler.PRIMARY_MOD} + shift)
 			testing.expect_value(t, text(ui, field), "second note")
 		}
 		// Its own edits are undone back to it.
-		sk.text_input(ui, "!")
-		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		gler.text_input(ui, "!")
+		gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 		testing.expect_value(t, text(ui, field), "second note")
 	}
 }
@@ -451,29 +451,29 @@ set_text_leaves_nothing_to_undo :: proc(t: ^testing.T) {
 @(test)
 scroll_to_moves_a_textareas_text :: proc(t: ^testing.T) {
 	ui := new_ui(`textarea { height: 100px; padding: 10px; border: none; line-height: 20px } .v { writing-mode: vertical-rl; width: 100px }`)
-	defer sk.destroy(ui)
-	a, v: sk.Node
+	defer gler.destroy(ui)
+	a, v: gler.Node
 	lines := strings.repeat("line\n", 19, context.temp_allocator) // 20 lines, 80px of them in view
-	sk.mount(ui, sk.col(children = {sk.textarea(lines, ref = &a), sk.textarea(lines, class = "v", ref = &v)}))
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
-	testing.expect(t, sk.scroll_to(ui, a, {50, 90}))
-	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 90})
-	testing.expect(t, !sk.scroll_to(ui, a, {0, 90}))
-	testing.expect(t, sk.scroll_to(ui, a, {0, 9999}))
-	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 320})
-	sk.scroll_to(ui, v, {60, 10})
-	testing.expect_value(t, sk.scroll_offset(ui, v), [2]f32{60, 0}) // its lines stack from the right
+	gler.mount(ui, gler.col(children = {gler.textarea(lines, ref = &a), gler.textarea(lines, class = "v", ref = &v)}))
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, a), [2]f32{0, 0})
+	testing.expect(t, gler.scroll_to(ui, a, {50, 90}))
+	testing.expect_value(t, gler.scroll_offset(ui, a), [2]f32{0, 90})
+	testing.expect(t, !gler.scroll_to(ui, a, {0, 90}))
+	testing.expect(t, gler.scroll_to(ui, a, {0, 9999}))
+	testing.expect_value(t, gler.scroll_offset(ui, a), [2]f32{0, 320})
+	gler.scroll_to(ui, v, {60, 10})
+	testing.expect_value(t, gler.scroll_offset(ui, v), [2]f32{60, 0}) // its lines stack from the right
 
 	// With the focus: put back after the caret was placed, it stays.
-	sk.focus(ui, a)
-	sk.set_selection(ui, a, 0, 0)
-	sk.scroll_to(ui, a, {0, 200})
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 200})
-	sk.key_down(ui, .Right)
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
+	gler.focus(ui, a)
+	gler.set_selection(ui, a, 0, 0)
+	gler.scroll_to(ui, a, {0, 200})
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, a), [2]f32{0, 200})
+	gler.key_down(ui, .Right)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, a), [2]f32{0, 0})
 }
 
 // The app edits a field in place: one undo step each time, also while
@@ -482,53 +482,53 @@ scroll_to_moves_a_textareas_text :: proc(t: ^testing.T) {
 @(test)
 replace_text_is_an_undo_step :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	area, other: sk.Node
-	sk.mount(ui, sk.col(children = {sk.textarea("- [ ] çay al", ref = &area, max_length = 12), sk.input(ref = &other)}))
-	check :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, text: string, caret, anchor: int, loc := #caller_location) {
-		testing.expect_value(t, sk.get_text(ui, node), text, loc = loc)
-		a, c := sk.selection(ui, node)
+	defer gler.destroy(ui)
+	area, other: gler.Node
+	gler.mount(ui, gler.col(children = {gler.textarea("- [ ] çay al", ref = &area, max_length = 12), gler.input(ref = &other)}))
+	check :: proc(t: ^testing.T, ui: ^gler.UI, node: gler.Node, text: string, caret, anchor: int, loc := #caller_location) {
+		testing.expect_value(t, gler.get_text(ui, node), text, loc = loc)
+		a, c := gler.selection(ui, node)
 		testing.expect(t, c == caret && a == anchor, loc = loc)
 	}
-	sk.focus(ui, area)
-	sk.set_selection(ui, area, 6, 10) // "çay"
-	sk.focus(ui, other)
+	gler.focus(ui, area)
+	gler.set_selection(ui, area, 6, 10) // "çay"
+	gler.focus(ui, other)
 	clear_events(ui)
-	sk.replace_text(ui, area, 3, 4, "x") // a task ticked, the caret after it
+	gler.replace_text(ui, area, 3, 4, "x") // a task ticked, the caret after it
 	check(t, ui, area, "- [x] çay al", 10, 6)
-	sk.replace_text(ui, area, 0, 6, "") // before the selection
+	gler.replace_text(ui, area, 0, 6, "") // before the selection
 	check(t, ui, area, "çay al", 4, 0)
-	sk.replace_text(ui, area, 5, 99, "ver") // after it, clamped
+	gler.replace_text(ui, area, 5, 99, "ver") // after it, clamped
 	check(t, ui, area, "çay ver", 4, 0)
-	sk.replace_text(ui, area, 4, 0, "**çay**") // over it, past the max length; the offsets in any order
+	gler.replace_text(ui, area, 4, 0, "**çay**") // over it, past the max length; the offsets in any order
 	check(t, ui, area, "**çay** ver", 8, 8)
-	sk.replace_text(ui, area, 3, 4, "ç") // inside ç: moved back to its start, nothing to replace
-	sk.replace_text(ui, area, 0, 2, "**") // the same text: no step
+	gler.replace_text(ui, area, 3, 4, "ç") // inside ç: moved back to its start, nothing to replace
+	gler.replace_text(ui, area, 0, 2, "**") // the same text: no step
 	testing.expect_value(t, len(ui.events), 0)
 
-	sk.focus(ui, area)
-	sk.text_input(ui, "") // (no edit)
+	gler.focus(ui, area)
+	gler.text_input(ui, "") // (no edit)
 	texts := []string{"çay ver", "çay al", "- [x] çay al", "- [ ] çay al"}
 	for want in texts {
-		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-		testing.expect_value(t, sk.get_text(ui, area), want)
+		gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+		testing.expect_value(t, gler.get_text(ui, area), want)
 	}
 	check(t, ui, area, "- [ ] çay al", 10, 6)
 	#reverse for want in texts[:3] {
-		sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
-		testing.expect_value(t, sk.get_text(ui, area), want)
+		gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift})
+		testing.expect_value(t, gler.get_text(ui, area), want)
 	}
 
 	// Typing on is an edit of its own, and a placeholder comes and goes.
-	sk.set_text(ui, other, "a")
-	sk.focus(ui, other)
-	sk.text_input(ui, "b")
-	sk.replace_text(ui, other, 2, 2, "!")
-	sk.text_input(ui, "c")
+	gler.set_text(ui, other, "a")
+	gler.focus(ui, other)
+	gler.text_input(ui, "b")
+	gler.replace_text(ui, other, 2, 2, "!")
+	gler.text_input(ui, "c")
 	check(t, ui, other, "ab!c", 4, 4)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	check(t, ui, other, "ab!", 3, 3)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	check(t, ui, other, "ab", 2, 2)
 }
 
@@ -537,41 +537,41 @@ replace_text_is_an_undo_step :: proc(t: ^testing.T) {
 @(test)
 undo_history_is_capped :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	for k in 0 ..< 300 do testing.expect(t, sk.a11y_set_text(ui, field, strings.repeat("x", k + 1, context.temp_allocator)))
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	for k in 0 ..< 300 do testing.expect(t, gler.a11y_set_text(ui, field, strings.repeat("x", k + 1, context.temp_allocator)))
 	steps := len(ui.histories[0].undo)
 	testing.expectf(t, steps > 1 && steps <= 256, "%d undo steps", steps)
-	for _ in 0 ..< steps do sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	n := len(sk.get_text(ui, field))
+	for _ in 0 ..< steps do gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	n := len(gler.get_text(ui, field))
 	testing.expect_value(t, n, 300 - steps)
 
 	// Big texts: bounded by their size too.
 	big := strings.repeat("y", 1 << 20, context.temp_allocator)
-	area := sk.mount(ui, sk.textarea(id = "area"))
-	testing.expect(t, sk.focus(ui, area))
-	for k in 0 ..< 10 do testing.expect(t, sk.a11y_set_text(ui, area, strings.repeat("yz" if k % 2 == 0 else "ab", 1 << 19, context.temp_allocator)))
+	area := gler.mount(ui, gler.textarea(id = "area"))
+	testing.expect(t, gler.focus(ui, area))
+	for k in 0 ..< 10 do testing.expect(t, gler.a11y_set_text(ui, area, strings.repeat("yz" if k % 2 == 0 else "ab", 1 << 19, context.temp_allocator)))
 	big_steps := len(ui.histories[1].undo)
 	testing.expectf(t, big_steps >= 1 && big_steps <= 8, "%d undo steps of 1 MiB", big_steps)
 
 	// ...of all fields together: the last edited ones keep theirs, each
 	// at least one step while it is edited, and a removed field none.
-	areas: [12]sk.Node
+	areas: [12]gler.Node
 	for &a in areas {
-		a = sk.mount(ui, sk.textarea(big))
-		testing.expect(t, sk.focus(ui, a))
-		sk.text_input(ui, "!")
+		a = gler.mount(ui, gler.textarea(big))
+		testing.expect(t, gler.focus(ui, a))
+		gler.text_input(ui, "!")
 	}
 	held := 0
 	for h in ui.histories do held += h.bytes
 	testing.expectf(t, held <= 8 << 20, "%d bytes of undo steps", held)
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect(t, sk.get_text(ui, areas[11]) == big)
-	testing.expect(t, sk.focus(ui, areas[8]))
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-	testing.expect(t, sk.get_text(ui, areas[8]) == big)
-	for a in areas do sk.remove(ui, a)
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect(t, gler.get_text(ui, areas[11]) == big)
+	testing.expect(t, gler.focus(ui, areas[8]))
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect(t, gler.get_text(ui, areas[8]) == big)
+	for a in areas do gler.remove(ui, a)
 	testing.expect_value(t, len(ui.histories), 2)
 }
 
@@ -581,38 +581,38 @@ undo_history_is_capped :: proc(t: ^testing.T) {
 @(test)
 preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input("éé", id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	sk.set_selection(ui, field, 0, 0)
-	sk.set_preedit(ui, "añ", 2) // inside the ñ
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input("éé", id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	gler.set_selection(ui, field, 0, 0)
+	gler.set_preedit(ui, "añ", 2) // inside the ñ
 	testing.expect_value(t, ui.preedit_cursor, 1)
-	sk.set_preedit(ui, "añ", 99)
+	gler.set_preedit(ui, "añ", 99)
 	testing.expect_value(t, ui.preedit_cursor, 3)
 
 	// Wherever the click lands, the caret is on a boundary of the value.
-	sk.set_preedit(ui, "a")
-	sk.update(ui)
-	r := sk.rect(ui, field)
+	gler.set_preedit(ui, "a")
+	gler.update(ui)
+	r := gler.rect(ui, field)
 	for x := r.x; x < r.x + r.w; x += 1 {
-		sk.pointer_down(ui, {x, r.y + r.h / 2})
-		sk.pointer_up(ui, {x, r.y + r.h / 2})
-		_, caret := sk.selection(ui, field)
+		gler.pointer_down(ui, {x, r.y + r.h / 2})
+		gler.pointer_up(ui, {x, r.y + r.h / 2})
+		_, caret := gler.selection(ui, field)
 		testing.expectf(t, caret == 0 || caret == 2 || caret == 4, "caret %d at x=%v", caret, x)
 	}
 
 	// The app replacing the value, an undo or an edit ends it.
-	sk.set_preedit(ui, "ab")
-	sk.set_text(ui, field, "new")
+	gler.set_preedit(ui, "ab")
+	gler.set_text(ui, field, "new")
 	testing.expect_value(t, ui.preedit, "")
-	sk.text_input(ui, "!")
-	sk.set_preedit(ui, "ab")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	gler.text_input(ui, "!")
+	gler.set_preedit(ui, "ab")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.preedit, "")
-	sk.set_preedit(ui, "ab")
-	sk.key_down(ui, .Backspace)
+	gler.set_preedit(ui, "ab")
+	gler.key_down(ui, .Backspace)
 	testing.expect_value(t, ui.preedit, "")
-	testing.expect_value(t, sk.get_text(ui, field), "ne")
+	testing.expect_value(t, gler.get_text(ui, field), "ne")
 }
 
 // End on a textarea line that wrapped inside a word (no space to stop
@@ -620,16 +620,16 @@ preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 @(test)
 end_key_on_a_line_wrapped_inside_a_word :: proc(t: ^testing.T) {
 	ui := new_ui(`#area { width: 80px; overflow-wrap: anywhere }`)
-	defer sk.destroy(ui)
-	area := sk.mount(ui, sk.textarea("abcdefghijklmnopqrstuvwxyz abc", id = "area"))
-	testing.expect(t, sk.focus(ui, area))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	area := gler.mount(ui, gler.textarea("abcdefghijklmnopqrstuvwxyz abc", id = "area"))
+	testing.expect(t, gler.focus(ui, area))
+	gler.update(ui)
 	i := area.index
 	lines := ui.lines[ui.nodes[i].line_first:][:ui.nodes[i].line_count]
 	testing.expect(t, len(lines) > 2)
-	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .End)
-	_, caret := sk.selection(ui, area)
+	gler.key_down(ui, .Home, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .End)
+	_, caret := gler.selection(ui, area)
 	testing.expect_value(t, caret, int(lines[0].end))
 }
 
@@ -637,15 +637,15 @@ end_key_on_a_line_wrapped_inside_a_word :: proc(t: ^testing.T) {
 @(test)
 end_key_on_a_line_wrapped_at_a_space :: proc(t: ^testing.T) {
 	ui := new_ui(`#area { width: 80px }`)
-	defer sk.destroy(ui)
-	area := sk.mount(ui, sk.textarea("aaaa bbbb cccc dddd", id = "area"))
-	testing.expect(t, sk.focus(ui, area))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	area := gler.mount(ui, gler.textarea("aaaa bbbb cccc dddd", id = "area"))
+	testing.expect(t, gler.focus(ui, area))
+	gler.update(ui)
 	testing.expect(t, ui.nodes[area.index].line_count > 1)
-	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .End)
-	_, caret := sk.selection(ui, area)
-	testing.expect_value(t, sk.get_text(ui, area)[caret:caret + 1], " ")
+	gler.key_down(ui, .Home, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .End)
+	_, caret := gler.selection(ui, area)
+	testing.expect_value(t, gler.get_text(ui, area)[caret:caret + 1], " ")
 }
 
 // :hover and :active leave every node the pointer left, also when the node
@@ -657,27 +657,27 @@ hover_leaves_a_removed_subtree_and_its_ancestors :: proc(t: ^testing.T) {
 .box:hover { background: #ff0000 }
 #outer:hover { color: #ff0000 }
 `, {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "outer", children = {sk.col(id = "wrap", children = {sk.col(id = "a", class = "box")}), sk.col(id = "b", class = "box")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "outer", children = {gler.col(id = "wrap", children = {gler.col(id = "a", class = "box")}), gler.col(id = "b", class = "box")}))
+	gler.update(ui)
 	red :: [4]u8{255, 0, 0, 255}
-	ra := sk.rect(ui, sk.find(ui, "a"))
-	sk.pointer_move(ui, {ra.x + 5, ra.y + 5})
-	sk.pointer_down(ui, {ra.x + 5, ra.y + 5})
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).background, red)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "outer")).color, red)
-	sk.remove(ui, sk.find(ui, "wrap"))
-	sk.update(ui)
-	sk.pointer_up(ui, {250, 250})
-	sk.pointer_move(ui, {250, 250}) // over the window only
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, sk.find(ui, "outer")).color != red, "outer is no longer hovered")
-	rb := sk.rect(ui, sk.find(ui, "b"))
-	sk.pointer_move(ui, {rb.x + 5, rb.y + 5})
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "b")).background, red)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "outer")).color, red)
+	ra := gler.rect(ui, gler.find(ui, "a"))
+	gler.pointer_move(ui, {ra.x + 5, ra.y + 5})
+	gler.pointer_down(ui, {ra.x + 5, ra.y + 5})
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "a")).background, red)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "outer")).color, red)
+	gler.remove(ui, gler.find(ui, "wrap"))
+	gler.update(ui)
+	gler.pointer_up(ui, {250, 250})
+	gler.pointer_move(ui, {250, 250}) // over the window only
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, gler.find(ui, "outer")).color != red, "outer is no longer hovered")
+	rb := gler.rect(ui, gler.find(ui, "b"))
+	gler.pointer_move(ui, {rb.x + 5, rb.y + 5})
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "b")).background, red)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "outer")).color, red)
 }
 
 // Up, Down, Home and End in a textarea while an IME composition shows: the
@@ -689,8 +689,8 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 		value:   string,
 		caret:   int,
 		preedit: string,
-		key:     sk.Key,
-		mods:    sk.Mods,
+		key:     gler.Key,
+		mods:    gler.Mods,
 		lo, hi:  int, // where the caret may land
 	}
 	cases := []Case {
@@ -710,21 +710,21 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		ui := new_ui(`#area { width: 80px }`)
-		area := sk.mount(ui, sk.textarea(c.value, id = "area"))
-		testing.expect(t, sk.focus(ui, area))
-		sk.set_selection(ui, area, c.caret, c.caret)
-		sk.set_preedit(ui, c.preedit)
-		sk.update(ui)
-		sk.key_down(ui, c.key, c.mods)
-		canvas := sk.render(ui) // lays out and paints at the new caret
+		area := gler.mount(ui, gler.textarea(c.value, id = "area"))
+		testing.expect(t, gler.focus(ui, area))
+		gler.set_selection(ui, area, c.caret, c.caret)
+		gler.set_preedit(ui, c.preedit)
+		gler.update(ui)
+		gler.key_down(ui, c.key, c.mods)
+		canvas := gler.render(ui) // lays out and paints at the new caret
 		raster.destroy_canvas(&canvas)
-		anchor, caret := sk.selection(ui, area)
-		value := sk.get_text(ui, area)
+		anchor, caret := gler.selection(ui, area)
+		value := gler.get_text(ui, area)
 		testing.expectf(t, value == c.value, "%v: value %q", c, value)
 		testing.expectf(t, caret >= 0 && caret <= len(value) && (caret == len(value) || utf8.rune_start(value[caret])), "%v: caret %d", c, caret)
 		testing.expectf(t, anchor >= 0 && anchor <= len(value), "%v: anchor %d", c, anchor)
 		testing.expectf(t, caret >= c.lo && caret <= c.hi, "%v: caret %d", c, caret)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -733,65 +733,65 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 // field (or away and back, or the field went) types nothing.
 @(test)
 composition_commits_only_into_its_field :: proc(t: ^testing.T) {
-	setup :: proc() -> (^sk.UI, sk.Node, sk.Node) {
+	setup :: proc() -> (^gler.UI, gler.Node, gler.Node) {
 		ui := new_ui()
-		sk.mount(ui, sk.col(children = {sk.input(id = "a"), sk.input(id = "b")}))
-		a, b := sk.find(ui, "a"), sk.find(ui, "b")
-		testing.expect(nil, sk.focus(ui, a))
-		sk.begin_composition(ui)
-		sk.set_preedit(ui, "ka")
+		gler.mount(ui, gler.col(children = {gler.input(id = "a"), gler.input(id = "b")}))
+		a, b := gler.find(ui, "a"), gler.find(ui, "b")
+		testing.expect(nil, gler.focus(ui, a))
+		gler.begin_composition(ui)
+		gler.set_preedit(ui, "ka")
 		clear(&ui.events)
 		return ui, a, b
 	}
-	changes :: proc(ui: ^sk.UI) -> int {
+	changes :: proc(ui: ^gler.UI) -> int {
 		n := 0
-		for ev in sk.poll(ui) do if ev.kind == .Change do n += 1
+		for ev in gler.poll(ui) do if ev.kind == .Change do n += 1
 		clear(&ui.events)
 		return n
 	}
 	{
 		ui, a, _ := setup()
-		sk.commit_composition(ui, "か")
-		testing.expect_value(t, sk.get_text(ui, a), "か")
+		gler.commit_composition(ui, "か")
+		testing.expect_value(t, gler.get_text(ui, a), "か")
 		testing.expect_value(t, changes(ui), 1)
 		testing.expect_value(t, ui.preedit, "")
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	{
 		ui, a, b := setup()
-		sk.focus(ui, b) // a timer, say, moves focus without the IME knowing
-		sk.commit_composition(ui, "か")
-		testing.expect_value(t, sk.get_text(ui, a), "")
-		testing.expect_value(t, sk.get_text(ui, b), "")
+		gler.focus(ui, b) // a timer, say, moves focus without the IME knowing
+		gler.commit_composition(ui, "か")
+		testing.expect_value(t, gler.get_text(ui, a), "")
+		testing.expect_value(t, gler.get_text(ui, b), "")
 		testing.expect_value(t, changes(ui), 0)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	{
 		ui, a, b := setup()
-		sk.focus(ui, b)
-		sk.focus(ui, a) // back: a new focus, not the composition's
-		sk.commit_composition(ui, "か")
-		testing.expect_value(t, sk.get_text(ui, a), "")
+		gler.focus(ui, b)
+		gler.focus(ui, a) // back: a new focus, not the composition's
+		gler.commit_composition(ui, "か")
+		testing.expect_value(t, gler.get_text(ui, a), "")
 		testing.expect_value(t, changes(ui), 0)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	{
 		ui, a, b := setup()
-		sk.remove(ui, a)
-		sk.focus(ui, b)
-		sk.commit_composition(ui, "か")
-		testing.expect_value(t, sk.get_text(ui, b), "")
-		sk.destroy(ui)
+		gler.remove(ui, a)
+		gler.focus(ui, b)
+		gler.commit_composition(ui, "か")
+		testing.expect_value(t, gler.get_text(ui, b), "")
+		gler.destroy(ui)
 	}
 	{
 		// A commit without a composition begun (typing the IME passes on)
 		// goes to the focused field.
 		ui := new_ui()
-		a := sk.mount(ui, sk.input(id = "a"))
-		sk.focus(ui, a)
-		sk.commit_composition(ui, "x")
-		testing.expect_value(t, sk.get_text(ui, a), "x")
-		sk.destroy(ui)
+		a := gler.mount(ui, gler.input(id = "a"))
+		gler.focus(ui, a)
+		gler.commit_composition(ui, "x")
+		testing.expect_value(t, gler.get_text(ui, a), "x")
+		gler.destroy(ui)
 	}
 }
 
@@ -801,26 +801,26 @@ composition_commits_only_into_its_field :: proc(t: ^testing.T) {
 @(test)
 textarea_follows_the_caret_after_a_same_length_edit_or_reflow :: proc(t: ^testing.T) {
 	ui := new_ui(`#area { width: 200px; height: 20px; line-height: 20px; padding: 0; border: none } #area.narrow { width: 60px }`)
-	defer sk.destroy(ui)
-	area := sk.mount(ui, sk.textarea("abcdefg", id = "area"))
-	testing.expect(t, sk.focus(ui, area))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	area := gler.mount(ui, gler.textarea("abcdefg", id = "area"))
+	testing.expect(t, gler.focus(ui, area))
+	gler.update(ui)
 	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0)
-	sk.set_text(ui, area, "a\nb\nc\nd") // as long: the caret stays at byte 7
-	sk.update(ui)
+	gler.set_text(ui, area, "a\nb\nc\nd") // as long: the caret stays at byte 7
+	gler.update(ui)
 	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 60) // the fourth line shows
 
-	sk.set_text(ui, area, "one two three four five six")
-	sk.update(ui)
+	gler.set_text(ui, area, "one two three four five six")
+	gler.update(ui)
 	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0) // one line
-	sk.set_class(ui, area, "narrow", true)
-	sk.update(ui)
+	gler.set_class(ui, area, "narrow", true)
+	gler.update(ui)
 	testing.expectf(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y > 0, "after narrowing the caret's line does not show (scroll %v)", ui.exts[ui.nodes[area.index].ext].text_scroll.y)
 
 	// The wheel moves it away and it stays.
-	r := sk.rect(ui, area)
-	sk.pointer_wheel(ui, {r.x + 5, r.y + 5}, {0, -100})
-	sk.update(ui)
+	r := gler.rect(ui, area)
+	gler.pointer_wheel(ui, {r.x + 5, r.y + 5}, {0, -100})
+	gler.update(ui)
 	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0)
 }
 
@@ -829,22 +829,22 @@ textarea_follows_the_caret_after_a_same_length_edit_or_reflow :: proc(t: ^testin
 @(test)
 preedit_cursor_move_shows_the_caret :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	sk.set_preedit(ui, "abc", 3)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	gler.set_preedit(ui, "abc", 3)
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
-	sk.step_clock(ui, 600) // the off half of the blink
-	c = sk.render(ui)
+	gler.step_clock(ui, 600) // the off half of the blink
+	c = gler.render(ui)
 	raster.destroy_canvas(&c)
 	testing.expect(t, !ui.caret_on, "the caret blinks off")
-	sk.set_preedit(ui, "abc", 1)
-	c = sk.render(ui)
+	gler.set_preedit(ui, "abc", 1)
+	c = gler.render(ui)
 	raster.destroy_canvas(&c)
 	testing.expect(t, ui.caret_on, "the IME's cursor moved: the caret shows")
-	sk.step_clock(ui, 600)
-	c = sk.render(ui)
+	gler.step_clock(ui, 600)
+	c = gler.render(ui)
 	raster.destroy_canvas(&c)
 	testing.expect(t, !ui.caret_on, "and blinks on from there")
 }
@@ -855,33 +855,33 @@ preedit_cursor_move_shows_the_caret :: proc(t: ^testing.T) {
 vertical_moves_start_over_after_select_all_or_undo :: proc(t: ^testing.T) {
 	for how in ([]string{"select all", "undo", "redo"}) {
 		ui := new_ui(`#area { width: 300px; height: 100px }`)
-		area := sk.mount(ui, sk.textarea("a long first line of text\na long second line here\nab", id = "area"))
-		testing.expect(t, sk.focus(ui, area))
-		sk.update(ui)
-		end := len(sk.get_text(ui, area))
+		area := gler.mount(ui, gler.textarea("a long first line of text\na long second line here\nab", id = "area"))
+		testing.expect(t, gler.focus(ui, area))
+		gler.update(ui)
+		end := len(gler.get_text(ui, area))
 		if how != "select all" {
-			sk.set_selection(ui, area, end, end)
-			sk.text_input(ui, "c")
-			if how == "redo" do sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+			gler.set_selection(ui, area, end, end)
+			gler.text_input(ui, "c")
+			if how == "redo" do gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 		}
 		// From the first line's end, Down: the column is far right.
-		sk.set_selection(ui, area, 20, 20)
-		sk.key_down(ui, .Down)
+		gler.set_selection(ui, area, 20, 20)
+		gler.key_down(ui, .Down)
 		switch how {
-		case "select all": sk.key_down(ui, .A, {sk.PRIMARY_MOD}) // the caret at the end of "ab"
-		case "undo":       sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // back to the end of "ab"
-		case "redo":       sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift}) // after "abc"
+		case "select all": gler.key_down(ui, .A, {gler.PRIMARY_MOD}) // the caret at the end of "ab"
+		case "undo":       gler.key_down(ui, .Z, {gler.PRIMARY_MOD}) // back to the end of "ab"
+		case "redo":       gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift}) // after "abc"
 		}
-		value := sk.get_text(ui, area)
-		_, caret := sk.selection(ui, area)
+		value := gler.get_text(ui, area)
+		_, caret := gler.selection(ui, area)
 		testing.expectf(t, caret >= len(value) - 3, "%s: the caret is at %d of %d", how, caret, len(value))
-		sk.key_down(ui, .Up)
-		_, caret = sk.selection(ui, area)
+		gler.key_down(ui, .Up)
+		_, caret = gler.selection(ui, area)
 		// Up from the short line's end: near the second line's start, not at
 		// the column Down began with.
 		second := strings.index(value, "\n") + 1
 		testing.expectf(t, caret <= second + 4, "%s: Up went to %d (the second line starts at %d)", how, caret, second)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -892,19 +892,19 @@ vertical_moves_start_over_after_select_all_or_undo :: proc(t: ^testing.T) {
 tab_back_to_the_only_field_starts_a_new_edit :: proc(t: ^testing.T) {
 	for back in ([]bool{false, true}) {
 		ui := new_ui()
-		field := sk.mount(ui, sk.input(id = "f"))
-		sk.key_down(ui, .Tab)
-		f, _ := sk.focused(ui)
+		field := gler.mount(ui, gler.input(id = "f"))
+		gler.key_down(ui, .Tab)
+		f, _ := gler.focused(ui)
 		testing.expect_value(t, f, field)
-		sk.text_input(ui, "a")
-		sk.key_down(ui, .Tab, {.Shift} if back else {})
-		anchor, caret := sk.selection(ui, field)
+		gler.text_input(ui, "a")
+		gler.key_down(ui, .Tab, {.Shift} if back else {})
+		anchor, caret := gler.selection(ui, field)
 		testing.expectf(t, caret != anchor, "back %v: the text is not selected (%d, %d)", back, caret, anchor)
-		sk.text_input(ui, "b")
-		testing.expect_value(t, sk.get_text(ui, field), "b")
-		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
-		testing.expectf(t, sk.get_text(ui, field) == "a", "back %v: undo gave %q", back, sk.get_text(ui, field))
-		sk.destroy(ui)
+		gler.text_input(ui, "b")
+		testing.expect_value(t, gler.get_text(ui, field), "b")
+		gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+		testing.expectf(t, gler.get_text(ui, field) == "a", "back %v: undo gave %q", back, gler.get_text(ui, field))
+		gler.destroy(ui)
 	}
 }
 
@@ -913,17 +913,17 @@ tab_back_to_the_only_field_starts_a_new_edit :: proc(t: ^testing.T) {
 @(test)
 an_undisplayed_root_hits_nothing_inside :: proc(t: ^testing.T) {
 	ui := new_ui(`:root.off { display: none } #b { width: 100px; height: 40px }`)
-	defer sk.destroy(ui)
-	b := sk.mount(ui, sk.button("Go", Msg.Inc, id = "b"))
-	sk.update(ui)
-	r := sk.rect(ui, b)
-	sk.set_class(ui, sk.root(ui), "off", true)
-	sk.update(ui)
-	sk.pointer_move(ui, {r.x + 5, r.y + 5})
-	sk.update(ui)
-	hit, _ := sk.node_at(ui, {r.x + 5, r.y + 5})
-	testing.expect_value(t, hit, sk.root(ui))
-	testing.expect_value(t, sk.click(ui, b), sk.Click_Result.Hidden)
+	defer gler.destroy(ui)
+	b := gler.mount(ui, gler.button("Go", Msg.Inc, id = "b"))
+	gler.update(ui)
+	r := gler.rect(ui, b)
+	gler.set_class(ui, gler.root(ui), "off", true)
+	gler.update(ui)
+	gler.pointer_move(ui, {r.x + 5, r.y + 5})
+	gler.update(ui)
+	hit, _ := gler.node_at(ui, {r.x + 5, r.y + 5})
+	testing.expect_value(t, hit, gler.root(ui))
+	testing.expect_value(t, gler.click(ui, b), gler.Click_Result.Hidden)
 }
 
 // Word moves and double-click word selection keep combining marks with
@@ -931,26 +931,26 @@ an_undisplayed_root_hits_nothing_inside :: proc(t: ^testing.T) {
 @(test)
 word_moves_keep_combining_marks :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	text := "cafe\u0301 au lait"
-	field := sk.mount(ui, sk.input(text, id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	sk.set_selection(ui, field, 0, 0)
-	sk.key_down(ui, .Right, WORD)
-	_, caret := sk.selection(ui, field)
+	field := gler.mount(ui, gler.input(text, id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	gler.set_selection(ui, field, 0, 0)
+	gler.key_down(ui, .Right, WORD)
+	_, caret := gler.selection(ui, field)
 	testing.expect_value(t, caret, len("cafe\u0301"))
-	sk.set_selection(ui, field, len(text), len(text))
-	sk.key_down(ui, .Backspace, WORD)
-	sk.key_down(ui, .Backspace, WORD)
-	sk.key_down(ui, .Backspace, WORD)
-	testing.expect_value(t, sk.get_text(ui, field), "")
-	sk.set_text(ui, field, text)
-	sk.set_selection(ui, field, len(text), len(text))
-	sk.key_down(ui, .Left, WORD)
-	sk.key_down(ui, .Left, WORD)
-	sk.key_down(ui, .Left, WORD)
-	sk.key_down(ui, .Right, WORD)
-	_, caret = sk.selection(ui, field)
+	gler.set_selection(ui, field, len(text), len(text))
+	gler.key_down(ui, .Backspace, WORD)
+	gler.key_down(ui, .Backspace, WORD)
+	gler.key_down(ui, .Backspace, WORD)
+	testing.expect_value(t, gler.get_text(ui, field), "")
+	gler.set_text(ui, field, text)
+	gler.set_selection(ui, field, len(text), len(text))
+	gler.key_down(ui, .Left, WORD)
+	gler.key_down(ui, .Left, WORD)
+	gler.key_down(ui, .Left, WORD)
+	gler.key_down(ui, .Right, WORD)
+	_, caret = gler.selection(ui, field)
 	testing.expect_value(t, caret, len("cafe\u0301"))
 }
 
@@ -959,15 +959,15 @@ word_moves_keep_combining_marks :: proc(t: ^testing.T) {
 @(test)
 ime_area_follows_transforms :: proc(t: ^testing.T) {
 	ui := new_ui(`#f { width: 120px } #f.moved { transform: translate(100px, 60px) }`)
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input("abc", id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	sk.update(ui)
-	plain, active := sk.ime_area(ui)
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input("abc", id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	gler.update(ui)
+	plain, active := gler.ime_area(ui)
 	testing.expect(t, active)
-	sk.set_class(ui, field, "moved", true)
-	sk.update(ui)
-	moved, _ := sk.ime_area(ui)
+	gler.set_class(ui, field, "moved", true)
+	gler.update(ui)
+	moved, _ := gler.ime_area(ui)
 	testing.expectf(t, moved[0] == plain[0] + 100 && moved[1] == plain[1] + 60, "%v moved by the transform is %v", plain, moved)
 	testing.expect_value(t, moved[4], plain[4]) // the caret at the same place in it
 }
@@ -978,47 +978,47 @@ ime_area_follows_transforms :: proc(t: ^testing.T) {
 @(test)
 word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	family := "\U0001F468\u200D\U0001F469\u200D\U0001F467"
 	text := strings.concatenate({"hi ", family, " \U0001F1FA\U0001F1F8 yo"}, context.temp_allocator)
-	field := sk.mount(ui, sk.input(text, id = "f"))
-	testing.expect(t, sk.focus(ui, field))
-	sk.set_selection(ui, field, 2, 2)
-	sk.key_down(ui, .Right, WORD)
-	_, caret := sk.selection(ui, field)
+	field := gler.mount(ui, gler.input(text, id = "f"))
+	testing.expect(t, gler.focus(ui, field))
+	gler.set_selection(ui, field, 2, 2)
+	gler.key_down(ui, .Right, WORD)
+	_, caret := gler.selection(ui, field)
 	testing.expect_value(t, caret, len(text)) // past the family and the flag to the end of "yo"
-	sk.key_down(ui, .Left, WORD)
-	sk.key_down(ui, .Left, WORD)
-	_, caret = sk.selection(ui, field)
+	gler.key_down(ui, .Left, WORD)
+	gler.key_down(ui, .Left, WORD)
+	_, caret = gler.selection(ui, field)
 	testing.expect_value(t, caret, 0)
 
 	heart := "\u2764\uFE0Fab" // ❤️ then a word
-	sk.set_text(ui, field, heart)
-	sk.set_selection(ui, field, len(heart), len(heart))
-	sk.key_down(ui, .Left, WORD)
-	_, caret = sk.selection(ui, field)
+	gler.set_text(ui, field, heart)
+	gler.set_selection(ui, field, len(heart), len(heart))
+	gler.key_down(ui, .Left, WORD)
+	_, caret = gler.selection(ui, field)
 	testing.expect_value(t, caret, len("\u2764\uFE0F"))
-	sk.set_selection(ui, field, 0, 0)
-	sk.key_down(ui, .Right, WORD)
-	_, caret = sk.selection(ui, field)
+	gler.set_selection(ui, field, 0, 0)
+	gler.key_down(ui, .Right, WORD)
+	_, caret = gler.selection(ui, field)
 	testing.expect_value(t, caret, len(heart))
 
 	// A double click past the end after punctuation selects nothing; after
 	// a word right after the emoji, the word alone.
-	sk.set_text(ui, field, "\u2764\uFE0Fab!")
-	sk.update(ui)
-	r := sk.rect(ui, field)
-	double_click :: proc(ui: ^sk.UI, at: [2]f32) {
-		sk.pointer_down(ui, at, 2)
-		sk.pointer_up(ui, at)
+	gler.set_text(ui, field, "\u2764\uFE0Fab!")
+	gler.update(ui)
+	r := gler.rect(ui, field)
+	double_click :: proc(ui: ^gler.UI, at: [2]f32) {
+		gler.pointer_down(ui, at, 2)
+		gler.pointer_up(ui, at)
 	}
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
 	anchor: int
-	anchor, caret = sk.selection(ui, field)
+	anchor, caret = gler.selection(ui, field)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0Fab!"), len("\u2764\uFE0Fab!")})
-	sk.set_text(ui, field, heart)
-	sk.update(ui)
+	gler.set_text(ui, field, heart)
+	gler.update(ui)
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
-	anchor, caret = sk.selection(ui, field)
+	anchor, caret = gler.selection(ui, field)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0F"), len(heart)})
 }

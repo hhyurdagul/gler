@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // @font-face descriptors in font matching: unicode-range (a face used only
 // for its characters, the others falling through to the next family; faces
@@ -24,24 +24,24 @@ INTER_BOLD := #load("../assets/fonts/Inter-Bold.ttf")
 @(private = "file")
 temp_font :: proc(name: string, data: []byte) -> string {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-%s", tmp, os.get_pid(), name)
+	path := fmt.tprintf("%s/gler-%d-%s", tmp, os.get_pid(), name)
 	assert(os.write_entire_file(path, data) == nil)
 	return path
 }
 
 // A 400 × 300 UI with `css` added (it must have no errors).
 @(private = "file")
-face_ui :: proc(t: ^testing.T, css: string) -> ^sk.UI {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	sk.add_stylesheet(ui, "t.css", css)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+face_ui :: proc(t: ^testing.T, css: string) -> ^gler.UI {
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	gler.add_stylesheet(ui, "t.css", css)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	return ui
 }
 
 // The dark pixels (black text on white) in text node `id`'s box.
 @(private = "file")
-dark_in :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
-	r := sk.rect(ui, sk.find(ui, id))
+dark_in :: proc(ui: ^gler.UI, c: ^raster.Canvas, id: string) -> int {
+	r := gler.rect(ui, gler.find(ui, id))
 	dark := 0
 	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if raster.pixel(c, x, y).r < 128 do dark += 1
 	return dark
@@ -70,14 +70,14 @@ text {{ position: absolute; left: 20px; font-size: 40px; line-height: 50px; colo
 #split {{ top: 100px; font-family: Split, Whole }}
 #through {{ top: 150px; font-family: Limited, Whole }}
 `, a, a, a, b))
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\uE001", id = "limited"),
-		sk.text("\uE001", id = "whole"),
-		sk.text("\uE001\uE060", id = "split"),
-		sk.text("\uE001", id = "through"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\uE001", id = "limited"),
+		gler.text("\uE001", id = "whole"),
+		gler.text("\uE001\uE060", id = "split"),
+		gler.text("\uE001", id = "through"),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	SQUARE :: 20 * 28
 	testing.expect_value(t, dark_in(ui, &c, "whole"), SQUARE)
@@ -94,14 +94,14 @@ font_face_unicode_range_syntax :: proc(t: ^testing.T) {
 	defer os.remove(path)
 	for value in ([?]string{"U+0-7F", "u+0025-00ff", "U+4??", "U+10FFFF", "U+0-7F, U+100-17F,U+2000"}) {
 		ui := face_ui(t, fmt.tprintf("@font-face {{ font-family: F; src: url(%s); unicode-range: %s }}", path, value))
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	for value in ([?]string{"U+110000", "U+12-11", "U+1??????", "U+12?3", "0-7F", "U+", "U+0 - 7F", "U+0-7F,", "U+1234567", "U+0-7F foo"}) {
-		ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		sk.add_stylesheet(ui, "t.css", fmt.tprintf("@font-face {{ font-family: F; src: url(%s); unicode-range: %s }}", path, value))
-		errs := sk.style_errors(ui)
+		ui := gler.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		gler.add_stylesheet(ui, "t.css", fmt.tprintf("@font-face {{ font-family: F; src: url(%s); unicode-range: %s }}", path, value))
+		errs := gler.style_errors(ui)
 		testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, "unicode-range"), "unicode-range: %s gave %v", value, errs)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }
 
@@ -112,13 +112,13 @@ font_face_unicode_range_syntax :: proc(t: ^testing.T) {
 // faces are Inter Regular and Bold, which differ in width.
 @(test)
 font_face_matching_order :: proc(t: ^testing.T) {
-	ui := sk.create({size = {600, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "W", INTER_REGULAR, 300) == "")
-	testing.expect(t, sk.add_font(ui, "W", INTER_BOLD, 600) == "")
-	testing.expect(t, sk.add_font(ui, "S", INTER_BOLD, 400, false, 125) == "")
-	testing.expect(t, sk.add_font(ui, "S", INTER_REGULAR, 400, false, 75) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {600, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "W", INTER_REGULAR, 300) == "")
+	testing.expect(t, gler.add_font(ui, "W", INTER_BOLD, 600) == "")
+	testing.expect(t, gler.add_font(ui, "S", INTER_BOLD, 400, false, 125) == "")
+	testing.expect(t, gler.add_font(ui, "S", INTER_REGULAR, 400, false, 75) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-size: 30px }
 #regular { font-family: Inter }
@@ -128,18 +128,18 @@ text { font-size: 30px }
 #s100 { font-family: S; font-stretch: 100% }
 #s110 { font-family: S; font-stretch: 110% }
 `)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	TEXT :: "Matching weights"
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text(TEXT, id = "regular"),
-		sk.text(TEXT, id = "bold"),
-		sk.text(TEXT, id = "w500"),
-		sk.text(TEXT, id = "w550"),
-		sk.text(TEXT, id = "s100"),
-		sk.text(TEXT, id = "s110"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text(TEXT, id = "regular"),
+		gler.text(TEXT, id = "bold"),
+		gler.text(TEXT, id = "w500"),
+		gler.text(TEXT, id = "w550"),
+		gler.text(TEXT, id = "s100"),
+		gler.text(TEXT, id = "s110"),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	regular, bold := w(ui, "regular"), w(ui, "bold")
 	testing.expect(t, bold > regular + 10)
 	testing.expect_value(t, w(ui, "w500"), regular)
@@ -171,16 +171,16 @@ text {{ font-size: 30px }}
 #a900 {{ font-weight: 900 }}
 #bold {{ font-weight: 700 }}
 `, bold, regular, bold))
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "Matching weights"
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text(TEXT, id = "a400", class = "a"),
-		sk.text(TEXT, id = "a900", class = "a"),
-		sk.text(TEXT, id = "regular", class = "ref"),
-		sk.text(TEXT, id = "bold", class = "ref"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text(TEXT, id = "a400", class = "a"),
+		gler.text(TEXT, id = "a900", class = "a"),
+		gler.text(TEXT, id = "regular", class = "ref"),
+		gler.text(TEXT, id = "bold", class = "ref"),
 	}))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	testing.expect(t, w(ui, "bold") > w(ui, "regular") + 10)
 	testing.expect_value(t, w(ui, "a400"), w(ui, "bold"))
 	testing.expect_value(t, w(ui, "a900"), w(ui, "regular"))
@@ -209,7 +209,7 @@ font_face_oblique_ranges_match_by_angle :: proc(t: ^testing.T) {
 #root {{ align-items: start }}
 text {{ font-size: 30px }}
 `, regular, bold, regular, bold, regular, bold))
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "Matching angles"
 	Case :: struct {
 		family, style: string,
@@ -229,20 +229,20 @@ text {{ font-size: 30px }}
 		{"I", "italic", false},
 		{"I", "normal", true}, // oblique 0deg: positive angles before italic
 	}
-	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
 	sheet := strings.builder_make(context.temp_allocator)
 	for c, k in cases {
 		id := fmt.tprintf("c%d", k)
-		append(&kids, sk.text(TEXT, id = id))
+		append(&kids, gler.text(TEXT, id = id))
 		fmt.sbprintf(&sheet, "#%s {{ font-family: %s; font-style: %s }}\n", id, c.family, c.style)
 	}
-	append(&kids, sk.text(TEXT, id = "regular"), sk.text(TEXT, id = "bold"))
+	append(&kids, gler.text(TEXT, id = "regular"), gler.text(TEXT, id = "bold"))
 	strings.write_string(&sheet, "#regular { font-family: Inter } #bold { font-family: Inter; font-weight: 700 }")
-	sk.add_stylesheet(ui, "cases.css", strings.to_string(sheet))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = kids[:]))
-	sk.update(ui)
-	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	gler.add_stylesheet(ui, "cases.css", strings.to_string(sheet))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = kids[:]))
+	gler.update(ui)
+	w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 	regular_w, bold_w := w(ui, "regular"), w(ui, "bold")
 	testing.expectf(t, bold_w > regular_w + 5, "Inter: %v and %v px wide", regular_w, bold_w)
 	for c, k in cases {
@@ -258,8 +258,8 @@ text {{ font-size: 30px }}
 font_face_style_descriptor_errors :: proc(t: ^testing.T) {
 	path := temp_font("bad-style.ttf", INTER_REGULAR)
 	defer os.remove(path)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	for c in ([?]struct {
 		decl, error: string,
 	} {
@@ -271,7 +271,7 @@ font_face_style_descriptor_errors :: proc(t: ^testing.T) {
 		{"font-weight: auto 400", "invalid @font-face font-weight 'auto'"},
 		{"font-stretch: auto 50%", "@font-face font-stretch"},
 	}) {
-		errs := sk.add_stylesheet(ui, "bad.css", fmt.tprintf("@font-face {{ font-family: X; src: url(%s); %s }}", path, c.decl))
+		errs := gler.add_stylesheet(ui, "bad.css", fmt.tprintf("@font-face {{ font-family: X; src: url(%s); %s }}", path, c.decl))
 		testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, c.error), "%s: %v", c.decl, errs)
 	}
 }

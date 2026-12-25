@@ -4,7 +4,7 @@
  
      if(ParagraphDirection)
      {
-+      // Skald: the start of text stands in slot 1 as a character of the
++      // Gler: the start of text stands in slot 1 as a character of the
 +      // paragraph's direction, and the first flush of slot 1 is its own: at
 +      // offset -100 its break was dropped while LastDirection took its
 +      // direction, so text whose first resolved direction is the

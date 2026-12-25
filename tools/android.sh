@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds a Skald app for Android: tools/android.sh APP_DIR [options]
+# Builds a Gler app for Android: tools/android.sh APP_DIR [options]
 #
 #   --out FILE       the .apk (build/android/<name>.apk)
-#   --id ID          the application id (org.skald.<name>)
+#   --id ID          the application id (org.gler.<name>)
 #   --name NAME      what the launcher shows (<name>, the directory's)
 #   --icon PNG       the launcher's icon
 #   --abi LIST       arm64-v8a (phones and tablets), x86_64 (emulators), or both with a comma
@@ -17,8 +17,8 @@
 #
 # `nix develop .#android` has what it needs; without Nix (docs/ANDROID.md): a JDK,
 # zip, and in the environment ANDROID_HOME (the SDK, with build-tools, a platform
-# and the NDK), SKALD_ANDROID_SDL (SDL's Android package, unpacked) and
-# SKALD_ANDROID_WGPU (a directory with wgpu-android-<arch>-release/ in it).
+# and the NDK), GLER_ANDROID_SDL (SDL's Android package, unpacked) and
+# GLER_ANDROID_WGPU (a directory with wgpu-android-<arch>-release/ in it).
 set -euo pipefail
 
 usage() { sed -n '2,/^set /{s/^# \{0,1\}//;/^set /d;p;}' "$0"; exit "${1:-0}"; }
@@ -48,21 +48,21 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ -d "$app" ] || die "no such directory: $app"
-skald=$(cd "$(dirname "$0")/.." && pwd)
+gler=$(cd "$(dirname "$0")/.." && pwd)
 base=$(basename "$(cd "$app" && pwd)")
 name=${name:-$base}
 if [ -z "$id" ]; then
 	id=$(tr 'A-Z' 'a-z' <<<"$base" | tr -cd 'a-z0-9_')
 	[ -n "$id" ] || die "no id can be made of the name $base: say one with --id"
 	case $id in [a-z]*) ;; *) id=app$id ;; esac # (each part begins with a letter)
-	id=org.skald.$id
+	id=org.gler.$id
 fi
 work=${BUILD:-build}/android
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 out=${out:-$work/$base.apk}
 
-: "${ANDROID_HOME:?the Android SDK (nix develop .#android sets it)}" "${SKALD_ANDROID_SDL:?SDL's Android package, unpacked}" "${SKALD_ANDROID_WGPU:?wgpu-native's Android libraries}"
+: "${ANDROID_HOME:?the Android SDK (nix develop .#android sets it)}" "${GLER_ANDROID_SDL:?SDL's Android package, unpacked}" "${GLER_ANDROID_WGPU:?wgpu-native's Android libraries}"
 newest() { ls -d "$1"/* 2>/dev/null | sort -V | tail -1 || true; }
 tools=$(newest "$ANDROID_HOME/build-tools")
 platform=$(newest "$ANDROID_HOME/platforms")/android.jar
@@ -81,11 +81,11 @@ mkdir -p "$dir/classes" "$dir/dex"
 
 # An Odin root for one ABI, in $root: links into the real one, with the C
 # libraries its vendor packages link built by the NDK (from the sources there,
-# Skald's patches in them) and wgpu-native's own build. Kept until one of them
+# Gler's patches in them) and wgpu-native's own build. Kept until one of them
 # changes; made aside and renamed, by one script at a time.
 root_for() { # ABI ARCH
 	root=$work/odin-root-$1
-	local cc=$llvm/$2-linux-android$MIN-clang new=$root.new lock=$root.lock wgpu=$SKALD_ANDROID_WGPU/wgpu-android-$2-release/lib/libwgpu_native.a stamp d f
+	local cc=$llvm/$2-linux-android$MIN-clang new=$root.new lock=$root.lock wgpu=$GLER_ANDROID_WGPU/wgpu-android-$2-release/lib/libwgpu_native.a stamp d f
 	[ -f "$wgpu" ] || die "no $wgpu"
 	stamp=$(odin version; echo "$odin_root $ndk"; cksum "$wgpu" "$odin_root/vendor/kb_text_shape/src/kb_text_shape.h" "$odin_root/vendor/stb/src/stb_truetype.h" 2>/dev/null || true)
 	until mkdir "$lock" 2>/dev/null; do
@@ -119,9 +119,9 @@ library() { # CC SOURCE.c LIB.a
 }
 
 export ODIN_ANDROID_SDK=$ANDROID_HOME ODIN_ANDROID_NDK=$ndk ODIN_ANDROID_NDK_TOOLCHAIN=${llvm%/bin}
-flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
+flags=(-o:speed -define:GLER_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
-[ -z "${SKALD_WGPU_SPIRV:-}" ] || flags+=(-define:SKALD_WGPU_SPIRV=true) # (as the Makefile)
+[ -z "${GLER_WGPU_SPIRV:-}" ] || flags+=(-define:GLER_WGPU_SPIRV=true) # (as the Makefile)
 for abi in ${abis//,/ }; do
 	case $abi in
 	arm64-v8a) arch=aarch64 target=linux_arm64 ;;
@@ -129,9 +129,9 @@ for abi in ${abis//,/ }; do
 	*) die "unknown ABI $abi: arm64-v8a or x86_64" ;;
 	esac
 	# SDL in the app's own library (flake.nix), or beside it, as its package has it.
-	sdl=$SKALD_ANDROID_SDL/static/$abi
-	[ -f "$sdl/libSDL3.a" ] || sdl=$SKALD_ANDROID_SDL/prefab/modules/SDL3-shared/libs/android.$abi
-	[ -f "$sdl/libSDL3.a" ] || [ -f "$sdl/libSDL3.so" ] || die "no SDL for $abi in $SKALD_ANDROID_SDL"
+	sdl=$GLER_ANDROID_SDL/static/$abi
+	[ -f "$sdl/libSDL3.a" ] || sdl=$GLER_ANDROID_SDL/prefab/modules/SDL3-shared/libs/android.$abi
+	[ -f "$sdl/libSDL3.a" ] || [ -f "$sdl/libSDL3.so" ] || die "no SDL for $abi in $GLER_ANDROID_SDL"
 	lib=$dir/apk/lib/$abi
 	mkdir -p "$lib"
 	root_for "$abi" "$arch"
@@ -153,7 +153,7 @@ if [ -z "$manifest" ]; then
   <uses-sdk android:minSdkVersion="$MIN" android:targetSdkVersion="36"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:label="$(xml "$name")"${icon:+ android:icon=\"@mipmap/icon\"} android:extractNativeLibs="false"${debug:+ android:debuggable=\"true\"} android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:enableOnBackInvokedCallback="false">
-    <activity android:name="org.skald.SkaldActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:windowSoftInputMode="adjustResize" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|touchscreen|colorMode|mcc|mnc">
+    <activity android:name="org.gler.GlerActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:windowSoftInputMode="adjustResize" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|touchscreen|colorMode|mcc|mnc">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -172,8 +172,8 @@ if [ -n "$icon" ]; then
 fi
 "$tools/aapt2" link --manifest "$manifest" -I "$platform" -o "$dir/app.apk" "${resources[@]+"${resources[@]}"}"
 
-javac -Xlint:-options --release 11 -cp "$platform:$SKALD_ANDROID_SDL/classes.jar" -d "$dir/classes" "$skald"/android/*.java
-find "$dir/classes" -name '*.class' -print0 | xargs -0 "$tools/d8" --release --min-api $MIN --lib "$platform" --output "$dir/dex" "$SKALD_ANDROID_SDL/classes.jar"
+javac -Xlint:-options --release 11 -cp "$platform:$GLER_ANDROID_SDL/classes.jar" -d "$dir/classes" "$gler"/android/*.java
+find "$dir/classes" -name '*.class' -print0 | xargs -0 "$tools/d8" --release --min-api $MIN --lib "$platform" --output "$dir/dex" "$GLER_ANDROID_SDL/classes.jar"
 (cd "$dir/dex" && zip -q "$dir/app.apk" classes.dex)
 # (Libraries stay uncompressed and page-aligned: the system maps them from the package.)
 (cd "$dir/apk" && zip -q -0 -r "$dir/app.apk" lib)
@@ -196,5 +196,5 @@ echo "$out ($(($(wc -c <"$out") / 1024)) KiB)"
 if [ -n "$install" ]; then
 	adb=$ANDROID_HOME/platform-tools/adb
 	"$adb" install -r "$out"
-	"$adb" shell am start -n "$id/org.skald.SkaldActivity"
+	"$adb" shell am start -n "$id/org.gler.GlerActivity"
 fi

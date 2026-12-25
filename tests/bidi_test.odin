@@ -1,8 +1,8 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Bidi (UAX #9): a right-to-left run shows reversed, so in left-to-right
 // text ending with one the rightmost caret is the run's start (not the
@@ -15,18 +15,18 @@ bidi_carets_follow_visual_order :: proc(t: ^testing.T) {
 #ltr { width: 300px; font-size: 20px }
 #rtl { width: 300px; font-size: 20px; direction: rtl }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.input("abc \u05D0\u05D1\u05D2", id = "ltr"),
-		sk.input("\u05D0\u05D1\u05D2 abc", id = "rtl"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.input("abc \u05D0\u05D1\u05D2", id = "ltr"),
+		gler.input("\u05D0\u05D1\u05D2 abc", id = "rtl"),
 	}))
-	sk.update(ui)
-	click :: proc(ui: ^sk.UI, id: string, x: f32) -> int {
-		n := sk.find(ui, id)
-		r := sk.rect(ui, n)
-		sk.pointer_down(ui, {r.x + x, r.y + r.h / 2})
-		sk.pointer_up(ui, {r.x + x, r.y + r.h / 2})
-		_, caret := sk.selection(ui, n)
+	gler.update(ui)
+	click :: proc(ui: ^gler.UI, id: string, x: f32) -> int {
+		n := gler.find(ui, id)
+		r := gler.rect(ui, n)
+		gler.pointer_down(ui, {r.x + x, r.y + r.h / 2})
+		gler.pointer_up(ui, {r.x + x, r.y + r.h / 2})
+		_, caret := gler.selection(ui, n)
 		return caret
 	}
 	// "abc " then the Hebrew reversed: right of everything is its start (byte 4).
@@ -46,19 +46,19 @@ direction_rtl_mirrors_layout :: proc(t: ^testing.T) {
 .b { width: 70px; height: 10px }
 #txt { width: 300px; font-size: 20px; color: #000000; direction: rtl }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.row(id = "row", children = {sk.col(id = "a", class = "a"), sk.col(id = "b", class = "b")}),
-		sk.text("Hello", id = "txt"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.row(id = "row", children = {gler.col(id = "a", class = "a"), gler.col(id = "b", class = "b")}),
+		gler.text("Hello", id = "txt"),
 	}))
-	sk.update(ui)
-	row := sk.rect(ui, sk.find(ui, "row"))
-	a, b := sk.rect(ui, sk.find(ui, "a")), sk.rect(ui, sk.find(ui, "b"))
+	gler.update(ui)
+	row := gler.rect(ui, gler.find(ui, "row"))
+	a, b := gler.rect(ui, gler.find(ui, "a")), gler.rect(ui, gler.find(ui, "b"))
 	testing.expect_value(t, a.x + a.w, row.x + row.w) // the first item at the right
 	testing.expect_value(t, b.x + b.w, a.x - 10)
 	// The text sits at the right end of its box.
-	txt := sk.rect(ui, sk.find(ui, "txt"))
-	c := sk.render(ui)
+	txt := gler.rect(ui, gler.find(ui, "txt"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	ink :: proc(c: ^raster.Canvas, x0, x1, y0, y1: int) -> bool {
 		for y in y0 ..< y1 do for x in x0 ..< x1 do if raster.pixel(c, x, y).r < 128 do return true
@@ -76,14 +76,14 @@ direction_rtl_mirrors_layout :: proc(t: ^testing.T) {
 @(test)
 bidi_trailing_rlm_keeps_its_level :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #a { width: 300px; font-size: 20px }`, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0!\u200F", id = "a")}))
-	sk.update(ui)
-	n := sk.find(ui, "a")
-	r := sk.rect(ui, n)
-	sk.pointer_down(ui, {r.x + 2, r.y + r.h / 2})
-	sk.pointer_up(ui, {r.x + 2, r.y + r.h / 2})
-	_, caret := sk.selection(ui, n)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input("\u05D0!\u200F", id = "a")}))
+	gler.update(ui)
+	n := gler.find(ui, "a")
+	r := gler.rect(ui, n)
+	gler.pointer_down(ui, {r.x + 2, r.y + r.h / 2})
+	gler.pointer_up(ui, {r.x + 2, r.y + r.h / 2})
+	_, caret := gler.selection(ui, n)
 	testing.expect_value(t, caret, len("\u05D0!\u200F"))
 }
 
@@ -100,19 +100,19 @@ bidi_arrows_move_visually :: proc(t: ^testing.T) {
 #ltr, #rtl { width: 300px; font-size: 20px }
 #rtl { direction: rtl }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.input("abc \u05D0\u05D1\u05D2", id = "ltr"), // shows "abc גבא": the Hebrew from byte 4 at the right end
-		sk.input("\u05D0\u05D1\u05D2 abc", id = "rtl"), // shows "abc גבא": the paragraph starts at the right
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.input("abc \u05D0\u05D1\u05D2", id = "ltr"), // shows "abc גבא": the Hebrew from byte 4 at the right end
+		gler.input("\u05D0\u05D1\u05D2 abc", id = "rtl"), // shows "abc גבא": the paragraph starts at the right
 	}))
-	sk.update(ui)
-	presses :: proc(t: ^testing.T, ui: ^sk.UI, id: string, from: int, key: sk.Key, want: []int, mods := sk.Mods{}) {
-		n := sk.find(ui, id)
-		testing.expect(t, sk.focus(ui, n))
-		sk.set_selection(ui, n, from, from)
+	gler.update(ui)
+	presses :: proc(t: ^testing.T, ui: ^gler.UI, id: string, from: int, key: gler.Key, want: []int, mods := gler.Mods{}) {
+		n := gler.find(ui, id)
+		testing.expect(t, gler.focus(ui, n))
+		gler.set_selection(ui, n, from, from)
 		for w, k in want {
-			sk.key_down(ui, key, mods)
-			anchor, caret := sk.selection(ui, n)
+			gler.key_down(ui, key, mods)
+			anchor, caret := gler.selection(ui, n)
 			testing.expectf(t, caret == w, "%s: press %d of %v from %d: caret %d, want %d", id, k + 1, key, from, caret, w)
 			testing.expect_value(t, anchor, from if .Shift in mods else caret)
 		}
@@ -127,18 +127,18 @@ bidi_arrows_move_visually :: proc(t: ^testing.T) {
 	presses(t, ui, "rtl", 0, .Left, {2, 4, 6, 10, 9, 8, 7, 7})
 	presses(t, ui, "rtl", 7, .Right, {8, 9, 10, 6, 4, 2, 0})
 
-	rtl := sk.find(ui, "rtl")
-	sk.set_selection(ui, rtl, 0, 6) // the Hebrew word: its start at the right
-	sk.key_down(ui, .Left)
-	anchor, caret := sk.selection(ui, rtl)
+	rtl := gler.find(ui, "rtl")
+	gler.set_selection(ui, rtl, 0, 6) // the Hebrew word: its start at the right
+	gler.key_down(ui, .Left)
+	anchor, caret := gler.selection(ui, rtl)
 	testing.expect_value(t, caret, 6)
 	testing.expect_value(t, anchor, 6)
-	sk.set_selection(ui, rtl, 0, 6)
-	sk.key_down(ui, .Right)
-	_, caret = sk.selection(ui, rtl)
+	gler.set_selection(ui, rtl, 0, 6)
+	gler.key_down(ui, .Right)
+	_, caret = gler.selection(ui, rtl)
 	testing.expect_value(t, caret, 0)
 
-	word := sk.Mods{.Alt} when ODIN_OS == .Darwin else sk.Mods{.Ctrl}
+	word := gler.Mods{.Alt} when ODIN_OS == .Darwin else gler.Mods{.Ctrl}
 	presses(t, ui, "rtl", 0, .Left, {6, 7, 7}, word)
 	presses(t, ui, "rtl", 7, .Right, {10, 0, 0}, word)
 }
@@ -148,21 +148,21 @@ bidi_arrows_move_visually :: proc(t: ^testing.T) {
 @(test)
 bidi_arrows_cross_textarea_lines :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #ta { width: 300px; height: 120px; font-size: 20px; direction: rtl }`, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.textarea("\u05D0\u05D1\n\u05D2\u05D3", id = "ta")}))
-	ta := sk.find(ui, "ta")
-	testing.expect(t, sk.focus(ui, ta))
-	sk.set_selection(ui, ta, 2, 2)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.textarea("\u05D0\u05D1\n\u05D2\u05D3", id = "ta")}))
+	ta := gler.find(ui, "ta")
+	testing.expect(t, gler.focus(ui, ta))
+	gler.set_selection(ui, ta, 2, 2)
 	want_left := []int{4, 5, 7, 9, 9}
 	for w in want_left {
-		sk.key_down(ui, .Left)
-		_, caret := sk.selection(ui, ta)
+		gler.key_down(ui, .Left)
+		_, caret := gler.selection(ui, ta)
 		testing.expect_value(t, caret, w)
 	}
 	want_right := []int{7, 5, 4, 2, 0, 0}
 	for w in want_right {
-		sk.key_down(ui, .Right)
-		_, caret := sk.selection(ui, ta)
+		gler.key_down(ui, .Right)
+		_, caret := gler.selection(ui, ta)
 		testing.expect_value(t, caret, w)
 	}
 }
@@ -170,12 +170,12 @@ bidi_arrows_cross_textarea_lines :: proc(t: ^testing.T) {
 // The caret's window x at byte `at` of input `id`'s text, as the IME is
 // told it.
 @(private = "file")
-caret_x :: proc(ui: ^sk.UI, id: string, at: int) -> int {
-	n := sk.find(ui, id)
-	sk.focus(ui, n)
-	sk.set_selection(ui, n, at, at)
-	sk.update(ui)
-	area, _ := sk.ime_area(ui)
+caret_x :: proc(ui: ^gler.UI, id: string, at: int) -> int {
+	n := gler.find(ui, id)
+	gler.focus(ui, n)
+	gler.set_selection(ui, n, at, at)
+	gler.update(ui)
+	area, _ := gler.ime_area(ui)
 	return int(area[0] + area[4])
 }
 
@@ -200,16 +200,16 @@ bidi_numbers_and_neutrals_resolve_by_uax9 :: proc(t: ^testing.T) {
 .f { width: 300px; font-size: 20px }
 .rtl { direction: rtl }
 `, {400, 400})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.input("\u05D0 12", id = "trailing", class = "f"), // shows "12 א"
-		sk.input("\u05D0 12 34 \u05D1", id = "two", class = "f rtl"), // "ב 34 12 א"
-		sk.input("\u05D0 $12 \u05D1", id = "currency", class = "f rtl"), // "ב $12 א"
-		sk.input("\u05D0 12, 34 \u05D1", id = "comma", class = "f rtl"), // "ב 34 ,12 א"
-		sk.input("a (b) \u05D2", id = "brackets", class = "f rtl"), // "ג a (b)"
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.input("\u05D0 12", id = "trailing", class = "f"), // shows "12 א"
+		gler.input("\u05D0 12 34 \u05D1", id = "two", class = "f rtl"), // "ב 34 12 א"
+		gler.input("\u05D0 $12 \u05D1", id = "currency", class = "f rtl"), // "ב $12 א"
+		gler.input("\u05D0 12, 34 \u05D1", id = "comma", class = "f rtl"), // "ב 34 ,12 א"
+		gler.input("a (b) \u05D2", id = "brackets", class = "f rtl"), // "ג a (b)"
 	}))
-	sk.update(ui)
-	x :: proc(ui: ^sk.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
+	gler.update(ui)
+	x :: proc(ui: ^gler.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
 	// "א 12" in a left-to-right paragraph: the number starts the line, the
 	// letter's start (the paragraph's) is its right end.
 	testing.expectf(t, x(ui, "trailing", 3) < x(ui, "trailing", 4) && x(ui, "trailing", 4) < x(ui, "trailing", 2), "12 left of the letter: %d %d %d", x(ui, "trailing", 3), x(ui, "trailing", 4), x(ui, "trailing", 2))
@@ -237,17 +237,17 @@ bidi_number_glyphs_follow_their_carets :: proc(t: ^testing.T) {
 #root { align-items: start; background: #ffffff }
 #n { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0 }
 `, {400, 200})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0 12 \u05D1", id = "n")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input("\u05D0 12 \u05D1", id = "n")}))
+	gler.update(ui)
 	// Right to left, byte 2's caret is the right side of the space after
 	// (right of) the number.
 	one, two, end := caret_x(ui, "n", 3), caret_x(ui, "n", 4), caret_x(ui, "n", 2)
-	sk.blur(ui)
-	c := sk.render(ui)
+	gler.blur(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	testing.expectf(t, one < two && two < end, "carets of 12: %d %d %d", one, two, end)
-	r := sk.rect(ui, sk.find(ui, "n"))
+	r := gler.rect(ui, gler.find(ui, "n"))
 	bottom := -1
 	for y in int(r.y) ..< int(r.y + r.h) do if dark_in(&c, one, end, y, y + 1) > 0 do bottom = y
 	testing.expectf(t, bottom >= 0 && dark_in(&c, two, end, bottom, bottom + 1) > 2 * dark_in(&c, one, two, bottom, bottom + 1), "the 2 right of the 1: bottom row %d", bottom)
@@ -325,23 +325,23 @@ mark_font :: proc() -> []byte {
 // left of it.
 @(test)
 bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Mk", mark_font()) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Mk", mark_font()) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 #m { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Mk, Inter }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0 ==\u0301 \u05D1", id = "m")})) // א 0..2, space 2, "=" 3, "=" 4 and its acute 5..7, space 7, ב 8..10
-	sk.update(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input("\u05D0 ==\u0301 \u05D1", id = "m")})) // א 0..2, space 2, "=" 3, "=" 4 and its acute 5..7, space 7, ב 8..10
+	gler.update(ui)
 	space_left, marked_left, between, plain_right := caret_x(ui, "m", 8), caret_x(ui, "m", 7), caret_x(ui, "m", 4), caret_x(ui, "m", 3)
-	sk.blur(ui)
-	c := sk.render(ui)
+	gler.blur(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "m"))
+	r := gler.rect(ui, gler.find(ui, "m"))
 	testing.expectf(t, space_left < marked_left && between - marked_left == 24 && plain_right - between == 24, "ב, space, =́, = from the left: %d %d %d %d", space_left, marked_left, between, plain_right)
 	testing.expectf(t, dark_in(&c, space_left + 1, marked_left - 1, int(r.y), int(r.y + r.h)) == 0, "no ink over the space at %d..%d", space_left, marked_left)
-	rows :: proc(c: ^raster.Canvas, x0, x1: int, r: sk.Rect) -> int {
+	rows :: proc(c: ^raster.Canvas, x0, x1: int, r: gler.Rect) -> int {
 		top, bottom := -1, -1
 		for y in int(r.y) ..< int(r.y + r.h) do if dark_in(c, x0, x1, y, y + 1) > 0 {
 			if top < 0 do top = y
@@ -398,21 +398,21 @@ bracket_font :: proc() -> []byte {
 // toward the ב on its left.
 @(test)
 bidi_neutral_piece_mirrors_right_to_left :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Br", bracket_font()) == "")
-	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Br", bracket_font()) == "")
+	testing.expect(t, gler.add_font(ui, "Sq", hebrew_square_font(false)) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 #b { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Sq, Br }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0(\u05D1", id = "b")})) // א 0..2, "(" 2, ב 3..5
-	sk.update(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input("\u05D0(\u05D1", id = "b")})) // א 0..2, "(" 2, ב 3..5
+	gler.update(ui)
 	left, right := caret_x(ui, "b", 3), caret_x(ui, "b", 2)
-	sk.blur(ui)
-	c := sk.render(ui)
+	gler.blur(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "b"))
+	r := gler.rect(ui, gler.find(ui, "b"))
 	testing.expectf(t, right - left == 24, "the bracket's cell: %d..%d", left, right)
 	testing.expectf(t, dark_in(&c, left, left + 12, int(r.y), int(r.y + r.h)) == 0, "no ink in the left half of %d..%d", left, right)
 	testing.expectf(t, dark_in(&c, left + 12, right, int(r.y), int(r.y + r.h)) > 0, "the mirrored bar in the right half of %d..%d", left, right)
@@ -461,20 +461,20 @@ hebrew_square_font :: proc(ligature: bool) -> []byte {
 // right-aligned: as two squares, [10][ב][10][א]; as one ligature, [20][אב].
 @(test)
 bidi_rtl_letter_spacing_on_the_left :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)) == "")
-	testing.expect(t, sk.add_font(ui, "Lig", hebrew_square_font(true)) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Sq", hebrew_square_font(false)) == "")
+	testing.expect(t, gler.add_font(ui, "Lig", hebrew_square_font(true)) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 .t { width: 300px; font-size: 40px; color: #000000; direction: rtl; letter-spacing: 10px }
 #s { font-family: Sq }
 #l { font-family: Lig }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\u05D0\u05D1", id = "s", class = "t"), sk.text("\u05D0\u05D1", id = "l", class = "t")}))
-	c := sk.render(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\u05D0\u05D1", id = "s", class = "t"), gler.text("\u05D0\u05D1", id = "l", class = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	ink :: proc(c: ^raster.Canvas, r: sk.Rect) -> (x0, x1: int) {
+	ink :: proc(c: ^raster.Canvas, r: gler.Rect) -> (x0, x1: int) {
 		x0, x1 = -1, -1
 		for x in int(r.x) ..< int(r.x + r.w) do if dark_in(c, x, x + 1, int(r.y), int(r.y + r.h)) > 0 {
 			if x0 < 0 do x0 = x
@@ -482,7 +482,7 @@ bidi_rtl_letter_spacing_on_the_left :: proc(t: ^testing.T) {
 		}
 		return
 	}
-	s, l := sk.rect(ui, sk.find(ui, "s")), sk.rect(ui, sk.find(ui, "l"))
+	s, l := gler.rect(ui, gler.find(ui, "s")), gler.rect(ui, gler.find(ui, "l"))
 	// The squares' ink is 2..22 px of their 24.
 	sx0, sx1 := ink(&c, s)
 	right := int(s.x + s.w)
@@ -504,15 +504,15 @@ bidi_explicit_overrides_and_isolates :: proc(t: ^testing.T) {
 input { width: 300px; font-size: 20px }
 #rtl { direction: rtl }
 `, {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	// a b RLO c d PDF e f: bytes a0 b1 RLO2-4 c5 d6 PDF7-9 e10 f11.
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.input("ab\u202Ecd\u202Cef", id = "rlo"),
-		sk.input("ab\u2067cd\u2069ef", id = "rli"),
-		sk.input("\u05D0 \u2066ab 12\u2069", id = "rtl"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.input("ab\u202Ecd\u202Cef", id = "rlo"),
+		gler.input("ab\u2067cd\u2069ef", id = "rli"),
+		gler.input("\u05D0 \u2066ab 12\u2069", id = "rtl"),
 	}))
-	sk.update(ui)
-	x :: proc(ui: ^sk.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
+	gler.update(ui)
+	x :: proc(ui: ^gler.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
 	// Overridden: c shows right of d; a, b, e, f in order around them.
 	testing.expectf(t, x(ui, "rlo", 6) < x(ui, "rlo", 5), "c then d right to left: %d %d", x(ui, "rlo", 5), x(ui, "rlo", 6))
 	testing.expectf(t, x(ui, "rlo", 0) < x(ui, "rlo", 1) && x(ui, "rlo", 10) < x(ui, "rlo", 11), "a b and e f left to right")

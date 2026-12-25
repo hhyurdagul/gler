@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(test)
 transform_moves_paint_and_hits_not_layout :: proc(t: ^testing.T) {
@@ -13,17 +13,17 @@ transform_moves_paint_and_hits_not_layout :: proc(t: ^testing.T) {
 #root { padding: 50px; align-items: flex-start }
 #bar { width: 100px; height: 20px; background: #ff0000; transform: rotate(90deg) }
 `, {300, 300})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	bar := sk.add(ui, root, sk.col(id = "bar"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, bar), sk.Rect{50, 50, 100, 20}) // layout ignores transforms
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	bar := gler.add(ui, root, gler.col(id = "bar"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, bar), gler.Rect{50, 50, 100, 20}) // layout ignores transforms
 	// Turned about its center (100, 60): now 20 wide and 100 tall.
-	hit, _ := sk.node_at(ui, {100, 100})
+	hit, _ := gler.node_at(ui, {100, 100})
 	testing.expect_value(t, hit, bar)
-	miss, _ := sk.node_at(ui, {140, 60})
+	miss, _ := gler.node_at(ui, {140, 60})
 	testing.expect(t, miss != bar)
-	canvas := sk.render(ui)
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	testing.expect_value(t, raster.pixel(&canvas, 100, 100), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&canvas, 140, 60), [4]u8{255, 255, 255, 255})
@@ -37,19 +37,19 @@ rounded_clip_cuts_paint_and_hits :: proc(t: ^testing.T) {
 #clip { width: 100px; height: 100px; overflow: hidden; border-radius: 50px }
 #fill { width: 100px; height: 100px; flex-shrink: 0; background: #0000ff }
 `, {200, 200})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	clip := sk.add(ui, root, sk.col(id = "clip"))
-	fill := sk.add(ui, clip, sk.col(id = "fill"))
-	sk.update(ui)
-	canvas := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	clip := gler.add(ui, root, gler.col(id = "clip"))
+	fill := gler.add(ui, clip, gler.col(id = "fill"))
+	gler.update(ui)
+	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	// The corner is outside the circle: neither painted nor hit.
 	testing.expect_value(t, raster.pixel(&canvas, 24, 24), [4]u8{255, 255, 255, 255})
-	corner, _ := sk.node_at(ui, {24, 24})
+	corner, _ := gler.node_at(ui, {24, 24})
 	testing.expect_value(t, corner, clip)
 	testing.expect_value(t, raster.pixel(&canvas, 70, 70), [4]u8{0, 0, 255, 255})
-	center, _ := sk.node_at(ui, {70, 70})
+	center, _ := gler.node_at(ui, {70, 70})
 	testing.expect_value(t, center, fill)
 }
 
@@ -60,44 +60,44 @@ transform_transitions_interpolate :: proc(t: ^testing.T) {
 #b.spin { transform: rotate(90deg) }
 #b.grow { transform: scale(2) }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	b := sk.add(ui, root, sk.col(id = "b"))
-	sk.update(ui)
-	op :: proc(ui: ^sk.UI, b: sk.Node) -> sk.Transform_Op {
-		return sk.computed_records(ui, b).transform.list.ops[0]
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	b := gler.add(ui, root, gler.col(id = "b"))
+	gler.update(ui)
+	op :: proc(ui: ^gler.UI, b: gler.Node) -> gler.Transform_Op {
+		return gler.computed_records(ui, b).transform.list.ops[0]
 	}
 	// none → rotate(90deg): none counts as rotate(0), function by function.
-	sk.set_class(ui, b, "spin", true)
-	sk.update(ui)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
-	testing.expect_value(t, op(ui, b).kind, sk.Transform_Kind.Rotate)
+	gler.set_class(ui, b, "spin", true)
+	gler.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	testing.expect_value(t, op(ui, b).kind, gler.Transform_Kind.Rotate)
 	testing.expect_value(t, op(ui, b).v[0], 45)
-	sk.settle_clock(ui)
-	sk.update(ui)
+	gler.settle_clock(ui)
+	gler.update(ui)
 	testing.expect_value(t, op(ui, b).v[0], 90)
 
 	// rotate(90deg) → scale(2): unlike lists go through decomposed matrices
 	// (the rotation unwinds as the scale grows), and keep running.
-	sk.set_class(ui, b, "spin", false)
-	sk.set_class(ui, b, "grow", true)
-	sk.update(ui)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
+	gler.set_class(ui, b, "spin", false)
+	gler.set_class(ui, b, "grow", true)
+	gler.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
 	near :: proc(a, b: f32) -> bool {return abs(a - b) < 1e-3}
 	m := op(ui, b)
 	c45 := f32(1.5 * math.cos(math.PI / 4))
 	testing.expectf(t, m.kind == .Matrix && near(m.v[0], c45) && near(m.v[1], c45) && near(m.v[2], -c45) && near(m.v[3], c45), "halfway: %v", m)
-	sk.step_clock(ui, 25)
-	sk.update(ui)
+	gler.step_clock(ui, 25)
+	gler.update(ui)
 	m = op(ui, b)
 	a := f32(22.5 * math.PI / 180)
 	testing.expectf(t, near(m.v[0], 1.75 * math.cos(a)) && near(m.v[1], 1.75 * math.sin(a)), "three quarters: %v", m)
-	sk.settle_clock(ui)
-	sk.update(ui)
-	testing.expect_value(t, op(ui, b).kind, sk.Transform_Kind.Scale)
-	testing.expect_value(t, sk.transitions_running(ui, b), 0)
+	gler.settle_clock(ui)
+	gler.update(ui)
+	testing.expect_value(t, op(ui, b).kind, gler.Transform_Kind.Scale)
+	testing.expect_value(t, gler.transitions_running(ui, b), 0)
 }
 
 @(test)
@@ -108,15 +108,15 @@ transformed_box_contains_positioned_children :: proc(t: ^testing.T) {
 #abs { position: absolute; top: 0; left: 0; width: 10px; height: 10px }
 #fix { position: fixed; top: 5px; left: 5px; width: 10px; height: 10px }
 `, {300, 300})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	box := sk.add(ui, root, sk.col(id = "box"))
-	sk.add(ui, box, sk.col(id = "abs"))
-	sk.add(ui, box, sk.col(id = "fix"))
-	sk.update(ui)
-	r := sk.rect(ui, box)
-	abs := sk.rect(ui, sk.find(ui, "abs"))
-	fix := sk.rect(ui, sk.find(ui, "fix"))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	box := gler.add(ui, root, gler.col(id = "box"))
+	gler.add(ui, box, gler.col(id = "abs"))
+	gler.add(ui, box, gler.col(id = "fix"))
+	gler.update(ui)
+	r := gler.rect(ui, box)
+	abs := gler.rect(ui, gler.find(ui, "abs"))
+	fix := gler.rect(ui, gler.find(ui, "fix"))
 	testing.expect_value(t, [2]f32{abs.x, abs.y}, [2]f32{r.x, r.y})
 	testing.expect_value(t, [2]f32{fix.x, fix.y}, [2]f32{r.x + 5, r.y + 5})
 }
@@ -151,13 +151,13 @@ transform_values_are_validated :: proc(t: ^testing.T) {
 	}
 	for decl in good {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl), {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", decl, gler.style_errors(ui))
+		gler.destroy(ui)
 	}
 	for decl in bad {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl), {100, 100})
-		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail", decl)
-		sk.destroy(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 1, "%s should fail", decl)
+		gler.destroy(ui)
 	}
 }
 
@@ -182,15 +182,15 @@ skew_x_xf :: proc(deg: f32) -> raster.Affine {
 @(private = "file")
 transition_matrix_at :: proc(from, to: string, at: i64) -> (m: [6]f32) {
 	ui := new_ui(fmt.tprintf("#b {{ width: 100px; height: 40px; transform: %s; transition: transform 1000ms linear }} #b.to {{ transform: %s }}", from, to))
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	b := sk.add(ui, root, sk.col(id = "b"))
-	sk.update(ui)
-	sk.set_class(ui, b, "to", true)
-	sk.update(ui)
-	sk.step_clock(ui, at)
-	sk.update(ui)
-	op := sk.computed_records(ui, b).transform.list.ops[0]
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	b := gler.add(ui, root, gler.col(id = "b"))
+	gler.update(ui)
+	gler.set_class(ui, b, "to", true)
+	gler.update(ui)
+	gler.step_clock(ui, at)
+	gler.update(ui)
+	op := gler.computed_records(ui, b).transform.list.ops[0]
 	return op.v if op.kind == .Matrix else {}
 }
 
@@ -241,13 +241,13 @@ transform_from_zero_scale_grows_linearly :: proc(t: ^testing.T) {
 @(test)
 transform_scale_percent_is_finite :: proc(t: ^testing.T) {
 	ui := new_ui(`#x { transform: scale(1e39%); scale: 1e39% }`)
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	root := sk.mount(ui, sk.col())
-	x := sk.add(ui, root, sk.col(id = "x"))
-	sk.update(ui)
-	s := sk.computed_style(ui, x)
-	xf := sk.style_records(ui, s).transform
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	root := gler.mount(ui, gler.col())
+	x := gler.add(ui, root, gler.col(id = "x"))
+	gler.update(ui)
+	s := gler.computed_style(ui, x)
+	xf := gler.style_records(ui, s).transform
 	op := xf.list.ops[0]
 	testing.expectf(t, finite(op.v[0]) && finite(op.v[1]), "transform scale: %v", op.v)
 	testing.expectf(t, finite(xf.scale.x) && finite(xf.scale.y), "scale: %v", xf.scale)

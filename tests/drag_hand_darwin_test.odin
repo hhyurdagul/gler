@@ -1,5 +1,5 @@
 #+build darwin
-package skald_tests
+package gler_tests
 
 import CF "core:sys/darwin/CoreFoundation"
 import CG "core:sys/darwin/CoreGraphics"

@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // A window draws again only the part of its frame that changed, over the
 // frame before. Each scene goes through changes; after each one the frame is
@@ -23,7 +23,7 @@ Expect :: enum {
 
 @(private = "file")
 Step :: struct {
-	change: proc(ui: ^sk.UI),
+	change: proc(ui: ^gler.UI),
 	expect: Expect,
 }
 
@@ -32,19 +32,19 @@ Scene :: struct {
 	name:  string,
 	css:   string,
 	size:  [2]int,
-	build: proc(ui: ^sk.UI),
+	build: proc(ui: ^gler.UI),
 	steps: []Step,
 }
 
 @(private = "file")
-tick :: proc(ui: ^sk.UI) {
-	sk.step_clock(ui, 16)
+tick :: proc(ui: ^gler.UI) {
+	gler.step_clock(ui, 16)
 }
 
 @(private = "file")
-toggle :: proc(ui: ^sk.UI, id, class: string) {
-	n := sk.find(ui, id)
-	sk.set_class(ui, n, class, !sk.has_class(ui, n, class))
+toggle :: proc(ui: ^gler.UI, id, class: string) {
+	n := gler.find(ui, id)
+	gler.set_class(ui, n, class, !gler.has_class(ui, n, class))
 }
 
 @(private = "file")
@@ -56,15 +56,15 @@ solid_png :: proc(w, h: int, color: [4]u8) -> []byte {
 }
 
 @(private = "file")
-move_to :: proc(ui: ^sk.UI, id: string) {
-	r := sk.rect(ui, sk.find(ui, id))
-	sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+move_to :: proc(ui: ^gler.UI, id: string) {
+	r := gler.rect(ui, gler.find(ui, id))
+	gler.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
 }
 
 @(private = "file")
-wheel :: proc(ui: ^sk.UI, id: string, dy: f32) {
-	r := sk.rect(ui, sk.find(ui, id))
-	sk.pointer_wheel(ui, {r.x + 20, r.y + 20}, {0, dy})
+wheel :: proc(ui: ^gler.UI, id: string, dy: f32) {
+	r := gler.rect(ui, gler.find(ui, id))
+	gler.pointer_wheel(ui, {r.x + 20, r.y + 20}, {0, dy})
 }
 
 @(private = "file")
@@ -74,15 +74,15 @@ SCENES := []Scene {
 		name = "long paragraph scrolled",
 		css = `:root { background: #fff } #s { height: 120px; overflow: auto; padding: 4px } #p { text-shadow: 1px 1px 2px #888 } #p.red { color: #c00 }`,
 		size = {200, 140},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "s", children = {sk.text(strings.repeat("Lines of a very long paragraph that wraps a lot. ", 120, context.temp_allocator), id = "p")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "s", children = {gler.text(strings.repeat("Lines of a very long paragraph that wraps a lot. ", 120, context.temp_allocator), id = "p")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {wheel(ui, "s", 40)}, .Any},
-			{proc(ui: ^sk.UI) {wheel(ui, "s", 333)}, .Any},
-			{proc(ui: ^sk.UI) {wheel(ui, "s", -97)}, .Any},
-			{proc(ui: ^sk.UI) {toggle(ui, "p", "red")}, .Any},
-			{proc(ui: ^sk.UI) {wheel(ui, "s", 2000)}, .Any},
+			{proc(ui: ^gler.UI) {wheel(ui, "s", 40)}, .Any},
+			{proc(ui: ^gler.UI) {wheel(ui, "s", 333)}, .Any},
+			{proc(ui: ^gler.UI) {wheel(ui, "s", -97)}, .Any},
+			{proc(ui: ^gler.UI) {toggle(ui, "p", "red")}, .Any},
+			{proc(ui: ^gler.UI) {wheel(ui, "s", 2000)}, .Any},
 		},
 	},
 	{
@@ -96,23 +96,23 @@ SCENES := []Scene {
 @keyframes pulse { from { opacity: 1; scale: 1 } to { opacity: 0.4; scale: 1.3 } }
 `,
 		size = {240, 160},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "pulse", children = {sk.col(class = "in")}), sk.col(id = "still")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "pulse", children = {gler.col(class = "in")}), gler.col(id = "still")}))
 		},
-		steps = {{tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {proc(ui: ^sk.UI) {}, .None}},
+		steps = {{tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {proc(ui: ^gler.UI) {}, .None}},
 	},
 	{
 		name = "caret blink",
 		css = `:root { background: #fff } #root { padding: 10px } #f { width: 140px }`,
 		size = {240, 100},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.input(value = "some text", id = "f"), sk.text("below")}))
-			sk.focus(ui, sk.find(ui, "f"))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.input(value = "some text", id = "f"), gler.text("below")}))
+			gler.focus(ui, gler.find(ui, "f"))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 500)}, .Partial},
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 500)}, .Partial},
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 500)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 500)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 500)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 500)}, .Partial},
 		},
 	},
 	{
@@ -124,32 +124,32 @@ SCENES := []Scene {
 .row:hover { background: #9cf; color: #003 }
 `,
 		size = {200, 140},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {
-				sk.col(id = "r0", class = "row", children = {sk.text("first")}),
-				sk.col(id = "r1", class = "row", children = {sk.text("second")}),
-				sk.col(id = "r2", class = "row", children = {sk.text("third")}),
-				sk.col(id = "r3", class = "row", children = {sk.text("fourth")}),
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {
+				gler.col(id = "r0", class = "row", children = {gler.text("first")}),
+				gler.col(id = "r1", class = "row", children = {gler.text("second")}),
+				gler.col(id = "r2", class = "row", children = {gler.text("third")}),
+				gler.col(id = "r3", class = "row", children = {gler.text("fourth")}),
 			}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {move_to(ui, "r0")}, .Partial},
-			{proc(ui: ^sk.UI) {move_to(ui, "r2")}, .Partial},
-			{proc(ui: ^sk.UI) {move_to(ui, "r3")}, .Partial},
-			{proc(ui: ^sk.UI) {sk.pointer_move(ui, {-1, -1})}, .Partial},
+			{proc(ui: ^gler.UI) {move_to(ui, "r0")}, .Partial},
+			{proc(ui: ^gler.UI) {move_to(ui, "r2")}, .Partial},
+			{proc(ui: ^gler.UI) {move_to(ui, "r3")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.pointer_move(ui, {-1, -1})}, .Partial},
 		},
 	},
 	{
 		name = "text changing length",
 		css = `:root { background: #fff } #root { padding: 10px; gap: 4px } #n { font-size: 18px } #after { background: #ddd }`,
 		size = {220, 100},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.text("7", id = "n"), sk.row(children = {sk.text("track 7 of 128", id = "t"), sk.text(" next", id = "after")})}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.text("7", id = "n"), gler.row(children = {gler.text("track 7 of 128", id = "t"), gler.text(" next", id = "after")})}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {sk.set_text(ui, sk.find(ui, "n"), "7 of 128")}, .Partial},
-			{proc(ui: ^sk.UI) {sk.set_text(ui, sk.find(ui, "t"), "track 12")}, .Partial},
-			{proc(ui: ^sk.UI) {sk.set_text(ui, sk.find(ui, "n"), "x")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.set_text(ui, gler.find(ui, "n"), "7 of 128")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.set_text(ui, gler.find(ui, "t"), "track 12")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.set_text(ui, gler.find(ui, "n"), "x")}, .Partial},
 		},
 	},
 	{
@@ -163,18 +163,18 @@ SCENES := []Scene {
 #m.right { margin-left: 60px }
 `,
 		size = {240, 120},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {
-				sk.row(id = "line", children = {sk.col(id = "a", class = "b"), sk.col(class = "b"), sk.col(class = "b")}),
-				sk.col(id = "m", class = "b"),
-				sk.text("static text"),
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {
+				gler.row(id = "line", children = {gler.col(id = "a", class = "b"), gler.col(class = "b"), gler.col(class = "b")}),
+				gler.col(id = "m", class = "b"),
+				gler.text("static text"),
 			}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "a", "wide")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "m", "right")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "a", "wide")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "m", "right")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "a", "wide")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "m", "right")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "a", "wide")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "m", "right")}, .Partial},
 		},
 	},
 	{
@@ -187,15 +187,15 @@ SCENES := []Scene {
 .item:nth-child(odd) { background: #eef }
 `,
 		size = {200, 260},
-		build = proc(ui: ^sk.UI) {
-			items := make([]sk.Desc, 20, context.temp_allocator)
-			for &it, k in items do it = sk.col(class = "item", children = {sk.text(fmt.tprintf("item %d", k))})
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "list", children = items), sk.text("below the list")}))
+		build = proc(ui: ^gler.UI) {
+			items := make([]gler.Desc, 20, context.temp_allocator)
+			for &it, k in items do it = gler.col(class = "item", children = {gler.text(fmt.tprintf("item %d", k))})
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "list", children = items), gler.text("below the list")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {wheel(ui, "list", 30)}, .Partial},
-			{proc(ui: ^sk.UI) {wheel(ui, "list", 7.5)}, .Partial},
-			{proc(ui: ^sk.UI) {wheel(ui, "list", -21)}, .Partial},
+			{proc(ui: ^gler.UI) {wheel(ui, "list", 30)}, .Partial},
+			{proc(ui: ^gler.UI) {wheel(ui, "list", 7.5)}, .Partial},
+			{proc(ui: ^gler.UI) {wheel(ui, "list", -21)}, .Partial},
 		},
 	},
 	{
@@ -210,16 +210,16 @@ SCENES := []Scene {
 @keyframes slide { from { translate: 0 0 } to { translate: 30px 6px } }
 `,
 		size = {200, 100},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "blur"), sk.col(id = "static")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "blur"), gler.col(id = "static")}))
 		},
 		steps = {
 			{tick, .Partial},
 			{tick, .Partial},
 			{tick, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "blur", "more")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "blur", "faint")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "blur", "more")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "blur", "more")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "blur", "faint")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "blur", "more")}, .Partial},
 		},
 	},
 	{
@@ -234,10 +234,10 @@ SCENES := []Scene {
 @keyframes pass { from { translate: 0 0 } to { translate: 120px 0 } }
 `,
 		size = {220, 120},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "under"), sk.col(id = "other"), sk.col(id = "glass")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "stage", children = {gler.col(id = "under"), gler.col(id = "other"), gler.col(id = "glass")}))
 		},
-		steps = {{tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {proc(ui: ^sk.UI) {toggle(ui, "other", "on")}, .Any}},
+		steps = {{tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {proc(ui: ^gler.UI) {toggle(ui, "other", "on")}, .Any}},
 	},
 	{
 		// The backdrop's box is redrawn when what is under it changes, and
@@ -252,13 +252,13 @@ SCENES := []Scene {
 #glass { position: absolute; left: 70px; top: 40px; width: 80px; height: 60px; backdrop-filter: blur(3px) saturate(2); filter: blur(5px); background: rgba(255, 255, 255, 0.2) }
 `,
 		size = {240, 140},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "under"), sk.col(id = "glass")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "stage", children = {gler.col(id = "under"), gler.col(id = "glass")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "under", "b")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "under", "c")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "under", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "under", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "under", "c")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "under", "b")}, .Partial},
 		},
 	},
 	{
@@ -280,32 +280,32 @@ SCENES := []Scene {
 #dot.on { background: rgba(0, 255, 0, 0.3) }
 `,
 		size = {220, 70},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "i", class = "icon"), sk.col(id = "p", class = "plain"), sk.col(id = "card", children = {sk.col(class = "in")}), sk.text("label"), sk.col(id = "dot")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "i", class = "icon"), gler.col(id = "p", class = "plain"), gler.col(id = "card", children = {gler.col(class = "in")}), gler.text("label"), gler.col(id = "dot")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "dot", "on")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "i", "hot")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "i", "shape")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "p", "flip")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "p", "hot")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "p", "m")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "card", "cut")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "card", "cut")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "dot", "on")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "i", "hot")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "i", "shape")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "p", "flip")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "p", "hot")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "p", "m")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "card", "cut")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "card", "cut")}, .Partial},
 		},
 	},
 	{
 		name = "image replaced",
 		css = `:root { background: #fff } #root { padding: 10px; flex-direction: row; gap: 4px; align-items: flex-start } image { width: 40px; height: 20px }`,
 		size = {160, 60},
-		build = proc(ui: ^sk.UI) {
-			assert(sk.add_image(ui, "art", solid_png(20, 10, {255, 0, 0, 255})) == "")
-			assert(sk.add_image(ui, "other", solid_png(20, 10, {0, 0, 255, 255})) == "")
-			sk.mount(ui, sk.col(id = "root", children = {sk.image("art"), sk.image("other"), sk.text("x")}))
+		build = proc(ui: ^gler.UI) {
+			assert(gler.add_image(ui, "art", solid_png(20, 10, {255, 0, 0, 255})) == "")
+			assert(gler.add_image(ui, "other", solid_png(20, 10, {0, 0, 255, 255})) == "")
+			gler.mount(ui, gler.col(id = "root", children = {gler.image("art"), gler.image("other"), gler.text("x")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {assert(sk.add_image(ui, "art", solid_png(20, 10, {0, 255, 0, 255})) == "")}, .Partial},
-			{proc(ui: ^sk.UI) {assert(sk.add_image(ui, "art", solid_png(20, 10, {0, 0, 0, 128})) == "")}, .Partial},
+			{proc(ui: ^gler.UI) {assert(gler.add_image(ui, "art", solid_png(20, 10, {0, 255, 0, 255})) == "")}, .Partial},
+			{proc(ui: ^gler.UI) {assert(gler.add_image(ui, "art", solid_png(20, 10, {0, 0, 0, 128})) == "")}, .Partial},
 		},
 	},
 	{
@@ -319,14 +319,14 @@ SCENES := []Scene {
 #s.s2 { box-shadow: 6px 10px 20px 10px rgba(0, 0, 0, 0.6), inset 0 0 8px #000 }
 `,
 		size = {320, 200},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "s", class = "b"), sk.col(class = "b")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "s", class = "b"), gler.col(class = "b")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "s", "s1")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "s", "s2")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "s", "s2")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "s", "s1")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "s", "s1")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "s", "s2")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "s", "s2")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "s", "s1")}, .Partial},
 		},
 	},
 	{
@@ -341,13 +341,13 @@ SCENES := []Scene {
 #blend { position: absolute; left: 120px; top: 10px; width: 60px; height: 60px; z-index: 3; background: #888; mix-blend-mode: multiply }
 `,
 		size = {220, 120},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "low"), sk.col(id = "high"), sk.col(id = "blend")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "stage", children = {gler.col(id = "low"), gler.col(id = "high"), gler.col(id = "blend")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "low", "b")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "low", "c")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "low", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "low", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "low", "c")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "low", "b")}, .Partial},
 		},
 	},
 	{
@@ -360,13 +360,13 @@ SCENES := []Scene {
 @keyframes spin { to { rotate: 360deg } }
 `,
 		size = {200, 120},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "rot", children = {sk.text("spin")}), sk.col(id = "near")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "rot", children = {gler.text("spin")}), gler.col(id = "near")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 37)}, .Partial},
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 37)}, .Partial},
-			{proc(ui: ^sk.UI) {sk.step_clock(ui, 111)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 37)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 37)}, .Partial},
+			{proc(ui: ^gler.UI) {gler.step_clock(ui, 111)}, .Partial},
 		},
 	},
 	{
@@ -382,14 +382,14 @@ SCENES := []Scene {
 #flat.b { background: #3a3 }
 `,
 		size = {260, 160},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "bar"), sk.col(id = "flat")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "bar"), gler.col(id = "flat")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "bar", "b")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "bar", "b")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "bar", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "bar", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "flat", "b")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "flat", "b")}, .Partial},
 		},
 	},
 	{
@@ -406,17 +406,17 @@ SCENES := []Scene {
 #first > col { width: 20px; height: 10px; background: #fc0 }
 `,
 		size = {300, 400},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {
-				sk.col(id = "first", children = {sk.col()}),
-				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
-				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
-				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {
+				gler.col(id = "first", children = {gler.col()}),
+				gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar"),
+				gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar"),
+				gler.col(class = "bar"), gler.col(class = "bar"), gler.col(class = "bar"),
 			}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "first", "clip")}, .Partial},
-			{proc(ui: ^sk.UI) {toggle(ui, "first", "clip")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "first", "clip")}, .Partial},
+			{proc(ui: ^gler.UI) {toggle(ui, "first", "clip")}, .Partial},
 		},
 	},
 	{
@@ -430,12 +430,12 @@ SCENES := []Scene {
 #box.s { margin-left: -0.4px }
 `,
 		size = {120, 60},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "box")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
-			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
+			{proc(ui: ^gler.UI) {toggle(ui, "box", "s")}, .None},
+			{proc(ui: ^gler.UI) {toggle(ui, "box", "s")}, .None},
 		},
 	},
 	{
@@ -448,14 +448,14 @@ SCENES := []Scene {
 #dlg { width: 120px; height: 60px; background: #fff; border: 2px solid #333; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) }
 `,
 		size = {240, 200},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "row"), sk.col(class = "row"), sk.dialog(id = "dlg", children = {sk.button("OK", Msg.Inc, id = "ok")})}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(class = "row"), gler.col(class = "row"), gler.dialog(id = "dlg", children = {gler.button("OK", Msg.Inc, id = "ok")})}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {sk.open_dialog(ui, sk.find(ui, "dlg"))}, .Any},
-			{proc(ui: ^sk.UI) {move_to(ui, "ok")}, .Any},
-			{proc(ui: ^sk.UI) {sk.close_dialog(ui, sk.find(ui, "dlg"))}, .Any},
-			{proc(ui: ^sk.UI) {sk.open_dialog(ui, sk.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^gler.UI) {gler.open_dialog(ui, gler.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^gler.UI) {move_to(ui, "ok")}, .Any},
+			{proc(ui: ^gler.UI) {gler.close_dialog(ui, gler.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^gler.UI) {gler.open_dialog(ui, gler.find(ui, "dlg"))}, .Any},
 		},
 	},
 	{
@@ -468,25 +468,25 @@ SCENES := []Scene {
 .row { height: 24px; width: 180px; background: #eef }
 `,
 		size = {240, 200},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.dropdown({"Red", "Green", "Blue"}, 0, id = "dd"), sk.col(class = "row"), sk.col(class = "row")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.dropdown({"Red", "Green", "Blue"}, 0, id = "dd"), gler.col(class = "row"), gler.col(class = "row")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "dd"))
-				sk.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
-				sk.pointer_up(ui, {r.x + 10, r.y + r.h / 2})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "dd"))
+				gler.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
+				gler.pointer_up(ui, {r.x + 10, r.y + r.h / 2})
 			}, .Any},
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "dd"))
-				sk.pointer_move(ui, {r.x + 10, r.y + r.h + 30})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "dd"))
+				gler.pointer_move(ui, {r.x + 10, r.y + r.h + 30})
 			}, .Any},
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "dd"))
-				sk.pointer_down(ui, {r.x + 10, r.y + r.h + 30})
-				sk.pointer_up(ui, {r.x + 10, r.y + r.h + 30})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "dd"))
+				gler.pointer_down(ui, {r.x + 10, r.y + r.h + 30})
+				gler.pointer_up(ui, {r.x + 10, r.y + r.h + 30})
 			}, .Any},
-			{proc(ui: ^sk.UI) {sk.pointer_move(ui, {200, 190})}, .Any},
+			{proc(ui: ^gler.UI) {gler.pointer_move(ui, {200, 190})}, .Any},
 		},
 	},
 	{
@@ -498,26 +498,26 @@ SCENES := []Scene {
 #t { width: 200px; user-select: text }
 `,
 		size = {260, 240},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.text("A paragraph of text that wraps over a few lines when it is narrow enough.", id = "t"), sk.col(id = "pad")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.text("A paragraph of text that wraps over a few lines when it is narrow enough.", id = "t"), gler.col(id = "pad")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "t"))
-				sk.pointer_down(ui, {r.x + 10, r.y + 6})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "t"))
+				gler.pointer_down(ui, {r.x + 10, r.y + 6})
 			}, .Any},
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "t"))
-				sk.pointer_move(ui, {r.x + 120, r.y + 6})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "t"))
+				gler.pointer_move(ui, {r.x + 120, r.y + 6})
 			}, .Any},
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "t"))
-				sk.pointer_move(ui, {r.x + 60, r.y + 40})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "t"))
+				gler.pointer_move(ui, {r.x + 60, r.y + 40})
 			}, .Any},
-			{proc(ui: ^sk.UI) {
-				r := sk.rect(ui, sk.find(ui, "t"))
-				sk.pointer_move(ui, {r.x + 30, r.y + 6})
-				sk.pointer_up(ui, {r.x + 30, r.y + 6})
+			{proc(ui: ^gler.UI) {
+				r := gler.rect(ui, gler.find(ui, "t"))
+				gler.pointer_move(ui, {r.x + 30, r.y + 6})
+				gler.pointer_up(ui, {r.x + 30, r.y + 6})
 			}, .Any},
 		},
 	},
@@ -530,14 +530,14 @@ SCENES := []Scene {
 .row:hover { background: #9cf }
 `,
 		size = {160, 100},
-		build = proc(ui: ^sk.UI) {
-			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "r0", class = "row"), sk.col(id = "r1", class = "row")}))
+		build = proc(ui: ^gler.UI) {
+			gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "r0", class = "row"), gler.col(id = "r1", class = "row")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {sk.set_window_size(ui, {220, 130})}, .Full},
-			{proc(ui: ^sk.UI) {move_to(ui, "r1")}, .Partial},
-			{proc(ui: ^sk.UI) {sk.set_window_size(ui, {150, 90})}, .Full},
-			{proc(ui: ^sk.UI) {move_to(ui, "r0")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.set_window_size(ui, {220, 130})}, .Full},
+			{proc(ui: ^gler.UI) {move_to(ui, "r1")}, .Partial},
+			{proc(ui: ^gler.UI) {gler.set_window_size(ui, {150, 90})}, .Full},
+			{proc(ui: ^gler.UI) {move_to(ui, "r0")}, .Partial},
 		},
 	},
 }
@@ -546,31 +546,31 @@ SCENES := []Scene {
 partial_frames_match_whole_ones :: proc(t: ^testing.T) {
 	for scene in SCENES {
 		ui := new_ui(scene.css, scene.size)
-		defer sk.destroy(ui)
+		defer gler.destroy(ui)
 		scene.build(ui)
 		// Two GPUs: `part` draws every frame over the one before it, as a
 		// window does, so its partial frames build on each other; `whole`
 		// draws every frame whole and shares nothing with it. (One session
 		// for both would heal `part` after every step.)
-		part_s, whole_s: sk.Gpu_Session
-		defer sk.end_gpu_session(&part_s)
-		defer sk.end_gpu_session(&whole_s)
+		part_s, whole_s: gler.Gpu_Session
+		defer gler.end_gpu_session(&part_s)
+		defer gler.end_gpu_session(&whole_s)
 		whole_s.full = true
-		first, ok := sk.render_gpu(ui, session = &part_s)
+		first, ok := gler.render_gpu(ui, session = &part_s)
 		if !ok {
 			no_gpu(t, "partial_frames_match_whole_ones")
 			return
 		}
 		raster.destroy_canvas(&first)
-		first_whole, ref_ok := sk.render_gpu(ui, session = &whole_s)
+		first_whole, ref_ok := gler.render_gpu(ui, session = &whole_s)
 		raster.destroy_canvas(&first_whole)
 		if !testing.expectf(t, ref_ok, "%s: the reference GPU did not start", scene.name) do continue
 		for step, k in scene.steps {
 			step.change(ui)
-			stats: sk.Gpu_Stats
-			part, part_ok := sk.render_gpu(ui, stats = &stats, session = &part_s)
+			stats: gler.Gpu_Stats
+			part, part_ok := gler.render_gpu(ui, stats = &stats, session = &part_s)
 			defer raster.destroy_canvas(&part)
-			whole, whole_ok := sk.render_gpu(ui, session = &whole_s)
+			whole, whole_ok := gler.render_gpu(ui, session = &whole_s)
 			defer raster.destroy_canvas(&whole)
 			if !testing.expectf(t, part_ok && whole_ok, "%s, step %d: a frame could not be drawn", scene.name, k) do continue
 			all := whole.w * whole.h

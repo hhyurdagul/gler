@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Sizes Chromium gives (getBoundingClientRect) for the same boxes.
 @(test)
@@ -29,19 +29,19 @@ aspect_ratio_matches_chromium :: proc(t: ^testing.T) {
 	}
 	for cs, k in cases {
 		ui := new_ui(fmt.tprintf("#root {{ align-items: flex-start }} #c {{ %s }} #it {{ %s }} #kid {{ %s }}", cs.container, cs.item, cs.child), {800, 600})
-		root := sk.mount(ui, sk.col(id = "root"))
-		c := sk.add(ui, root, sk.row(id = "c"))
-		it := sk.add(ui, c, sk.col(id = "it"))
-		if cs.child != "" do sk.add(ui, it, sk.col(id = "kid"))
-		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "case %d: %v", k + 1, sk.style_errors(ui))
-		r := sk.rect(ui, it)
+		root := gler.mount(ui, gler.col(id = "root"))
+		c := gler.add(ui, root, gler.row(id = "c"))
+		it := gler.add(ui, c, gler.col(id = "it"))
+		if cs.child != "" do gler.add(ui, it, gler.col(id = "kid"))
+		gler.update(ui)
+		testing.expectf(t, len(gler.style_errors(ui)) == 0, "case %d: %v", k + 1, gler.style_errors(ui))
+		r := gler.rect(ui, it)
 		testing.expectf(t, r.w == cs.want.x && r.h == cs.want.y, "case %d (%s): %vx%v, want %v", k + 1, cs.item, r.w, r.h, cs.want)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 	ui := new_ui()
-	defer sk.destroy(ui)
-	errs := sk.add_stylesheet(ui, "bad.css", "col { aspect-ratio: 1 / } col { aspect-ratio: -1 } col { aspect-ratio: auto auto }")
+	defer gler.destroy(ui)
+	errs := gler.add_stylesheet(ui, "bad.css", "col { aspect-ratio: 1 / } col { aspect-ratio: -1 } col { aspect-ratio: auto auto }")
 	testing.expect_value(t, len(errs), 3)
 }
 
@@ -66,12 +66,12 @@ image { width: 100px; height: 50px; object-fit: none }
 #a { object-position: left top }
 #b { object-position: right 10px bottom 10px }
 `, {200, 200})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "h", halves(20, 10)), "")
-	sk.mount(ui, sk.col(id = "root", children = {sk.image("h", id = "a"), sk.image("h", id = "b")}))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "h", halves(20, 10)), "")
+	gler.mount(ui, gler.col(id = "root", children = {gler.image("h", id = "a"), gler.image("h", id = "b")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
 	testing.expect_value(t, raster.pixel(&c, 2, 2), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&c, 18, 8), [4]u8{0, 0, 255, 255})
 	testing.expect_value(t, raster.pixel(&c, 30, 5), [4]u8{255, 255, 255, 255})
@@ -89,16 +89,16 @@ pointer_events_none_lets_hits_through :: proc(t: ^testing.T) {
 #veil { position: absolute; left: 0; top: 0; width: 200px; height: 100px; pointer-events: none }
 #hole { position: absolute; left: 150px; top: 0; width: 50px; height: 50px; pointer-events: auto }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	under := sk.add(ui, root, sk.col(id = "under"))
-	veil := sk.add(ui, root, sk.col(id = "veil"))
-	hole := sk.add(ui, veil, sk.col(id = "hole"))
-	sk.update(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	hit, _ := sk.node_at(ui, {20, 20})
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	under := gler.add(ui, root, gler.col(id = "under"))
+	veil := gler.add(ui, root, gler.col(id = "veil"))
+	hole := gler.add(ui, veil, gler.col(id = "hole"))
+	gler.update(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	hit, _ := gler.node_at(ui, {20, 20})
 	testing.expect_value(t, hit, under)
-	hit, _ = sk.node_at(ui, {160, 20}) // a child can opt back in
+	hit, _ = gler.node_at(ui, {160, 20}) // a child can opt back in
 	testing.expect_value(t, hit, hole)
 }
 
@@ -109,59 +109,59 @@ resize_drags_the_corner :: proc(t: ^testing.T) {
 #box { width: 100px; height: 60px; overflow: auto; resize: both; border: 1px solid #000000 }
 #wide { width: 100px; height: 60px; overflow: hidden; resize: horizontal }
 `, {400, 300})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	box := sk.add(ui, root, sk.col(id = "box"))
-	wide := sk.add(ui, root, sk.col(id = "wide"))
-	sk.update(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	box := gler.add(ui, root, gler.col(id = "box"))
+	wide := gler.add(ui, root, gler.col(id = "wide"))
+	gler.update(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
 	// The grip is the padding box's bottom-right 12px.
-	testing.expect_value(t, sk.cursor_at(ui, {95, 55}), sk.Cursor.Nwse_Resize)
-	testing.expect_value(t, sk.cursor_at(ui, {50, 30}), sk.Cursor.Default)
-	sk.pointer_down(ui, {95, 55})
-	sk.pointer_move(ui, {125, 75})
-	testing.expect_value(t, sk.cursor_at(ui, {125, 75}), sk.Cursor.Nwse_Resize) // while dragging
-	sk.pointer_up(ui, {125, 75})
-	r := sk.rect(ui, box)
+	testing.expect_value(t, gler.cursor_at(ui, {95, 55}), gler.Cursor.Nwse_Resize)
+	testing.expect_value(t, gler.cursor_at(ui, {50, 30}), gler.Cursor.Default)
+	gler.pointer_down(ui, {95, 55})
+	gler.pointer_move(ui, {125, 75})
+	testing.expect_value(t, gler.cursor_at(ui, {125, 75}), gler.Cursor.Nwse_Resize) // while dragging
+	gler.pointer_up(ui, {125, 75})
+	r := gler.rect(ui, box)
 	testing.expect_value(t, [2]f32{r.w, r.h}, [2]f32{130, 80})
 	// Not below its edges plus the grip.
-	sk.pointer_down(ui, {125, 75})
-	sk.pointer_up(ui, {-50, -50})
-	r = sk.rect(ui, box)
+	gler.pointer_down(ui, {125, 75})
+	gler.pointer_up(ui, {-50, -50})
+	r = gler.rect(ui, box)
 	testing.expect_value(t, [2]f32{r.w, r.h}, [2]f32{14, 14})
 
-	w := sk.rect(ui, wide)
-	testing.expect_value(t, sk.cursor_at(ui, {w.x + 95, w.y + 55}), sk.Cursor.Ew_Resize)
-	sk.pointer_down(ui, {w.x + 95, w.y + 55})
-	sk.pointer_move(ui, {w.x + 135, w.y + 95})
-	sk.pointer_up(ui, {w.x + 135, w.y + 95})
-	w = sk.rect(ui, wide)
+	w := gler.rect(ui, wide)
+	testing.expect_value(t, gler.cursor_at(ui, {w.x + 95, w.y + 55}), gler.Cursor.Ew_Resize)
+	gler.pointer_down(ui, {w.x + 95, w.y + 55})
+	gler.pointer_move(ui, {w.x + 135, w.y + 95})
+	gler.pointer_up(ui, {w.x + 135, w.y + 95})
+	w = gler.rect(ui, wide)
 	testing.expect_value(t, [2]f32{w.w, w.h}, [2]f32{140, 60})
 }
 
 @(test)
 smooth_scroll_behavior_animates_programmatic_scrolls :: proc(t: ^testing.T) {
 	ui := new_ui("#log { flex: 1; scroll-behavior: smooth }", {300, 300})
-	defer sk.destroy(ui)
-	log := sk.mount(ui, sk.list(1000, 30, id = "log"))
-	sk.update(ui)
-	scroll_y :: proc(ui: ^sk.UI) -> string {
-		tree := sk.snapshot_text(ui, context.temp_allocator)
+	defer gler.destroy(ui)
+	log := gler.mount(ui, gler.list(1000, 30, id = "log"))
+	gler.update(ui)
+	scroll_y :: proc(ui: ^gler.UI) -> string {
+		tree := gler.snapshot_text(ui, context.temp_allocator)
 		at := strings.index(tree, "scroll=0,")
 		return tree[at + len("scroll=0,"):][:strings.index(tree[at + len("scroll=0,"):], "/")]
 	}
-	testing.expect(t, sk.scroll_to_row(ui, log, 100)) // row 100 at the bottom: 3030 - 300
+	testing.expect(t, gler.scroll_to_row(ui, log, 100)) // row 100 at the bottom: 3030 - 300
 	testing.expect_value(t, scroll_y(ui), "0")
-	sk.step_clock(ui, 150) // halfway, eased in and out
-	sk.update(ui)
+	gler.step_clock(ui, 150) // halfway, eased in and out
+	gler.update(ui)
 	testing.expect_value(t, scroll_y(ui), "1365")
-	sk.settle_clock(ui)
-	sk.update(ui)
+	gler.settle_clock(ui)
+	gler.update(ui)
 	testing.expect_value(t, scroll_y(ui), "2730")
 
 	// auto: at once.
-	sk.add_stylesheet(ui, "auto.css", "#log { scroll-behavior: auto }")
-	testing.expect(t, sk.scroll_to_row(ui, log, 0))
+	gler.add_stylesheet(ui, "auto.css", "#log { scroll-behavior: auto }")
+	testing.expect(t, gler.scroll_to_row(ui, log, 0))
 	testing.expect_value(t, scroll_y(ui), "0")
 }
 
@@ -176,9 +176,9 @@ poisoning_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: 
 
 // A UI whose own allocations come from a poisoning allocator over the test's.
 @(private = "file")
-poisoned_ui :: proc(inner: ^mem.Allocator) -> ^sk.UI {
+poisoned_ui :: proc(inner: ^mem.Allocator) -> ^gler.UI {
 	inner^ = context.allocator
-	return sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.Allocator{poisoning_proc, inner})
+	return gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.Allocator{poisoning_proc, inner})
 }
 
 // The app trims a field's text with a slice of that text: the new value is
@@ -187,21 +187,21 @@ poisoned_ui :: proc(inner: ^mem.Allocator) -> ^sk.UI {
 set_text_and_tooltip_accept_a_slice_of_their_old_value :: proc(t: ^testing.T) {
 	inner: mem.Allocator
 	ui := poisoned_ui(&inner)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.input("  padded  ", id = "field", tooltip = "  tip  "),
-		sk.text("  plain  ", id = "plain"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.input("  padded  ", id = "field", tooltip = "  tip  "),
+		gler.text("  plain  ", id = "plain"),
 	}))
-	field, plain := sk.find(ui, "field"), sk.find(ui, "plain")
-	sk.set_text(ui, field, strings.trim_space(sk.get_text(ui, field)))
-	testing.expect_value(t, sk.get_text(ui, field), "padded")
-	sk.set_text(ui, plain, strings.trim_space(sk.get_text(ui, plain)))
-	testing.expect_value(t, sk.get_text(ui, plain), "plain")
-	sk.set_tooltip(ui, field, strings.trim_space(sk.get_tooltip(ui, field)))
-	testing.expect_value(t, sk.get_tooltip(ui, field), "tip")
-	sk.focus(ui, field)
-	sk.set_preedit(ui, "composing")
-	sk.set_preedit(ui, ui.preedit[3:6])
+	field, plain := gler.find(ui, "field"), gler.find(ui, "plain")
+	gler.set_text(ui, field, strings.trim_space(gler.get_text(ui, field)))
+	testing.expect_value(t, gler.get_text(ui, field), "padded")
+	gler.set_text(ui, plain, strings.trim_space(gler.get_text(ui, plain)))
+	testing.expect_value(t, gler.get_text(ui, plain), "plain")
+	gler.set_tooltip(ui, field, strings.trim_space(gler.get_tooltip(ui, field)))
+	testing.expect_value(t, gler.get_tooltip(ui, field), "tip")
+	gler.focus(ui, field)
+	gler.set_preedit(ui, "composing")
+	gler.set_preedit(ui, ui.preedit[3:6])
 	testing.expect_value(t, ui.preedit, "pos")
 }
 
@@ -209,13 +209,13 @@ set_text_and_tooltip_accept_a_slice_of_their_old_value :: proc(t: ^testing.T) {
 @(test)
 set_class_off_with_duplicate_classes :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	n := sk.mount(ui, sk.col(class = "a b a"))
-	sk.set_class(ui, n, "a", false)
-	testing.expect(t, !sk.has_class(ui, n, "a"))
-	testing.expect(t, sk.has_class(ui, n, "b"))
-	testing.expect_value(t, sk.take_snapshot(ui, context.temp_allocator)[1].classes[0], "b")
-	testing.expect_value(t, len(sk.take_snapshot(ui, context.temp_allocator)[1].classes), 1)
+	defer gler.destroy(ui)
+	n := gler.mount(ui, gler.col(class = "a b a"))
+	gler.set_class(ui, n, "a", false)
+	testing.expect(t, !gler.has_class(ui, n, "a"))
+	testing.expect(t, gler.has_class(ui, n, "b"))
+	testing.expect_value(t, gler.take_snapshot(ui, context.temp_allocator)[1].classes[0], "b")
+	testing.expect_value(t, len(gler.take_snapshot(ui, context.temp_allocator)[1].classes), 1)
 }
 
 // An event for a node reports it to the app: a node removed before the app
@@ -224,31 +224,31 @@ set_class_off_with_duplicate_classes :: proc(t: ^testing.T) {
 @(test)
 removing_a_node_drops_its_unhandled_events :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.button("Go", Msg.Inc, id = "go"),
-		sk.button("Stay", Msg.Dec, id = "stay"),
-		sk.input(id = "field"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.button("Go", Msg.Inc, id = "go"),
+		gler.button("Stay", Msg.Dec, id = "stay"),
+		gler.input(id = "field"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	for id in ([]string{"go", "stay"}) {
-		r := sk.rect(ui, sk.find(ui, id))
-		sk.pointer_down(ui, {r.x + 2, r.y + 2})
-		sk.pointer_up(ui, {r.x + 2, r.y + 2})
+		r := gler.rect(ui, gler.find(ui, id))
+		gler.pointer_down(ui, {r.x + 2, r.y + 2})
+		gler.pointer_up(ui, {r.x + 2, r.y + 2})
 	}
-	sk.focus(ui, sk.find(ui, "field"))
-	sk.text_input(ui, "x")
-	sk.key_down(ui, .F5)
+	gler.focus(ui, gler.find(ui, "field"))
+	gler.text_input(ui, "x")
+	gler.key_down(ui, .F5)
 	testing.expect_value(t, len(without_focus(ui)), 4) // two actions, a change, a key
-	sk.remove(ui, sk.find(ui, "go"))
-	sk.remove(ui, sk.find(ui, "field"))
-	kinds: [dynamic]sk.Event_Kind
+	gler.remove(ui, gler.find(ui, "go"))
+	gler.remove(ui, gler.find(ui, "field"))
+	kinds: [dynamic]gler.Event_Kind
 	defer delete(kinds)
 	for ev in without_focus(ui) do append(&kinds, ev.kind)
 	testing.expect_value(t, len(kinds), 2)
-	testing.expect_value(t, kinds[0], sk.Event_Kind.Action)
-	testing.expect_value(t, kinds[1], sk.Event_Kind.Key)
-	for ev in sk.poll(ui) do if ev.kind == .Action do testing.expect(t, sk.is_valid(ui, ev.node))
+	testing.expect_value(t, kinds[0], gler.Event_Kind.Action)
+	testing.expect_value(t, kinds[1], gler.Event_Kind.Key)
+	for ev in gler.poll(ui) do if ev.kind == .Action do testing.expect(t, gler.is_valid(ui, ev.node))
 }
 
 // Disabling a node ends the drag or selection in progress on it: enabling it
@@ -256,29 +256,29 @@ removing_a_node_drops_its_unhandled_events :: proc(t: ^testing.T) {
 @(test)
 disabling_a_node_ends_its_drag_and_selection :: proc(t: ^testing.T) {
 	ui := new_ui("#root { padding: 10px; gap: 10px }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.slider(10, 0, 100, 1, id = "vol"),
-		sk.input("hello world", id = "field"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.slider(10, 0, 100, 1, id = "vol"),
+		gler.input("hello world", id = "field"),
 	}))
-	sk.update(ui)
-	vol, field := sk.find(ui, "vol"), sk.find(ui, "field")
-	r := sk.rect(ui, vol)
-	sk.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
-	before := sk.slider_value(ui, vol)
-	sk.set_disabled(ui, vol, true)
-	sk.set_disabled(ui, vol, false)
-	sk.pointer_move(ui, {r.x + r.w - 10, r.y + r.h / 2})
-	testing.expect_value(t, sk.slider_value(ui, vol), before)
-	sk.pointer_up(ui, {r.x + r.w - 10, r.y + r.h / 2})
+	gler.update(ui)
+	vol, field := gler.find(ui, "vol"), gler.find(ui, "field")
+	r := gler.rect(ui, vol)
+	gler.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
+	before := gler.slider_value(ui, vol)
+	gler.set_disabled(ui, vol, true)
+	gler.set_disabled(ui, vol, false)
+	gler.pointer_move(ui, {r.x + r.w - 10, r.y + r.h / 2})
+	testing.expect_value(t, gler.slider_value(ui, vol), before)
+	gler.pointer_up(ui, {r.x + r.w - 10, r.y + r.h / 2})
 
-	f := sk.rect(ui, field)
-	sk.pointer_down(ui, {f.x + 2, f.y + f.h / 2})
-	anchor, caret := sk.selection(ui, field)
-	sk.set_disabled(ui, field, true)
-	sk.set_disabled(ui, field, false)
-	sk.pointer_move(ui, {f.x + f.w - 4, f.y + f.h / 2})
-	anchor_after, caret_after := sk.selection(ui, field)
+	f := gler.rect(ui, field)
+	gler.pointer_down(ui, {f.x + 2, f.y + f.h / 2})
+	anchor, caret := gler.selection(ui, field)
+	gler.set_disabled(ui, field, true)
+	gler.set_disabled(ui, field, false)
+	gler.pointer_move(ui, {f.x + f.w - 4, f.y + f.h / 2})
+	anchor_after, caret_after := gler.selection(ui, field)
 	testing.expect_value(t, caret_after, caret)
 	testing.expect_value(t, anchor_after, anchor)
 }
@@ -294,22 +294,22 @@ resized_box_follows_its_parents_axis :: proc(t: ^testing.T) {
 #row.grid { display: grid }
 #box { width: 100px; height: 60px; overflow: hidden; resize: horizontal; flex-shrink: 0 }
 `, {400, 300})
-	defer sk.destroy(ui)
-	row := sk.mount(ui, sk.col(id = "row", children = {sk.col(id = "box")}))
-	box := sk.find(ui, "box")
-	sk.update(ui)
-	r := sk.rect(ui, box)
-	sk.pointer_down(ui, {r.x + r.w - 5, r.y + r.h - 5})
-	sk.pointer_up(ui, {r.x + r.w + 195, r.y + r.h - 5})
-	testing.expect_value(t, sk.rect(ui, box).w, 300)
+	defer gler.destroy(ui)
+	row := gler.mount(ui, gler.col(id = "row", children = {gler.col(id = "box")}))
+	box := gler.find(ui, "box")
+	gler.update(ui)
+	r := gler.rect(ui, box)
+	gler.pointer_down(ui, {r.x + r.w - 5, r.y + r.h - 5})
+	gler.pointer_up(ui, {r.x + r.w + 195, r.y + r.h - 5})
+	testing.expect_value(t, gler.rect(ui, box).w, 300)
 
 	for step in ([]struct{ class: string, on: bool }{{"col", true}, {"col", false}, {"grid", true}, {"grid", false}}) {
-		sk.set_class(ui, row, step.class, step.on)
-		sk.update(ui)
-		got, got_rect := sk.computed_style(ui, box), sk.rect(ui, box)
+		gler.set_class(ui, row, step.class, step.on)
+		gler.update(ui)
+		got, got_rect := gler.computed_style(ui, box), gler.rect(ui, box)
 		ui.dirty += {.Style} // a full restyle, the resize kept
-		sk.update(ui)
-		want, want_rect := sk.computed_style(ui, box), sk.rect(ui, box)
+		gler.update(ui)
+		want, want_rect := gler.computed_style(ui, box), gler.rect(ui, box)
 		testing.expectf(t, got.flex_basis == want.flex_basis && got.flex_grow == want.flex_grow, "%s %v: basis %v grow %v, %v %v after a full restyle", step.class, step.on, got.flex_basis, got.flex_grow, want.flex_basis, want.flex_grow)
 		testing.expectf(t, got_rect == want_rect, "%s %v: %v, %v after a full restyle", step.class, step.on, got_rect, want_rect)
 	}

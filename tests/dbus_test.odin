@@ -1,5 +1,5 @@
 #+build linux
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:c"
@@ -12,14 +12,14 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import "core:unicode/utf8"
-import sk "../skald"
+import "../gler"
 
 // The AT-SPI backend (a11y_atspi.odin, dbus.odin) against a fake bus: a
 // thread listening on a unix socket of its own that speaks just enough D-Bus
 // (EXTERNAL authentication, Hello, the registry's Embed and
 // GetRegisteredEvents) for the app to come up, then plays one scenario.
 // `Config.a11y_bus` points the app at it, so no process-wide environment is
-// touched. The app is driven by calling `sk.wait`, which does one pass of its
+// touched. The app is driven by calling `gler.wait`, which does one pass of its
 // accessibility I/O when nothing else is going on.
 
 @(private = "file")
@@ -497,7 +497,7 @@ fb_main :: proc(f: ^Fake) {
 // connect succeeds at once.
 @(private = "file")
 fb_start :: proc(f: ^Fake, name: string, scenario: proc(f: ^Fake)) -> (address: string) {
-	f.path = fmt.aprintf("/tmp/skald-dbus-test-%d-%s.sock", posix.getpid(), name)
+	f.path = fmt.aprintf("/tmp/gler-dbus-test-%d-%s.sock", posix.getpid(), name)
 	f.scenario = scenario
 	f.serial = 1000
 	cpath := strings.clone_to_cstring(f.path, context.temp_allocator)
@@ -542,30 +542,30 @@ fb_finish :: proc(f: ^Fake) {
 
 // Drives the app until the fake bus is at `stage`.
 @(private = "file")
-fb_pump :: proc(ui: ^sk.UI, f: ^Fake, stage: int) -> bool {
+fb_pump :: proc(ui: ^gler.UI, f: ^Fake, stage: int) -> bool {
 	if f.thread == nil do return false
 	start := time.now()
 	for sync.atomic_load(&f.stage) < stage {
 		if time.since(start) > 5 * time.Second do return false
-		_ = sk.wait(ui)
+		_ = gler.wait(ui)
 		time.sleep(100 * time.Microsecond)
 	}
 	return true
 }
 
 @(private = "file")
-fb_ui :: proc(address: string) -> ^sk.UI {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = address})
-	sk.mount(ui, sk.col(id = "form", children = {
-		sk.text("Hello", id = "hello"),
-		sk.button("Save", Msg.Inc, id = "save"),
+fb_ui :: proc(address: string) -> ^gler.UI {
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = address})
+	gler.mount(ui, gler.col(id = "form", children = {
+		gler.text("Hello", id = "hello"),
+		gler.button("Save", Msg.Inc, id = "save"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	return ui
 }
 
 @(private = "file")
-fb_obj_path :: proc(node: sk.Node) -> string {
+fb_obj_path :: proc(node: gler.Node) -> string {
 	return fmt.tprintf("/org/a11y/atspi/accessible/%d_%d", node.index, node.gen)
 }
 
@@ -606,10 +606,10 @@ dbus_answers_tree_requests :: proc(t: ^testing.T) {
 	addr := fb_start(&f, "tree", fb_scenario_tree)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
-	defer sk.destroy(ui)
-	tree := sk.a11y_tree(ui)
+	defer gler.destroy(ui)
+	tree := gler.a11y_tree(ui)
 	window := tree[0]
-	hello := sk.find(ui, "hello")
+	hello := gler.find(ui, "hello")
 	f.calls[0] = fb_obj_path(window.node)
 	f.calls[1] = fb_obj_path(hello)
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
@@ -649,7 +649,7 @@ dbus_match_rules_pin_the_senders :: proc(t: ^testing.T) {
 	addr := fb_start(&f, "rules", fb_scenario_rules)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
 	registered, deregistered, owners := false, false, false
@@ -689,7 +689,7 @@ dbus_reassembles_split_messages :: proc(t: ^testing.T) {
 	addr := fb_start(&f, "split", fb_scenario_split)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
 	testing.expect_value(t, f.answered, 1)
@@ -732,7 +732,7 @@ dbus_answers_a_burst_of_calls_in_order :: proc(t: ^testing.T) {
 	addr := fb_start(&f, "burst", fb_scenario_burst)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
 	testing.expect_value(t, f.answered, 12000)
@@ -825,10 +825,10 @@ dbus_malformed_messages_do_not_crash :: proc(t: ^testing.T) {
 		ui := fb_ui(addr)
 		finished := fb_pump(ui, &f, FB_STAGE_DONE)
 		// The app goes on after the connection ended, too.
-		for _ in 0 ..< 3 do _ = sk.wait(ui)
-		sk.update(ui)
-		alive := sk.find(ui, "hello") != {}
-		sk.destroy(ui)
+		for _ in 0 ..< 3 do _ = gler.wait(ui)
+		gler.update(ui)
+		alive := gler.find(ui, "hello") != {}
+		gler.destroy(ui)
 		fb_finish(&f)
 		testing.expectf(t, finished, "%s: the scenario ended", c.name)
 		testing.expectf(t, f.failure == "", "%s: %s", c.name, f.failure)
@@ -881,20 +881,20 @@ fb_listener_signal :: proc(sender, member: string, args: []string) -> Fb_Msg {
 // `signals` reached it.
 @(private = "file")
 fb_events_after :: proc(t: ^testing.T, name: string, signals: []Fb_Msg) -> int {
-	events, _ := fb_change_events(t, name, signals, proc(ui: ^sk.UI) {sk.set_text(ui, sk.find(ui, "hello"), "Changed")})
+	events, _ := fb_change_events(t, name, signals, proc(ui: ^gler.UI) {gler.set_text(ui, gler.find(ui, "hello"), "Changed")})
 	return events
 }
 
 // The event signals the app raised for `change` after `signals` reached
 // it: all of them, and its BoundsChanged.
 @(private = "file")
-fb_change_events :: proc(t: ^testing.T, name: string, signals: []Fb_Msg, change: proc(ui: ^sk.UI)) -> (events, bounds: int) {
+fb_change_events :: proc(t: ^testing.T, name: string, signals: []Fb_Msg, change: proc(ui: ^gler.UI)) -> (events, bounds: int) {
 	f: Fake
 	f.signals = signals
 	addr := fb_start(&f, name, fb_scenario_events)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, 1), "the app is up") do return -1, -1
 	change(ui)
 	sync.atomic_store(&f.go, true)
@@ -944,9 +944,9 @@ dbus_sends_bounds_only_to_who_asks :: proc(t: ^testing.T) {
 		{{"object:bounds-changed:detail"}, false},
 	}
 	// The window shrinks (every box moves) and a label changes (its name).
-	change :: proc(ui: ^sk.UI) {
-		sk.set_window_size(ui, {300, 200})
-		sk.set_text(ui, sk.find(ui, "hello"), "Changed")
+	change :: proc(ui: ^gler.UI) {
+		gler.set_window_size(ui, {300, 200})
+		gler.set_text(ui, gler.find(ui, "hello"), "Changed")
 	}
 	for c, k in cases {
 		signals := make([]Fb_Msg, len(c.events))
@@ -993,10 +993,10 @@ dbus_forgets_listeners_that_leave_the_bus :: proc(t: ^testing.T) {
 
 // A UI over `root` that talks to the fake bus at `address`.
 @(private = "file")
-fb_ui_of :: proc(address: string, root: sk.Desc) -> ^sk.UI {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = address})
-	sk.mount(ui, root)
-	sk.update(ui)
+fb_ui_of :: proc(address: string, root: gler.Desc) -> ^gler.UI {
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = address})
+	gler.mount(ui, root)
+	gler.update(ui)
 	return ui
 }
 
@@ -1034,14 +1034,14 @@ dbus_answers_text_and_property_requests :: proc(t: ^testing.T) {
 	f: Fake
 	addr := fb_start(&f, "text", fb_scenario_script)
 	defer fb_finish(&f)
-	ui := fb_ui_of(addr, sk.col(children = {
-		sk.dropdown({"Red", "Blue"}, 1, id = "color", label = "Color"),
-		sk.input("ab", id = "query", label = "Query"),
-		sk.text("a   b", id = "spaced"),
-		sk.slider(5, 0, 10, 1, id = "volume", disabled = true, label = "Volume"),
+	ui := fb_ui_of(addr, gler.col(children = {
+		gler.dropdown({"Red", "Blue"}, 1, id = "color", label = "Color"),
+		gler.input("ab", id = "query", label = "Query"),
+		gler.text("a   b", id = "spaced"),
+		gler.slider(5, 0, 10, 1, id = "volume", disabled = true, label = "Volume"),
 	}))
-	defer sk.destroy(ui)
-	color, query, spaced, volume := fb_obj_path(sk.find(ui, "color")), fb_obj_path(sk.find(ui, "query")), fb_obj_path(sk.find(ui, "spaced")), fb_obj_path(sk.find(ui, "volume"))
+	defer gler.destroy(ui)
+	color, query, spaced, volume := fb_obj_path(gler.find(ui, "color")), fb_obj_path(gler.find(ui, "query")), fb_obj_path(gler.find(ui, "spaced")), fb_obj_path(gler.find(ui, "volume"))
 	TEXT :: "org.a11y.atspi.Text"
 	PROPS :: "org.freedesktop.DBus.Properties"
 
@@ -1095,7 +1095,7 @@ dbus_answers_text_and_property_requests :: proc(t: ^testing.T) {
 	testing.expect_value(t, fb_r_u32(&rd), 4)
 
 	testing.expect_value(t, rs[3].type, u8(2))
-	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "query")), "aé€b")
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "query")), "aé€b")
 
 	testing.expect_value(t, rs[4].type, u8(2))
 	testing.expect_value(t, rs[4].signature, "sii")
@@ -1107,7 +1107,7 @@ dbus_answers_text_and_property_requests :: proc(t: ^testing.T) {
 	for i in 5 ..= 7 {
 		testing.expectf(t, rs[i].type == 3 && rs[i].error_name == "org.freedesktop.DBus.Error.InvalidArgs", "call %d is an error for the caller: %v %s", i, rs[i].type, rs[i].error_name)
 	}
-	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "volume")), 5)
+	testing.expect_value(t, gler.slider_value(ui, gler.find(ui, "volume")), 5)
 }
 
 // Behind an open dialog a node is not enabled or sensitive: nothing can be
@@ -1117,15 +1117,15 @@ dbus_states_of_inert_nodes_are_insensitive :: proc(t: ^testing.T) {
 	f: Fake
 	addr := fb_start(&f, "inert", fb_scenario_script)
 	defer fb_finish(&f)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.button("Save", Msg.Inc, id = "save")}))
-	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Msg.Inc, id = "ok")}))
-	sk.open_dialog(ui, sk.find(ui, "dialog"))
-	sk.update(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.button("Save", Msg.Inc, id = "save")}))
+	gler.mount(ui, gler.dialog(id = "dialog", children = {gler.button("OK", Msg.Inc, id = "ok")}))
+	gler.open_dialog(ui, gler.find(ui, "dialog"))
+	gler.update(ui)
 	f.script = {
-		{path = fb_obj_path(sk.find(ui, "save")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
-		{path = fb_obj_path(sk.find(ui, "ok")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
+		{path = fb_obj_path(gler.find(ui, "save")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
+		{path = fb_obj_path(gler.find(ui, "ok")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
 	}
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
@@ -1151,12 +1151,12 @@ dbus_announces_removed_children_last_first :: proc(t: ^testing.T) {
 	f.signals = {join}
 	addr := fb_start(&f, "removal", fb_scenario_events)
 	defer fb_finish(&f)
-	ui := fb_ui_of(addr, sk.col(id = "list", children = {
-		sk.text("a", id = "t0"), sk.text("b", id = "t1"), sk.text("c", id = "t2"), sk.text("d", id = "t3"), sk.text("e", id = "t4"),
+	ui := fb_ui_of(addr, gler.col(id = "list", children = {
+		gler.text("a", id = "t0"), gler.text("b", id = "t1"), gler.text("c", id = "t2"), gler.text("d", id = "t3"), gler.text("e", id = "t4"),
 	}))
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, 1), "the app is up") do return
-	for id in ([]string{"t1", "t2", "t3"}) do sk.remove(ui, sk.find(ui, id))
+	for id in ([]string{"t1", "t2", "t3"}) do gler.remove(ui, gler.find(ui, id))
 	sync.atomic_store(&f.go, true)
 	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended")
 	testing.expect_value(t, f.failure, "")
@@ -1193,16 +1193,16 @@ dbus_drops_a_peer_that_does_not_read_its_answers :: proc(t: ^testing.T) {
 	f.burst = 800
 	addr := fb_start(&f, "flood", fb_scenario_flood)
 	defer fb_finish(&f)
-	kids := make([]sk.Desc, 300, context.temp_allocator)
-	for &k in kids do k = sk.text("x")
-	ui := fb_ui_of(addr, sk.col(id = "wide", children = kids))
-	defer sk.destroy(ui)
-	f.calls[0] = fb_obj_path(sk.find(ui, "wide"))
+	kids := make([]gler.Desc, 300, context.temp_allocator)
+	for &k in kids do k = gler.text("x")
+	ui := fb_ui_of(addr, gler.col(id = "wide", children = kids))
+	defer gler.destroy(ui)
+	f.calls[0] = fb_obj_path(gler.find(ui, "wide"))
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
 	testing.expect(t, f.closed, "the app dropped the connection")
-	for _ in 0 ..< 3 do _ = sk.wait(ui)
-	testing.expect(t, sk.find(ui, "wide") != {}, "the UI is intact")
+	for _ in 0 ..< 3 do _ = gler.wait(ui)
+	testing.expect(t, gler.find(ui, "wide") != {}, "the UI is intact")
 }
 
 // A NUL inside an address's path would end the path early: such an address
@@ -1213,7 +1213,7 @@ dbus_refuses_a_nul_in_a_socket_path :: proc(t: ^testing.T) {
 	addr := fb_start(&f, "nul", fb_scenario_rules)
 	defer fb_finish(&f)
 	ui := fb_ui(strings.concatenate({addr, "%00x"}, context.temp_allocator))
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the fake bus gave up waiting")
 	testing.expect_value(t, f.failure, "the app did not get through the handshake")
 }
@@ -1226,14 +1226,14 @@ dbus_line_queries_follow_wrapping :: proc(t: ^testing.T) {
 	f: Fake
 	addr := fb_start(&f, "lines", fb_scenario_script)
 	defer fb_finish(&f)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", "#area { width: 90px; height: 120px; padding: 0; border: none }")
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", "#area { width: 90px; height: 120px; padding: 0; border: none }")
 	text := "aé bé cé dé eé fé gé hé iì jé"
-	area := sk.mount(ui, sk.textarea(text, id = "area", label = "Area"))
-	testing.expect(t, sk.focus(ui, area))
-	sk.set_preedit(ui, "ñññ") // at the caret, the end of the value
-	sk.update(ui)
+	area := gler.mount(ui, gler.textarea(text, id = "area", label = "Area"))
+	testing.expect(t, gler.focus(ui, area))
+	gler.set_preedit(ui, "ñññ") // at the caret, the end of the value
+	gler.update(ui)
 	lines := ui.lines[ui.nodes[area.index].line_first:][:ui.nodes[area.index].line_count]
 	if !testing.expectf(t, len(lines) >= 3, "%d lines", len(lines)) do return
 	chars :: proc(s: string, at: i32) -> u32 {return u32(utf8.rune_count_in_string(s[:at]))}
@@ -1327,10 +1327,10 @@ dbus_random_messages_do_not_crash :: proc(t: ^testing.T) {
 		addr := fb_start(&f, fmt.tprintf("rnd%d", round), fb_scenario_random)
 		ui := fb_ui(addr)
 		finished := fb_pump(ui, &f, FB_STAGE_DONE)
-		for _ in 0 ..< 3 do _ = sk.wait(ui)
-		sk.update(ui)
-		alive := sk.find(ui, "hello") != {}
-		sk.destroy(ui)
+		for _ in 0 ..< 3 do _ = gler.wait(ui)
+		gler.update(ui)
+		alive := gler.find(ui, "hello") != {}
+		gler.destroy(ui)
 		fb_finish(&f)
 		delete(bad)
 		testing.expectf(t, finished && f.failure == "", "round %d: the scenario did not end (%s)", round, f.failure)
@@ -1377,24 +1377,24 @@ fb_scenario_session :: proc(f: ^Fake) {
 // Starts a fake bus and a UI of `root` (with stylesheet `css`) on it, up to
 // the first stage; an event listener has registered (`listen`) or none.
 @(private = "file")
-fb_open :: proc(f: ^Fake, name: string, root: sk.Desc, css := "", listen := true) -> ^sk.UI {
+fb_open :: proc(f: ^Fake, name: string, root: gler.Desc, css := "", listen := true) -> ^gler.UI {
 	if listen {
 		f.join = fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:"})
 		f.signals = ([^]Fb_Msg)(&f.join)[:1]
 	}
 	f.record = true
 	addr := fb_start(f, name, fb_scenario_session)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
-	if css != "" do sk.add_stylesheet(ui, "t.css", css)
-	sk.mount(ui, root)
-	sk.update(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
+	if css != "" do gler.add_stylesheet(ui, "t.css", css)
+	gler.mount(ui, root)
+	gler.update(ui)
 	if !fb_pump(ui, f, 1) do f.failure = "the app did not come up"
 	return ui
 }
 
 // Lets the script play against the UI as it is now.
 @(private = "file")
-fb_run :: proc(t: ^testing.T, f: ^Fake, ui: ^sk.UI, script: []Fb_Msg) -> bool {
+fb_run :: proc(t: ^testing.T, f: ^Fake, ui: ^gler.UI, script: []Fb_Msg) -> bool {
 	f.script = script
 	sync.atomic_store(&f.go, true)
 	ok := testing.expect(t, fb_pump(ui, f, FB_STAGE_DONE), "the scenario ended")
@@ -1403,8 +1403,8 @@ fb_run :: proc(t: ^testing.T, f: ^Fake, ui: ^sk.UI, script: []Fb_Msg) -> bool {
 }
 
 @(private = "file")
-fb_close :: proc(f: ^Fake, ui: ^sk.UI) {
-	sk.destroy(ui)
+fb_close :: proc(f: ^Fake, ui: ^gler.UI) {
+	gler.destroy(ui)
 	fb_finish(f)
 	delete(f.join.body)
 }
@@ -1529,18 +1529,18 @@ CACHE_PATH :: "/org/a11y/atspi/cache"
 @(test)
 dbus_cache_lists_every_object :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "cache", sk.col(id = "form", children = {
-		sk.text("Hello", id = "hello"),
-		sk.button("Save", Msg.Inc, id = "save", tooltip = "Saves it"),
-		sk.input("x", id = "query", label = "Query", required = true),
-		sk.heading("Title", 2, id = "title"),
+	ui := fb_open(&f, "cache", gler.col(id = "form", children = {
+		gler.text("Hello", id = "hello"),
+		gler.button("Save", Msg.Inc, id = "save", tooltip = "Saves it"),
+		gler.input("x", id = "query", label = "Query", required = true),
+		gler.heading("Title", 2, id = "title"),
 	}))
 	defer fb_close(&f, ui)
 	if !fb_run(t, &f, ui, {{path = CACHE_PATH, interface = "org.a11y.atspi.Cache", member = "GetItems"}}) do return
 	r := f.replies[0]
 	testing.expect_value(t, r.signature, "a((so)(so)(so)iiassusau)")
 	items := fb_items(r)
-	tree := sk.a11y_tree(ui)
+	tree := gler.a11y_tree(ui)
 	if !testing.expect_value(t, len(items), len(tree) + 1) do return
 	root := items[0]
 	testing.expect(t, root.path == FB_ROOT && root.role == 75 && root.children == 1 && root.index == -1, "the application root first")
@@ -1556,8 +1556,8 @@ dbus_cache_lists_every_object :: proc(t: ^testing.T) {
 		if a.parent >= 0 do for kid, j in tree[a.parent].children do if int(kid) == k do want_index = i32(j)
 		testing.expectf(t, it.index == want_index, "%s is child %d, the cache says %d", a.name, want_index, it.index)
 	}
-	byid :: proc(ui: ^sk.UI, items: []Fb_Item, id: string) -> Fb_Item {
-		for it in items do if it.path == fb_obj_path(sk.find(ui, id)) do return it
+	byid :: proc(ui: ^gler.UI, items: []Fb_Item, id: string) -> Fb_Item {
+		for it in items do if it.path == fb_obj_path(gler.find(ui, id)) do return it
 		return {}
 	}
 	testing.expect_value(t, byid(ui, items, "hello").role, 29) // label
@@ -1582,17 +1582,17 @@ dbus_cache_lists_every_object :: proc(t: ^testing.T) {
 @(test)
 dbus_cache_follows_the_tree :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "cacheevents", sk.col(id = "list", children = {
-		sk.text("a", id = "a"),
-		sk.col(id = "group", children = {sk.text("inner", id = "inner")}),
-		sk.text("c", id = "c"),
+	ui := fb_open(&f, "cacheevents", gler.col(id = "list", children = {
+		gler.text("a", id = "a"),
+		gler.col(id = "group", children = {gler.text("inner", id = "inner")}),
+		gler.text("c", id = "c"),
 	}))
 	defer fb_close(&f, ui)
-	gone := [?]string{fb_obj_path(sk.find(ui, "group")), fb_obj_path(sk.find(ui, "inner"))}
-	sk.remove(ui, sk.find(ui, "group"))
-	fresh := sk.add(ui, sk.find(ui, "list"), sk.col(id = "fresh", children = {sk.text("new text", id = "fresh_text")}))
-	fresh_text := sk.find(ui, "fresh_text")
-	sk.update(ui)
+	gone := [?]string{fb_obj_path(gler.find(ui, "group")), fb_obj_path(gler.find(ui, "inner"))}
+	gler.remove(ui, gler.find(ui, "group"))
+	fresh := gler.add(ui, gler.find(ui, "list"), gler.col(id = "fresh", children = {gler.text("new text", id = "fresh_text")}))
+	fresh_text := gler.find(ui, "fresh_text")
+	gler.update(ui)
 	if !fb_run(t, &f, ui, nil) do return
 	added := make([dynamic]Fb_Item, context.temp_allocator)
 	removed := make([dynamic]string, context.temp_allocator)
@@ -1614,7 +1614,7 @@ dbus_cache_follows_the_tree :: proc(t: ^testing.T) {
 		}
 	}
 	if testing.expect_value(t, len(added), 2) {
-		testing.expect(t, added[0].path == fb_obj_path(fresh) && added[0].parent == fb_obj_path(sk.find(ui, "list")) && added[0].children == 1, "the new group, with its parent and child count")
+		testing.expect(t, added[0].path == fb_obj_path(fresh) && added[0].parent == fb_obj_path(gler.find(ui, "list")) && added[0].children == 1, "the new group, with its parent and child count")
 		testing.expect(t, added[1].path == fb_obj_path(fresh_text) && added[1].parent == added[0].path && added[1].name == "new text" && added[1].index == 0, "and its text")
 		testing.expect_value(t, added[0].index, 2) // after a and c
 	}
@@ -1630,18 +1630,18 @@ dbus_cache_follows_the_tree :: proc(t: ^testing.T) {
 @(test)
 dbus_text_selection_methods :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "selection", sk.col(children = {
-		sk.input("aé€b hello", id = "q", label = "Q"),
-		sk.input("secret", id = "pw", label = "PW", password = true),
-		sk.text("Hello paragraph", id = "para"),
-		sk.text("Other", id = "other"),
-		sk.text("Fixed", id = "fixed", class = "ns"),
-		sk.input("ro", id = "ro", label = "RO", read_only = true),
-		sk.textarea("one\ntwo", id = "notes", label = "Notes"),
+	ui := fb_open(&f, "selection", gler.col(children = {
+		gler.input("aé€b hello", id = "q", label = "Q"),
+		gler.input("secret", id = "pw", label = "PW", password = true),
+		gler.text("Hello paragraph", id = "para"),
+		gler.text("Other", id = "other"),
+		gler.text("Fixed", id = "fixed", class = "ns"),
+		gler.input("ro", id = "ro", label = "RO", read_only = true),
+		gler.textarea("one\ntwo", id = "notes", label = "Notes"),
 	}), ".ns { user-select: none }")
 	defer fb_close(&f, ui)
-	notes := fb_obj_path(sk.find(ui, "notes"))
-	q, pw, para, other, fixed, ro := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "pw")), fb_obj_path(sk.find(ui, "para")), fb_obj_path(sk.find(ui, "other")), fb_obj_path(sk.find(ui, "fixed")), fb_obj_path(sk.find(ui, "ro"))
+	notes := fb_obj_path(gler.find(ui, "notes"))
+	q, pw, para, other, fixed, ro := fb_obj_path(gler.find(ui, "q")), fb_obj_path(gler.find(ui, "pw")), fb_obj_path(gler.find(ui, "para")), fb_obj_path(gler.find(ui, "other")), fb_obj_path(gler.find(ui, "fixed")), fb_obj_path(gler.find(ui, "ro"))
 	TEXT :: "org.a11y.atspi.Text"
 	call :: proc(path, member, sig: string, args: ..i32) -> Fb_Msg {
 		return {path = path, interface = TEXT, member = member, signature = sig, body = fb_nums(..args)}
@@ -1677,18 +1677,18 @@ dbus_text_selection_methods :: proc(t: ^testing.T) {
 		start, end := i32(fb_r_u32(&rd)), i32(fb_r_u32(&rd))
 		testing.expectf(t, start == c[1] && end == c[2], "call %d's selection is [%d, %d)", c[0], start, end)
 	}
-	anchor, caret := sk.selection(ui, sk.find(ui, "q"))
+	anchor, caret := gler.selection(ui, gler.find(ui, "q"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{3, 7}) // bytes: a é | € b
-	anchor, caret = sk.selection(ui, sk.find(ui, "pw"))
+	anchor, caret = gler.selection(ui, gler.find(ui, "pw"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{1, 4}) // in the real text
-	anchor, caret = sk.selection(ui, sk.find(ui, "ro"))
+	anchor, caret = gler.selection(ui, gler.find(ui, "ro"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{0, 2})
-	anchor, caret = sk.selection(ui, sk.find(ui, "notes"))
+	anchor, caret = gler.selection(ui, gler.find(ui, "notes"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{2, 6}) // "e\ntw"
 	// The paragraph's selection moved to the other one, which holds a caret.
-	testing.expect_value(t, ui.selected, sk.find(ui, "other"))
-	testing.expect_value(t, ui.nodes[sk.find(ui, "other").index].caret, 2)
-	testing.expect_value(t, ui.nodes[sk.find(ui, "para").index].anchor, 0)
+	testing.expect_value(t, ui.selected, gler.find(ui, "other"))
+	testing.expect_value(t, ui.nodes[gler.find(ui, "other").index].caret, 2)
+	testing.expect_value(t, ui.nodes[gler.find(ui, "para").index].anchor, 0)
 }
 
 // A paragraph's selection shows in the tree as offsets in its text, and its
@@ -1696,14 +1696,14 @@ dbus_text_selection_methods :: proc(t: ^testing.T) {
 @(test)
 dbus_paragraph_selection_is_in_the_tree :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "paraselect", sk.col(children = {sk.text("  Hello paragraph", id = "para")}))
+	ui := fb_open(&f, "paraselect", gler.col(children = {gler.text("  Hello paragraph", id = "para")}))
 	defer fb_close(&f, ui)
-	para := sk.find(ui, "para")
+	para := gler.find(ui, "para")
 	script := []Fb_Msg{{path = fb_obj_path(para), interface = "org.a11y.atspi.Text", member = "SetSelection", signature = "iii", body = fb_nums(0, 0, 5)}}
 	if !fb_run(t, &f, ui, script) do return
 	testing.expect(t, fb_reply_bool(f.replies[0]), "a selection in a paragraph")
-	a: sk.Accessible
-	for x in sk.a11y_tree(ui) do if x.node == para do a = x
+	a: gler.Accessible
+	for x in gler.a11y_tree(ui) do if x.node == para do a = x
 	// The name is the text trimmed ("Hello paragraph"): characters 0 to 5
 	// of it are "Hello".
 	testing.expect_value(t, a.name, "Hello paragraph")
@@ -1726,17 +1726,17 @@ dbus_paragraph_selection_is_in_the_tree :: proc(t: ^testing.T) {
 @(test)
 dbus_offset_at_point :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "offset", sk.col(children = {
-		sk.input("a€c", id = "q", label = "Q"),
-		sk.text("Hello", id = "para"),
-		sk.button("Go", Msg.Inc, id = "go"),
+	ui := fb_open(&f, "offset", gler.col(children = {
+		gler.input("a€c", id = "q", label = "Q"),
+		gler.text("Hello", id = "para"),
+		gler.button("Go", Msg.Inc, id = "go"),
 	}), "#q { width: 300px }")
 	defer fb_close(&f, ui)
-	rq, rp := sk.rect(ui, sk.find(ui, "q")), sk.rect(ui, sk.find(ui, "para"))
+	rq, rp := gler.rect(ui, gler.find(ui, "q")), gler.rect(ui, gler.find(ui, "para"))
 	point :: proc(path: string, x, y: f32) -> Fb_Msg {
 		return {path = path, interface = "org.a11y.atspi.Text", member = "GetOffsetAtPoint", signature = "iiu", body = fb_nums(i32(x), i32(y), 1)} // window coordinates
 	}
-	q, para := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "para"))
+	q, para := fb_obj_path(gler.find(ui, "q")), fb_obj_path(gler.find(ui, "para"))
 	script := []Fb_Msg {
 		point(q, rq.x + 1, rq.y + rq.h / 2),           // 0: before the text
 		point(q, rq.x + rq.w - 2, rq.y + rq.h / 2),    // 1: past its end: after the last character
@@ -1757,14 +1757,14 @@ dbus_offset_at_point :: proc(t: ^testing.T) {
 @(test)
 dbus_character_extents :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "extents", sk.col(children = {
-		sk.input("abcdef", id = "q", label = "Q"),
-		sk.textarea("one two", id = "area", label = "Area"),
-		sk.text("  Hello", id = "para"),
-		sk.para(id = "doc", editable = true, children = {sk.span(" bold "), sk.span("move")}),
+	ui := fb_open(&f, "extents", gler.col(children = {
+		gler.input("abcdef", id = "q", label = "Q"),
+		gler.textarea("one two", id = "area", label = "Area"),
+		gler.text("  Hello", id = "para"),
+		gler.para(id = "doc", editable = true, children = {gler.span(" bold "), gler.span("move")}),
 	}), "#root { align-items: start } #q { width: 300px } #area { width: 60px; font-size: 20px } #doc::before { content: '>> ' }")
 	defer fb_close(&f, ui)
-	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	path :: proc(ui: ^gler.UI, id: string) -> string {return fb_obj_path(gler.find(ui, id))}
 	extents :: proc(path: string, from, to: i32) -> Fb_Msg {
 		return {path = path, interface = "org.a11y.atspi.Text", member = "GetRangeExtents", signature = "iiu", body = fb_nums(from, to, 1)}
 	}
@@ -1784,11 +1784,11 @@ dbus_character_extents :: proc(t: ^testing.T) {
 	testing.expectf(t, box[0].z > 0 && abs(box[0].x + box[0].z - box[1].x) <= 1, "b after a: %v %v", box[0], box[1])
 	testing.expectf(t, abs(box[2].z - box[0].z - box[1].z) <= 2, "both: %v", box[2])
 	testing.expectf(t, box[3].x == box[4].x && box[4].y > box[3].y, "a line under the other: %v %v", box[3], box[4])
-	para := sk.rect(ui, sk.find(ui, "para"))
+	para := gler.rect(ui, gler.find(ui, "para"))
 	testing.expectf(t, f32(box[5].x + box[5].z) <= para.x + para.w + 1 && box[5].z > 0, "Hello: %v in %v", box[5], para)
-	testing.expectf(t, f32(box[6].x) > sk.rect(ui, sk.find(ui, "doc")).x + 5, "after the generated text: %v", box[6])
+	testing.expectf(t, f32(box[6].x) > gler.rect(ui, gler.find(ui, "doc")).x + 5, "after the generated text: %v", box[6])
 	testing.expect(t, fb_reply_bool(f.replies[7]), "a selection in the editable paragraph")
-	doc := sk.find(ui, "doc").index
+	doc := gler.find(ui, "doc").index
 	testing.expect_value(t, [2]i32{ui.nodes[doc].anchor, ui.nodes[doc].caret}, [2]i32{1, 5})
 }
 
@@ -1798,14 +1798,14 @@ dbus_character_extents :: proc(t: ^testing.T) {
 @(test)
 dbus_scroll_to :: proc(t: ^testing.T) {
 	css := "#box { width: 200px; height: 100px; overflow: auto; padding: 0; border: none } button { height: 30px; flex-shrink: 0; margin: 0; border: none }"
-	buttons := make([]sk.Desc, 12, context.temp_allocator)
-	for &b, k in buttons do b = sk.button(fmt.tprintf("b%d", k), Msg.Inc, id = fmt.tprintf("b%d", k))
+	buttons := make([]gler.Desc, 12, context.temp_allocator)
+	for &b, k in buttons do b = gler.button(fmt.tprintf("b%d", k), Msg.Inc, id = fmt.tprintf("b%d", k))
 	f: Fake
-	ui := fb_open(&f, "scroll", sk.col(children = {sk.col(id = "box", children = buttons)}), css)
+	ui := fb_open(&f, "scroll", gler.col(children = {gler.col(id = "box", children = buttons)}), css)
 	defer fb_close(&f, ui)
-	box := sk.find(ui, "box")
-	rb := sk.rect(ui, box)
-	b := proc(ui: ^sk.UI, k: int) -> string {return fb_obj_path(sk.find(ui, fmt.tprintf("b%d", k)))}
+	box := gler.find(ui, "box")
+	rb := gler.rect(ui, box)
+	b := proc(ui: ^gler.UI, k: int) -> string {return fb_obj_path(gler.find(ui, fmt.tprintf("b%d", k)))}
 	to :: proc(path: string, how: i32) -> Fb_Msg {
 		return {path = path, interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(how)}
 	}
@@ -1826,8 +1826,8 @@ dbus_scroll_to :: proc(t: ^testing.T) {
 	if !fb_run(t, &f, ui, script) do return
 	want_bool := [6]bool{true, false, true, true, true, true}
 	for r, k in f.replies do testing.expectf(t, fb_reply_bool(r) == want_bool[k], "call %d", k)
-	testing.expect_value(t, sk.scroll_offset(ui, box).y, 200)
-	r5 := sk.rect(ui, sk.find(ui, "b7"))
+	testing.expect_value(t, gler.scroll_offset(ui, box).y, 200)
+	r5 := gler.rect(ui, gler.find(ui, "b7"))
 	testing.expect_value(t, r5.y, rb.y + 10)
 }
 
@@ -1852,19 +1852,19 @@ dbus_scroll_to_each_way :: proc(t: ^testing.T) {
 		{"b2", 6, 0},    // visible at the top already
 	}
 	for c, k in cases {
-		buttons := make([]sk.Desc, 12, context.temp_allocator)
-		for &b, j in buttons do b = sk.button(fmt.tprintf("b%d", j), Msg.Inc, id = fmt.tprintf("b%d", j))
+		buttons := make([]gler.Desc, 12, context.temp_allocator)
+		for &b, j in buttons do b = gler.button(fmt.tprintf("b%d", j), Msg.Inc, id = fmt.tprintf("b%d", j))
 		f: Fake
-		ui := fb_open(&f, fmt.tprintf("scroll%d", k), sk.col(children = {sk.col(id = "box", children = buttons)}), css)
-		script := []Fb_Msg{{path = fb_obj_path(sk.find(ui, c.id)), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(c.how)}}
-		if fb_run(t, &f, ui, script) do testing.expectf(t, sk.scroll_offset(ui, sk.find(ui, "box")).y == c.offset, "%s, way %d: %v", c.id, c.how, sk.scroll_offset(ui, sk.find(ui, "box")))
+		ui := fb_open(&f, fmt.tprintf("scroll%d", k), gler.col(children = {gler.col(id = "box", children = buttons)}), css)
+		script := []Fb_Msg{{path = fb_obj_path(gler.find(ui, c.id)), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(c.how)}}
+		if fb_run(t, &f, ui, script) do testing.expectf(t, gler.scroll_offset(ui, gler.find(ui, "box")).y == c.offset, "%s, way %d: %v", c.id, c.how, gler.scroll_offset(ui, gler.find(ui, "box")))
 		fb_close(&f, ui)
 	}
 	// A way that does not exist is an error for the caller.
 	f: Fake
-	ui := fb_open(&f, "scrollbad", sk.col(children = {sk.button("b", Msg.Inc, id = "b")}))
+	ui := fb_open(&f, "scrollbad", gler.col(children = {gler.button("b", Msg.Inc, id = "b")}))
 	defer fb_close(&f, ui)
-	if fb_run(t, &f, ui, {{path = fb_obj_path(sk.find(ui, "b")), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(9)}}) {
+	if fb_run(t, &f, ui, {{path = fb_obj_path(gler.find(ui, "b")), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(9)}}) {
 		testing.expect(t, f.replies[0].type == 3 && f.replies[0].error_name == "org.freedesktop.DBus.Error.InvalidArgs", "an unknown way")
 	}
 }
@@ -1874,12 +1874,12 @@ dbus_scroll_to_each_way :: proc(t: ^testing.T) {
 @(test)
 dbus_editable_text_uses_the_clipboard :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "clipboard", sk.col(children = {
-		sk.input("hello", id = "q", label = "Q"),
-		sk.input("secret", id = "pw", label = "PW", password = true),
+	ui := fb_open(&f, "clipboard", gler.col(children = {
+		gler.input("hello", id = "q", label = "Q"),
+		gler.input("secret", id = "pw", label = "PW", password = true),
 	}))
 	defer fb_close(&f, ui)
-	q, pw := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "pw"))
+	q, pw := fb_obj_path(gler.find(ui, "q")), fb_obj_path(gler.find(ui, "pw"))
 	EDIT :: "org.a11y.atspi.EditableText"
 	call :: proc(path, member, sig: string, args: ..i32) -> Fb_Msg {
 		return {path = path, interface = EDIT, member = member, signature = sig, body = fb_nums(..args)}
@@ -1897,8 +1897,8 @@ dbus_editable_text_uses_the_clipboard :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.replies[0].type, u8(2))
 	testing.expect(t, fb_reply_bool(f.replies[1]) && fb_reply_bool(f.replies[2]), "cut and paste")
 	testing.expect(t, !fb_reply_bool(f.replies[4]) && !fb_reply_bool(f.replies[5]), "a password field's text stays, so does nothing")
-	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "q")), "llohe")
-	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "q")), "llohe")
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "pw")), "secret")
 	testing.expect_value(t, ui.clipboard, "he")
 }
 
@@ -1908,17 +1908,17 @@ dbus_editable_text_uses_the_clipboard :: proc(t: ^testing.T) {
 @(test)
 dbus_exposes_structure_and_validation :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "structure", sk.col(children = {
-		sk.heading("Title", 3, id = "title"),
-		sk.col(id = "nav", role = .Navigation, label = "Menu"),
-		sk.col(id = "box", live = .Assertive, children = {sk.text("count: 3", id = "count")}),
-		sk.text("Done", id = "alert", role = .Alert),
-		sk.input("", id = "email", label = "Email", required = true, invalid = true),
-		sk.text("plain", id = "plain"),
-		sk.col(id = "work", label = "Work"),
+	ui := fb_open(&f, "structure", gler.col(children = {
+		gler.heading("Title", 3, id = "title"),
+		gler.col(id = "nav", role = .Navigation, label = "Menu"),
+		gler.col(id = "box", live = .Assertive, children = {gler.text("count: 3", id = "count")}),
+		gler.text("Done", id = "alert", role = .Alert),
+		gler.input("", id = "email", label = "Email", required = true, invalid = true),
+		gler.text("plain", id = "plain"),
+		gler.col(id = "work", label = "Work"),
 	}))
 	defer fb_close(&f, ui)
-	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	path :: proc(ui: ^gler.UI, id: string) -> string {return fb_obj_path(gler.find(ui, id))}
 	ACC :: "org.a11y.atspi.Accessible"
 	script := []Fb_Msg {
 		{path = path(ui, "title"), interface = ACC, member = "GetAttributes"},   // 0
@@ -1964,12 +1964,12 @@ dbus_exposes_structure_and_validation :: proc(t: ^testing.T) {
 @(test)
 dbus_announces :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "announce", sk.col(children = {sk.col(id = "box", live = .Polite, children = {sk.text("count: 3", id = "count")})}))
+	ui := fb_open(&f, "announce", gler.col(children = {gler.col(id = "box", live = .Polite, children = {gler.text("count: 3", id = "count")})}))
 	defer fb_close(&f, ui)
-	sk.announce(ui, "Saved")
-	sk.announce(ui, "Disk full", .Assertive)
-	sk.set_text(ui, sk.find(ui, "count"), "count: 4")
-	sk.update(ui)
+	gler.announce(ui, "Saved")
+	gler.announce(ui, "Disk full", .Assertive)
+	gler.set_text(ui, gler.find(ui, "count"), "count: 4")
+	gler.update(ui)
 	if !fb_run(t, &f, ui, nil) do return
 	said := make([dynamic]string, context.temp_allocator)
 	text_events := make([dynamic]string, context.temp_allocator)
@@ -1980,7 +1980,7 @@ dbus_announces :: proc(t: ^testing.T) {
 			testing.expect_value(t, kind, "")
 			append(&said, fmt.tprintf("%d:%s", d1, text))
 		case "TextChanged":
-			if s.path == fb_obj_path(sk.find(ui, "count")) do append(&text_events, fmt.tprintf("%s:%s", kind, text))
+			if s.path == fb_obj_path(gler.find(ui, "count")) do append(&text_events, fmt.tprintf("%s:%s", kind, text))
 		}
 	}
 	if testing.expect_value(t, len(said), 2) {
@@ -1995,10 +1995,10 @@ dbus_announces :: proc(t: ^testing.T) {
 
 	// Without a listener the announcement is dropped, not queued.
 	g: Fake
-	quiet := fb_open(&g, "announce_quiet", sk.text("x"), listen = false)
+	quiet := fb_open(&g, "announce_quiet", gler.text("x"), listen = false)
 	defer fb_close(&g, quiet)
-	sk.announce(quiet, "Hello")
-	sk.update(quiet)
+	gler.announce(quiet, "Hello")
+	gler.update(quiet)
 	if !fb_run(t, &g, quiet, nil) do return
 	testing.expect_value(t, len(quiet.a11y_announcements), 0)
 	for s in g.seen do testing.expect(t, s.member != "Announcement", "nobody listens")
@@ -2044,27 +2044,27 @@ fb_scenario_steps :: proc(f: ^Fake) {
 @(test)
 dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
 	STEPS :: 60
-	rows := make([]sk.Desc, 8, context.temp_allocator)
-	for &r, k in rows do r = sk.row(id = fmt.tprintf("row%d", k), class = "row", children = {sk.text(fmt.tprintf("item %d", k), id = fmt.tprintf("t%d", k)), sk.button("x", Msg.Inc, id = fmt.tprintf("b%d", k)), sk.col(class = "bar")})
+	rows := make([]gler.Desc, 8, context.temp_allocator)
+	for &r, k in rows do r = gler.row(id = fmt.tprintf("row%d", k), class = "row", children = {gler.text(fmt.tprintf("item %d", k), id = fmt.tprintf("t%d", k)), gler.button("x", Msg.Inc, id = fmt.tprintf("b%d", k)), gler.col(class = "bar")})
 	f: Fake
 	f.burst = STEPS
 	f.join = fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:"})
 	f.signals = ([^]Fb_Msg)(&f.join)[:1]
 	addr := fb_start(&f, "random", fb_scenario_steps)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
 	defer fb_close(&f, ui)
-	sk.add_stylesheet(ui, "t.css", ".row { height: 30px } .wide { width: 350px } .tall { height: 70px } .bar { width: 20px; height: 10px } #list { height: 120px; overflow: auto } .gone { display: none } .hidden { visibility: hidden }")
-	sk.mount(ui, sk.col(id = "page", children = {
-		sk.heading("Title", 1, id = "title"),
-		sk.input("abc", id = "q", label = "Query"),
-		sk.checkbox("Agree", id = "agree"),
-		sk.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
-		sk.dropdown({"a", "b", "c"}, id = "pick", label = "Pick"),
-		sk.col(id = "list", children = rows),
-		sk.text("status", id = "status", role = .Status),
+	gler.add_stylesheet(ui, "t.css", ".row { height: 30px } .wide { width: 350px } .tall { height: 70px } .bar { width: 20px; height: 10px } #list { height: 120px; overflow: auto } .gone { display: none } .hidden { visibility: hidden }")
+	gler.mount(ui, gler.col(id = "page", children = {
+		gler.heading("Title", 1, id = "title"),
+		gler.input("abc", id = "q", label = "Query"),
+		gler.checkbox("Agree", id = "agree"),
+		gler.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
+		gler.dropdown({"a", "b", "c"}, id = "pick", label = "Pick"),
+		gler.col(id = "list", children = rows),
+		gler.text("status", id = "status", role = .Status),
 	}))
-	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.text("sure?", id = "sure"), sk.button("OK", Msg.Inc, id = "ok")}))
-	sk.update(ui)
+	gler.mount(ui, gler.dialog(id = "dialog", children = {gler.text("sure?", id = "sure"), gler.button("OK", Msg.Inc, id = "ok")}))
+	gler.update(ui)
 	if !fb_pump(ui, &f, 1) {
 		testing.expect(t, false, "the app did not come up")
 		return
@@ -2076,47 +2076,47 @@ dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
 		seed^ ~= seed^ << 17
 		return int(seed^ % u64(max(n, 1)))
 	}
-	snapshots := make([dynamic][]sk.Accessible, context.temp_allocator)
+	snapshots := make([dynamic][]gler.Accessible, context.temp_allocator)
 	spare := 0
 	for step in 1 ..= STEPS {
 		for _ in 0 ..< 1 + next(&seed, 3) {
 			k := next(&seed, 8)
-			row, _ := sk.try_find(ui, fmt.tprintf("row%d", k))
-			text, _ := sk.try_find(ui, fmt.tprintf("t%d", k))
+			row, _ := gler.try_find(ui, fmt.tprintf("row%d", k))
+			text, _ := gler.try_find(ui, fmt.tprintf("t%d", k))
 			switch next(&seed, 18) {
-			case 0:  if text != {} do sk.set_text(ui, text, fmt.tprintf("changed %d", next(&seed, 100)))
-			case 1:  sk.set_text(ui, sk.find(ui, "q"), fmt.tprintf("query %d", next(&seed, 100)))
-			case 2:  if text != {} do sk.set_label(ui, text, fmt.tprintf("name %d", next(&seed, 5)) if next(&seed, 2) == 0 else "")
-			case 3:  sk.set_disabled(ui, sk.find(ui, "agree"), next(&seed, 2) == 0)
-			case 4:  _ = sk.a11y_do(ui, sk.find(ui, "agree"), .Activate)
-			case 5:  _ = sk.a11y_do(ui, sk.find(ui, "volume"), .Increment)
-			case 6:  if row != {} do sk.set_class(ui, row, "wide", next(&seed, 2) == 0)
-			case 7:  if row != {} do sk.set_class(ui, row, "tall", next(&seed, 2) == 0)
-			case 8:  if row != {} do sk.set_class(ui, row, "gone", next(&seed, 3) == 0)
-			case 9:  if row != {} do sk.set_class(ui, row, "hidden", next(&seed, 3) == 0)
-			case 10: if row != {} do sk.remove(ui, row)
+			case 0:  if text != {} do gler.set_text(ui, text, fmt.tprintf("changed %d", next(&seed, 100)))
+			case 1:  gler.set_text(ui, gler.find(ui, "q"), fmt.tprintf("query %d", next(&seed, 100)))
+			case 2:  if text != {} do gler.set_label(ui, text, fmt.tprintf("name %d", next(&seed, 5)) if next(&seed, 2) == 0 else "")
+			case 3:  gler.set_disabled(ui, gler.find(ui, "agree"), next(&seed, 2) == 0)
+			case 4:  _ = gler.a11y_do(ui, gler.find(ui, "agree"), .Activate)
+			case 5:  _ = gler.a11y_do(ui, gler.find(ui, "volume"), .Increment)
+			case 6:  if row != {} do gler.set_class(ui, row, "wide", next(&seed, 2) == 0)
+			case 7:  if row != {} do gler.set_class(ui, row, "tall", next(&seed, 2) == 0)
+			case 8:  if row != {} do gler.set_class(ui, row, "gone", next(&seed, 3) == 0)
+			case 9:  if row != {} do gler.set_class(ui, row, "hidden", next(&seed, 3) == 0)
+			case 10: if row != {} do gler.remove(ui, row)
 			case 11:
 				spare += 1
-				sk.add(ui, sk.find(ui, "list"), sk.row(id = fmt.tprintf("spare%d", spare), class = "row", children = {sk.text("spare"), sk.col(class = "bar")}))
-			case 12: _ = sk.scroll_to(ui, sk.find(ui, "list"), {0, f32(next(&seed, 200))})
-			case 13: sk.set_window_size(ui, {f32(300 + next(&seed, 200)), f32(200 + next(&seed, 200))})
+				gler.add(ui, gler.find(ui, "list"), gler.row(id = fmt.tprintf("spare%d", spare), class = "row", children = {gler.text("spare"), gler.col(class = "bar")}))
+			case 12: _ = gler.scroll_to(ui, gler.find(ui, "list"), {0, f32(next(&seed, 200))})
+			case 13: gler.set_window_size(ui, {f32(300 + next(&seed, 200)), f32(200 + next(&seed, 200))})
 			case 14:
 				ids := [4]string{"q", "agree", "volume", "pick"}
-				_ = sk.focus(ui, sk.find(ui, ids[next(&seed, 4)]))
+				_ = gler.focus(ui, gler.find(ui, ids[next(&seed, 4)]))
 			case 15:
 				if next(&seed, 2) == 0 {
-					sk.open_dialog(ui, sk.find(ui, "dialog"))
+					gler.open_dialog(ui, gler.find(ui, "dialog"))
 				} else {
-					sk.close_dialog(ui, sk.find(ui, "dialog"))
+					gler.close_dialog(ui, gler.find(ui, "dialog"))
 				}
-			case 16: sk.set_invalid(ui, sk.find(ui, "q"), next(&seed, 2) == 0)
-			case 17: sk.set_tooltip(ui, sk.find(ui, "title"), "tip" if next(&seed, 2) == 0 else "")
+			case 16: gler.set_invalid(ui, gler.find(ui, "q"), next(&seed, 2) == 0)
+			case 17: gler.set_tooltip(ui, gler.find(ui, "title"), "tip" if next(&seed, 2) == 0 else "")
 			}
 		}
-		sk.update(ui)
+		gler.update(ui)
 		// What a fresh build says now, kept (its strings are the nodes').
-		fresh := sk.a11y_tree(ui)
-		copied := make([]sk.Accessible, len(fresh), context.temp_allocator)
+		fresh := gler.a11y_tree(ui)
+		copied := make([]gler.Accessible, len(fresh), context.temp_allocator)
 		for a, k in fresh {
 			copied[k] = a
 			copied[k].name = strings.clone(a.name, context.temp_allocator)
@@ -2160,33 +2160,33 @@ dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
 @(test)
 dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "kit", sk.col(children = {
-		sk.col(id = "files", role = .Tree, label = "Files", children = {
-			sk.clickable(sk.row(id = "src", role = .Tree_Item, children = {sk.text("src")}), Msg.Inc),
+	ui := fb_open(&f, "kit", gler.col(children = {
+		gler.col(id = "files", role = .Tree, label = "Files", children = {
+			gler.clickable(gler.row(id = "src", role = .Tree_Item, children = {gler.text("src")}), Msg.Inc),
 		}),
-		sk.col(id = "upload", role = .Progress_Bar, label = "Upload"),
-		sk.col(id = "wait", role = .Progress_Bar, label = "Waiting"),
-		sk.col(id = "grid", role = .Table, label = "People", children = {
-			sk.row(id = "head", role = .Table_Row, children = {sk.col(id = "name", role = .Column_Header, children = {sk.text("Name")})}),
-			sk.row(id = "r1", role = .Table_Row, children = {sk.text("Ada", id = "c1", role = .Cell)}),
+		gler.col(id = "upload", role = .Progress_Bar, label = "Upload"),
+		gler.col(id = "wait", role = .Progress_Bar, label = "Waiting"),
+		gler.col(id = "grid", role = .Table, label = "People", children = {
+			gler.row(id = "head", role = .Table_Row, children = {gler.col(id = "name", role = .Column_Header, children = {gler.text("Name")})}),
+			gler.row(id = "r1", role = .Table_Row, children = {gler.text("Ada", id = "c1", role = .Cell)}),
 		}),
-		sk.row(id = "tools", role = .Toolbar, label = "Tools", children = {sk.button("Bold", Msg.Inc)}),
+		gler.row(id = "tools", role = .Toolbar, label = "Tools", children = {gler.button("Bold", Msg.Inc)}),
 	}))
 	defer fb_close(&f, ui)
 	// Published as mounted; then the changes the script sees, whose events
 	// it gets first.
-	src, upload := sk.find(ui, "src"), sk.find(ui, "upload")
-	sk.set_role(ui, src, .Tree_Item, 2)
-	sk.set_expanded(ui, src, true)
-	sk.set_row_selected(ui, src, true)
-	sk.set_range_value(ui, upload, 60)
-	sk.update(ui)
-	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	src, upload := gler.find(ui, "src"), gler.find(ui, "upload")
+	gler.set_role(ui, src, .Tree_Item, 2)
+	gler.set_expanded(ui, src, true)
+	gler.set_row_selected(ui, src, true)
+	gler.set_range_value(ui, upload, 60)
+	gler.update(ui)
+	path :: proc(ui: ^gler.UI, id: string) -> string {return fb_obj_path(gler.find(ui, id))}
 	ACC :: "org.a11y.atspi.Accessible"
 	value := fb_body()
 	fb_str(&value, "org.a11y.atspi.Value")
 	fb_str(&value, "CurrentValue")
-	role :: proc(ui: ^sk.UI, id: string) -> Fb_Msg {return {path = fb_obj_path(sk.find(ui, id)), interface = ACC, member = "GetRole"}}
+	role :: proc(ui: ^gler.UI, id: string) -> Fb_Msg {return {path = fb_obj_path(gler.find(ui, id)), interface = ACC, member = "GetRole"}}
 	script := []Fb_Msg {
 		role(ui, "files"),  // 0
 		role(ui, "src"),    // 1
@@ -2244,15 +2244,15 @@ dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
 @(test)
 atspi_active_row_is_the_active_descendant :: proc(t: ^testing.T) {
 	f: Fake
-	ui := fb_open(&f, "active", sk.col(children = {
-		sk.input(id = "find", label = "Find"),
-		sk.col(id = "rows", role = .List, children = {sk.text("One", id = "one", role = .List_Item), sk.text("Two", id = "two", role = .List_Item)}),
+	ui := fb_open(&f, "active", gler.col(children = {
+		gler.input(id = "find", label = "Find"),
+		gler.col(id = "rows", role = .List, children = {gler.text("One", id = "one", role = .List_Item), gler.text("Two", id = "two", role = .List_Item)}),
 	}))
 	defer fb_close(&f, ui)
-	find, two := sk.find(ui, "find"), sk.find(ui, "two")
-	sk.focus(ui, find)
-	sk.set_active_row(ui, find, two)
-	sk.update(ui)
+	find, two := gler.find(ui, "find"), gler.find(ui, "two")
+	gler.focus(ui, find)
+	gler.set_active_row(ui, find, two)
+	gler.update(ui)
 	if !fb_run(t, &f, ui, {{path = fb_obj_path(find), interface = "org.a11y.atspi.Accessible", member = "GetRole"}}) do return
 	told := 0
 	for sig in f.seen do if sig.member == "ActiveDescendantChanged" {

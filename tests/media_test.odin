@@ -1,13 +1,13 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 @(test)
 media_queries_match_the_window_and_preferences :: proc(t: ^testing.T) {
 	ui := new_ui("", {800, 600})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	Case :: struct {
 		query: string,
 		want:  bool,
@@ -42,22 +42,22 @@ media_queries_match_the_window_and_preferences :: proc(t: ^testing.T) {
 		{"((min-width: 10px) and (not (hover: none)))", true},
 	}
 	for c in cases {
-		got, err := sk.media_matches(ui, c.query)
+		got, err := gler.media_matches(ui, c.query)
 		testing.expectf(t, err == "" && got == c.want, "%s: got %v (%s), want %v", c.query, got, err, c.want)
 	}
 	// Emulated preferences.
-	testing.expect_value(t, sk.emulate_media(ui, "prefers-color-scheme", "dark"), "")
-	got, _ := sk.media_matches(ui, "(prefers-color-scheme: dark)")
+	testing.expect_value(t, gler.emulate_media(ui, "prefers-color-scheme", "dark"), "")
+	got, _ := gler.media_matches(ui, "(prefers-color-scheme: dark)")
 	testing.expect(t, got)
-	testing.expect_value(t, sk.emulate_media(ui, "prefers-color-scheme", "auto"), "")
-	got, _ = sk.media_matches(ui, "(prefers-color-scheme: dark)")
+	testing.expect_value(t, gler.emulate_media(ui, "prefers-color-scheme", "auto"), "")
+	got, _ = gler.media_matches(ui, "(prefers-color-scheme: dark)")
 	testing.expect(t, !got)
-	testing.expect(t, sk.emulate_media(ui, "width", "10px") != "")
-	testing.expect(t, sk.emulate_media(ui, "hover", "maybe") != "")
+	testing.expect(t, gler.emulate_media(ui, "width", "10px") != "")
+	testing.expect(t, gler.emulate_media(ui, "hover", "maybe") != "")
 
 	bad := []string{"(min-orientation: landscape)", "(colour)", "(width: red)", "(width < 1px < 2px)", "(hover: yes)", "screen and", "(a) and (b) or (c)"}
 	for q in bad {
-		_, err := sk.media_matches(ui, q)
+		_, err := gler.media_matches(ui, q)
 		testing.expectf(t, err != "", "%s should be invalid", q)
 	}
 }
@@ -72,22 +72,22 @@ media_rules_follow_resizes_and_preferences :: proc(t: ^testing.T) {
 @media (prefers-color-scheme: dark) { #a { color: #ffffff } }
 @media screen, (bogus-feature) { #a { height: 7px } }
 `, {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	// The bad query in the list is reported; the list still matches by `screen`.
-	testing.expect_value(t, len(sk.style_errors(ui)), 1)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a).w, 10)
-	testing.expect_value(t, sk.rect(ui, a).h, 7)
-	sk.set_window_size(ui, {600, 300})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a).w, 50)
-	sk.set_window_size(ui, {499, 300})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a).w, 10)
-	_ = sk.emulate_media(ui, "prefers-color-scheme", "dark")
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, a).color, sk.Color{255, 255, 255, 255})
+	testing.expect_value(t, len(gler.style_errors(ui)), 1)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a).w, 10)
+	testing.expect_value(t, gler.rect(ui, a).h, 7)
+	gler.set_window_size(ui, {600, 300})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a).w, 50)
+	gler.set_window_size(ui, {499, 300})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a).w, 10)
+	_ = gler.emulate_media(ui, "prefers-color-scheme", "dark")
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, a).color, gler.Color{255, 255, 255, 255})
 }
 
 @(test)
@@ -101,12 +101,12 @@ supports_and_font_face :: proc(t: ^testing.T) {
 @supports (cursor: zoom-in) or (nonsense: 1) { #a { font-family: "Face Test" } }
 @supports selector(madeup > b) { #a { height: 99px } }
 `, {100, 100})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a).w, 2)
-	testing.expect_value(t, sk.rect(ui, a).h, 3)
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a).w, 2)
+	testing.expect_value(t, gler.rect(ui, a).h, 3)
 
 	bad := []string {
 		`@font-face { font-family: X; src: url(nowhere.ttf) }`,
@@ -118,8 +118,8 @@ supports_and_font_face :: proc(t: ^testing.T) {
 	}
 	for src in bad {
 		u := new_ui(src, {100, 100})
-		testing.expectf(t, len(sk.style_errors(u)) == 1, "%s should fail once, got %v", src, sk.style_errors(u))
-		sk.destroy(u)
+		testing.expectf(t, len(gler.style_errors(u)) == 1, "%s should fail once, got %v", src, gler.style_errors(u))
+		gler.destroy(u)
 	}
 }
 
@@ -141,29 +141,29 @@ nested_rules_resolve_like_css_nesting :: proc(t: ^testing.T) {
 #c1 text { color: #010101 }
 .card > text.t3 { color: #020202 }
 `, {400, 300})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	root := sk.mount(ui, sk.col(id = "root"))
-	deep := sk.add(ui, root, sk.col(class = "deep"))
-	c1 := sk.add(ui, deep, sk.col(id = "c1", class = "card"))
-	sk.add(ui, c1, sk.text("a", id = "t1"))
-	sk.add(ui, c1, sk.text("b", id = "t2", class = "t2"))
-	sk.add(ui, c1, sk.text("c", id = "t3", class = "t3"))
-	c2 := sk.add(ui, root, sk.col(id = "c2", class = "card hot"))
-	sk.update(ui)
-	color :: proc(ui: ^sk.UI, id: string) -> sk.Color {return sk.computed_style(ui, sk.find(ui, id)).color}
-	testing.expect_value(t, color(ui, "c1"), sk.Color{255, 0, 0, 255})
-	testing.expect_value(t, color(ui, "c2"), sk.Color{0, 255, 0, 255})
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	root := gler.mount(ui, gler.col(id = "root"))
+	deep := gler.add(ui, root, gler.col(class = "deep"))
+	c1 := gler.add(ui, deep, gler.col(id = "c1", class = "card"))
+	gler.add(ui, c1, gler.text("a", id = "t1"))
+	gler.add(ui, c1, gler.text("b", id = "t2", class = "t2"))
+	gler.add(ui, c1, gler.text("c", id = "t3", class = "t3"))
+	c2 := gler.add(ui, root, gler.col(id = "c2", class = "card hot"))
+	gler.update(ui)
+	color :: proc(ui: ^gler.UI, id: string) -> gler.Color {return gler.computed_style(ui, gler.find(ui, id)).color}
+	testing.expect_value(t, color(ui, "c1"), gler.Color{255, 0, 0, 255})
+	testing.expect_value(t, color(ui, "c2"), gler.Color{0, 255, 0, 255})
 	// `#c1 text` (1,0,1) beats `.card > text` (0,1,1) from nesting.
-	testing.expect_value(t, color(ui, "t1"), sk.Color{1, 1, 1, 255})
+	testing.expect_value(t, color(ui, "t1"), gler.Color{1, 1, 1, 255})
 	// `& text.t2` in @media: (0,2,1) beats `#c1 text`? No: ids first.
-	testing.expect_value(t, color(ui, "t2"), sk.Color{1, 1, 1, 255})
-	testing.expect_value(t, color(ui, "t3"), sk.Color{1, 1, 1, 255})
-	testing.expect_value(t, sk.computed_style(ui, c1).opacity, 0.5)
-	testing.expect_value(t, sk.computed_style(ui, c2).opacity, 1)
-	testing.expect_value(t, sk.rect(ui, c1).w, 77)
+	testing.expect_value(t, color(ui, "t2"), gler.Color{1, 1, 1, 255})
+	testing.expect_value(t, color(ui, "t3"), gler.Color{1, 1, 1, 255})
+	testing.expect_value(t, gler.computed_style(ui, c1).opacity, 0.5)
+	testing.expect_value(t, gler.computed_style(ui, c2).opacity, 1)
+	testing.expect_value(t, gler.rect(ui, c1).w, 77)
 	// Declarations after nested rules still apply to the parent.
-	testing.expect_value(t, sk.rect(ui, c1).h, 33)
+	testing.expect_value(t, gler.rect(ui, c1).h, 33)
 
 	bad := []string {
 		"& { color: red }",
@@ -173,13 +173,13 @@ nested_rules_resolve_like_css_nesting :: proc(t: ^testing.T) {
 	}
 	for src in bad {
 		u := new_ui(src, {100, 100})
-		testing.expectf(t, len(sk.style_errors(u)) == 1, "%s should fail once, got %v", src, sk.style_errors(u))
-		sk.destroy(u)
+		testing.expectf(t, len(gler.style_errors(u)) == 1, "%s should fail once, got %v", src, gler.style_errors(u))
+		gler.destroy(u)
 	}
 	_ = fmt.tprint
 }
 
-// A feature Skald does not know is "unknown", not false: `or` with a true
+// A feature Gler does not know is "unknown", not false: `or` with a true
 // part holds, `and` with a false part is false and so `not` of that is true.
 // The unknown feature is still reported.
 @(test)
@@ -191,16 +191,16 @@ media_unknown_features_use_three_valued_logic :: proc(t: ^testing.T) {
 @media not ((unknown-thing) or (min-width: 100px)) { #a { color: #ff0000 } }
 @media not (unknown-thing) { #a { background: #00ff00 } }
 `, {400, 300})
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 5)
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	s := sk.computed_style(ui, a)
-	testing.expect_value(t, sk.rect(ui, a).w, 11)
-	testing.expect_value(t, sk.rect(ui, a).h, 12)
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 5)
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	s := gler.computed_style(ui, a)
+	testing.expect_value(t, gler.rect(ui, a).w, 11)
+	testing.expect_value(t, gler.rect(ui, a).h, 12)
 	testing.expect_value(t, s.opacity, 1)
-	testing.expect_value(t, s.color == sk.Color{255, 0, 0, 255}, false)
-	testing.expect_value(t, s.background, sk.Color{})
+	testing.expect_value(t, s.color == gler.Color{255, 0, 0, 255}, false)
+	testing.expect_value(t, s.background, gler.Color{})
 }
 
 // The window's density is an f32: 1.8 must equal `1.8dppx`, and only one of
@@ -208,7 +208,7 @@ media_unknown_features_use_three_valued_logic :: proc(t: ^testing.T) {
 @(test)
 media_resolution_compares_at_f32_precision :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	ui.window.scale = 1.8
 	Case :: struct {
 		query: string,
@@ -228,7 +228,7 @@ media_resolution_compares_at_f32_precision :: proc(t: ^testing.T) {
 		{"(resolution: 1.7dppx)", false},
 	}
 	for c in cases {
-		got, err := sk.media_matches(ui, c.query)
+		got, err := gler.media_matches(ui, c.query)
 		testing.expectf(t, err == "" && got == c.want, "%s: got %v (%s), want %v", c.query, got, err, c.want)
 	}
 }
@@ -236,14 +236,14 @@ media_resolution_compares_at_f32_precision :: proc(t: ^testing.T) {
 @(test)
 media_rejects_negative_ratios_and_resolutions :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for q in ([]string{"(min-resolution: -1dppx)", "(aspect-ratio: -1/2)", "(min-aspect-ratio: -2)"}) {
-		_, err := sk.media_matches(ui, q)
+		_, err := gler.media_matches(ui, q)
 		testing.expectf(t, err != "", "%s should be invalid", q)
 	}
 	// An integer far past i64 neither traps nor matches.
 	for q in ([]string{"(color: 1e300)", "(color: 1e999)", "(min-color: 1e30)"}) {
-		got, err := sk.media_matches(ui, q)
+		got, err := gler.media_matches(ui, q)
 		testing.expectf(t, err == "" && !got, "%s: got %v (%s)", q, got, err)
 	}
 }
@@ -251,19 +251,19 @@ media_rejects_negative_ratios_and_resolutions :: proc(t: ^testing.T) {
 @(test)
 emulate_media_bad_value_keeps_the_override :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for feature in ([]string{"prefers-reduced-motion", "prefers-reduced-transparency"}) {
-		testing.expect_value(t, sk.emulate_media(ui, feature, "reduce"), "")
-		testing.expect(t, sk.emulate_media(ui, feature, "bogus") != "")
-		got, _ := sk.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
+		testing.expect_value(t, gler.emulate_media(ui, feature, "reduce"), "")
+		testing.expect(t, gler.emulate_media(ui, feature, "bogus") != "")
+		got, _ := gler.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
 		testing.expectf(t, got, "%s: a rejected value cleared the override", feature)
-		testing.expect_value(t, sk.emulate_media(ui, feature, "auto"), "")
-		got, _ = sk.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
+		testing.expect_value(t, gler.emulate_media(ui, feature, "auto"), "")
+		got, _ = gler.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
 		testing.expectf(t, !got, "%s: auto did not clear it", feature)
 	}
 }
 
-// An @supports selector() Skald cannot parse is false, not an error; the
+// An @supports selector() Gler cannot parse is false, not an error; the
 // block is dropped silently, `not` flips it.
 @(test)
 supports_unsupported_selector_is_false :: proc(t: ^testing.T) {
@@ -273,13 +273,13 @@ supports_unsupported_selector_is_false :: proc(t: ^testing.T) {
 @supports selector(> >) or (display: flex) { #a { opacity: 0.5 } }
 @supports not selector(:is(row, col)) { #a { width: 91px } }
 `, {400, 300})
-	defer sk.destroy(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	a := sk.mount(ui, sk.col(id = "a"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, a).w, 400) // neither 90 nor 91
-	testing.expect_value(t, sk.rect(ui, a).h, 4)
-	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.5)
+	defer gler.destroy(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	a := gler.mount(ui, gler.col(id = "a"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, a).w, 400) // neither 90 nor 91
+	testing.expect_value(t, gler.rect(ui, a).h, 4)
+	testing.expect_value(t, gler.computed_style(ui, a).opacity, 0.5)
 }
 
 // A false @supports block is skipped whole: its syntax errors (a selector
@@ -295,8 +295,8 @@ supports_false_block_reports_no_syntax_errors :: proc(t: ^testing.T) {
 @supports (display: flex) { row:bogus { color: red } }
 row:bogus { color: red }
 `)
-	defer sk.destroy(ui)
-	errs := sk.style_errors(ui)
+	defer gler.destroy(ui)
+	errs := gler.style_errors(ui)
 	testing.expectf(t, len(errs) == 2, "%v", errs)
 	if len(errs) == 2 {
 		testing.expect_value(t, errs[0].line, 7)

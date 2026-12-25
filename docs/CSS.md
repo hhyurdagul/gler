@@ -1,17 +1,17 @@
-# Skald CSS reference
+# Gler CSS reference
 
-Skald styles nodes with real CSS syntax and a deliberate subset of CSS
+Gler styles nodes with real CSS syntax and a deliberate subset of CSS
 semantics. Anything not listed here is reported as an error with its
 `sheet:line:col`; nothing is silently ignored.
 
 ## Sheets
 
-- `sk.add_stylesheet(ui, name, source)` adds a sheet, or replaces the sheet
+- `gler.add_stylesheet(ui, name, source)` adds a sheet, or replaces the sheet
   with the same name in place (it keeps its cascade position). It returns the
   sheet's errors and prints them to stderr unless `Config.quiet` is set.
-- `sk.remove_stylesheet(ui, name)`, `sk.style_errors(ui)`.
-- The built-in sheet `skald:ua` comes first (see `UA_STYLESHEET` in
-  `skald/cascade.odin`): Inter 14px on white, a default button and input
+- `gler.remove_stylesheet(ui, name)`, `gler.style_errors(ui)`.
+- The built-in sheet `gler:ua` comes first (see `UA_STYLESHEET` in
+  `gler/cascade.odin`): Inter 14px on white, a default button and input
   look, a blue focus ring for buttons focused from the keyboard, and the
   window's title bar (`#titlebar`, `#window-title`, `#window-minimize`,
   `#window-maximize`, `#window-close`; transparent, in the inherited text
@@ -21,13 +21,13 @@ semantics. Anything not listed here is reported as an error with its
   { background: … }` also replaces the built-in `button:hover` look. The
   title bar's rules are in no layer: restyle the bar with id selectors in no
   layer, `#titlebar { background: … }`, `#titlebar button:hover { … }`.
-- Fonts must be added (`sk.add_font`) before sheets that name them.
-- **Hot reload** (debug builds, `-define:SKALD_HOT_RELOAD=true|false` to
+- Fonts must be added (`gler.add_font`) before sheets that name them.
+- **Hot reload** (debug builds, `-define:GLER_HOT_RELOAD=true|false` to
   override): when the file `name` sits next to the source file that calls
-  `add_stylesheet` (`sk.add_stylesheet(ui, "todo.css", #load("todo.css",
+  `add_stylesheet` (`gler.add_stylesheet(ui, "todo.css", #load("todo.css",
   string))` in `examples/todo/main.odin`), a window or headless app re-reads
   it within 250 ms of a save and replaces the sheet in place; errors go to
-  stderr and `errors`, as on the first load. `sk.reload_stylesheets(ui)`
+  stderr and `errors`, as on the first load. `gler.reload_stylesheets(ui)`
   checks right away. Release builds, `run FILE` and apps without a loop use
   only the embedded source.
 
@@ -49,11 +49,11 @@ names are not.
 | `:root` | The window node |
 | `:hover`, `:active` | Pointer state; also apply to ancestors |
 | `:focus` | The node with keyboard focus |
-| `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `sk.focus`) or it is an input; a clicked button is focused but not focus-visible |
+| `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `gler.focus`) or it is an input; a clicked button is focused but not focus-visible |
 | `:focus-within` | The focused node and its ancestors |
-| `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`sk.clickable`) |
+| `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`gler.clickable`) |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
-| `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `sk.set_read_only`); every other node, read-only and disabled fields included |
+| `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `gler.set_read_only`); every other node, read-only and disabled fields included |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child`, `:only-child` | Position among siblings (the window is an only child) |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
@@ -104,7 +104,7 @@ and the driving commands that take a selector refuse selectors with one.
 |---|---|---|
 | `::placeholder` | `input`, `textarea` | The placeholder text: `color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration*`. It sits on the field's line box; the field's own `color` styles only its value. UA sheet: `color: #6b7079` |
 | `::selection` | `text` and other text nodes, `input`, `textarea` | `background-color` (else the node's `accent-color` highlights) and `color` (selected glyphs repaint in it; decorations keep theirs) |
-| `::highlight(NAME)` | `text` and other text nodes, `input`, `textarea` | The ranges the app gave that name (`sk.set_highlights`): `color`, `background-color` (under the selection) and `text-decoration*`, which move no letter. Where ranges overlap, the later one's win. A `::highlight()` rule without a match, or a name without a rule, shows nothing |
+| `::highlight(NAME)` | `text` and other text nodes, `input`, `textarea` | The ranges the app gave that name (`gler.set_highlights`): `color`, `background-color` (under the selection) and `text-decoration*`, which move no letter. Where ranges overlap, the later one's win. A `::highlight()` rule without a match, or a name without a rule, shows nothing |
 | `::backdrop` | `dialog` | Its backgrounds (`background-color`, `background-image`...) and `opacity`, over the window under an open dialog. UA sheet: `background-color: rgba(0, 0, 0, 0.4)` |
 | `::before`, `::after` | `col`, `row`, `tab-panel`, `dialog`; `text`, `button`, `tab`, `tooltip`, `option`, `checkbox`, `toggle`, `radio` | Generated content: exists when `content` is neither `none` nor `normal` (and `display` is not `none`). In a box whose children are items (`col`, `row`, a tab panel, a dialog) it is a box of its own, its first or last child, styled by every property (a flex or grid item, as in CSS; `content: url(...)` alone makes it an image). In a node showing text it is an inline box: its text runs before or after the node's own and wraps with it, in its own font, size, weight, spacing, color, decorations and shadows; its inline-start and inline-end margin, border and padding take room where it starts and ends (in vertical text its top and bottom are its inline sides), and its background and borders paint around its text (block-side padding and borders do not move lines); lines grow to the tallest run's line box. A hyphenated line's hyphen shows in its last run's style; line-clamp's and `text-overflow`'s "…" in the style of the run it cuts. In a right-to-left paragraph the boxes show right to left, each whole: bidi reorders text within a run, not across runs. Positioned `absolute` or `fixed`, it is a box of its own in either case. Generated boxes are not children to the node API (`children`, `select`), selectors (`:first-child`, `+`, `:empty`...) or snapshots, and hit as their element (showing their own `cursor`; over an inline one, its node's shows); selections stay in the node's own text. Fields, dropdowns, images, sliders, lists, radio groups and tabs generate nothing (as replaced elements). No inline `url()` images |
 
@@ -233,30 +233,30 @@ to 128 levels too.
   ((unknown) and (min-width: 99999px))` holds; it is still reported. Values
   are compared at the precision of the window's size and density (`f32`):
   `1.8dppx` matches a 1.8 scale. Negative ratios and resolutions are invalid. Rules follow the window as it changes;
-  `sk.emulate_media(ui, feature, value)` (the `media` command) overrides a
-  preference, for an app's own light, dark or system switch too, and `sk.media_matches(ui, query)` evaluates a query.
-- `@supports <condition> { rules }`: `(property: value)` holds when Skald
+  `gler.emulate_media(ui, feature, value)` (the `media` command) overrides a
+  preference, for an app's own light, dark or system switch too, and `gler.media_matches(ui, query)` evaluates a query.
+- `@supports <condition> { rules }`: `(property: value)` holds when Gler
   parses that declaration, `selector(...)` when it parses that selector
-  (with known element kinds; a selector Skald cannot parse makes it false
+  (with known element kinds; a selector Gler cannot parse makes it false
   instead of an error, so `not selector(:unknown)` holds); `not`, `and`,
   `or`. Decided when the sheet is added; rules in a false block are not
   checked or reported, syntax errors in it included.
 - `@font-face { font-family; src; font-weight; font-style; font-stretch; unicode-range; font-display }`:
   adds the first `src: url(path)` that reads as a font file (like
-  `sk.add_font`; `local()` and `format()` hints are skipped). A file that is
+  `gler.add_font`; `local()` and `format()` hints are skipped). A file that is
   empty, cut off or damaged (a table outside the file, `unitsPerEm` outside
   16 to 16384, a bad `loca`, no usable `cmap`...) does not load: the next
   `src` is tried, and when none does the rule is a style error that says why
   for each. Supported: TrueType (`glyf`, variable with `gvar`), CFF and CFF2
   outlines and CBDT or `sbix` (PNG, `dupe`, and JPEG in an app that imports
-  `skald/formats/jpeg`) color bitmaps in an sfnt
+  `gler/formats/jpeg`) color bitmaps in an sfnt
   file, and `COLR`/`CPAL` color glyphs beside outlines (below); of a collection (`.ttc`,
   `.otc`) the font whose `name` table gives the rule's `font-family` as its
   family (ignoring case; the nearest in style, then weight, when several
   do), else its first. WOFF and WOFF2 files load in an app that imports
-  `skald/formats/woff` or `skald/formats/woff2` (`import _
-  "skald/formats/woff2"`), as the sfnt they hold; without it the rule's
-  error says "format not enabled: import skald/formats/woff2". `font-weight`
+  `gler/formats/woff` or `gler/formats/woff2` (`import _
+  "gler/formats/woff2"`), as the sfnt they hold; without it the rule's
+  error says "format not enabled: import gler/formats/woff2". `font-weight`
   takes `auto`, a weight or a range of two (`100 900`; `normal`, `bold` or 1 to
   1000 each, in either order), `font-style` `auto`, `normal`, `italic`,
   `left` or `right` (an italic face that leans clockwise or counter-clockwise;
@@ -304,7 +304,7 @@ to 128 levels too.
   repeat and reflect, `PaintGlyph` clips, translate/scale/rotate/skew/affine
   transforms, the Porter-Duff and blend composite modes, clip boxes, `PaintColrGlyph`
   reuse, and the variable `Var*` formats at the face's `font-variation-settings`
-  instance), `sbix` and CBDT bitmaps. Skald rasterizes a COLR glyph on the CPU
+  instance), `sbix` and CBDT bitmaps. Gler rasterizes a COLR glyph on the CPU
   at its size (once per face, glyph and size; a glyph that paints with the
   text color, palette entry `0xFFFF`, once per text color) into the same
   premultiplied image both renderers draw, so they agree; it is placed on whole
@@ -367,13 +367,13 @@ to 128 levels too.
   substituted with the container's custom properties, `initial` is no
   value, `inherit` and `unset` the container's parent's) and matches when
   its tokens are the property's, whitespace around them left out; no value
-  matches no value (`--x: initial`, or a `var()` cycle). Skald compares
+  matches no value (`--x: initial`, or a `var()` cycle). Gler compares
   tokens where Chromium compares text: `1` and `1.0`, or `a b` and `a  b`,
-  match in Skald and not in Chromium. Not supported (reported): style
+  match in Gler and not in Chromium. Not supported (reported): style
   queries of other properties (`style(color: red)`: neither true nor false,
   as in Chromium) and `scroll-state()` queries.
   Layout decides a container's size and its queries decide styles, so after
-  each layout Skald compares every container a query or a container unit
+  each layout Gler compares every container a query or a container unit
   measured with its new size, restyles the subtrees of those where some
   query reads otherwise or whose units read a size that changed, and lays
   out again, at most 8 times in one update; size containment
@@ -552,13 +552,13 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `font-family` | list of names | Generic families (bare identifiers; a quoted `"serif"` is a family name): `sans-serif`, `system-ui` and `ui-sans-serif` are Inter. The others, `serif` (`ui-serif`), `monospace` (`ui-monospace`), `cursive`, `fantasy`, `ui-rounded`, `emoji`, `math` and `fangsong`, are, in this order: a family the app registered under that name (`add_font(ui, "monospace", ...)`, `@font-face { font-family: monospace }`: the way a web build, which has only the fonts it is given, gets one); on the desktop a system font: the first family of the generic's preference list that the system has (found by its file name under the font directories, then its `name` table; all its weights and styles; `monospace`: DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Cousine, Inconsolata, Ubuntu Mono, Source Code Pro, Fira Mono and Code, JetBrains Mono, Hack, Menlo, SF Mono, Monaco, Consolas, Andale Mono, Courier New, Nimbus Mono, Courier; `serif`: DejaVu Serif, Liberation Serif, Noto Serif, Tinos, Times New Roman, Nimbus Roman, Source Serif, Georgia, Times, New York; `cursive`: Z003, Comic Neue, Comic Sans MS, URW Chancery, Zapf Chancery, Apple Chancery, Zapfino, Segoe Script, Brush Script; `fantasy`: Impact, Copperplate, Papyrus, Herculanum, Haettenschweiler, Chalkduster, Luminari; the lists of `ui-rounded`, `emoji`, `math` and `fangsong` are in `font_generic.odin`), else the first font whose file name holds a word the generic stands for (`mono`, `serif`, `script`...); else Inter, so a generic never leaves a list without a font. With `no_system_fonts` and on the web they are Inter unless registered. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT, sbix, COLR) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
 | `font-size` | length \| % | At most 10000px (see Limits under Values) |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Picks the family's face as CSS Fonts 4 does: one registered for the weight (or a range holding it), else for 400 to 500 the heavier faces up to 500 (nearest first), then the lighter ones, then those over 500; below 400 the lighter ones first, over 500 the heavier ones first. A variable font registered for a range is instanced at the weight |
-| `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered for that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`, or a range holding it), else for 100% or less the narrower faces first (nearest first), over 100% the wider ones first; before matching style and weight. A variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
-| `font-style` | `normal` \| `italic` \| `left` \| `right` \| `oblique [angle]` | Inherited. `left` and `right` (CSS Fonts 4) are italic of one lean: an italic face that leans clockwise (`left`) or counter-clockwise (`right`), else an oblique of +14deg or -14deg. Uses a face registered with `sk.add_font(..., italic = true)` or an `@font-face` italic or oblique face (matched by angle: `@font-face` above); without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
+| `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered for that width (`gler.add_font(..., stretch = 75)`, `@font-face { font-stretch }`, or a range holding it), else for 100% or less the narrower faces first (nearest first), over 100% the wider ones first; before matching style and weight. A variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
+| `font-style` | `normal` \| `italic` \| `left` \| `right` \| `oblique [angle]` | Inherited. `left` and `right` (CSS Fonts 4) are italic of one lean: an italic face that leans clockwise (`left`) or counter-clockwise (`right`), else an oblique of +14deg or -14deg. Uses a face registered with `gler.add_font(..., italic = true)` or an `@font-face` italic or oblique face (matched by angle: `@font-face` above); without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
 | `font-variation-settings` | `normal` \| `"tag" <number>`, comma-separated, at most 8 | Inherited, animatable (lists of the same axes interpolate axis by axis, values to 1/32). Sets the axes of a variable font (`gvar` and CFF2) over those `font-weight`, `font-stretch`, `font-style` and `font-optical-sizing` give, each clamped to the axis's range; a tag the font lacks is ignored, an axis named twice takes the last value. Text and its line metrics follow the instance (`HVAR`, `gvar`, `MVAR`). A variable face is instanced per distinct list (with the weight, stretch and angle roundings above), at most 192 instances per UI, past which the nearest one made serves. Not applied to system fallback fonts |
 | `font-optical-sizing` | `auto` \| `none` | Inherited. `auto` (initial) sets an `opsz` axis to the font size in CSS px (rounded to a whole px for instancing); `none` leaves it at the default. `font-variation-settings: "opsz" n` overrides either |
 | `font-variant` | `normal` \| `none` \| values of the longhands below and `font-variant-numeric`, any order | Shorthand for `font-variant-ligatures`, `-caps`, `-numeric`, `-east-asian` and `-position`; `none` turns ligatures off. `font-variant-alternates` is not supported |
 | `font-variant-ligatures` | `normal` \| `none` \| `[no-]common-ligatures` `[no-]discretionary-ligatures` `[no-]historical-ligatures` `[no-]contextual` | Inherited. OpenType `liga`/`clig`, `dlig`, `hlig`, `calt`; letter-spacing turns common ligatures off anyway |
-| `font-variant-caps` | `normal` \| `small-caps` `all-small-caps` `petite-caps` `all-petite-caps` `unicase` `titling-caps` | Inherited. OpenType `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`: only from a font that has them (Inter does not; browsers synthesize small caps, Skald does not) |
+| `font-variant-caps` | `normal` \| `small-caps` `all-small-caps` `petite-caps` `all-petite-caps` `unicase` `titling-caps` | Inherited. OpenType `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`: only from a font that has them (Inter does not; browsers synthesize small caps, Gler does not) |
 | `font-variant-east-asian` | `normal` \| `jp78` `jp83` `jp90` `jp04` `simplified` `traditional` (one), `full-width` `proportional-width` (one), `ruby` | Inherited. The OpenType feature of the same name (`smpl`, `trad`, `fwid`, `pwid`) |
 | `font-variant-position` | `normal` \| `sub` \| `super` | Inherited. OpenType `subs`/`sups` (Inter has both); no synthesized smaller glyphs for fonts without them |
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
@@ -572,7 +572,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `word-spacing` | `normal` \| length, may be negative | Added after every space (U+0020, U+00A0; not one a combining mark is on, a symbol showing the mark); carets, selection and wrapping follow it. Inherited |
 | `tab-size` | number (of spaces) \| length | A tab advances to the next multiple of it from its line's start (a space's width includes letter- and word-spacing); default 8; `0` makes a tab zero-wide. Control characters other than a tab paint nothing and take no room. Inherited |
 | `word-break` | `normal` \| `break-all` \| `keep-all` \| `break-word` | `break-all` lets lines break between any two letters or digits (no-break spaces, punctuation and soft hyphens keep their rules); `keep-all` keeps letters together (CJK words break only at spaces and punctuation); `break-word` is `normal` with `overflow-wrap: anywhere`. Inherited |
-| `hyphens` | `manual` (initial) \| `none` \| `auto` | Soft hyphens (U+00AD) never show, except as the hyphen (U+2010, or `-`) ending a line broken there; `none` never breaks there. `auto` also hyphenates words by the TeX patterns of the text's language (its node's `lang`, a span's own too, else its nearest ancestor's, the root's for the document; `set_lang`): US English where none is set or it is English (at least 2 letters before and 3 after a break); others the app adds (`add_hyphenation`, or `skald/hyphen`'s German, French, Spanish and Turkish, 2 and 2), and text in a language without patterns is not hyphenated. A word with a soft hyphen, or a letter the patterns lack (an accented letter in English), is left as written (curly quotes, dashes, an ellipsis or a no-break space beside it do not count). A hyphenation point is used only when no other break fits; it counts in min-content. Inherited |
+| `hyphens` | `manual` (initial) \| `none` \| `auto` | Soft hyphens (U+00AD) never show, except as the hyphen (U+2010, or `-`) ending a line broken there; `none` never breaks there. `auto` also hyphenates words by the TeX patterns of the text's language (its node's `lang`, a span's own too, else its nearest ancestor's, the root's for the document; `set_lang`): US English where none is set or it is English (at least 2 letters before and 3 after a break); others the app adds (`add_hyphenation`, or `gler/hyphen`'s German, French, Spanish and Turkish, 2 and 2), and text in a language without patterns is not hyphenated. A word with a soft hyphen, or a letter the patterns lack (an accented letter in English), is left as written (curly quotes, dashes, an ellipsis or a no-break space beside it do not count). A hyphenation point is used only when no other break fits; it counts in min-content. Inherited |
 | `line-clamp` | `none` \| integer | Shows at most that many lines; the last one ends in "…" (after its hanging spaces), aligned by `text-align` within its box: justified, it is cut to leave room for the "…" and then justified with it (its spaces before the "…" all widen), as CSS Overflow 4 has alignment and justification measure the ellipsis with the line's content. The box is as tall as the lines shown. Not inherited |
 | `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right; margins keep their physical sides, and an overflowing box scrolls leftward from its right edge). An input's right-to-left text that fits sits at its right end. Inherited |
 | `writing-mode` | `horizontal-tb` \| `vertical-rl` \| `vertical-lr` \| `sideways-rl` \| `sideways-lr` | Inherited. In a vertical mode lines run top to bottom (bottom to top in `sideways-lr`) and stack right to left (`-rl`) or left to right (`-lr`), and the box lays out its subtree with logical axes: `width`/`height`, margins, paddings, borders and insets stay physical, while flex rows, columns, grids, `text-align` and line wrapping follow the inline (vertical) and block (horizontal) axes. A vertical box of another direction inside a vertical one (`vertical-lr` or `sideways-lr` in `vertical-rl`, `vertical-rl` in `vertical-lr`) lays out its subtree in its own direction, in its parent's axes, as Chromium (`sideways-rl` in `vertical-rl` lays out as `vertical-rl`; only its glyphs turn). A box whose writing mode is orthogonal to its parent's, a vertical one in horizontal layout or a `horizontal-tb` one in a vertical box, nested to any depth (CSS Writing Modes 4 §7, orthogonal flows), lays out its subtree on its own, in its own mode, and sits in its parent's flow by its physical size: with an auto inline size (a vertical box's `height`, a horizontal one's `width`) it fits its content's inline size, up to its containing block's definite size along that axis (a definite or % size, or a flex line's definite size it stretches across); as an item of a flex column, it takes its max-content inline size (its flex base size, unless a `flex-basis` gives one); else it fits the window's size along that axis (as Chromium), capped by its parent's px max-size there, within its own min-/max- size. Laid out in the available space, its block size is its contribution to its parent's size along its parent's inline axis; at its own inline size, its minimum there. A parent that gives it another inline size than it fitted (a flex container shrinking, growing or stretching it) lays it out again at that size, as Chromium (up to two more layout runs), so its lines wrap within its final box; as a flex column's item it shrinks no smaller than its min-content inline size; its own % paddings and margins are of its parent's inline size; its % width and height of its containing block's. Images keep their natural width and height. Carets, selections, hit testing, decorations, text shadows (offsets in window directions) and the IME's caret area follow the text. In a vertical field Up/Down move the caret along the line and Left/Right across lines (`vertical-rl`: Left goes to the next line). Scroll containers whose content starts at the right (`-rl` blocks) or bottom (`sideways-lr` lines) scroll toward the left or top, a virtual `list` builds and scrolls its rows along the block axis (horizontally) and a textarea's text and scrollbar scroll across; the wheel's horizontal delta scrolls them. Limits: a box laying out its subtree on its own (orthogonal, or of another direction) contains its absolutely positioned descendants; content overflowing a vertical box's start side (the right of `vertical-rl`) does not scroll; PageUp/PageDown and selection autoscroll stay vertical outside textareas; dropdown popups, dialogs and tooltips inside a vertical box are placed as in horizontal layout; no `text-combine-upright` |
@@ -602,7 +602,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Layers (positioned boxes, opacity, transform, z-index, filter) are cut like the flow, by every clipping ancestor in their clip chain. Nested rounded or rotated clips cut by all their shapes (their intersection), in painting and hit testing |
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls). Of `overflow: auto` it shows while the box is hovered and for 0.7s after the pointer left or the box last scrolled, fading out over 0.25s; a press on it is grabbed up to 12px from the box's edge; holding the track keeps paging |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
-| `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, `pointer` over an enabled clickable box (`sk.clickable`) and its content (but a field or control inside it), the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
+| `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, `pointer` over an enabled clickable box (`gler.clickable`) and its content (but a field or control inside it), the arrow elsewhere. Images (names given to `gler.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
 | `position` | `static` \| `relative` \| `absolute` \| `fixed` \| `sticky` | See Positioning |
 | `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box; sticky: of the scroll container's content box) |
 | `inline-size`, `block-size`, `min-inline-size`, `min-block-size`, `max-inline-size`, `max-block-size` | as `width`/`height`, `min-*`, `max-*` | Logical properties (CSS Logical Properties 1), as all the rows below: each sets the physical property the element's own `writing-mode` and `direction` map it to (horizontal writing: `inline-size` is `width`; vertical: `height`), and shares its value with it: of the two, the declaration that wins the cascade (the more specific, else the later) counts. `inherit` takes the parent's value of that physical property. A logical name in `transition-property` transitions the physical property it sets |
@@ -613,16 +613,16 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `border-block-start`, `-end`, `border-inline-start`, `-end` | width style color, any order | One side |
 | `border-block-width`, `-style`, `-color`, `border-inline-width`, `-style`, `-color`, and each side's (`border-inline-start-color`...) | as `border-*-width`, `-style`, `-color`; shorthands 1–2 values | |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
-| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter; Thai, Lao, Khmer and Myanmar between words once the app adds a list of them, `skald/words` or `add_word_list`, and only at spaces without; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
+| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Gler's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter; Thai, Lao, Khmer and Myanmar between words once the app adds a list of them, `gler/words` or `add_word_list`, and only at spaces without; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
-| `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box. An SVG image (an app that imports `skald/formats/svg`) is drawn again at the size it fills, its viewBox placed by its own `preserveAspectRatio`, and paints `currentColor` in the element's `color`. A JPEG shows the way up its Exif orientation says (`image-orientation: from-image`, the only one) |
+| `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box. An SVG image (an app that imports `gler/formats/svg`) is drawn again at the size it fills, its viewBox placed by its own `preserveAspectRatio`, and paints `currentColor` in the element's `color`. A JPEG shows the way up its Exif orientation says (`image-orientation: from-image`, the only one) |
 | `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
 | `pointer-events` | `auto` \| `none` (the SVG values act as `auto`) | Inherited. `none`: the box is never hit (clicks, hover, cursor go to what is under it); a descendant with `auto` still is |
 | `resize` | `none` \| `both` \| `horizontal` \| `vertical` \| `block` \| `inline` | On boxes with `overflow` other than visible, and textareas (UA: `both`): a 12px grip in the padding box's bottom-right corner; dragging it sets the border box's width/height (not below the edges plus the grip; min-/max- still apply; on a flex item it replaces the `flex-basis` and stops its growing along the main axis). Scrollbars leave the grip's corner to it. Under a transform (the box's or an ancestor's) the grip stays under the pointer as the box grows. `block`/`inline` follow the box's writing mode: `block` is horizontal in vertical writing |
 | `scroll-behavior` | `auto` \| `smooth` | Programmatic scrolls of the box (`scroll SEL`, `scroll_to_row`, `scroll_to`) ease over 300ms on the clock (`clock settle` finishes them), and so do the notches of a mouse wheel (ease-out over 140ms; each notch moves the target on, so notches add up; a touchpad's or a finger's steps move at once); focus and scrollbars scroll at once and stop a smooth scroll |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii (a radius smaller than the spread by less of it, and a sharp corner stays sharp). Color defaults to `currentcolor`. Not part of layout |
-| `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Skald's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
+| `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Gler's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
 | `transform-origin` | 1–2 of `left` `center` `right` `top` `bottom`, length, % | Default `50% 50%`; 2D only |
 | `translate`, `rotate`, `scale` | `none` \| `x [y]`; `none` \| angle; `none` \| `x [y]` | Applied before `transform`, in that order (CSS); 2D only |
 | `text-overflow` | `clip` \| `ellipsis` | On a box with `overflow` other than `visible` (which also clips its own text): a line wider than the content box is cut at its edge, or with `ellipsis` at the last grapheme that leaves room for "…" (the line then starts at the left). Use with `white-space: pre` for one-line labels. `check` does not report ellipsized text as cut off |
@@ -654,7 +654,7 @@ vertically, clipped to its padding box as in browsers.
 A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
 layout it shrinks to the space left and its content scrolls, instead of
 pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
-Skald goes further than CSS: a box whose content scrolls (`overflow: auto`
+Gler goes further than CSS: a box whose content scrolls (`overflow: auto`
 or `scroll`) and has no definite size adds only its edges to the minimum of
 every box around it, so no ancestor needs `min-height: 0`. As in CSS, a
 box with a definite `width`/`height`, or one its `aspect-ratio` sizes,
@@ -760,7 +760,7 @@ An open dropdown's popup is its child `col.options`, holding one `option`
 node per option (its own kind, like HTML's `<option>`, so `button` rules do
 not reach it); the current one has class `selected`, the keyboard's one
 `highlight`. Style them like any nodes (`#lang option.highlight { ... }`).
-Skald places the popup below the
+Gler places the popup below the
 dropdown (above when it fits only there or has more room there, then as tall as that room), at least as wide, in the window;
 its `max-height` bounds it and the UA sheet makes it `position: fixed`
 (keep it so: that is how it escapes scroll containers) with `z-index: 3000`
@@ -796,13 +796,13 @@ A `dialog` is `display: none` until the app opens it; open, it matches
 `:open`, which the UA sheet styles as a card: `position: fixed`, `z-index:
 2000`, `max-width` and `max-height` 90% (of the window), `overflow: auto`,
 20px padding, a 12px gap, a border, 10px radius and a white background.
-Skald centers it in the window (keep `position: fixed`; insets are not
+Gler centers it in the window (keep `position: fixed`; insets are not
 used) and draws its `::backdrop` (black at 40%) under it. Set its size with
 `width`/`height` (percentages are of the window).
 
 ## Clickable boxes
 
-A `col` or `row` made clickable (`sk.clickable`) is still a `col` or `row`
+A `col` or `row` made clickable (`gler.clickable`) is still a `col` or `row`
 to selectors, and stays unstyled: give it hover and pressed looks with
 `:hover` and `:active`. It matches `:enabled` (or `:disabled`) like a
 button, and the UA sheet gives a focused one an outline (`col:focus-visible,
@@ -812,8 +812,8 @@ shows `pointer` (a field inside keeps `text`).
 
 ## Spans and links
 
-A paragraph (`sk.para`, or `sk.text` with children) shows its own text and
-then its `span` and `link` children's (`sk.span`, `sk.link`) as one inline
+A paragraph (`gler.para`, or `gler.text` with children) shows its own text and
+then its `span` and `link` children's (`gler.span`, `gler.link`) as one inline
 text: lines break across span boundaries, every span sits on one baseline
 and a line is as tall as its tallest span's line box. A paragraph paints a
 line at a time, as browsers paint line boxes: the line's span boxes, then
@@ -848,9 +848,9 @@ paragraph's text is selectable.
 ## Tooltips
 
 A shown tooltip is a `tooltip` node, the window's last child. The UA sheet
-makes it `position: fixed` with `z-index: 4000` (keep it fixed: Skald
+makes it `position: fixed` with `z-index: 4000` (keep it fixed: Gler
 places it), `max-width: 280px` (longer text wraps), 4px 8px padding, a 4px
-radius, white 12px text on `#1b1d22`. Skald puts it 6px below its node,
+radius, white 12px text on `#1b1d22`. Gler puts it 6px below its node,
 centered on it (above when it fits only there or has more room there), at
 least 6px from the window's sides. The pointer passes through it. It shows
 for the node under the pointer, and for the node focused from the keyboard.
@@ -859,10 +859,10 @@ for the node under the pointer, and for the node focused from the keyboard.
 
 A `popover` or `menu` is `display: none` until the app opens it; open, it
 matches `:open`, which the UA sheet makes `position: fixed` with `z-index:
-3000` (keep it fixed: Skald places it; above dialogs, as a dropdown's
+3000` (keep it fixed: Gler places it; above dialogs, as a dropdown's
 popup), `overflow: auto`, a 1px `#c9ccd3` border, an 8px radius, a white
 background and a shadow; a popover has 12px padding and an 8px gap, a menu
-4px padding and `min-width: 160px`. Skald places it against its anchor:
+4px padding and `min-width: 160px`. Gler places it against its anchor:
 on the side the app asked for (4px away), or on the other side when it
 does not fit there and that side has more room, then no taller (or wider)
 than the room, scrolling; lined up with the anchor's start, or with its end
@@ -887,7 +887,7 @@ in a row; in a menu it has a `4px 0` margin.
 ## Virtual lists
 
 A `list` is a scroll container (`overflow: auto` in the UA sheet; give it
-a height or `flex: 1`). Its children are `row.list-row` nodes Skald
+a height or `flex: 1`). Its children are `row.list-row` nodes Gler
 places at their index times the row height: their height is that row
 height, whatever `height` says (a list made with the `.Variable` option
 sizes its rows by their content instead: `height` and padding count, the row
@@ -915,7 +915,7 @@ the border over them.
 
 | Property | Values | Notes |
 |---|---|---|
-| `background-image` | `none` \| `url(src)` \| `linear-gradient()` `radial-gradient()` `conic-gradient()` and their `repeating-` forms | `src` is a name given to `sk.add_image`, else a file path, as for `image(src)` (an SVG is drawn at the tile's size, `currentColor` the element's `color`). Gradients take the CSS syntax: an angle or `to` a side or corner; `circle`/`ellipse`, an extent keyword or radii, `at` a position; `from` an angle `at` a position; color stops with zero to two positions, color hints; a color interpolation method `in <space> [shorter \| longer \| increasing \| decreasing hue]` before or after the rest (`linear-gradient(to right in oklch longer hue, red, blue)`), in every space `color-mix()` takes (hue methods in `hsl`, `hwb`, `lch`, `oklch`). Without one, colors interpolate in Oklab when a stop is not a legacy sRGB color (`lab()`, `oklch()`, `color()`, `color-mix()`, a relative color), else in sRGB, as Chromium does. Interpolation is premultiplied; a stop without hue (gray, white, black, `transparent`) takes its neighbor's hue there, as `color-mix()` and CSS Color 4 do (Chromium 158 keeps the hue its conversion computes, so `in oklch, white, blue` passes through cyan in it); a result outside sRGB is clipped per channel. Hints are approximated with 7 extra stops (allowed by CSS). Up to 16 stops |
+| `background-image` | `none` \| `url(src)` \| `linear-gradient()` `radial-gradient()` `conic-gradient()` and their `repeating-` forms | `src` is a name given to `gler.add_image`, else a file path, as for `image(src)` (an SVG is drawn at the tile's size, `currentColor` the element's `color`). Gradients take the CSS syntax: an angle or `to` a side or corner; `circle`/`ellipse`, an extent keyword or radii, `at` a position; `from` an angle `at` a position; color stops with zero to two positions, color hints; a color interpolation method `in <space> [shorter \| longer \| increasing \| decreasing hue]` before or after the rest (`linear-gradient(to right in oklch longer hue, red, blue)`), in every space `color-mix()` takes (hue methods in `hsl`, `hwb`, `lch`, `oklch`). Without one, colors interpolate in Oklab when a stop is not a legacy sRGB color (`lab()`, `oklch()`, `color()`, `color-mix()`, a relative color), else in sRGB, as Chromium does. Interpolation is premultiplied; a stop without hue (gray, white, black, `transparent`) takes its neighbor's hue there, as `color-mix()` and CSS Color 4 do (Chromium 158 keeps the hue its conversion computes, so `in oklch, white, blue` passes through cyan in it); a result outside sRGB is clipped per channel. Hints are approximated with 7 extra stops (allowed by CSS). Up to 16 stops |
 | `background-size` | `auto` \| length \| % (one or two) \| `cover` \| `contain` | % of the positioning area. A gradient has no natural size: `auto` is the area |
 | `background-position` | 1–2 of keywords, lengths, %; or 3–4 with edge offsets (`right 10px bottom 20%`) | % aligns that point of the image with that point of the area |
 | `background-repeat` | `repeat` `no-repeat` `space` `round`, one or two; `repeat-x` `repeat-y` | `space` spreads whole tiles (one tile is positioned instead); `round` stretches tiles to fit whole, an `auto` other side keeping the ratio. A `space` pattern of more than 4096 tiles is not drawn |

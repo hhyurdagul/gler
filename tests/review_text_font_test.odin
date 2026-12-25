@@ -1,13 +1,13 @@
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:mem"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import sk "../skald"
-import raster "../skald/raster"
-import woff2 "../skald/formats/woff2"
+import "../gler"
+import raster "../gler/raster"
+import woff2 "../gler/formats/woff2"
 
 // Damaged and hostile fonts a review of the text code found trouble with, on
 // the builders of fallback_test.odin (a square for one character).
@@ -65,12 +65,12 @@ cmap4_one :: proc(cp: int) -> []byte {
 @(private = "file")
 dark_pixels :: proc(font: []byte, text: string) -> (dark: int, loaded: bool) {
 	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; color: #000000 }`)
-	defer sk.destroy(ui)
-	loaded = sk.add_font(ui, "Fnt", font) == ""
+	defer gler.destroy(ui)
+	loaded = gler.add_font(ui, "Fnt", font) == ""
 	if !loaded do return
-	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
-	c := sk.render(ui)
+	gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(text, id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for p in c.pixels do if p.rgb == {0, 0, 0} do dark += 1
 	return
@@ -261,13 +261,13 @@ layered_font :: proc(layers: int, fills := false) -> []byte {
 @(private = "file")
 red_pixels :: proc(font: []byte) -> (red, temp: int) {
 	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 100px; color: #000000 }`)
-	defer sk.destroy(ui)
-	_ = sk.add_font(ui, "Fnt", font)
-	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	_ = gler.add_font(ui, "Fnt", font)
+	gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "t")}))
+	gler.update(ui)
 	before := runtime.global_default_temp_allocator_data.arena.total_used
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	temp = int(runtime.global_default_temp_allocator_data.arena.total_used - before)
 	for p in c.pixels do if p == {255, 0, 0, 255} do red += 1
@@ -354,9 +354,9 @@ review_text_name_table_of_repeated_long_names :: proc(t: ^testing.T) {
 	for k in 0 ..< TEXT / 2 do put(&name, letters[k % 3])
 	font := synthetic_glyf_font_with(0x41, {"name"}, {name[:]})
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	before := runtime.global_default_temp_allocator_data.arena.total_used
-	testing.expect(t, sk.add_font(ui, "Fnt", font) == "")
+	testing.expect(t, gler.add_font(ui, "Fnt", font) == "")
 	used := runtime.global_default_temp_allocator_data.arena.total_used - before
 	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory", used)
 }
@@ -408,12 +408,12 @@ review_text_gvar_work_is_bounded :: proc(t: ^testing.T) {
 		width:  f32,
 	}{{100, 70}, {2200, 60}}) {
 		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px; font-weight: 900 }`)
-		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", many_tuples_font(c.tuples), 900) == "")
-		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
-		sk.update(ui)
-		got := sk.rect(ui, sk.find(ui, "t")).w
+		defer gler.destroy(ui)
+		testing.expect(t, gler.add_font(ui, "Fnt", many_tuples_font(c.tuples), 900) == "")
+		gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "t")}))
+		gler.update(ui)
+		got := gler.rect(ui, gler.find(ui, "t")).w
 		testing.expectf(t, abs(got - c.width) < 0.1, "%d tuples: %v px wide", c.tuples, got)
 	}
 }
@@ -500,14 +500,14 @@ review_text_varied_kerning_at_the_default_instance :: proc(t: ^testing.T) {
 	for r in 0 ..< REGIONS do put(&gdef, r)
 	for _ in 0 ..< REGIONS do put(&gdef, 200)
 	ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"fvar", "GDEF", "GPOS"}, {fvar_of(1), gdef[:], b[:]})) == "")
-	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("", id = "t")}))
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"fvar", "GDEF", "GPOS"}, {fvar_of(1), gdef[:], b[:]})) == "")
+	gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("", id = "t")}))
 	for n in 1 ..= 9 {
-		sk.set_text(ui, sk.find(ui, "t"), strings.repeat("A", n, context.temp_allocator))
-		sk.update(ui)
-		testing.expect_value(t, sk.rect(ui, sk.find(ui, "t")).w, f32(70 * n))
+		gler.set_text(ui, gler.find(ui, "t"), strings.repeat("A", n, context.temp_allocator))
+		gler.update(ui)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "t")).w, f32(70 * n))
 	}
 }
 
@@ -560,12 +560,12 @@ review_text_line_height_of_odd_metrics :: proc(t: ^testing.T) {
 		put(&os2, c.typo[0], c.typo[1], c.typo[2], c.win[0], c.win[1])
 		resize(&os2, 96)
 		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
-		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"hhea", "OS/2"}, {hhea[:], os2[:]})) == "")
-		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
-		sk.update(ui)
-		testing.expectf(t, abs(sk.rect(ui, sk.find(ui, "t")).h - c.height) < 0.01, "%v: %v px high", c, sk.rect(ui, sk.find(ui, "t")).h)
+		defer gler.destroy(ui)
+		testing.expect(t, gler.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"hhea", "OS/2"}, {hhea[:], os2[:]})) == "")
+		gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "t")}))
+		gler.update(ui)
+		testing.expectf(t, abs(gler.rect(ui, gler.find(ui, "t")).h - c.height) < 0.01, "%v: %v px high", c, gler.rect(ui, gler.find(ui, "t")).h)
 	}
 }
 
@@ -651,11 +651,11 @@ review_text_cff2_blend_work_is_bounded :: proc(t: ^testing.T) {
 	}{{10, true}, {100, false}}) {
 		font := synthetic_truetype_with(0x41, {"CFF2", "fvar"}, {cff2_two_sets_table(c.calls), fvar_of(1)})
 		ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; font-weight: 900; color: #000000 }`)
-		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", font, 900) == "")
-		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
-		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
-		canvas := sk.render(ui)
+		defer gler.destroy(ui)
+		testing.expect(t, gler.add_font(ui, "Fnt", font, 900) == "")
+		gler.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "t")}))
+		canvas := gler.render(ui)
 		defer raster.destroy_canvas(&canvas)
 		dark := 0
 		for p in canvas.pixels do if p.rgb == {0, 0, 0} do dark += 1

@@ -1,9 +1,9 @@
-package skald_tests
+package gler_tests
 
 import "core:strings"
-import raster "../skald/raster"
+import raster "../gler/raster"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Editable paragraphs (rich text): a para whose spans the user edits.
 
@@ -13,9 +13,9 @@ Rich_Msg :: enum {Open, Other}
 // An editable paragraph's spans written out: plain text as it is, a span
 // with classes as {classes|text}, a link as <classes|text>.
 @(private = "file")
-spans_of :: proc(ui: ^sk.UI, p: sk.Node) -> string {
+spans_of :: proc(ui: ^gler.UI, p: gler.Node) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	for s in sk.rich_spans(ui, p) {
+	for s in gler.rich_spans(ui, p) {
 		switch {
 		case s.link.type != nil: strings.write_string(&b, "<")
 		case s.class != "":      strings.write_string(&b, "{")
@@ -34,19 +34,19 @@ spans_of :: proc(ui: ^sk.UI, p: sk.Node) -> string {
 }
 
 @(private = "file")
-rich_ui :: proc(children: []sk.Desc) -> (^sk.UI, sk.Node) {
+rich_ui :: proc(children: []gler.Desc) -> (^gler.UI, gler.Node) {
 	ui := new_ui(`#root { align-items: start } #ed { width: 300px; font-size: 16px } .b { font-weight: 700 } .i { font-style: italic }`)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.para(id = "ed", editable = true, children = children, ref = &p)}))
-	sk.update(ui)
-	sk.focus(ui, p)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.para(id = "ed", editable = true, children = children, ref = &p)}))
+	gler.update(ui)
+	gler.focus(ui, p)
 	clear(&ui.events)
 	return ui, p
 }
 
 @(private = "file")
-caret_at :: proc(ui: ^sk.UI, p: sk.Node, at: int) {
-	sk.set_selection(ui, p, at, at)
+caret_at :: proc(ui: ^gler.UI, p: gler.Node, at: int) {
+	gler.set_selection(ui, p, at, at)
 }
 
 // Typed text takes the style of the character before the caret (a span's
@@ -56,33 +56,33 @@ caret_at :: proc(ui: ^sk.UI, p: sk.Node, at: int) {
 // Change event.
 @(test)
 rich_typing_takes_the_style_at_the_caret :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("Hello "), sk.span("bold", class = "b"), sk.span(" world")})
-	defer sk.destroy(ui)
+	ui, p := rich_ui({gler.span("Hello "), gler.span("bold", class = "b"), gler.span(" world")})
+	defer gler.destroy(ui)
 	caret_at(ui, p, 10) // after "bold"
-	sk.text_input(ui, "er")
+	gler.text_input(ui, "er")
 	testing.expect_value(t, spans_of(ui, p), "Hello {b|bolder} world")
 	caret_at(ui, p, 6) // after "Hello ", before "bolder"
-	sk.text_input(ui, "x")
+	gler.text_input(ui, "x")
 	testing.expect_value(t, spans_of(ui, p), "Hello x{b|bolder} world")
 	caret_at(ui, p, 0)
-	sk.text_input(ui, ">")
+	gler.text_input(ui, ">")
 	testing.expect_value(t, spans_of(ui, p), ">Hello x{b|bolder} world")
 	changes := 0
-	for ev in sk.poll(ui) do if ev.kind == .Change do changes += 1
+	for ev in gler.poll(ui) do if ev.kind == .Change do changes += 1
 	testing.expect_value(t, changes, 3)
-	anchor, caret := sk.selection(ui, p)
+	anchor, caret := gler.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{1, 1})
 
-	ui2, q := rich_ui({sk.span("see "), sk.link("docs", Rich_Msg.Open, class = "u"), sk.span(" now"), sk.link("end", Rich_Msg.Other)})
-	defer sk.destroy(ui2)
+	ui2, q := rich_ui({gler.span("see "), gler.link("docs", Rich_Msg.Open, class = "u"), gler.span(" now"), gler.link("end", Rich_Msg.Other)})
+	defer gler.destroy(ui2)
 	caret_at(ui2, q, 8) // after "docs"
-	sk.text_input(ui2, "!")
+	gler.text_input(ui2, "!")
 	testing.expect_value(t, spans_of(ui2, q), "see <u|docs>! now<end>")
 	caret_at(ui2, q, len("see docs! nowend"))
-	sk.text_input(ui2, ".")
+	gler.text_input(ui2, ".")
 	testing.expect_value(t, spans_of(ui2, q), "see <u|docs>! now<end>.")
 	caret_at(ui2, q, 4) // before "docs": the plain span before it
-	sk.text_input(ui2, "the ")
+	gler.text_input(ui2, "the ")
 	testing.expect_value(t, spans_of(ui2, q), "see the <u|docs>! now<end>.")
 }
 
@@ -91,27 +91,27 @@ rich_typing_takes_the_style_at_the_caret :: proc(t: ^testing.T) {
 // character's style. The first part of a cut span keeps its node.
 @(test)
 rich_deleting_across_spans_merges :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("Hello "), sk.span("bold", class = "b"), sk.span(" world")})
-	defer sk.destroy(ui)
-	first, _ := sk.first_child(ui, p)
-	sk.set_selection(ui, p, 3, 12) // "lo bold w"
-	sk.text_input(ui, "Z")
+	ui, p := rich_ui({gler.span("Hello "), gler.span("bold", class = "b"), gler.span(" world")})
+	defer gler.destroy(ui)
+	first, _ := gler.first_child(ui, p)
+	gler.set_selection(ui, p, 3, 12) // "lo bold w"
+	gler.text_input(ui, "Z")
 	testing.expect_value(t, spans_of(ui, p), "HelZorld")
-	testing.expect_value(t, sk.child_count(ui, p), 1)
-	still, _ := sk.first_child(ui, p)
+	testing.expect_value(t, gler.child_count(ui, p), 1)
+	still, _ := gler.first_child(ui, p)
 	testing.expect_value(t, still, first)
 
-	ui2, q := rich_ui({sk.span("x"), sk.span("y", class = "b"), sk.span("z")})
-	defer sk.destroy(ui2)
+	ui2, q := rich_ui({gler.span("x"), gler.span("y", class = "b"), gler.span("z")})
+	defer gler.destroy(ui2)
 	caret_at(ui2, q, 2)
-	sk.key_down(ui2, .Backspace)
+	gler.key_down(ui2, .Backspace)
 	testing.expect_value(t, spans_of(ui2, q), "xz")
-	sk.set_selection(ui2, q, 0, 2)
-	sk.key_down(ui2, .Delete)
+	gler.set_selection(ui2, q, 0, 2)
+	gler.key_down(ui2, .Delete)
 	testing.expect_value(t, spans_of(ui2, q), "")
-	testing.expect_value(t, sk.child_count(ui2, q), 0)
+	testing.expect_value(t, gler.child_count(ui2, q), 0)
 	// An empty paragraph takes typing as a plain span.
-	sk.text_input(ui2, "again")
+	gler.text_input(ui2, "again")
 	testing.expect_value(t, spans_of(ui2, q), "again")
 }
 
@@ -121,37 +121,37 @@ rich_deleting_across_spans_merges :: proc(t: ^testing.T) {
 // caret it sets what typing takes next, until the caret moves.
 @(test)
 rich_styling_a_range :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("Hello world")})
-	defer sk.destroy(ui)
-	first, _ := sk.first_child(ui, p)
-	sk.rich_set_class(ui, p, 6, 11, "b", true)
+	ui, p := rich_ui({gler.span("Hello world")})
+	defer gler.destroy(ui)
+	first, _ := gler.first_child(ui, p)
+	gler.rich_set_class(ui, p, 6, 11, "b", true)
 	testing.expect_value(t, spans_of(ui, p), "Hello {b|world}")
-	still, _ := sk.first_child(ui, p)
+	still, _ := gler.first_child(ui, p)
 	testing.expect_value(t, still, first)
-	testing.expect(t, sk.rich_has_class(ui, p, 6, 11, "b"), "world is bold")
-	testing.expect(t, !sk.rich_has_class(ui, p, 4, 11, "b"), "o world is not all bold")
-	sk.rich_set_class(ui, p, 3, 8, "i", true)
+	testing.expect(t, gler.rich_has_class(ui, p, 6, 11, "b"), "world is bold")
+	testing.expect(t, !gler.rich_has_class(ui, p, 4, 11, "b"), "o world is not all bold")
+	gler.rich_set_class(ui, p, 3, 8, "i", true)
 	testing.expect_value(t, spans_of(ui, p), "Hel{i|lo }{b i|wo}{b|rld}")
-	sk.rich_set_class(ui, p, 0, 11, "i", false)
-	sk.rich_set_class(ui, p, 0, 11, "b", false)
+	gler.rich_set_class(ui, p, 0, 11, "i", false)
+	gler.rich_set_class(ui, p, 0, 11, "b", false)
 	testing.expect_value(t, spans_of(ui, p), "Hello world")
-	testing.expect_value(t, sk.child_count(ui, p), 1)
+	testing.expect_value(t, gler.child_count(ui, p), 1)
 	// Formatting is the app's: no Change event.
-	for ev in sk.poll(ui) do testing.expect(t, ev.kind != .Change, "formatting raised a Change event")
+	for ev in gler.poll(ui) do testing.expect(t, ev.kind != .Change, "formatting raised a Change event")
 
 	// A collapsed caret: what typing takes next.
 	caret_at(ui, p, 5)
-	sk.rich_set_class(ui, p, 5, 5, "b", true)
-	testing.expect(t, sk.rich_has_class(ui, p, 5, 5, "b"), "typing at 5 is bold")
-	sk.text_input(ui, "!")
+	gler.rich_set_class(ui, p, 5, 5, "b", true)
+	testing.expect(t, gler.rich_has_class(ui, p, 5, 5, "b"), "typing at 5 is bold")
+	gler.text_input(ui, "!")
 	testing.expect_value(t, spans_of(ui, p), "Hello{b|!} world")
-	sk.text_input(ui, "?") // goes on in the style before it
+	gler.text_input(ui, "?") // goes on in the style before it
 	testing.expect_value(t, spans_of(ui, p), "Hello{b|!?} world")
 	caret_at(ui, p, 0)
-	sk.rich_set_class(ui, p, 0, 0, "i", true)
+	gler.rich_set_class(ui, p, 0, 0, "i", true)
 	caret_at(ui, p, 3)
 	caret_at(ui, p, 0) // the caret moved: the pending style went
-	sk.text_input(ui, "_")
+	gler.text_input(ui, "_")
 	testing.expect_value(t, spans_of(ui, p), "_Hello{b|!?} world")
 }
 
@@ -159,24 +159,24 @@ rich_styling_a_range :: proc(t: ^testing.T) {
 // an editable paragraph places the caret (no Action); it is no tab stop.
 @(test)
 rich_links_on_a_range :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("read the docs", class = "i")})
-	defer sk.destroy(ui)
-	sk.rich_set_link(ui, p, 9, 13, Rich_Msg.Open, data = 7)
+	ui, p := rich_ui({gler.span("read the docs", class = "i")})
+	defer gler.destroy(ui)
+	gler.rich_set_link(ui, p, 9, 13, Rich_Msg.Open, data = 7)
 	testing.expect_value(t, spans_of(ui, p), "{i|read the }<i|docs>")
-	spans := sk.rich_spans(ui, p)
+	spans := gler.rich_spans(ui, p)
 	testing.expect(t, len(spans) == 2 && spans[1].link.type == Rich_Msg && spans[1].link.value == i64(Rich_Msg.Open) && spans[1].link.data == 7, "the link's action")
-	link, _ := sk.last_child(ui, p)
-	sk.update(ui)
-	r := sk.rect(ui, link)
+	link, _ := gler.last_child(ui, p)
+	gler.update(ui)
+	r := gler.rect(ui, link)
 	clear(&ui.events)
-	sk.pointer_down(ui, {r.x + r.w - 1, r.y + r.h / 2})
-	sk.pointer_up(ui, {r.x + r.w - 1, r.y + r.h / 2})
-	for ev in sk.poll(ui) do testing.expect(t, ev.kind != .Action, "a link in an editable paragraph acted")
-	f, _ := sk.focused(ui)
+	gler.pointer_down(ui, {r.x + r.w - 1, r.y + r.h / 2})
+	gler.pointer_up(ui, {r.x + r.w - 1, r.y + r.h / 2})
+	for ev in gler.poll(ui) do testing.expect(t, ev.kind != .Action, "a link in an editable paragraph acted")
+	f, _ := gler.focused(ui)
 	testing.expect_value(t, f, p)
-	_, caret := sk.selection(ui, p)
+	_, caret := gler.selection(ui, p)
 	testing.expect_value(t, caret, 13)
-	sk.rich_clear_link(ui, p, 0, 13)
+	gler.rich_clear_link(ui, p, 0, 13)
 	testing.expect_value(t, spans_of(ui, p), "{i|read the docs}")
 }
 
@@ -184,23 +184,23 @@ rich_links_on_a_range :: proc(t: ^testing.T) {
 // and all; consecutive typing is one step.
 @(test)
 rich_undo_and_redo :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("one "), sk.span("two", class = "b")})
-	defer sk.destroy(ui)
+	ui, p := rich_ui({gler.span("one "), gler.span("two", class = "b")})
+	defer gler.destroy(ui)
 	caret_at(ui, p, 7)
-	sk.text_input(ui, "!")
-	sk.text_input(ui, "!")
-	sk.rich_set_class(ui, p, 0, 3, "i", true)
+	gler.text_input(ui, "!")
+	gler.text_input(ui, "!")
+	gler.rich_set_class(ui, p, 0, 3, "i", true)
 	caret_at(ui, p, 2)
-	sk.key_down(ui, .Delete)
+	gler.key_down(ui, .Delete)
 	testing.expect_value(t, spans_of(ui, p), "{i|on} {b|two!!}")
-	z :: proc(ui: ^sk.UI, redo := false) {sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift} if redo else {sk.PRIMARY_MOD})}
+	z :: proc(ui: ^gler.UI, redo := false) {gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift} if redo else {gler.PRIMARY_MOD})}
 	z(ui)
 	testing.expect_value(t, spans_of(ui, p), "{i|one} {b|two!!}")
 	z(ui)
 	testing.expect_value(t, spans_of(ui, p), "one {b|two!!}")
 	z(ui)
 	testing.expect_value(t, spans_of(ui, p), "one {b|two}")
-	_, caret := sk.selection(ui, p)
+	_, caret := gler.selection(ui, p)
 	testing.expect_value(t, caret, 7)
 	z(ui, true)
 	z(ui, true)
@@ -215,27 +215,27 @@ rich_undo_and_redo :: proc(t: ^testing.T) {
 // selection keeps the styles too.
 @(test)
 rich_copy_and_paste :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("a "), sk.span("bold", class = "b"), sk.span(" c")})
-	defer sk.destroy(ui)
-	sk.set_selection(ui, p, 1, 6)
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	ui, p := rich_ui({gler.span("a "), gler.span("bold", class = "b"), gler.span(" c")})
+	defer gler.destroy(ui)
+	gler.set_selection(ui, p, 1, 6)
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, " bold")
 	caret_at(ui, p, 8)
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
 	testing.expect_value(t, spans_of(ui, p), "a {b|bold} c {b|bold}")
 	// Cut, then other text.
-	sk.set_selection(ui, p, 0, 2)
-	sk.key_down(ui, .X, {sk.PRIMARY_MOD})
+	gler.set_selection(ui, p, 0, 2)
+	gler.key_down(ui, .X, {gler.PRIMARY_MOD})
 	testing.expect_value(t, spans_of(ui, p), "{b|bold} c {b|bold}")
 	// Text copied from an input: no styles.
-	in_ := sk.add(ui, sk.find(ui, "root"), sk.input("plain"))
-	sk.update(ui)
-	sk.focus(ui, in_)
-	sk.key_down(ui, .A, {sk.PRIMARY_MOD})
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
-	sk.focus(ui, p)
+	in_ := gler.add(ui, gler.find(ui, "root"), gler.input("plain"))
+	gler.update(ui)
+	gler.focus(ui, in_)
+	gler.key_down(ui, .A, {gler.PRIMARY_MOD})
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
+	gler.focus(ui, p)
 	caret_at(ui, p, 2) // inside "bold": typing there is bold
-	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
 	testing.expect_value(t, spans_of(ui, p), "{b|boplainld} c {b|bold}")
 }
 
@@ -244,31 +244,31 @@ rich_copy_and_paste :: proc(t: ^testing.T) {
 // reach the app as Key events, to join, split or leave paragraphs.
 @(test)
 rich_keys_at_the_edges_are_the_apps :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("ab")})
-	defer sk.destroy(ui)
+	ui, p := rich_ui({gler.span("ab")})
+	defer gler.destroy(ui)
 	caret_at(ui, p, 1)
-	sk.key_down(ui, .Enter, {.Shift})
+	gler.key_down(ui, .Enter, {.Shift})
 	testing.expect_value(t, spans_of(ui, p), "a\nb")
 	clear(&ui.events)
-	sk.key_down(ui, .Enter)
-	evs := sk.poll(ui)
+	gler.key_down(ui, .Enter)
+	evs := gler.poll(ui)
 	testing.expect(t, len(evs) == 1 && evs[0].kind == .Submit && evs[0].node == p, "Enter submits")
 	clear(&ui.events)
-	sk.key_down(ui, .Up) // to the first line
-	_, caret := sk.selection(ui, p)
+	gler.key_down(ui, .Up) // to the first line
+	_, caret := gler.selection(ui, p)
 	testing.expect_value(t, caret, 0)
-	testing.expect_value(t, len(sk.poll(ui)), 0)
-	for key in ([]sk.Key{.Up, .Backspace}) {
+	testing.expect_value(t, len(gler.poll(ui)), 0)
+	for key in ([]gler.Key{.Up, .Backspace}) {
 		clear(&ui.events)
-		sk.key_down(ui, key)
-		evs = sk.poll(ui)
+		gler.key_down(ui, key)
+		evs = gler.poll(ui)
 		testing.expectf(t, len(evs) == 1 && evs[0].kind == .Key && evs[0].key == key, "%v at the start is the app's", key)
 	}
 	caret_at(ui, p, 4)
-	for key in ([]sk.Key{.Down, .Delete}) {
+	for key in ([]gler.Key{.Down, .Delete}) {
 		clear(&ui.events)
-		sk.key_down(ui, key)
-		evs = sk.poll(ui)
+		gler.key_down(ui, key)
+		evs = gler.poll(ui)
 		testing.expectf(t, len(evs) == 1 && evs[0].kind == .Key && evs[0].key == key, "%v at the end is the app's", key)
 	}
 	testing.expect_value(t, spans_of(ui, p), "a\nb")
@@ -279,24 +279,24 @@ rich_keys_at_the_edges_are_the_apps :: proc(t: ^testing.T) {
 // through a bold span, and Home and End go to the line's ends.
 @(test)
 rich_caret_moves_across_spans :: proc(t: ^testing.T) {
-	ui, p := rich_ui({sk.span("ab"), sk.span("cd", class = "b"), sk.span("ef")})
-	defer sk.destroy(ui)
+	ui, p := rich_ui({gler.span("ab"), gler.span("cd", class = "b"), gler.span("ef")})
+	defer gler.destroy(ui)
 	caret_at(ui, p, 0)
 	xs: [7]i32
 	for k in 0 ..< 7 {
-		_, caret := sk.selection(ui, p)
+		_, caret := gler.selection(ui, p)
 		testing.expect_value(t, caret, k)
-		sk.update(ui)
-		area, _ := sk.ime_area(ui)
+		gler.update(ui)
+		area, _ := gler.ime_area(ui)
 		xs[k] = area[0] + area[4]
-		sk.key_down(ui, .Right)
+		gler.key_down(ui, .Right)
 	}
 	for k in 1 ..< 7 do testing.expectf(t, xs[k] > xs[k - 1], "caret x grows: %v", xs)
-	sk.key_down(ui, .Home, {.Shift})
-	anchor, caret := sk.selection(ui, p)
+	gler.key_down(ui, .Home, {.Shift})
+	anchor, caret := gler.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{0, 6})
-	sk.key_down(ui, .End)
-	anchor, caret = sk.selection(ui, p)
+	gler.key_down(ui, .End)
+	anchor, caret = gler.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{6, 6})
 }
 
@@ -306,22 +306,22 @@ rich_caret_moves_across_spans :: proc(t: ^testing.T) {
 @(test)
 rich_ime_and_set_text :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } .b { font-weight: 700 }`)
-	defer sk.destroy(ui)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.row(children = {sk.para(id = "ed", editable = true, children = {sk.span("ab"), sk.span("cd", class = "b")}, ref = &p)})}))
-	sk.update(ui)
-	sk.focus(ui, p)
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.row(children = {gler.para(id = "ed", editable = true, children = {gler.span("ab"), gler.span("cd", class = "b")}, ref = &p)})}))
+	gler.update(ui)
+	gler.focus(ui, p)
 	caret_at(ui, p, 3) // inside "cd"
-	w0 := sk.rect(ui, p).w
-	sk.set_preedit(ui, "xyz")
-	sk.update(ui)
-	testing.expectf(t, sk.rect(ui, p).w > w0, "the composition shows: %v -> %v", w0, sk.rect(ui, p).w)
+	w0 := gler.rect(ui, p).w
+	gler.set_preedit(ui, "xyz")
+	gler.update(ui)
+	testing.expectf(t, gler.rect(ui, p).w > w0, "the composition shows: %v -> %v", w0, gler.rect(ui, p).w)
 	testing.expect_value(t, spans_of(ui, p), "ab{b|cd}") // not in the value yet
-	sk.commit_composition(ui, "xyz")
+	gler.commit_composition(ui, "xyz")
 	testing.expect_value(t, spans_of(ui, p), "ab{b|cxyzd}")
-	sk.set_text(ui, p, "plain")
+	gler.set_text(ui, p, "plain")
 	testing.expect_value(t, spans_of(ui, p), "plain")
-	_, caret := sk.selection(ui, p)
+	_, caret := gler.selection(ui, p)
 	testing.expect_value(t, caret, 5)
 }
 
@@ -330,24 +330,24 @@ rich_ime_and_set_text :: proc(t: ^testing.T) {
 @(test)
 rich_editable_paragraph_basics :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #ed { width: 300px } #ed:read-write { color: #ff0000 }`)
-	defer sk.destroy(ui)
-	p := sk.mount(ui, sk.col(id = "root", children = {sk.text("Own text", id = "ed")}))
-	p = sk.find(ui, "ed")
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, p).color != {255, 0, 0, 255}, "a static paragraph is :read-only")
-	sk.set_editable(ui, p, true)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	p := gler.mount(ui, gler.col(id = "root", children = {gler.text("Own text", id = "ed")}))
+	p = gler.find(ui, "ed")
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, p).color != {255, 0, 0, 255}, "a static paragraph is :read-only")
+	gler.set_editable(ui, p, true)
+	gler.update(ui)
 	testing.expect_value(t, spans_of(ui, p), "Own text")
-	testing.expect_value(t, sk.get_text(ui, p), "")
-	testing.expect_value(t, sk.rich_text(ui, p), "Own text")
-	testing.expect_value(t, sk.computed_style(ui, p).color, sk.Color{255, 0, 0, 255})
-	r := sk.rect(ui, p)
-	sk.pointer_drop(ui, {r.x + r.w - 2, r.y + r.h / 2}, nil, "!")
+	testing.expect_value(t, gler.get_text(ui, p), "")
+	testing.expect_value(t, gler.rich_text(ui, p), "Own text")
+	testing.expect_value(t, gler.computed_style(ui, p).color, gler.Color{255, 0, 0, 255})
+	r := gler.rect(ui, p)
+	gler.pointer_drop(ui, {r.x + r.w - 2, r.y + r.h / 2}, nil, "!")
 	testing.expect_value(t, spans_of(ui, p), "Own text!")
-	f, _ := sk.focused(ui)
+	f, _ := gler.focused(ui)
 	testing.expect_value(t, f, p)
-	sk.set_editable(ui, p, false)
-	_, still := sk.focused(ui)
+	gler.set_editable(ui, p, false)
+	_, still := gler.focused(ui)
 	testing.expect(t, !still, "a static paragraph keeps no focus")
 }
 
@@ -357,16 +357,16 @@ rich_editable_paragraph_basics :: proc(t: ^testing.T) {
 @(test)
 rich_paints_its_caret_and_selection :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start; background: #ffffff } #ed { width: 300px; font-size: 16px; color: #000000; caret-color: #ff0000 } #ed::selection { background-color: #00ff00 } .b { font-weight: 700 }`)
-	defer sk.destroy(ui)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.para(id = "ed", editable = true, children = {sk.span("ab "), sk.span("cd", class = "b")}, ref = &p)}))
-	sk.update(ui)
-	sk.focus(ui, p)
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.para(id = "ed", editable = true, children = {gler.span("ab "), gler.span("cd", class = "b")}, ref = &p)}))
+	gler.update(ui)
+	gler.focus(ui, p)
 	caret_at(ui, p, 4) // inside "cd"
-	sk.update(ui)
-	area, _ := sk.ime_area(ui)
+	gler.update(ui)
+	area, _ := gler.ime_area(ui)
 	x := int(area[0] + area[4])
-	r := sk.rect(ui, p)
+	r := gler.rect(ui, p)
 	count :: proc(c: ^raster.Canvas, x0, x1, y0, y1: int, want: [3]u8) -> int {
 		n := 0
 		for y in y0 ..< y1 do for x in x0 ..< x1 {
@@ -375,19 +375,19 @@ rich_paints_its_caret_and_selection :: proc(t: ^testing.T) {
 		}
 		return n
 	}
-	c := sk.render(ui)
+	c := gler.render(ui)
 	testing.expectf(t, count(&c, x - 1, x + 2, int(r.y), int(r.y + r.h), {255, 0, 0}) >= int(r.h) / 2, "a red caret at x %d", x)
 	testing.expect_value(t, count(&c, int(r.x), int(r.x + r.w), int(r.y), int(r.y + r.h), {0, 255, 0}), 0)
 	raster.destroy_canvas(&c)
-	sk.set_selection(ui, p, 1, 5) // "b cd": across the spans
-	sk.update(ui)
-	c = sk.render(ui)
+	gler.set_selection(ui, p, 1, 5) // "b cd": across the spans
+	gler.update(ui)
+	c = gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	testing.expect(t, count(&c, int(r.x), int(r.x + r.w), int(r.y), int(r.y + r.h), {0, 255, 0}) > 50, "the selection highlight shows")
 	testing.expect_value(t, count(&c, int(r.x), int(r.x + r.w), int(r.y), int(r.y + r.h), {255, 0, 0}), 0) // no caret over a selection
-	sk.blur(ui)
-	sk.update(ui)
-	c2 := sk.render(ui)
+	gler.blur(ui)
+	gler.update(ui)
+	c2 := gler.render(ui)
 	defer raster.destroy_canvas(&c2)
 	testing.expect_value(t, count(&c2, int(r.x), int(r.x + r.w), int(r.y), int(r.y + r.h), {0, 255, 0}), 0) // not focused: none
 }
@@ -397,20 +397,20 @@ rich_paints_its_caret_and_selection :: proc(t: ^testing.T) {
 @(test)
 rich_caret_scrolls_into_view :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #box { width: 200px; height: 60px; overflow: auto } #ed { font-size: 16px; line-height: 20px }`)
-	defer sk.destroy(ui)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.para(id = "ed", editable = true, children = {sk.span("one\ntwo\nthree\nfour\nfive")}, ref = &p)})}))
-	sk.update(ui)
-	sk.focus(ui, p)
-	box := sk.find(ui, "box")
-	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
-	sk.key_down(ui, .End, {sk.PRIMARY_MOD})
-	sk.text_input(ui, "!")
-	sk.update(ui)
-	testing.expectf(t, sk.scroll_offset(ui, box).y >= 40, "scrolled to the last line: %v", sk.scroll_offset(ui, box))
-	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "box", children = {gler.para(id = "ed", editable = true, children = {gler.span("one\ntwo\nthree\nfour\nfive")}, ref = &p)})}))
+	gler.update(ui)
+	gler.focus(ui, p)
+	box := gler.find(ui, "box")
+	testing.expect_value(t, gler.scroll_offset(ui, box), [2]f32{0, 0})
+	gler.key_down(ui, .End, {gler.PRIMARY_MOD})
+	gler.text_input(ui, "!")
+	gler.update(ui)
+	testing.expectf(t, gler.scroll_offset(ui, box).y >= 40, "scrolled to the last line: %v", gler.scroll_offset(ui, box))
+	gler.key_down(ui, .Home, {gler.PRIMARY_MOD})
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, box), [2]f32{0, 0})
 }
 
 // A toolbar button taking focus keeps the paragraph's undo history: its
@@ -419,26 +419,26 @@ rich_caret_scrolls_into_view :: proc(t: ^testing.T) {
 @(test)
 rich_toolbar_keeps_history_and_style :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #ed { width: 300px }`)
-	defer sk.destroy(ui)
-	p, b: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.button("B", Rich_Msg.Other, ref = &b),
-		sk.para(id = "ed", editable = true, children = {sk.span("one two")}, ref = &p),
+	defer gler.destroy(ui)
+	p, b: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.button("B", Rich_Msg.Other, ref = &b),
+		gler.para(id = "ed", editable = true, children = {gler.span("one two")}, ref = &p),
 	}))
-	sk.update(ui)
-	sk.focus(ui, p)
-	sk.set_selection(ui, p, 0, 3)
-	sk.focus(ui, b)
-	sk.rich_set_class(ui, p, 0, 3, "b", true)
-	sk.focus(ui, p)
+	gler.update(ui)
+	gler.focus(ui, p)
+	gler.set_selection(ui, p, 0, 3)
+	gler.focus(ui, b)
+	gler.rich_set_class(ui, p, 0, 3, "b", true)
+	gler.focus(ui, p)
 	testing.expect_value(t, spans_of(ui, p), "{b|one} two")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	testing.expect_value(t, spans_of(ui, p), "one two")
 	caret_at(ui, p, 7)
-	sk.focus(ui, b)
-	sk.rich_set_class(ui, p, 7, 7, "i", true)
-	sk.focus(ui, p)
-	sk.text_input(ui, "!")
+	gler.focus(ui, b)
+	gler.rich_set_class(ui, p, 7, 7, "i", true)
+	gler.focus(ui, p)
+	gler.text_input(ui, "!")
 	testing.expect_value(t, spans_of(ui, p), "one two{i|!}")
 }
 
@@ -448,35 +448,35 @@ rich_toolbar_keeps_history_and_style :: proc(t: ^testing.T) {
 @(test)
 rich_ime_takes_a_pending_style :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } .b { font-weight: 700; letter-spacing: 6px }`)
-	defer sk.destroy(ui)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.row(children = {sk.para(id = "ed", editable = true, children = {sk.span("ab")}, ref = &p)})}))
-	sk.update(ui)
-	sk.focus(ui, p)
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.row(children = {gler.para(id = "ed", editable = true, children = {gler.span("ab")}, ref = &p)})}))
+	gler.update(ui)
+	gler.focus(ui, p)
 	caret_at(ui, p, 1)
-	w0 := sk.rect(ui, p).w
-	sk.set_preedit(ui, "xyz")
-	sk.update(ui)
-	plain := sk.rect(ui, p).w - w0
-	sk.set_preedit(ui, "")
-	sk.update(ui)
+	w0 := gler.rect(ui, p).w
+	gler.set_preedit(ui, "xyz")
+	gler.update(ui)
+	plain := gler.rect(ui, p).w - w0
+	gler.set_preedit(ui, "")
+	gler.update(ui)
 	testing.expect_value(t, spans_of(ui, p), "ab")
-	sk.rich_set_class(ui, p, 1, 1, "b", true)
-	sk.set_preedit(ui, "xyz")
-	sk.update(ui)
-	bold := sk.rect(ui, p).w - w0
+	gler.rich_set_class(ui, p, 1, 1, "b", true)
+	gler.set_preedit(ui, "xyz")
+	gler.update(ui)
+	bold := gler.rect(ui, p).w - w0
 	testing.expectf(t, bold > plain + 12, "the composition in the pending bold style: %v, plain %v", bold, plain)
-	testing.expect_value(t, sk.child_count(ui, p), 3) // "a", the empty span it shows in, "b"
-	sk.set_preedit(ui, "")
-	sk.update(ui)
+	testing.expect_value(t, gler.child_count(ui, p), 3) // "a", the empty span it shows in, "b"
+	gler.set_preedit(ui, "")
+	gler.update(ui)
 	testing.expect_value(t, spans_of(ui, p), "ab")
-	testing.expect_value(t, sk.child_count(ui, p), 1)
-	sk.set_preedit(ui, "xyz")
-	sk.commit_composition(ui, "xyz")
+	testing.expect_value(t, gler.child_count(ui, p), 1)
+	gler.set_preedit(ui, "xyz")
+	gler.commit_composition(ui, "xyz")
 	testing.expect_value(t, spans_of(ui, p), "a{b|xyz}b")
-	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	testing.expect_value(t, spans_of(ui, p), "ab")
-	testing.expect_value(t, sk.child_count(ui, p), 1)
+	testing.expect_value(t, gler.child_count(ui, p), 1)
 }
 
 // In vertical writing the caret is kept in view along the block axis too:
@@ -486,24 +486,24 @@ rich_ime_takes_a_pending_style :: proc(t: ^testing.T) {
 @(test)
 rich_caret_scrolls_into_view_in_vertical_text :: proc(t: ^testing.T) {
 	ui := new_ui(`#root { align-items: start } #box { writing-mode: vertical-rl; height: 200px; width: 60px; overflow: auto } #ed { font-size: 16px; line-height: 20px }`)
-	defer sk.destroy(ui)
-	p: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.para(id = "ed", editable = true, children = {sk.span("one\ntwo\nthree\nfour\nfive\nsix")}, ref = &p)})}))
-	sk.update(ui)
-	sk.focus(ui, p)
-	box := sk.find(ui, "box")
-	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
-	area0, _ := sk.ime_area(ui)
-	sk.key_down(ui, .End, {sk.PRIMARY_MOD})
-	sk.text_input(ui, "!")
-	sk.update(ui)
-	testing.expectf(t, abs(sk.scroll_offset(ui, box).x) >= 60, "scrolled to the last line: %v", sk.scroll_offset(ui, box))
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "box", children = {gler.para(id = "ed", editable = true, children = {gler.span("one\ntwo\nthree\nfour\nfive\nsix")}, ref = &p)})}))
+	gler.update(ui)
+	gler.focus(ui, p)
+	box := gler.find(ui, "box")
+	testing.expect_value(t, gler.scroll_offset(ui, box), [2]f32{0, 0})
+	area0, _ := gler.ime_area(ui)
+	gler.key_down(ui, .End, {gler.PRIMARY_MOD})
+	gler.text_input(ui, "!")
+	gler.update(ui)
+	testing.expectf(t, abs(gler.scroll_offset(ui, box).x) >= 60, "scrolled to the last line: %v", gler.scroll_offset(ui, box))
 	// The caret's line shows inside the box.
-	area, _ := sk.ime_area(ui)
-	b := sk.rect(ui, box)
+	area, _ := gler.ime_area(ui)
+	b := gler.rect(ui, box)
 	testing.expectf(t, f32(area[0]) >= b.x && f32(area[0] + area[2]) <= b.x + b.w, "the caret's line %v inside the box %v", area, b)
 	testing.expect(t, area[0] != area0[0], "the IME has the caret's line")
-	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
+	gler.key_down(ui, .Home, {gler.PRIMARY_MOD})
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, box), [2]f32{0, 0})
 }

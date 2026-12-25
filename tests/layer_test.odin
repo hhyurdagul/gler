@@ -1,16 +1,16 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Cascade layers. The expected colors are what Chromium 158 computes for
 // the same sheet and elements (one <div> per text node, same ids and
 // classes).
 
 @(private = "file")
-gray :: proc(n: u8) -> sk.Color {
+gray :: proc(n: u8) -> gler.Color {
 	return {n, n, n, 255}
 }
 
@@ -43,15 +43,15 @@ layers_order_the_cascade_as_in_chromium :: proc(t: ^testing.T) {
 #l.l { color: rgb(20,20,20) }
 @layer sp { #m { color: rgb(21,21,21) } .m { color: rgb(22,22,22) } }
 `, {800, 600})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.text("b", id = "b"), sk.text("c", class = "c", id = "c"), sk.text("d", class = "d", id = "d"),
-		sk.text("e", class = "e", id = "e"), sk.text("f", class = "f", id = "f"), sk.text("g", class = "g", id = "g"),
-		sk.col(class = "h0", children = {sk.text("h", class = "h", id = "h")}), sk.text("i", class = "i", id = "i"),
-		sk.text("j", class = "j", id = "j"), sk.text("k", class = "k", id = "k"), sk.text("l", class = "l", id = "l"),
-		sk.text("m", class = "m", id = "m"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.text("b", id = "b"), gler.text("c", class = "c", id = "c"), gler.text("d", class = "d", id = "d"),
+		gler.text("e", class = "e", id = "e"), gler.text("f", class = "f", id = "f"), gler.text("g", class = "g", id = "g"),
+		gler.col(class = "h0", children = {gler.text("h", class = "h", id = "h")}), gler.text("i", class = "i", id = "i"),
+		gler.text("j", class = "j", id = "j"), gler.text("k", class = "k", id = "k"), gler.text("l", class = "l", id = "l"),
+		gler.text("m", class = "m", id = "m"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	Case :: struct {
 		id:   string,
 		want: u8,
@@ -72,10 +72,10 @@ layers_order_the_cascade_as_in_chromium :: proc(t: ^testing.T) {
 		{"m", 21, "within a layer, specificity"},
 	}
 	for c in cases {
-		got := sk.computed_style(ui, sk.find(ui, c.id)).color
+		got := gler.computed_style(ui, gler.find(ui, c.id)).color
 		testing.expectf(t, got == gray(c.want), "#%s: got %v, want rgb(%d) (%s)", c.id, got, c.want, c.why)
 	}
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
 }
 
 // Layers are shared by every sheet and ordered by their first mention in
@@ -84,23 +84,23 @@ layers_order_the_cascade_as_in_chromium :: proc(t: ^testing.T) {
 @(test)
 layers_span_sheets_and_follow_media :: proc(t: ^testing.T) {
 	ui := new_ui("")
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "order.css", "@layer base, theme;")
-	sk.add_stylesheet(ui, "rules.css", `
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "order.css", "@layer base, theme;")
+	gler.add_stylesheet(ui, "rules.css", `
 @layer base { #x { color: rgb(1,1,1) } }
 @layer theme { #x { color: rgb(2,2,2) } }
 `)
-	sk.mount(ui, sk.text("x", id = "x"))
-	sk.update(ui)
-	color :: proc(ui: ^sk.UI) -> sk.Color {
-		return sk.computed_style(ui, sk.find(ui, "x")).color
+	gler.mount(ui, gler.text("x", id = "x"))
+	gler.update(ui)
+	color :: proc(ui: ^gler.UI) -> gler.Color {
+		return gler.computed_style(ui, gler.find(ui, "x")).color
 	}
 	testing.expect_value(t, color(ui), gray(2))
-	sk.add_stylesheet(ui, "order.css", "@layer theme, base;")
-	sk.update(ui)
+	gler.add_stylesheet(ui, "order.css", "@layer theme, base;")
+	gler.update(ui)
 	testing.expect_value(t, color(ui), gray(1))
-	sk.remove_stylesheet(ui, "order.css")
-	sk.update(ui)
+	gler.remove_stylesheet(ui, "order.css")
+	gler.update(ui)
 	testing.expect_value(t, color(ui), gray(2)) // base, then theme, as rules.css names them
 
 	// Named first by a sheet before rules.css, in an @media block.
@@ -108,16 +108,16 @@ layers_span_sheets_and_follow_media :: proc(t: ^testing.T) {
 @layer base { #x { color: rgb(1,1,1) } }
 @layer theme { #x { color: rgb(2,2,2) } }
 `
-	sk.remove_stylesheet(ui, "rules.css")
-	sk.add_stylesheet(ui, "order.css", "@media (prefers-color-scheme: dark) { @layer theme; } @layer base;")
-	sk.add_stylesheet(ui, "rules.css", rules)
-	sk.update(ui)
+	gler.remove_stylesheet(ui, "rules.css")
+	gler.add_stylesheet(ui, "order.css", "@media (prefers-color-scheme: dark) { @layer theme; } @layer base;")
+	gler.add_stylesheet(ui, "rules.css", rules)
+	gler.update(ui)
 	testing.expect_value(t, color(ui), gray(2))
-	_ = sk.emulate_media(ui, "prefers-color-scheme", "dark")
-	sk.update(ui)
+	_ = gler.emulate_media(ui, "prefers-color-scheme", "dark")
+	gler.update(ui)
 	testing.expect_value(t, color(ui), gray(1))
-	_ = sk.emulate_media(ui, "prefers-color-scheme", "light")
-	sk.update(ui)
+	_ = gler.emulate_media(ui, "prefers-color-scheme", "light")
+	gler.update(ui)
 	testing.expect_value(t, color(ui), gray(2))
 }
 
@@ -129,17 +129,17 @@ layers_app_rules_beat_the_ua_sheet :: proc(t: ^testing.T) {
 #plain { background-color: rgb(1,1,1) }
 @layer theme { button { background-color: rgb(2,2,2) } }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.row(children = {sk.button("a", Msg.Inc, id = "plain"), sk.button("b", Msg.Inc, id = "layered")}))
-	sk.update(ui)
-	r := sk.rect(ui, sk.find(ui, "plain"))
-	sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.row(children = {gler.button("a", Msg.Inc, id = "plain"), gler.button("b", Msg.Inc, id = "layered")}))
+	gler.update(ui)
+	r := gler.rect(ui, gler.find(ui, "plain"))
+	gler.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+	gler.update(ui)
 	// UA `button:hover` is more specific, but in a lower layer.
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "plain")).background, gray(1))
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "layered")).background, gray(2))
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "plain")).background, gray(1))
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "layered")).background, gray(2))
 	// What the app leaves alone keeps the UA sheet's value.
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "layered")).border_width, [4]f32{1, 1, 1, 1})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "layered")).border_width, [4]f32{1, 1, 1, 1})
 }
 
 @(test)
@@ -156,20 +156,20 @@ layers_report_bad_layer_rules :: proc(t: ^testing.T) {
 	}
 	for src in bad {
 		ui := new_ui(src)
-		sk.mount(ui, sk.text("x", id = "x"))
-		sk.update(ui)
-		errs := sk.style_errors(ui)
+		gler.mount(ui, gler.text("x", id = "x"))
+		gler.update(ui)
+		errs := gler.style_errors(ui)
 		testing.expectf(t, len(errs) == 1, "%s: want one error, got %v", src, errs)
 		// The invalid block is skipped whole.
-		testing.expectf(t, sk.computed_style(ui, sk.find(ui, "x")).color != sk.Color{255, 0, 0, 255}, "%s applied", src)
-		sk.destroy(ui)
+		testing.expectf(t, gler.computed_style(ui, gler.find(ui, "x")).color != gler.Color{255, 0, 0, 255}, "%s applied", src)
+		gler.destroy(ui)
 	}
 	// A rule after a bad statement still applies.
 	ui := new_ui("@layer a b; #x { color: rgb(1,1,1) }")
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.text("x", id = "x"))
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "x")).color, gray(1))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.text("x", id = "x"))
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "x")).color, gray(1))
 }
 
 // Ranks fit 7 bits of the cascade key: 127 layers order as written; past
@@ -180,17 +180,17 @@ layers_past_the_limit_are_reported :: proc(t: ^testing.T) {
 	for k in 0 ..< 126 do fmt.sbprintf(&b, "@layer l%d;\n", k) // with the UA sheet's: 127
 	strings.write_string(&b, "@layer l125 { #x { color: rgb(1,1,1) } }\n@layer l124 { #x { color: rgb(2,2,2) } }\n")
 	ui := new_ui(strings.to_string(b))
-	sk.mount(ui, sk.text("x", id = "x"))
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "x")).color, gray(1))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.destroy(ui)
+	gler.mount(ui, gler.text("x", id = "x"))
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "x")).color, gray(1))
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
+	gler.destroy(ui)
 
 	strings.write_string(&b, "@layer one-more;\n")
 	ui = new_ui(strings.to_string(b))
-	defer sk.destroy(ui)
-	errs := sk.style_errors(ui)
+	defer gler.destroy(ui)
+	errs := gler.style_errors(ui)
 	testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, "'one-more'"), "%v", errs)
-	sk.remove_stylesheet(ui, "test.css")
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	gler.remove_stylesheet(ui, "test.css")
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
 }

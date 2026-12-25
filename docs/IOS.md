@@ -1,6 +1,6 @@
 # iPhone and iPad
 
-A Skald app runs on iOS 17.4 or later from the same code as on a desktop. It is
+A Gler app runs on iOS 17.4 or later from the same code as on a desktop. It is
 built on a Mac with Xcode, by `tools/ios.sh`:
 
 ```sh

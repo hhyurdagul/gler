@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:log"
@@ -6,12 +6,12 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
-// UAX #9 conformance: the levels bidi_resolve gives (as Skald shapes and
+// UAX #9 conformance: the levels bidi_resolve gives (as Gler shapes and
 // reorders lines) against the Unicode Character Database's test files.
 // Always against the cases with explicit embedding, override and isolate
-// controls sampled in tests/data; with SKALD_UCD_DIR naming a directory
+// controls sampled in tests/data; with GLER_UCD_DIR naming a directory
 // that holds Unicode 16's BidiTest.txt and BidiCharacterTest.txt
 // (https://www.unicode.org/Public/16.0.0/ucd/), against every case of both.
 @(test)
@@ -20,15 +20,15 @@ bidi_resolves_as_the_unicode_conformance_tests :: proc(t: ^testing.T) {
 	cases := bidi_test(t, #load("data/bidi_test_sample.txt", string), &failed)
 	cases += bidi_character_test(t, #load("data/bidi_character_test_sample.txt", string), &failed)
 	testing.expectf(t, cases > 1000, "the samples hold their cases: %d", cases)
-	dir := os.get_env("SKALD_UCD_DIR", context.temp_allocator)
+	dir := os.get_env("GLER_UCD_DIR", context.temp_allocator)
 	if dir == "" {
-		log.warn("SKALD_UCD_DIR is not set: ran the sampled cases only (set it to a directory holding Unicode 16's BidiTest.txt and BidiCharacterTest.txt for all of them)")
+		log.warn("GLER_UCD_DIR is not set: ran the sampled cases only (set it to a directory holding Unicode 16's BidiTest.txt and BidiCharacterTest.txt for all of them)")
 	} else {
 		all := 0
 		for name in ([]string{"BidiTest.txt", "BidiCharacterTest.txt"}) {
 			data, err := os.read_entire_file(fmt.tprintf("%s/%s", dir, name), context.allocator)
 			if err != nil {
-				testing.expectf(t, false, "SKALD_UCD_DIR: cannot read %s: %v", name, err)
+				testing.expectf(t, false, "GLER_UCD_DIR: cannot read %s: %v", name, err)
 				continue
 			}
 			defer delete(data)
@@ -77,7 +77,7 @@ parse_levels :: proc(s: string) -> []u8 {
 	rest := s
 	for f in strings.fields_iterator(&rest) {
 		v, _ := strconv.parse_uint(f)
-		append(&out, sk.BIDI_REMOVED if f == "x" else u8(v))
+		append(&out, gler.BIDI_REMOVED if f == "x" else u8(v))
 	}
 	return out[:]
 }
@@ -85,7 +85,7 @@ parse_levels :: proc(s: string) -> []u8 {
 // Checks one case, counting (and reporting the first few) failures.
 @(private = "file")
 bidi_check :: proc(t: ^testing.T, text: string, paragraph: int, want: []u8, want_para: int, what: string, failed: ^int) {
-	got, para := sk.bidi_resolve(text, paragraph, context.temp_allocator)
+	got, para := gler.bidi_resolve(text, paragraph, context.temp_allocator)
 	same := len(got) == len(want) && (want_para < 0 || para == want_para)
 	for g, k in got do same &&= k < len(want) && g == want[k]
 	if same do return

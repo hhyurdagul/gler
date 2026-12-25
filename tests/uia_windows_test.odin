@@ -1,5 +1,5 @@
 #+build windows
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:fmt"
@@ -13,10 +13,10 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import SDL "vendor:sdl3"
-import sk "../skald"
+import "../gler"
 
 // The UI Automation backend (a11y_uia*.odin) as a screen reader sees it: this
-// program starts itself again as an app with a window (SKALD_TEST_APP), which
+// program starts itself again as an app with a window (GLER_TEST_APP), which
 // the test then reads and drives through Windows, as a client in another
 // process.
 
@@ -52,7 +52,7 @@ CSS :: `
 @(init)
 test_app_starts :: proc "contextless" () {
 	context = runtime.default_context()
-	mode := os.get_env("SKALD_TEST_APP", context.temp_allocator)
+	mode := os.get_env("GLER_TEST_APP", context.temp_allocator)
 	if mode == "" do return
 	print_crashes()
 	_ = os.set_env("SDL_VIDEO_DRIVER", "windows")
@@ -72,109 +72,109 @@ uia_app :: proc() {
 	mem.tracking_allocator_init(&track, context.allocator)
 	context.allocator = mem.tracking_allocator(&track)
 
-	ui, err := sk.try_create({title = "UIA app", size = {560, 720}, gpu = .Off, titlebar = .System, ignore_args = true, no_control = true, no_system_fonts = true})
+	ui, err := gler.try_create({title = "UIA app", size = {560, 720}, gpu = .Off, titlebar = .System, ignore_args = true, no_control = true, no_system_fonts = true})
 	if ui == nil {
 		fmt.println("error", err)
 		return
 	}
-	sk.add_stylesheet(ui, "app.css", CSS)
-	_, _ = sk.add_canvas(ui, "meter", 20, 10)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.heading("Settings", 2, id = "title"),
-		sk.text("Nothing yet", id = "status", role = .Status),
-		sk.row(id = "bar", role = .Toolbar, label = "Tools", children = {
-			sk.button("Save", Msg.Save, id = "save", tooltip = "Saves it"),
-			sk.button("Say", Msg.Say, id = "say"),
-			sk.button("Remove", Msg.Remove, id = "remove"),
-			sk.button("Ask", Msg.Ask, id = "ask"),
-			sk.button("Menu", Msg.Menu, id = "more"),
-			sk.button("Next", Msg.Next, id = "next"),
-			sk.button("Turns", Msg.Turns, id = "turns"),
-			sk.button("Quit", Msg.Quit, id = "quit"),
-			sk.button("Off", Msg.Save, id = "off", disabled = true),
+	gler.add_stylesheet(ui, "app.css", CSS)
+	_, _ = gler.add_canvas(ui, "meter", 20, 10)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.heading("Settings", 2, id = "title"),
+		gler.text("Nothing yet", id = "status", role = .Status),
+		gler.row(id = "bar", role = .Toolbar, label = "Tools", children = {
+			gler.button("Save", Msg.Save, id = "save", tooltip = "Saves it"),
+			gler.button("Say", Msg.Say, id = "say"),
+			gler.button("Remove", Msg.Remove, id = "remove"),
+			gler.button("Ask", Msg.Ask, id = "ask"),
+			gler.button("Menu", Msg.Menu, id = "more"),
+			gler.button("Next", Msg.Next, id = "next"),
+			gler.button("Turns", Msg.Turns, id = "turns"),
+			gler.button("Quit", Msg.Quit, id = "quit"),
+			gler.button("Off", Msg.Save, id = "off", disabled = true),
 		}),
-		sk.col(id = "page", role = .Main, label = "Page", children = {
-			sk.checkbox("Agree", true, id = "agree"),
-			sk.toggle("Sound", false, id = "sound"),
-			sk.row(children = {sk.text("Search for", id = "query-label"), sk.input("hello wide world", id = "query", labelled_by = "query-label")}),
-			sk.input(placeholder = "Mail", id = "mail", required = true, invalid = true),
-			sk.input("secret", id = "password", label = "Password", password = true),
-			sk.textarea("one two\nthree", id = "notes", label = "Notes"),
-			sk.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
-			sk.dropdown({"Red", "Blue", "Green"}, 1, id = "color", label = "Color"),
-			sk.radio_group({"Small", "Large"}, 0, id = "size", label = "Size"),
-			sk.tabs({"First", "Second"}, {sk.text("In the first", id = "in-first"), sk.text("In the second", id = "in-second")}, id = "tabs", label = "Views"),
-			sk.row(id = "bar-of-progress", role = .Progress_Bar, label = "Done"),
-			sk.clickable(sk.row(id = "fold", children = {sk.text("More")}), Msg.Fold),
-			sk.para(id = "about", children = {sk.span("Read "), sk.link("the terms", Msg.Open, id = "terms")}),
-			sk.canvas("meter", id = "meter", label = "Meter"),
-			sk.separator(id = "line"),
-			sk.row(id = "split", role = .Splitter, label = "Divider"),
-			sk.list(1000, 20, id = "rows", label = "Rows"),
-			sk.col(id = "tree", role = .Tree, label = "Files", children = {
-				sk.clickable(sk.row(id = "leaf", role = .Tree_Item, children = {sk.text("src")}), Msg.Pick),
+		gler.col(id = "page", role = .Main, label = "Page", children = {
+			gler.checkbox("Agree", true, id = "agree"),
+			gler.toggle("Sound", false, id = "sound"),
+			gler.row(children = {gler.text("Search for", id = "query-label"), gler.input("hello wide world", id = "query", labelled_by = "query-label")}),
+			gler.input(placeholder = "Mail", id = "mail", required = true, invalid = true),
+			gler.input("secret", id = "password", label = "Password", password = true),
+			gler.textarea("one two\nthree", id = "notes", label = "Notes"),
+			gler.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
+			gler.dropdown({"Red", "Blue", "Green"}, 1, id = "color", label = "Color"),
+			gler.radio_group({"Small", "Large"}, 0, id = "size", label = "Size"),
+			gler.tabs({"First", "Second"}, {gler.text("In the first", id = "in-first"), gler.text("In the second", id = "in-second")}, id = "tabs", label = "Views"),
+			gler.row(id = "bar-of-progress", role = .Progress_Bar, label = "Done"),
+			gler.clickable(gler.row(id = "fold", children = {gler.text("More")}), Msg.Fold),
+			gler.para(id = "about", children = {gler.span("Read "), gler.link("the terms", Msg.Open, id = "terms")}),
+			gler.canvas("meter", id = "meter", label = "Meter"),
+			gler.separator(id = "line"),
+			gler.row(id = "split", role = .Splitter, label = "Divider"),
+			gler.list(1000, 20, id = "rows", label = "Rows"),
+			gler.col(id = "tree", role = .Tree, label = "Files", children = {
+				gler.clickable(gler.row(id = "leaf", role = .Tree_Item, children = {gler.text("src")}), Msg.Pick),
 			}),
-			sk.col(id = "table", role = .Table, label = "Sizes", children = {
-				sk.row(id = "table-row", role = .Table_Row, children = {sk.col(id = "cell", role = .Cell, children = {sk.text("12 KB")})}),
+			gler.col(id = "table", role = .Table, label = "Sizes", children = {
+				gler.row(id = "table-row", role = .Table_Row, children = {gler.col(id = "cell", role = .Cell, children = {gler.text("12 KB")})}),
 			}),
-			sk.input("", id = "palette", label = "Command"),
-			sk.col(id = "commands", role = .List, label = "Commands", children = {
-				sk.row(id = "command-1", role = .List_Item, children = {sk.text("Copy")}),
-				sk.row(id = "command-2", role = .List_Item, children = {sk.text("Paste")}),
+			gler.input("", id = "palette", label = "Command"),
+			gler.col(id = "commands", role = .List, label = "Commands", children = {
+				gler.row(id = "command-1", role = .List_Item, children = {gler.text("Copy")}),
+				gler.row(id = "command-2", role = .List_Item, children = {gler.text("Paste")}),
 			}),
-			sk.text("Going", id = "doomed"),
+			gler.text("Going", id = "doomed"),
 		}),
 	}))
-	sk.mount(ui, sk.dialog(id = "sure", label = "Sure?", children = {sk.button("Yes", Msg.Close, id = "yes")}))
-	sk.mount(ui, sk.menu(id = "menu", label = "Actions", items = {
-		sk.menu_item("Cut", Msg.Item, id = "cut"),
-		sk.submenu("Sizes", {sk.menu_item("Tiny", Msg.Item, id = "tiny")}, id = "sizes"),
+	gler.mount(ui, gler.dialog(id = "sure", label = "Sure?", children = {gler.button("Yes", Msg.Close, id = "yes")}))
+	gler.mount(ui, gler.menu(id = "menu", label = "Actions", items = {
+		gler.menu_item("Cut", Msg.Item, id = "cut"),
+		gler.submenu("Sizes", {gler.menu_item("Tiny", Msg.Item, id = "tiny")}, id = "sizes"),
 	}))
-	sk.set_expanded(ui, sk.find(ui, "fold"), false)
-	sk.set_range_value(ui, sk.find(ui, "bar-of-progress"), 40)
-	sk.set_range_value(ui, sk.find(ui, "split"), 30)
-	sk.set_expanded(ui, sk.find(ui, "leaf"), false)
-	sk.set_role(ui, sk.find(ui, "leaf"), .Tree_Item, 1)
-	sk.set_active_row(ui, sk.find(ui, "palette"), sk.find(ui, "command-1"))
+	gler.set_expanded(ui, gler.find(ui, "fold"), false)
+	gler.set_range_value(ui, gler.find(ui, "bar-of-progress"), 40)
+	gler.set_range_value(ui, gler.find(ui, "split"), 30)
+	gler.set_expanded(ui, gler.find(ui, "leaf"), false)
+	gler.set_role(ui, gler.find(ui, "leaf"), .Tree_Item, 1)
+	gler.set_active_row(ui, gler.find(ui, "palette"), gler.find(ui, "command-1"))
 
 	hwnd := SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_WIN32_HWND_POINTER, nil)
 	saved, turns, turn := 0, 0, 0
 	frame: u64
 	told, unfolded := false, false
-	for sk.wait(ui) {
+	for gler.wait(ui) {
 		turns += 1
-		for ev in sk.poll(ui) {
+		for ev in gler.poll(ui) {
 			#partial switch ev.kind {
 			case .Fill:
-				if sk.is_valid(ui, ev.node) do sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
+				if gler.is_valid(ui, ev.node) do gler.add(ui, ev.node, gler.text(fmt.tprintf("Row %d", ev.index + 1)))
 			case .Change:
 				fmt.println("change", ui.nodes[ev.node.index].id)
 			case .Close:
 				fmt.println("closed", ui.nodes[ev.node.index].id)
 			case .Action:
-				msg := sk.action(ev, Msg) or_continue
+				msg := gler.action(ev, Msg) or_continue
 				switch msg {
 				case .Save:
 					saved += 1
-					sk.set_text(ui, sk.find(ui, "status"), fmt.tprintf("Saved %d", saved))
-				case .Say:    sk.announce(ui, "Something happened", .Assertive)
-				case .Remove: sk.remove(ui, sk.find(ui, "doomed"))
-				case .Ask:    sk.open_dialog(ui, sk.find(ui, "sure"))
-				case .Close:  sk.close_dialog(ui, sk.find(ui, "sure"))
+					gler.set_text(ui, gler.find(ui, "status"), fmt.tprintf("Saved %d", saved))
+				case .Say:    gler.announce(ui, "Something happened", .Assertive)
+				case .Remove: gler.remove(ui, gler.find(ui, "doomed"))
+				case .Ask:    gler.open_dialog(ui, gler.find(ui, "sure"))
+				case .Close:  gler.close_dialog(ui, gler.find(ui, "sure"))
 				case .Fold:
 					unfolded = !unfolded
-					sk.set_expanded(ui, ev.node, unfolded)
-				case .Menu:   sk.open_popover(ui, sk.find(ui, "menu"), sk.find(ui, "more"))
+					gler.set_expanded(ui, ev.node, unfolded)
+				case .Menu:   gler.open_popover(ui, gler.find(ui, "menu"), gler.find(ui, "more"))
 				case .Item:   fmt.println("item", ui.nodes[ev.node.index].id)
-				case .Pick:   sk.set_row_selected(ui, ev.node, true)
+				case .Pick:   gler.set_row_selected(ui, ev.node, true)
 				case .Open:   fmt.println("open")
-				case .Turns:  sk.after(ui, 500, Msg.From) // the press's own animations are over
+				case .Turns:  gler.after(ui, 500, Msg.From) // the press's own animations are over
 				case .From:
 					frame, turn = ui.frame, turns
-					sk.after(ui, 1000, Msg.To)
+					gler.after(ui, 1000, Msg.To)
 				case .To:     fmt.println("frames in a second:", ui.frame - frame, "turns:", turns - turn)
-				case .Next:   sk.set_active_row(ui, sk.find(ui, "palette"), sk.find(ui, "command-2"))
-				case .Quit:   sk.quit(ui)
+				case .Next:   gler.set_active_row(ui, gler.find(ui, "palette"), gler.find(ui, "command-2"))
+				case .Quit:   gler.quit(ui)
 				}
 			}
 		}
@@ -190,7 +190,7 @@ uia_app :: proc() {
 	// The objects clients hold share this, which outlives the UI.
 	link := ui.a11y_backend.link
 	if link != nil do sync.atomic_add(&link.refs, 1)
-	sk.destroy(ui)
+	gler.destroy(ui)
 	for _, entry in track.allocation_map do fmt.println("leak", entry.size, entry.location)
 	for bad in track.bad_free_array do fmt.println("bad free", bad.location)
 	fmt.println("destroyed")
@@ -330,8 +330,8 @@ app_start :: proc(t: ^testing.T, app: ^App) -> bool {
 	exe, _ := os.get_executable_path(context.temp_allocator)
 	env := make([dynamic]string, context.temp_allocator)
 	ours, _ := os.environ(context.temp_allocator)
-	for v in ours do if !strings.has_prefix(v, "SDL_VIDEO_DRIVER=") && !strings.has_prefix(v, "SKALD_TEST_APP=") do append(&env, v)
-	append(&env, "SKALD_TEST_APP=uia")
+	for v in ours do if !strings.has_prefix(v, "SDL_VIDEO_DRIVER=") && !strings.has_prefix(v, "GLER_TEST_APP=") do append(&env, v)
+	append(&env, "GLER_TEST_APP=uia")
 	theirs, their_output: ^os.File
 	theirs, app.input, _ = os.pipe()
 	app.output, their_output, _ = os.pipe()
@@ -426,7 +426,7 @@ reads_tree :: proc(t: ^testing.T, app: ^App) {
 	if save := at(t, app, "save"); save != nil {
 		defer uc_release(save)
 		testing.expect_value(t, uc_property_str(save, 30013), "Saves it")
-		testing.expect_value(t, uc_property_str(save, 30024), "Skald")
+		testing.expect_value(t, uc_property_str(save, 30024), "Gler")
 		// On the screen, in the window, and found there again.
 		r := uc_bounds(save)
 		testing.expectf(t, r.right > r.left && r.bottom > r.top, "bounds %v", r)

@@ -2,7 +2,7 @@
 // Appended to wgpu-hal's lib.rs (flake.nix): what the driver compiled for the
 // pipelines, to give back to it at the next start. Desktop drivers keep that
 // themselves, Android's do not. Nothing is kept unless the app asks with
-// `skald_pipelines_load` before the first pipeline (no data: from nothing).
+// `gler_pipelines_load` before the first pipeline (no data: from nothing).
 struct Pipelines {
     wanted: bool,
     saved: alloc::vec::Vec<u8>,
@@ -47,7 +47,7 @@ pub(crate) fn pipelines_forget(device: &ash::Device) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn skald_pipelines_load(data: *const u8, len: usize) {
+pub unsafe extern "C" fn gler_pipelines_load(data: *const u8, len: usize) {
     let mut p = PIPELINES.lock().unwrap();
     p.wanted = true;
     p.saved = if len > 0 { unsafe { core::slice::from_raw_parts(data, len) }.to_vec() } else { alloc::vec::Vec::new() };
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn skald_pipelines_load(data: *const u8, len: usize) {
 
 /// Copies the data to `out` when it fits its `room`, and says how long it is.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn skald_pipelines_save(out: *mut u8, room: usize) -> usize {
+pub unsafe extern "C" fn gler_pipelines_save(out: *mut u8, room: usize) -> usize {
     let p = PIPELINES.lock().unwrap();
     let data = match &p.device {
         Some(d) => unsafe { d.get_pipeline_cache_data(p.cache) }.unwrap_or_default(),

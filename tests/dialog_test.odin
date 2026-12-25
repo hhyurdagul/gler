@@ -1,82 +1,82 @@
-package skald_tests
+package gler_tests
 
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
-mount_dialog :: proc(ui: ^sk.UI) {
-	sk.mount(ui, sk.dialog(id = "confirm", children = {
-		sk.text("Delete it?"),
-		sk.input(id = "reason"),
-		sk.button("Cancel", Msg.Dec, id = "cancel"),
-		sk.button("Delete", Msg.Inc, id = "delete"),
+mount_dialog :: proc(ui: ^gler.UI) {
+	gler.mount(ui, gler.dialog(id = "confirm", children = {
+		gler.text("Delete it?"),
+		gler.input(id = "reason"),
+		gler.button("Cancel", Msg.Dec, id = "cancel"),
+		gler.button("Delete", Msg.Inc, id = "delete"),
 	}))
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.button("Open", Msg.Inc, id = "open"),
-		sk.input(id = "name"),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.button("Open", Msg.Inc, id = "open"),
+		gler.input(id = "name"),
 	}))
 }
 
 @(test)
 dialog_is_modal :: proc(t: ^testing.T) {
 	ui := new_ui(":root { background: #ffffff }", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_dialog(ui)
-	confirm := sk.find(ui, "confirm")
-	name := sk.find(ui, "name")
-	sk.focus(ui, name)
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	confirm := gler.find(ui, "confirm")
+	name := gler.find(ui, "name")
+	gler.focus(ui, name)
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "dialog #confirm hidden"), "closed:\n%s", tree)
 
-	sk.pointer_move(ui, {5, 5}) // over the window: the backdrop takes the hover
-	sk.open_dialog(ui, confirm)
-	testing.expect(t, sk.is_dialog_open(ui, confirm))
+	gler.pointer_move(ui, {5, 5}) // over the window: the backdrop takes the hover
+	gler.open_dialog(ui, confirm)
+	testing.expect(t, gler.is_dialog_open(ui, confirm))
 	// Focus moves to its first control; the tree shows it open and centered.
-	f, _ := sk.focused(ui)
-	testing.expect_value(t, f, sk.find(ui, "reason"))
-	r := sk.rect(ui, confirm)
+	f, _ := gler.focused(ui)
+	testing.expect_value(t, f, gler.find(ui, "reason"))
+	r := gler.rect(ui, confirm)
 	testing.expect_value(t, r.x + r.w / 2, 200)
 	testing.expect_value(t, r.y + r.h / 2, 150)
-	tree = sk.snapshot_text(ui, context.temp_allocator)
+	tree = gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "dialog #confirm hover open"), "open:\n%s", tree)
 
 	// The rest of the window is inert: covered for clicks, hits land on the
 	// dialog, and its controls cannot take focus.
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "open")), sk.Click_Result.Covered)
-	hit, _ := sk.node_at(ui, {5, 5})
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "open")), gler.Click_Result.Covered)
+	hit, _ := gler.node_at(ui, {5, 5})
 	testing.expect_value(t, hit, confirm)
-	testing.expect(t, !sk.focus(ui, name))
+	testing.expect(t, !gler.focus(ui, name))
 	// Tab cycles inside it: reason, cancel, delete, reason.
-	sk.key_down(ui, .Tab)
-	sk.key_down(ui, .Tab)
-	sk.key_down(ui, .Tab)
-	f, _ = sk.focused(ui)
-	testing.expect_value(t, f, sk.find(ui, "reason"))
+	gler.key_down(ui, .Tab)
+	gler.key_down(ui, .Tab)
+	gler.key_down(ui, .Tab)
+	f, _ = gler.focused(ui)
+	testing.expect_value(t, f, gler.find(ui, "reason"))
 
 	// The backdrop dims the window around it: the white page at 60%.
-	canvas := sk.render(ui)
+	canvas := gler.render(ui)
 	testing.expect_value(t, raster.pixel(&canvas, 395, 295), [4]u8{153, 153, 153, 255})
 	raster.destroy_canvas(&canvas)
 
 	// Escape closes it with a Close event; focus goes back to #name.
-	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.is_dialog_open(ui, confirm))
+	gler.key_down(ui, .Escape)
+	testing.expect(t, !gler.is_dialog_open(ui, confirm))
 	events := without_focus(ui)
 	testing.expect(t, len(events) == 1 && events[0].kind == .Close && events[0].node == confirm)
-	f, _ = sk.focused(ui)
+	f, _ = gler.focused(ui)
 	testing.expect_value(t, f, name)
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "open")), sk.Click_Result.Clicked)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "open")), gler.Click_Result.Clicked)
 
 	// Closed by the app: no event. Removed while open: the window is live again.
 	clear(&ui.events)
-	sk.open_dialog(ui, confirm)
-	sk.close_dialog(ui, confirm)
+	gler.open_dialog(ui, confirm)
+	gler.close_dialog(ui, confirm)
 	testing.expect_value(t, len(without_focus(ui)), 0)
-	sk.open_dialog(ui, confirm)
-	sk.remove(ui, confirm)
-	testing.expect(t, sk.focus(ui, name))
+	gler.open_dialog(ui, confirm)
+	gler.remove(ui, confirm)
+	testing.expect(t, gler.focus(ui, name))
 }
 
 @(test)
@@ -89,26 +89,26 @@ expect #reason "no longer needed"
 key escape
 expect #open:focus
 `
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "dialog.txt", commands = commands})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "dialog.txt", commands = commands})
+	defer gler.destroy(ui)
 	mount_dialog(ui)
 	closes := 0
-	for sk.wait(ui) do for ev in sk.poll(ui) {
-		if msg, ok := sk.action(ev, Msg); ok && msg == .Inc && ev.node == sk.find(ui, "open") do sk.open_dialog(ui, sk.find(ui, "confirm"))
+	for gler.wait(ui) do for ev in gler.poll(ui) {
+		if msg, ok := gler.action(ev, Msg); ok && msg == .Inc && ev.node == gler.find(ui, "open") do gler.open_dialog(ui, gler.find(ui, "confirm"))
 		if ev.kind == .Close do closes += 1
 	}
-	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, gler.run_failure(ui), "")
 	testing.expect_value(t, closes, 1)
 
 	// A click behind the dialog reports it as covered, and changes nothing.
-	sk.open_dialog(ui, sk.find(ui, "confirm"))
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "name")), sk.Click_Result.Covered)
-	testing.expect(t, sk.is_dialog_open(ui, sk.find(ui, "confirm")))
+	gler.open_dialog(ui, gler.find(ui, "confirm"))
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "name")), gler.Click_Result.Covered)
+	testing.expect(t, gler.is_dialog_open(ui, gler.find(ui, "confirm")))
 }
 
 @(private = "file")
-has_state :: proc(ui: ^sk.UI, selector: string) -> bool {
-	nodes, _ := sk.find_all(ui, selector)
+has_state :: proc(ui: ^gler.UI, selector: string) -> bool {
+	nodes, _ := gler.find_all(ui, selector)
 	return len(nodes) > 0
 }
 
@@ -117,24 +117,24 @@ has_state :: proc(ui: ^sk.UI, selector: string) -> bool {
 @(test)
 dialog_close_restores_focus_visibility :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_dialog(ui)
-	confirm, open := sk.find(ui, "confirm"), sk.find(ui, "open")
-	sk.focus(ui, open) // from the keyboard
+	confirm, open := gler.find(ui, "confirm"), gler.find(ui, "open")
+	gler.focus(ui, open) // from the keyboard
 	testing.expect(t, has_state(ui, "#open:focus-visible"))
-	sk.open_dialog(ui, confirm)
-	sk.close_dialog(ui, confirm)
+	gler.open_dialog(ui, confirm)
+	gler.close_dialog(ui, confirm)
 	testing.expect(t, has_state(ui, "#open:focus"))
 	testing.expect(t, has_state(ui, "#open:focus-visible"))
 
-	sk.blur(ui)
-	r := sk.rect(ui, open)
-	sk.pointer_down(ui, {r.x + 2, r.y + 2}) // a click focuses without the ring
-	sk.pointer_up(ui, {r.x + 2, r.y + 2})
+	gler.blur(ui)
+	r := gler.rect(ui, open)
+	gler.pointer_down(ui, {r.x + 2, r.y + 2}) // a click focuses without the ring
+	gler.pointer_up(ui, {r.x + 2, r.y + 2})
 	testing.expect(t, has_state(ui, "#open:focus"))
 	testing.expect(t, !has_state(ui, "#open:focus-visible"))
-	sk.open_dialog(ui, confirm)
-	sk.close_dialog(ui, confirm)
+	gler.open_dialog(ui, confirm)
+	gler.close_dialog(ui, confirm)
 	testing.expect(t, has_state(ui, "#open:focus"))
 	testing.expect(t, !has_state(ui, "#open:focus-visible"))
 }
@@ -144,23 +144,23 @@ dialog_close_restores_focus_visibility :: proc(t: ^testing.T) {
 @(test)
 closing_a_dialog_below_the_top_one :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_dialog(ui)
-	sk.mount(ui, sk.dialog(id = "second", children = {sk.button("Inner", Msg.Inc, id = "inner")}))
-	confirm, second, open := sk.find(ui, "confirm"), sk.find(ui, "second"), sk.find(ui, "open")
-	sk.focus(ui, open)
-	sk.open_dialog(ui, confirm)
-	sk.open_dialog(ui, second)
-	f, _ := sk.focused(ui)
-	testing.expect_value(t, f, sk.find(ui, "inner"))
+	gler.mount(ui, gler.dialog(id = "second", children = {gler.button("Inner", Msg.Inc, id = "inner")}))
+	confirm, second, open := gler.find(ui, "confirm"), gler.find(ui, "second"), gler.find(ui, "open")
+	gler.focus(ui, open)
+	gler.open_dialog(ui, confirm)
+	gler.open_dialog(ui, second)
+	f, _ := gler.focused(ui)
+	testing.expect_value(t, f, gler.find(ui, "inner"))
 
-	sk.close_dialog(ui, confirm) // not the top one
-	f, _ = sk.focused(ui)
-	testing.expect_value(t, f, sk.find(ui, "inner"))
-	testing.expect(t, sk.is_dialog_open(ui, second))
-	sk.close_dialog(ui, second)
+	gler.close_dialog(ui, confirm) // not the top one
+	f, _ = gler.focused(ui)
+	testing.expect_value(t, f, gler.find(ui, "inner"))
+	testing.expect(t, gler.is_dialog_open(ui, second))
+	gler.close_dialog(ui, second)
 	ok: bool
-	f, ok = sk.focused(ui)
+	f, ok = gler.focused(ui)
 	testing.expect(t, ok)
 	testing.expect_value(t, f, open)
 }
@@ -170,16 +170,16 @@ closing_a_dialog_below_the_top_one :: proc(t: ^testing.T) {
 @(test)
 opening_a_dialog_ends_a_drag_behind_it :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.dialog(id = "confirm", children = {sk.button("Ok", Msg.Inc, id = "ok")}))
-	sk.mount(ui, sk.col(id = "root", children = {sk.slider(10, 0, 100, 1, id = "vol")}))
-	vol := sk.find(ui, "vol")
-	r := sk.rect(ui, vol)
-	sk.pointer_down(ui, {r.x + 5, r.y + r.h / 2})
-	before := sk.slider_value(ui, vol)
-	sk.open_dialog(ui, sk.find(ui, "confirm"))
-	sk.pointer_move(ui, {r.x + r.w - 5, r.y + r.h / 2})
-	testing.expect_value(t, sk.slider_value(ui, vol), before)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.dialog(id = "confirm", children = {gler.button("Ok", Msg.Inc, id = "ok")}))
+	gler.mount(ui, gler.col(id = "root", children = {gler.slider(10, 0, 100, 1, id = "vol")}))
+	vol := gler.find(ui, "vol")
+	r := gler.rect(ui, vol)
+	gler.pointer_down(ui, {r.x + 5, r.y + r.h / 2})
+	before := gler.slider_value(ui, vol)
+	gler.open_dialog(ui, gler.find(ui, "confirm"))
+	gler.pointer_move(ui, {r.x + r.w - 5, r.y + r.h / 2})
+	testing.expect_value(t, gler.slider_value(ui, vol), before)
 }
 
 // Two open dialogs that overlap: the one opened last paints on top, takes
@@ -193,42 +193,42 @@ the_last_opened_dialog_paints_and_hits_on_top :: proc(t: ^testing.T) {
 		#a button { background: #ff0000 }
 		#b button { background: #0000ff }
 	`, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.dialog(id = "a", children = {sk.button("", Msg.Inc, id = "in-a")}))
-	sk.mount(ui, sk.dialog(id = "b", children = {sk.button("", Msg.Dec, id = "in-b")}))
-	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.dialog(id = "a", children = {gler.button("", Msg.Inc, id = "in-a")}))
+	gler.mount(ui, gler.dialog(id = "b", children = {gler.button("", Msg.Dec, id = "in-b")}))
+	a, b := gler.find(ui, "a"), gler.find(ui, "b")
 	center := [2]f32{200, 150}
 
-	agree :: proc(t: ^testing.T, ui: ^sk.UI, center: [2]f32, want: string, color: [4]u8, loc := #caller_location) {
-		on := sk.find(ui, want)
-		hit, ok := sk.node_at(ui, center)
+	agree :: proc(t: ^testing.T, ui: ^gler.UI, center: [2]f32, want: string, color: [4]u8, loc := #caller_location) {
+		on := gler.find(ui, want)
+		hit, ok := gler.node_at(ui, center)
 		testing.expectf(t, ok && hit == on, "the hit is not #%s", want, loc = loc)
-		f, has := sk.focused(ui)
+		f, has := gler.focused(ui)
 		testing.expectf(t, has && f == on, "focus is not in #%s", want, loc = loc)
-		canvas := sk.render(ui)
+		canvas := gler.render(ui)
 		defer raster.destroy_canvas(&canvas)
 		px := canvas.pixels[int(center.y) * canvas.w + int(center.x)]
 		testing.expectf(t, px == color, "#%s does not show on top: %v", want, px, loc = loc)
 		clear(&ui.events)
-		testing.expect_value(t, sk.click(ui, on), sk.Click_Result.Clicked, loc = loc)
-		evs := sk.poll(ui)
+		testing.expect_value(t, gler.click(ui, on), gler.Click_Result.Clicked, loc = loc)
+		evs := gler.poll(ui)
 		testing.expectf(t, len(evs) == 1 && evs[0].node == on, "the click reached %v, not #%s", evs, want, loc = loc)
 		clear(&ui.events)
 	}
 
-	sk.open_dialog(ui, b)
-	sk.open_dialog(ui, a) // opened last, though before #b in the tree
+	gler.open_dialog(ui, b)
+	gler.open_dialog(ui, a) // opened last, though before #b in the tree
 	agree(t, ui, center, "in-a", {255, 0, 0, 255})
-	sk.close_dialog(ui, a)
+	gler.close_dialog(ui, a)
 	agree(t, ui, center, "in-b", {0, 0, 255, 255})
-	sk.open_dialog(ui, a)
+	gler.open_dialog(ui, a)
 	agree(t, ui, center, "in-a", {255, 0, 0, 255})
-	sk.close_dialog(ui, b) // the lower one
+	gler.close_dialog(ui, b) // the lower one
 	agree(t, ui, center, "in-a", {255, 0, 0, 255})
-	sk.open_dialog(ui, b)
+	gler.open_dialog(ui, b)
 	agree(t, ui, center, "in-b", {0, 0, 255, 255})
-	sk.remove(ui, b) // the top one goes
-	sk.focus(ui, sk.find(ui, "in-a"))
+	gler.remove(ui, b) // the top one goes
+	gler.focus(ui, gler.find(ui, "in-a"))
 	agree(t, ui, center, "in-a", {255, 0, 0, 255})
 }
 
@@ -243,29 +243,29 @@ scrolling_stops_at_an_open_dialog :: proc(t: ^testing.T) {
 		#inner { height: 60px; overflow: auto }
 		#tall { height: 200px; flex-shrink: 0 }
 	`, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "page"))
-	sk.mount(ui, sk.dialog(id = "d", children = {
-		sk.button("Ok", Msg.Inc, id = "ok"),
-		sk.col(id = "inner", children = {sk.col(id = "tall")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "page"))
+	gler.mount(ui, gler.dialog(id = "d", children = {
+		gler.button("Ok", Msg.Inc, id = "ok"),
+		gler.col(id = "inner", children = {gler.col(id = "tall")}),
 	}))
-	root, d, inner := sk.root(ui), sk.find(ui, "d"), sk.find(ui, "inner")
-	sk.update(ui)
-	sk.open_dialog(ui, d)
-	sk.update(ui)
+	root, d, inner := gler.root(ui), gler.find(ui, "d"), gler.find(ui, "inner")
+	gler.update(ui)
+	gler.open_dialog(ui, d)
+	gler.update(ui)
 
-	sk.pointer_wheel(ui, {5, 5}, {0, 100}) // over the backdrop
-	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
-	sk.key_down(ui, .Page_Down) // focus is on #ok
-	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
-	r := sk.rect(ui, inner)
-	for _ in 0 ..< 10 do sk.pointer_wheel(ui, {r.x + r.w / 2, r.y + r.h / 2}, {0, 100}) // past its end
-	testing.expect(t, sk.scroll_offset(ui, inner).y > 0, "the dialog's own content scrolls")
-	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
+	gler.pointer_wheel(ui, {5, 5}, {0, 100}) // over the backdrop
+	testing.expect_value(t, gler.scroll_offset(ui, root), [2]f32{0, 0})
+	gler.key_down(ui, .Page_Down) // focus is on #ok
+	testing.expect_value(t, gler.scroll_offset(ui, root), [2]f32{0, 0})
+	r := gler.rect(ui, inner)
+	for _ in 0 ..< 10 do gler.pointer_wheel(ui, {r.x + r.w / 2, r.y + r.h / 2}, {0, 100}) // past its end
+	testing.expect(t, gler.scroll_offset(ui, inner).y > 0, "the dialog's own content scrolls")
+	testing.expect_value(t, gler.scroll_offset(ui, root), [2]f32{0, 0})
 
-	sk.close_dialog(ui, d)
-	sk.pointer_wheel(ui, {5, 5}, {0, 100})
-	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 100})
+	gler.close_dialog(ui, d)
+	gler.pointer_wheel(ui, {5, 5}, {0, 100})
+	testing.expect_value(t, gler.scroll_offset(ui, root), [2]f32{0, 100})
 }
 
 // Opening a dialog ends what began behind it without acting on it: a text
@@ -274,31 +274,31 @@ scrolling_stops_at_an_open_dialog :: proc(t: ^testing.T) {
 @(test)
 opening_a_dialog_ends_a_selection_and_a_press_behind_it :: proc(t: ^testing.T) {
 	ui := new_ui("#root { align-items: flex-start }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.dialog(id = "d", children = {sk.button("Ok", Msg.Dec, id = "ok")}))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Some text to select", id = "note"), sk.button("Go", Msg.Inc, id = "go")}))
-	d, note, go := sk.find(ui, "d"), sk.find(ui, "note"), sk.find(ui, "go")
-	sk.update(ui)
-	n := sk.rect(ui, note)
-	sk.pointer_down(ui, {n.x + 1, n.y + n.h / 2}, 3)
-	sk.pointer_up(ui, {n.x + 1, n.y + n.h / 2})
-	sk.open_dialog(ui, d)
-	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.dialog(id = "d", children = {gler.button("Ok", Msg.Dec, id = "ok")}))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("Some text to select", id = "note"), gler.button("Go", Msg.Inc, id = "go")}))
+	d, note, go := gler.find(ui, "d"), gler.find(ui, "note"), gler.find(ui, "go")
+	gler.update(ui)
+	n := gler.rect(ui, note)
+	gler.pointer_down(ui, {n.x + 1, n.y + n.h / 2}, 3)
+	gler.pointer_up(ui, {n.x + 1, n.y + n.h / 2})
+	gler.open_dialog(ui, d)
+	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expectf(t, ui.clipboard == "", "copied %q from behind the dialog", ui.clipboard)
-	sk.close_dialog(ui, d)
+	gler.close_dialog(ui, d)
 
 	clear(&ui.events)
-	g := sk.rect(ui, go)
+	g := gler.rect(ui, go)
 	at := [2]f32{g.x + g.w / 2, g.y + g.h / 2}
-	sk.pointer_down(ui, at)
-	sk.open_dialog(ui, d)
-	sk.close_dialog(ui, d)
-	sk.pointer_up(ui, at)
-	for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Action, "the held press acted: %v", ev)
+	gler.pointer_down(ui, at)
+	gler.open_dialog(ui, d)
+	gler.close_dialog(ui, d)
+	gler.pointer_up(ui, at)
+	for ev in gler.poll(ui) do testing.expectf(t, ev.kind != .Action, "the held press acted: %v", ev)
 	clear(&ui.events)
-	testing.expect_value(t, sk.click(ui, go), sk.Click_Result.Clicked)
+	testing.expect_value(t, gler.click(ui, go), gler.Click_Result.Clicked)
 	acted := 0
-	for ev in sk.poll(ui) do if ev.kind == .Action do acted += 1
+	for ev in gler.poll(ui) do if ev.kind == .Action do acted += 1
 	testing.expect_value(t, acted, 1)
 }
 
@@ -307,13 +307,13 @@ opening_a_dialog_ends_a_selection_and_a_press_behind_it :: proc(t: ^testing.T) {
 @(test)
 dialogs_hover_nothing_without_the_pointer :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "top", children = {sk.text("x")}))
-	d := sk.mount(ui, sk.dialog(id = "d", children = {sk.button("Ok", Msg.Inc)}))
-	sk.update(ui)
-	sk.open_dialog(ui, d)
-	sk.close_dialog(ui, d)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "top", children = {gler.text("x")}))
+	d := gler.mount(ui, gler.dialog(id = "d", children = {gler.button("Ok", Msg.Inc)}))
+	gler.update(ui)
+	gler.open_dialog(ui, d)
+	gler.close_dialog(ui, d)
+	gler.update(ui)
 	testing.expect(t, !has_state(ui, "#top:hover"), "the top row is hovered")
 }
 
@@ -323,49 +323,49 @@ dialogs_hover_nothing_without_the_pointer :: proc(t: ^testing.T) {
 @(test)
 dialog_light_dismiss :: proc(t: ^testing.T) {
 	ui := new_ui("#d { width: 200px; height: 100px; translate: 0 -40px } #root { align-items: start } #behind { width: 60px; height: 40px }", {400, 300})
-	defer sk.destroy(ui)
-	d, plain, behind: sk.Node
-	sk.mount(ui, sk.col(id = "root", children = {sk.button("x", Msg.Inc, id = "behind", ref = &behind)}))
-	sk.mount(ui, sk.dialog(id = "d", light_dismiss = true, ref = &d, children = {sk.dropdown({"a", "b"}, id = "pick")}))
-	sk.mount(ui, sk.dialog(ref = &plain, children = {sk.text("stays")}))
-	sk.focus(ui, behind)
-	closes :: proc(ui: ^sk.UI) -> (n: int) {
+	defer gler.destroy(ui)
+	d, plain, behind: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.button("x", Msg.Inc, id = "behind", ref = &behind)}))
+	gler.mount(ui, gler.dialog(id = "d", light_dismiss = true, ref = &d, children = {gler.dropdown({"a", "b"}, id = "pick")}))
+	gler.mount(ui, gler.dialog(ref = &plain, children = {gler.text("stays")}))
+	gler.focus(ui, behind)
+	closes :: proc(ui: ^gler.UI) -> (n: int) {
 		for ev in ui.events do if ev.kind == .Close || ev.kind == .Action do n += 1 if ev.kind == .Close else 100
 		clear(&ui.events)
 		return
 	}
-	press :: proc(ui: ^sk.UI, pos: [2]f32, button := sk.Mouse_Button.Left) {
-		sk.pointer_down(ui, pos, button = button)
-		sk.pointer_up(ui, pos, button = button)
+	press :: proc(ui: ^gler.UI, pos: [2]f32, button := gler.Mouse_Button.Left) {
+		gler.pointer_down(ui, pos, button = button)
+		gler.pointer_up(ui, pos, button = button)
 	}
 
-	for button in ([]sk.Mouse_Button{.Left, .Right}) {
-		sk.open_dialog(ui, d)
+	for button in ([]gler.Mouse_Button{.Left, .Right}) {
+		gler.open_dialog(ui, d)
 		press(ui, {200, 65}, button) // its padding, where the translate put it
-		testing.expect(t, sk.is_dialog_open(ui, d))
+		testing.expect(t, gler.is_dialog_open(ui, d))
 		press(ui, {200, 195}, button) // its box before the translate: outside
-		testing.expect(t, !sk.is_dialog_open(ui, d))
+		testing.expect(t, !gler.is_dialog_open(ui, d))
 		testing.expect_value(t, closes(ui), 1)
-		f, _ := sk.focused(ui)
+		f, _ := gler.focused(ui)
 		testing.expect_value(t, f, behind)
 	}
-	sk.open_dialog(ui, d)
+	gler.open_dialog(ui, d)
 	press(ui, {20, 20}) // over the button behind it: not pressed
 	testing.expect_value(t, closes(ui), 1)
 
 	// The open popup goes first, then the dialog.
-	sk.open_dialog(ui, d)
-	sk.click(ui, sk.find(ui, "pick"))
+	gler.open_dialog(ui, d)
+	gler.click(ui, gler.find(ui, "pick"))
 	press(ui, {20, 20})
-	testing.expect(t, sk.is_dialog_open(ui, d))
+	testing.expect(t, gler.is_dialog_open(ui, d))
 	press(ui, {20, 20})
-	testing.expect(t, !sk.is_dialog_open(ui, d))
+	testing.expect(t, !gler.is_dialog_open(ui, d))
 	closes(ui)
 
 	// One on top that does not close so keeps both.
-	sk.open_dialog(ui, d)
-	sk.open_dialog(ui, plain)
+	gler.open_dialog(ui, d)
+	gler.open_dialog(ui, plain)
 	press(ui, {20, 20})
-	testing.expect(t, sk.is_dialog_open(ui, plain) && sk.is_dialog_open(ui, d))
+	testing.expect(t, gler.is_dialog_open(ui, plain) && gler.is_dialog_open(ui, d))
 	testing.expect_value(t, closes(ui), 0)
 }

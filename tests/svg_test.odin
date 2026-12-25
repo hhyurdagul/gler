@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:image/png"
@@ -6,11 +6,11 @@ import "core:math"
 import "core:math/rand"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import svg "../skald/formats/svg"
-import raster "../skald/raster"
+import "../gler"
+import svg "../gler/formats/svg"
+import raster "../gler/raster"
 
-// SVG images (skald/formats/svg): drawn against Chromium's drawings of the
+// SVG images (gler/formats/svg): drawn against Chromium's drawings of the
 // same files at the same sizes, geometry checked exactly, the image node's
 // sizing and currentColor, the rasters kept per size, damaged and hostile
 // files, and the outline coverage strokes and overlapping paths are filled
@@ -38,8 +38,8 @@ draw :: proc(t: ^testing.T, src: string, w, h: int, color := BLACK, loc := #call
 }
 
 // The cases compared with Chromium. Both draw with anti-aliasing, not the
-// same: Chromium (Skia) covers each pixel by the area inside, Skald by a
-// one-px ramp across the outline (raster.region_mask, as Skald's own
+// same: Chromium (Skia) covers each pixel by the area inside, Gler by a
+// one-px ramp across the outline (raster.region_mask, as Gler's own
 // shapes). Along an edge they agree within about 18/255 per channel (at
 // 45°, where the area of a half-plane in a px differs most from the ramp),
 // a curve's stroke dashes fall within a fraction of a px of Chromium's
@@ -210,16 +210,16 @@ svg_region_mask :: proc(t: ^testing.T) {
 @(test)
 svg_damaged_and_hostile :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for bad in ([?]string{`<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>`, `<svg xmlns="http://www.w3.org/2000/svg" width="10"`, `<svg width=10/>`, `<svg/><svg/>`}) {
-		err := sk.add_image(ui, "bad", transmute([]u8)bad)
+		err := gler.add_image(ui, "bad", transmute([]u8)bad)
 		testing.expectf(t, strings.has_prefix(err, "damaged SVG image"), "%q: %q", bad, err)
 	}
-	testing.expect_value(t, sk.add_image(ui, "html", transmute([]u8)string(`<html><svg/></html>`)), "not an SVG image (its root is <html>)")
-	testing.expect(t, strings.has_prefix(sk.add_image(ui, "text", transmute([]u8)string("svg")), "not an image of a format Skald reads"))
+	testing.expect_value(t, gler.add_image(ui, "html", transmute([]u8)string(`<html><svg/></html>`)), "not an SVG image (its root is <html>)")
+	testing.expect(t, strings.has_prefix(gler.add_image(ui, "text", transmute([]u8)string("svg")), "not an image of a format Gler reads"))
 	// Without the format: "not enabled".
 	_, err := raster.decode_image_with(transmute([]u8)string(`<?xml version="1.0"?><!-- an icon --><svg xmlns="http://www.w3.org/2000/svg"/>`), nil, 64, context.temp_allocator)
-	testing.expect_value(t, err, "format not enabled: import skald/formats/svg")
+	testing.expect_value(t, err, "format not enabled: import gler/formats/svg")
 	// Skipped content, entities left as they are.
 	px, _ := draw(t, `<!DOCTYPE svg [<!ENTITY a "&a;&a;">]><svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><text>&a;</text><script>x()</script><filter id="f"/><clipPath id="c"><rect/></clipPath><image href="other.png" width="8" height="8"/><use href="other.svg#x"/><rect width="8" height="8" fill="url(other.svg#g)"/></svg>`, 8, 8)
 	for p in px do testing.expect_value(t, p, [4]u8{})
@@ -245,10 +245,10 @@ svg_damaged_and_hostile :: proc(t: ^testing.T) {
 	s, _ := svg.decode(transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" width="1e30" height="1e-30"/>`), context.temp_allocator)
 	testing.expect_value(t, [2]int{s.w, s.h}, [2]int{int(svg.MAX_COORD), 1})
 	// The image is scaled down to MAX_IMAGE_SIDE when loaded.
-	testing.expect_value(t, sk.add_image(ui, "huge", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"/>`)), "")
-	sk.mount(ui, sk.image("huge", id = "huge"))
-	sk.update(ui)
-	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "huge")), [2]int{sk.MAX_IMAGE_SIDE, sk.MAX_IMAGE_SIDE / 2})
+	testing.expect_value(t, gler.add_image(ui, "huge", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"/>`)), "")
+	gler.mount(ui, gler.image("huge", id = "huge"))
+	gler.update(ui)
+	testing.expect_value(t, gler.image_size(ui, gler.find(ui, "huge")), [2]int{gler.MAX_IMAGE_SIDE, gler.MAX_IMAGE_SIDE / 2})
 }
 
 // An image node draws an SVG again at the size it shows at (sharp, not
@@ -258,12 +258,12 @@ svg_damaged_and_hostile :: proc(t: ^testing.T) {
 svg_image_node :: proc(t: ^testing.T) {
 	icon := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg>`
 	ui := new_ui(`#root { align-items: flex-start } #big { width: 96px; color: rgb(200, 0, 0) } #small { width: 24px; color: black }`, {200, 200})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "icon", transmute([]u8)icon), "")
-	sk.mount(ui, sk.col(id = "root", children = {sk.image("icon", id = "big"), sk.image("icon", id = "small")}))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "icon", transmute([]u8)icon), "")
+	gler.mount(ui, gler.col(id = "root", children = {gler.image("icon", id = "big"), gler.image("icon", id = "small")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "big")), sk.Rect{0, 0, 96, 96})
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "big")), gler.Rect{0, 0, 96, 96})
 	// The big one is the drawing at 96 px, on white.
 	want, _ := draw(t, icon, 96, 96, {200, 0, 0, 255})
 	worst := 0
@@ -274,12 +274,12 @@ svg_image_node :: proc(t: ^testing.T) {
 	testing.expectf(t, worst <= 1, "the 96 px image differs from its drawing at 96 px by %d", worst)
 	// The small one at its natural size, black.
 	want, _ = draw(t, icon, 24, 24)
-	r := sk.rect(ui, sk.find(ui, "small"))
+	r := gler.rect(ui, gler.find(ui, "small"))
 	p := raster.pixel(&c, int(r.x) + 12, int(r.y) + 3)
 	testing.expect_value(t, p, [4]u8{255 - want[3 * 24 + 12][3], 255 - want[3 * 24 + 12][3], 255 - want[3 * 24 + 12][3], 255})
 	// Its pixels cannot be changed in place: it is drawn from its file.
 	px := make([]u8, 4 * 4, context.temp_allocator)
-	err := sk.update_rgba_image(ui, "icon", 0, 0, 2, 2, px)
+	err := gler.update_rgba_image(ui, "icon", 0, 0, 2, 2, px)
 	testing.expect(t, strings.has_prefix(err, `the image "icon" is a vector image (SVG)`), err)
 }
 
@@ -331,15 +331,15 @@ svg_gpu_matches_cpu :: proc(t: ^testing.T) {
 #d { width: 90px; height: 40px; background: url(gradients) 0 0 / 30px 20px }
 #e { width: 120px; transform: scale(0.3) rotate(10deg) }
 `, {460, 360})
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "feather", #load(DATA + "feather.svg")), "")
-	testing.expect_value(t, sk.add_image(ui, "gradients", #load(DATA + "gradients.svg")), "")
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.image("feather", id = "a"),
-		sk.image("feather", id = "b"),
-		sk.image("gradients", id = "c"),
-		sk.col(id = "d"),
-		sk.image("gradients", id = "e"),
+	defer gler.destroy(ui)
+	testing.expect_value(t, gler.add_image(ui, "feather", #load(DATA + "feather.svg")), "")
+	testing.expect_value(t, gler.add_image(ui, "gradients", #load(DATA + "gradients.svg")), "")
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.image("feather", id = "a"),
+		gler.image("feather", id = "b"),
+		gler.image("gradients", id = "c"),
+		gler.col(id = "d"),
+		gler.image("gradients", id = "e"),
 	}))
 	gpu_matches_cpu(t, ui)
 }

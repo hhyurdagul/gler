@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds a Skald app for iPhones and iPads, on a Mac: tools/ios.sh APP_DIR [options]
+# Builds a Gler app for iPhones and iPads, on a Mac: tools/ios.sh APP_DIR [options]
 #
 #   --out DIR        the .app (build/ios/<name>.app)
-#   --id ID          the bundle identifier (org.skald.<name>)
+#   --id ID          the bundle identifier (org.gler.<name>)
 #   --name NAME      what the home screen shows (<name>, the directory's)
 #   --icon PNG       its icon
 #   --version V      the version people see (1.0), and
@@ -47,7 +47,7 @@ done
 [ -z "$device" ] || { [ -n "$profile" ] && [ "$sign" != - ]; } || die "a device takes only signed apps: --sign and --profile"
 base=$(basename "$(cd "$app" && pwd)")
 name=${name:-$base}
-id=${id:-org.skald.$(printf %s "$base" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-')}
+id=${id:-org.gler.$(printf %s "$base" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-')}
 work=${BUILD:-build}/ios
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
@@ -132,15 +132,15 @@ rmdir "$lock"
 
 rm -rf "$out"
 mkdir -p "$out/Frameworks"
-flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
+flags=(-o:speed -define:GLER_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
 ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" "${more[@]+"${more[@]}"}" \
-	-extra-linker-flags:"-Wl,-dead_strip -Wl,-u,_skald_start -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
+	-extra-linker-flags:"-Wl,-dead_strip -Wl,-u,_gler_start -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
 rm -rf "$out/$base.dSYM"
-# It begins at skald_start, which starts UIKit (skald/ios.odin), not at `main`
+# It begins at gler_start, which starts UIKit (gler/ios.odin), not at `main`
 # as the compiler links it: LC_MAIN's entryoff, from the start of __TEXT.
-start=$(xcrun nm "$out/$base" | awk '$3 == "_skald_start" { print $1 }')
-[ -n "$start" ] || die "no skald_start in $base"
+start=$(xcrun nm "$out/$base" | awk '$3 == "_gler_start" { print $1 }')
+[ -n "$start" ] || die "no gler_start in $base"
 python3 - "$out/$base" "$start" <<'EOF'
 import struct, sys
 with open(sys.argv[1], 'r+b') as f:

@@ -5,7 +5,7 @@
  #    define kbts__ByteSwap16(X) __builtin_bswap16(X)
  #    define kbts__ByteSwap32(X) __builtin_bswap32(X)
 -#    define kbts__PopCount32(X) (kbts_un)__builtin_popcount(X)
-+// Skald: a value format's bits. __builtin_popcount calls libgcc without -mpopcnt.
++// Gler: a value format's bits. __builtin_popcount calls libgcc without -mpopcnt.
 +static inline unsigned kbts__PopCount32(unsigned X)
 +{
 +  X = X - ((X >> 1) & 0x55555555);
@@ -19,7 +19,7 @@
  #define KBTS_MAX_SIMULTANEOUS_FEATURES 256
  #define KBTS_MAX_OUTPUT_GLYPHS_PER_INPUT_GLYPH 256
  typedef struct kbts__item_variation_store kbts__item_variation_store;
-+// Skald: what a glyph came to in a class definition or coverage table last,
++// Gler: what a glyph came to in a class definition or coverage table last,
 +// by a hash of the two.
 +enum {KBTS__LOOKUP_MEMO_COUNT = 1024};
 +typedef struct kbts__lookup_memo
@@ -36,11 +36,11 @@
    kbts__bucketed_glyph_block_header *LookupGlyphBuckets;
    kbts__bucketed_glyph_block_header FreeBucketedBlockSentinel;
  
-+  // Skald: twice SortCapacity entries, for kbts__SortGlyphBucket.
++  // Gler: twice SortCapacity entries, for kbts__SortGlyphBucket.
 +  kbts__bucketed_glyph *SortMemory;
 +  kbts_un SortCapacity;
 +
-+  // Skald: the context's LookupMemo, or 0.
++  // Gler: the context's LookupMemo, or 0.
 +  kbts__lookup_memo *LookupMemo;
 +
    kbts__feature_set LookupFeatures;
@@ -71,7 +71,7 @@
    kbts_arena PermanentArena;
 @@ -14058,12 +14097,18 @@
  
-   // Skald: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
+   // Gler: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
    // whole config placement to get one), with what it was computed for.
 -  kbts__interned_context_font_info *UidMemoFontInfo;
 +  kbts_font *UidMemoFont;
@@ -81,7 +81,7 @@
    kbts_b32 UidMemoValid;
    kbts_uid UidMemo;
 +
-+  // Skald: what kbts_CodepointToGlyph last found for each codepoint, by its
++  // Gler: what kbts_CodepointToGlyph last found for each codepoint, by its
 +  // low bits.
 +  kbts__glyph_memo GlyphMemo[KBTS__GLYPH_MEMO_COUNT];
 +  kbts__lookup_memo LookupMemo[KBTS__LOOKUP_MEMO_COUNT];
@@ -94,7 +94,7 @@
    kbts_u16 Flags;
    kbts_u16 SubtableCount;
 +
-+  kbts__lookup_memo *Memo; // Skald: Scratchpad->LookupMemo.
++  kbts__lookup_memo *Memo; // Gler: Scratchpad->LookupMemo.
  } kbts__unpacked_lookup;
  
  static kbts__unpacked_lookup kbts__UnpackLookup(kbts__gdef *Gdef, kbts__lookup *Lookup)
@@ -102,7 +102,7 @@
        kbts_un OnePastLastWordOffset = ((EndOffset - 1) / 32) + 1;
        kbts_un EndWordBitOffset = EndOffset % 32;
  
-+      // Skald: most regions are a few bytes, in one word of the bitfield.
++      // Gler: most regions are a few bytes, in one word of the bitfield.
 +      if((StartOffset < EndOffset) && (OnePastLastWordOffset == StartWordOffset + 1))
 +      {
 +        kbts_u32 Mask = (0xFFFFFFFFu >> (32 - (EndOffset - StartOffset))) << StartWordBitOffset;
@@ -235,7 +235,7 @@
    return Result;
  }
  
-+// Skald: a lookup without flags filters nothing, and few characters are
++// Gler: a lookup without flags filters nothing, and few characters are
 +// ignorable.
 +KBTS_INLINE kbts_b32 kbts__SkipGlyph(kbts_glyph *Glyph, kbts__unpacked_lookup *Lookup, kbts__skip_flags SkipFlags, kbts_u32 SkipUnicodeFlags)
 +{
@@ -249,7 +249,7 @@
    KBTS__DLLIST_INSERT_BEFORE(&Block->Header, &Scratchpad->FreeBucketedBlockSentinel);
  }
  
-+// Skald: a stable merge of the runs the entries come in (each lookup hands
++// Gler: a stable merge of the runs the entries come in (each lookup hands
 +// its glyphs on in order), where kb_text_shape had an insertion sort. Deleted
 +// entries are dropped.
  static void kbts__SortGlyphBucket(kbts_shape_scratchpad *Scratchpad, kbts_un SequentialLookupIndex)
@@ -450,7 +450,7 @@
  }
  
 -static kbts_b32 kbts__BranchlessCompareArray16(kbts_u16 *A, kbts_u16 *B, kbts_un Count)
-+// Skald: stops at the first difference; most rules of a set fail there.
++// Gler: stops at the first difference; most rules of a set fail there.
 +static kbts_b32 kbts__CompareArray16(kbts_u16 *A, kbts_u16 *B, kbts_un Count)
  {
 -  kbts_u16 DifferenceMask = 0;
@@ -798,7 +798,7 @@
  
      kbts_uid Uid;
 -    if(Context->UidMemoValid && (Context->UidMemoFontInfo == FontInfo) && (Context->UidMemoHash == FontInfo->Hash) &&
-+    kbts_un ConfigSize = 0; // Skald: found with the UID.
++    kbts_un ConfigSize = 0; // Gler: found with the UID.
 +    if(Context->UidMemoValid && (Context->UidMemoFont == FontInfo->Font) && (Context->UidMemoHash == FontInfo->Hash) &&
         (Context->UidMemoScript == Script) && (Context->UidMemoLanguage == Language))
      {

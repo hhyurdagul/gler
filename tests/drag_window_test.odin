@@ -1,5 +1,5 @@
 #+build windows, darwin
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:fmt"
@@ -12,9 +12,9 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import SDL "vendor:sdl3"
-import sk "../skald"
+import "../gler"
 
-// Dragging out of a real window (skald/drag_windows.odin, drag_darwin.odin): an
+// Dragging out of a real window (gler/drag_windows.odin, drag_darwin.odin): an
 // app in a process of its own, whose mouse a thread moves as a hand would
 // (`hand`, drag_hand_*_test.odin), drags onto itself and clicks after. In CI
 // only: the mouse is the user's.
@@ -30,7 +30,7 @@ Hand :: enum {Move, Down, Drag, Up}
 @(init, private = "file")
 start :: proc "contextless" () {
 	context = runtime.default_context()
-	if os.get_env("SKALD_DRAG_TEST_APP", context.temp_allocator) == "" do return
+	if os.get_env("GLER_DRAG_TEST_APP", context.temp_allocator) == "" do return
 	_ = os.set_env("SDL_VIDEO_DRIVER", "windows" when ODIN_OS == .Windows else "cocoa")
 	drag_app()
 	os.exit(0)
@@ -75,21 +75,21 @@ drag_app :: proc() {
 		fmt.println("stuck", stage)
 		leave(3)
 	})
-	ui, err := sk.try_create({title = "Drags", size = {300, 200}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, gpu = .Off, titlebar = .System})
+	ui, err := gler.try_create({title = "Drags", size = {300, 200}, quiet = true, ignore_args = true, no_system_fonts = true, no_control = true, gpu = .Off, titlebar = .System})
 	if ui == nil {
 		fmt.println("no window:", err)
 		return
 	}
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "a.css", "#a, #in, #ok { width: 300px; height: 60px; }")
-	sk.mount(ui, sk.col(id = "a", children = {sk.text("Drag me")}))
-	sk.mount(ui, sk.input(id = "in"))
-	sk.mount(ui, sk.button("OK", Dm.Click, id = "ok"))
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "a.css", "#a, #in, #ok { width: 300px; height: 60px; }")
+	gler.mount(ui, gler.col(id = "a", children = {gler.text("Drag me")}))
+	gler.mount(ui, gler.input(id = "in"))
+	gler.mount(ui, gler.button("OK", Dm.Click, id = "ok"))
 	_ = SDL.AddEventWatch(hear, nil)
-	sk.set_draggable(ui, sk.find(ui, "a"), true)
+	gler.set_draggable(ui, gler.find(ui, "a"), true)
 	stage = "before it was on screen"
-	sk.after(ui, 500, Dm.Ready) // (a window that opens in peace has nothing to tell)
-	ready: for sk.wait(ui) do for ev in sk.poll(ui) do if msg, ok := sk.action(ev, Dm); ok && msg == .Ready do break ready
+	gler.after(ui, 500, Dm.Ready) // (a window that opens in peace has nothing to tell)
+	ready: for gler.wait(ui) do for ev in gler.poll(ui) do if msg, ok := gler.action(ev, Dm); ok && msg == .Ready do break ready
 	stage = "in a drag"
 	x, y: i32
 	_ = SDL.GetWindowPosition(ui.window.os.handle, &x, &y)
@@ -128,16 +128,16 @@ drag_app :: proc() {
 		fmt.println("stuck", stage)
 		leave(3)
 	})
-	sk.after(ui, 20_000, Dm.Give_Up)
+	gler.after(ui, 20_000, Dm.Give_Up)
 	exe, _ := os.get_executable_path(context.temp_allocator)
 	exe = strings.clone(exe)
 	n := 0
-	for sk.wait(ui) do for ev in sk.poll(ui) {
+	for gler.wait(ui) do for ev in gler.poll(ui) {
 		#partial switch ev.kind {
 		case .Drag_Start:
 			n += 1
 			note("to start")
-			fmt.println("start", sk.start_drag(ui, "héllo") if n == 1 else sk.start_drag(ui, files = {exe}))
+			fmt.println("start", gler.start_drag(ui, "héllo") if n == 1 else gler.start_drag(ui, files = {exe}))
 			wx, wy: i32
 			_ = SDL.GetWindowPosition(ui.window.os.handle, &wx, &wy)
 			fmt.println("(at", ev.pos, "of the window at", wx, wy, "and once at", at, ")")
@@ -145,11 +145,11 @@ drag_app :: proc() {
 			note("over")
 			fmt.println("end", ev.dropped)
 		case .Drop:     fmt.println("drop", len(ev.files) == 1 && strings.equal_fold(ev.files[0].name, exe), ev.pos, ev.text)
-		case .Change:   fmt.println("text", sk.get_text(ui, ev.node))
+		case .Change:   fmt.println("text", gler.get_text(ui, ev.node))
 		case .Action:
-			msg, _ := sk.action(ev, Dm)
+			msg, _ := gler.action(ev, Dm)
 			fmt.println("click" if msg == .Click else "gave up")
-			sk.quit(ui)
+			gler.quit(ui)
 		}
 	}
 }
@@ -164,7 +164,7 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	env, _ := os.environ(context.temp_allocator)
 	whole := make([]string, len(env) + 1, context.temp_allocator)
 	copy(whole, env)
-	whole[len(env)] = "SKALD_DRAG_TEST_APP=1"
+	whole[len(env)] = "GLER_DRAG_TEST_APP=1"
 	sync.guard(&screen_lock)
 	// (What a drop did and that the drag ended may come in either order.)
 	whats_missing :: proc(s: string) -> string {

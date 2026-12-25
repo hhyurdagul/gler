@@ -1,7 +1,7 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Tree_Msg :: enum {A, B}
@@ -10,15 +10,15 @@ Tree_Msg :: enum {A, B}
 RED :: [4]u8{255, 0, 0, 255}
 
 @(private = "file")
-ids_of :: proc(ui: ^sk.UI, node: sk.Node) -> []string {
-	kids := sk.children(ui, node)
+ids_of :: proc(ui: ^gler.UI, node: gler.Node) -> []string {
+	kids := gler.children(ui, node)
 	out := make([]string, len(kids), context.temp_allocator)
-	for k, n in kids do out[n] = sk.node_id(ui, k)
+	for k, n in kids do out[n] = gler.node_id(ui, k)
 	return out
 }
 
 @(private = "file")
-expect_ids :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, want: []string, loc := #caller_location) {
+expect_ids :: proc(t: ^testing.T, ui: ^gler.UI, node: gler.Node, want: []string, loc := #caller_location) {
 	got := ids_of(ui, node)
 	ok := len(got) == len(want)
 	if ok do for g, k in got do ok &&= g == want[k]
@@ -26,9 +26,9 @@ expect_ids :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, want: []string, loc
 }
 
 @(private = "file")
-actions_of :: proc(ui: ^sk.UI) -> (msg: Tree_Msg, data: int, ok: bool) {
-	for ev in sk.poll(ui) {
-		if m, is := sk.action(ev, Tree_Msg); is do return m, ev.action.data, true
+actions_of :: proc(ui: ^gler.UI) -> (msg: Tree_Msg, data: int, ok: bool) {
+	for ev in gler.poll(ui) {
+		if m, is := gler.action(ev, Tree_Msg); is do return m, ev.action.data, true
 	}
 	return
 }
@@ -41,40 +41,40 @@ tree_insert_at_goes_after_generated_before :: proc(t: ^testing.T) {
 #list::before { content: ""; display: block; height: 20px }
 #list > text { height: 10px }
 #list > :first-child { color: #ff0000 }`)
-	defer sk.destroy(ui)
-	list := sk.mount(ui, sk.col(id = "list", children = {sk.text("a", id = "a"), sk.text("b", id = "b")}))
-	sk.update(ui)
-	c := sk.insert_at(ui, list, 0, sk.text("c", id = "c"))
-	sk.insert_at(ui, list, 99, sk.text("z", id = "z")) // past the end: last
-	sk.insert_before(ui, sk.find(ui, "b"), sk.text("m", id = "m"))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	list := gler.mount(ui, gler.col(id = "list", children = {gler.text("a", id = "a"), gler.text("b", id = "b")}))
+	gler.update(ui)
+	c := gler.insert_at(ui, list, 0, gler.text("c", id = "c"))
+	gler.insert_at(ui, list, 99, gler.text("z", id = "z")) // past the end: last
+	gler.insert_before(ui, gler.find(ui, "b"), gler.text("m", id = "m"))
+	gler.update(ui)
 	expect_ids(t, ui, list, {"c", "a", "m", "b", "z"})
-	testing.expect_value(t, sk.rect(ui, c).y - sk.rect(ui, list).y, 20)
-	testing.expect_value(t, sk.computed_style(ui, c).color, RED)
-	testing.expect(t, sk.computed_style(ui, sk.find(ui, "a")).color != RED, "a is no longer the first child")
-	testing.expect_value(t, sk.child_count(ui, list), 5)
+	testing.expect_value(t, gler.rect(ui, c).y - gler.rect(ui, list).y, 20)
+	testing.expect_value(t, gler.computed_style(ui, c).color, RED)
+	testing.expect(t, gler.computed_style(ui, gler.find(ui, "a")).color != RED, "a is no longer the first child")
+	testing.expect_value(t, gler.child_count(ui, list), 5)
 }
 
 // Walking children one by one skips generated boxes, as `children` does.
 @(test)
 tree_sibling_walk_skips_generated_boxes :: proc(t: ^testing.T) {
 	ui := new_ui(`#list::before, #list::after { content: "x"; display: block }`)
-	defer sk.destroy(ui)
-	list := sk.mount(ui, sk.col(id = "list", children = {sk.text("a", id = "a"), sk.text("b", id = "b")}))
-	sk.update(ui)
-	first, ok := sk.first_child(ui, list)
-	testing.expect(t, ok && sk.node_id(ui, first) == "a", "first child")
-	last, ok2 := sk.last_child(ui, list)
-	testing.expect(t, ok2 && sk.node_id(ui, last) == "b", "last child")
-	next, ok3 := sk.next_sibling(ui, first)
+	defer gler.destroy(ui)
+	list := gler.mount(ui, gler.col(id = "list", children = {gler.text("a", id = "a"), gler.text("b", id = "b")}))
+	gler.update(ui)
+	first, ok := gler.first_child(ui, list)
+	testing.expect(t, ok && gler.node_id(ui, first) == "a", "first child")
+	last, ok2 := gler.last_child(ui, list)
+	testing.expect(t, ok2 && gler.node_id(ui, last) == "b", "last child")
+	next, ok3 := gler.next_sibling(ui, first)
 	testing.expect(t, ok3 && next == last, "a's next is b")
-	_, ok4 := sk.next_sibling(ui, last)
+	_, ok4 := gler.next_sibling(ui, last)
 	testing.expect(t, !ok4, "b is last: ::after is not a sibling")
-	_, ok5 := sk.prev_sibling(ui, first)
+	_, ok5 := gler.prev_sibling(ui, first)
 	testing.expect(t, !ok5, "a is first: ::before is not a sibling")
-	empty := sk.mount(ui, sk.col(id = "empty"))
-	_, ok6 := sk.first_child(ui, empty)
-	testing.expect(t, !ok6 && sk.child_count(ui, empty) == 0, "no children")
+	empty := gler.mount(ui, gler.col(id = "empty"))
+	_, ok6 := gler.first_child(ui, empty)
+	testing.expect(t, !ok6 && gler.child_count(ui, empty) == 0, "no children")
 }
 
 // Moving a node keeps its handle, reorders and relayouts, and the focus it
@@ -85,36 +85,36 @@ tree_move_node_keeps_focus_and_moves_focus_within :: proc(t: ^testing.T) {
 .box { padding: 5px }
 .box:focus-within { color: #ff0000 }
 input { width: 100px; height: 20px }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "a", class = "box", children = {sk.text("x", id = "x"), sk.input(id = "field", label = "Field")}),
-		sk.col(id = "b", class = "box", children = {sk.text("y", id = "y")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "a", class = "box", children = {gler.text("x", id = "x"), gler.input(id = "field", label = "Field")}),
+		gler.col(id = "b", class = "box", children = {gler.text("y", id = "y")}),
 	}))
-	a, b, field := sk.find(ui, "a"), sk.find(ui, "b"), sk.find(ui, "field")
-	sk.focus(ui, field)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, a).color, RED)
+	a, b, field := gler.find(ui, "a"), gler.find(ui, "b"), gler.find(ui, "field")
+	gler.focus(ui, field)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, a).color, RED)
 
-	sk.move_node(ui, field, b, 0)
-	sk.update(ui)
-	f, ok := sk.focused(ui)
+	gler.move_node(ui, field, b, 0)
+	gler.update(ui)
+	f, ok := gler.focused(ui)
 	testing.expect(t, ok && f == field, "the field keeps focus")
 	expect_ids(t, ui, a, {"x"})
 	expect_ids(t, ui, b, {"field", "y"})
-	testing.expect(t, sk.computed_style(ui, a).color != RED, "a no longer holds the focus")
-	testing.expect_value(t, sk.computed_style(ui, b).color, RED)
-	testing.expect(t, sk.rect(ui, field).y < sk.rect(ui, sk.find(ui, "y")).y, "laid out where it went")
-	testing.expect_value(t, sk.rect(ui, field).y, sk.rect(ui, b).y + 5)
+	testing.expect(t, gler.computed_style(ui, a).color != RED, "a no longer holds the focus")
+	testing.expect_value(t, gler.computed_style(ui, b).color, RED)
+	testing.expect(t, gler.rect(ui, field).y < gler.rect(ui, gler.find(ui, "y")).y, "laid out where it went")
+	testing.expect_value(t, gler.rect(ui, field).y, gler.rect(ui, b).y + 5)
 
 	// Reordering within the parent; -1 (and past the end) is last.
-	sk.move_node(ui, field, b)
-	sk.update(ui)
+	gler.move_node(ui, field, b)
+	gler.update(ui)
 	expect_ids(t, ui, b, {"y", "field"})
-	sk.move_node(ui, field, b, 0)
-	sk.move_node(ui, field, b, 0) // already there
-	sk.update(ui)
+	gler.move_node(ui, field, b, 0)
+	gler.move_node(ui, field, b, 0) // already there
+	gler.update(ui)
 	expect_ids(t, ui, b, {"field", "y"})
-	sk.move_node(ui, sk.find(ui, "y"), b, 5)
+	gler.move_node(ui, gler.find(ui, "y"), b, 5)
 	expect_ids(t, ui, b, {"field", "y"})
 }
 
@@ -125,21 +125,21 @@ tree_move_node_moves_hover_chain :: proc(t: ^testing.T) {
 .box { height: 50px }
 .box:hover { color: #ff0000 }
 #x { height: 20px }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "a", class = "box", children = {sk.text("x", id = "x")}),
-		sk.col(id = "b", class = "box"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "a", class = "box", children = {gler.text("x", id = "x")}),
+		gler.col(id = "b", class = "box"),
 	}))
-	a, b, x := sk.find(ui, "a"), sk.find(ui, "b"), sk.find(ui, "x")
-	sk.update(ui)
-	r := sk.rect(ui, x)
-	sk.pointer_move(ui, {r.x + 5, r.y + 5})
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, a).color, RED)
-	sk.move_node(ui, x, b)
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, a).color != RED, "a lost :hover")
-	testing.expect_value(t, sk.computed_style(ui, b).color, RED)
+	a, b, x := gler.find(ui, "a"), gler.find(ui, "b"), gler.find(ui, "x")
+	gler.update(ui)
+	r := gler.rect(ui, x)
+	gler.pointer_move(ui, {r.x + 5, r.y + 5})
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, a).color, RED)
+	gler.move_node(ui, x, b)
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, a).color != RED, "a lost :hover")
+	testing.expect_value(t, gler.computed_style(ui, b).color, RED)
 }
 
 // clear_children removes the subtrees as `remove` does: the focus inside
@@ -147,31 +147,31 @@ tree_move_node_moves_hover_chain :: proc(t: ^testing.T) {
 @(test)
 tree_clear_and_replace_children :: proc(t: ^testing.T) {
 	ui := new_ui(`#items:empty { color: #ff0000 }`)
-	defer sk.destroy(ui)
-	items := sk.mount(ui, sk.col(id = "items", children = {
-		sk.button("one", Tree_Msg.A, id = "one"),
-		sk.button("two", Tree_Msg.B, id = "two"),
+	defer gler.destroy(ui)
+	items := gler.mount(ui, gler.col(id = "items", children = {
+		gler.button("one", Tree_Msg.A, id = "one"),
+		gler.button("two", Tree_Msg.B, id = "two"),
 	}))
-	one := sk.find(ui, "one")
-	sk.focus(ui, one)
-	testing.expect_value(t, sk.click(ui, one), sk.Click_Result.Clicked)
-	sk.clear_children(ui, items)
-	sk.update(ui)
-	testing.expect_value(t, sk.child_count(ui, items), 0)
-	testing.expect(t, !sk.is_valid(ui, one), "its handles are stale")
-	_, has_focus := sk.focused(ui)
+	one := gler.find(ui, "one")
+	gler.focus(ui, one)
+	testing.expect_value(t, gler.click(ui, one), gler.Click_Result.Clicked)
+	gler.clear_children(ui, items)
+	gler.update(ui)
+	testing.expect_value(t, gler.child_count(ui, items), 0)
+	testing.expect(t, !gler.is_valid(ui, one), "its handles are stale")
+	_, has_focus := gler.focused(ui)
 	testing.expect(t, !has_focus, "the focus inside went")
 	_, _, has_action := actions_of(ui)
 	testing.expect(t, !has_action, "the click's event about a removed node went")
-	testing.expect_value(t, sk.computed_style(ui, items).color, RED)
-	_, found := sk.try_find(ui, "two")
+	testing.expect_value(t, gler.computed_style(ui, items).color, RED)
+	_, found := gler.try_find(ui, "two")
 	testing.expect(t, !found, "ids are free again")
 
-	sk.replace_children(ui, items, {sk.text("p", id = "p"), sk.text("two", id = "two")})
-	sk.update(ui)
+	gler.replace_children(ui, items, {gler.text("p", id = "p"), gler.text("two", id = "two")})
+	gler.update(ui)
 	expect_ids(t, ui, items, {"p", "two"})
-	testing.expect(t, sk.computed_style(ui, items).color != RED, "no longer :empty")
-	sk.replace_children(ui, items, {sk.text("q", id = "q")})
+	testing.expect(t, gler.computed_style(ui, items).color != RED, "no longer :empty")
+	gler.replace_children(ui, items, {gler.text("q", id = "q")})
 	expect_ids(t, ui, items, {"q"})
 }
 
@@ -180,26 +180,26 @@ tree_clear_and_replace_children :: proc(t: ^testing.T) {
 @(test)
 tree_set_classes_and_toggle_class :: proc(t: ^testing.T) {
 	ui := new_ui(`.a { color: #ff0000 } .b { color: #0000ff } .c .d { color: #00ff00 }`)
-	defer sk.destroy(ui)
-	box := sk.mount(ui, sk.col(class = "a", children = {sk.text("d", id = "d", class = "d")}))
-	d := sk.find(ui, "d")
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, box).color, RED)
+	defer gler.destroy(ui)
+	box := gler.mount(ui, gler.col(class = "a", children = {gler.text("d", id = "d", class = "d")}))
+	d := gler.find(ui, "d")
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, box).color, RED)
 
-	sk.set_classes(ui, box, " b  c ")
-	sk.update(ui)
-	testing.expect(t, !sk.has_class(ui, box, "a") && sk.has_class(ui, box, "b") && sk.has_class(ui, box, "c"), "replaced")
-	testing.expect_value(t, sk.computed_style(ui, box).color, [4]u8{0, 0, 255, 255})
-	testing.expect_value(t, sk.computed_style(ui, d).color, [4]u8{0, 255, 0, 255})
+	gler.set_classes(ui, box, " b  c ")
+	gler.update(ui)
+	testing.expect(t, !gler.has_class(ui, box, "a") && gler.has_class(ui, box, "b") && gler.has_class(ui, box, "c"), "replaced")
+	testing.expect_value(t, gler.computed_style(ui, box).color, [4]u8{0, 0, 255, 255})
+	testing.expect_value(t, gler.computed_style(ui, d).color, [4]u8{0, 255, 0, 255})
 
-	testing.expect(t, !sk.toggle_class(ui, box, "c"), "c went")
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, d).color != [4]u8{0, 255, 0, 255}, "the descendant lost .c .d")
-	testing.expect(t, sk.toggle_class(ui, box, "a"), "a came")
-	sk.set_classes(ui, box, "")
-	sk.update(ui)
-	testing.expect(t, !sk.has_class(ui, box, "a") && !sk.has_class(ui, box, "b"), "no classes")
-	testing.expect(t, sk.computed_style(ui, box).color != RED, "unstyled")
+	testing.expect(t, !gler.toggle_class(ui, box, "c"), "c went")
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, d).color != [4]u8{0, 255, 0, 255}, "the descendant lost .c .d")
+	testing.expect(t, gler.toggle_class(ui, box, "a"), "a came")
+	gler.set_classes(ui, box, "")
+	gler.update(ui)
+	testing.expect(t, !gler.has_class(ui, box, "a") && !gler.has_class(ui, box, "b"), "no classes")
+	testing.expect(t, gler.computed_style(ui, box).color != RED, "unstyled")
 }
 
 // set_options replaces a dropdown's options (closing its popup), and a
@@ -208,53 +208,53 @@ tree_set_classes_and_toggle_class :: proc(t: ^testing.T) {
 @(test)
 tree_set_options :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.dropdown({"Red", "Green", "Blue"}, 2, id = "color", label = "Color"),
-		sk.radio_group({"S", "M", "L"}, 0, id = "size", label = "Size"),
-		sk.tabs({"One", "Two", "Three"}, selected = 2, id = "tabs", label = "Tabs"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.dropdown({"Red", "Green", "Blue"}, 2, id = "color", label = "Color"),
+		gler.radio_group({"S", "M", "L"}, 0, id = "size", label = "Size"),
+		gler.tabs({"One", "Two", "Three"}, selected = 2, id = "tabs", label = "Tabs"),
 	}))
-	color, size, tabs := sk.find(ui, "color"), sk.find(ui, "size"), sk.find(ui, "tabs")
+	color, size, tabs := gler.find(ui, "color"), gler.find(ui, "size"), gler.find(ui, "tabs")
 
-	testing.expect_value(t, sk.click(ui, color), sk.Click_Result.Clicked)
-	testing.expect_value(t, sk.child_count(ui, color), 1) // the popup
-	sk.set_options(ui, color, {"Cyan", "Magenta"}, 5)
-	sk.update(ui)
-	testing.expect_value(t, sk.child_count(ui, color), 0)
-	testing.expect_value(t, sk.selected_index(ui, color), 1)
-	testing.expect_value(t, sk.get_text(ui, color), "Magenta")
-	testing.expect_value(t, sk.click(ui, color), sk.Click_Result.Clicked)
-	popup := sk.children(ui, color)[0]
-	testing.expect_value(t, sk.child_count(ui, popup), 2)
-	sk.key_down(ui, .Escape)
+	testing.expect_value(t, gler.click(ui, color), gler.Click_Result.Clicked)
+	testing.expect_value(t, gler.child_count(ui, color), 1) // the popup
+	gler.set_options(ui, color, {"Cyan", "Magenta"}, 5)
+	gler.update(ui)
+	testing.expect_value(t, gler.child_count(ui, color), 0)
+	testing.expect_value(t, gler.selected_index(ui, color), 1)
+	testing.expect_value(t, gler.get_text(ui, color), "Magenta")
+	testing.expect_value(t, gler.click(ui, color), gler.Click_Result.Clicked)
+	popup := gler.children(ui, color)[0]
+	testing.expect_value(t, gler.child_count(ui, popup), 2)
+	gler.key_down(ui, .Escape)
 
-	radios := sk.children(ui, size)
-	sk.focus(ui, radios[0])
-	sk.set_options(ui, size, {"XS", "XL"}, -1)
-	sk.update(ui)
-	kept := sk.children(ui, size)
+	radios := gler.children(ui, size)
+	gler.focus(ui, radios[0])
+	gler.set_options(ui, size, {"XS", "XL"}, -1)
+	gler.update(ui)
+	kept := gler.children(ui, size)
 	testing.expect_value(t, len(kept), 2)
-	testing.expect(t, kept[0] == radios[0] && !sk.is_valid(ui, radios[2]), "the first radio stays, the last went")
-	testing.expect_value(t, sk.get_text(ui, kept[1]), "XL")
-	testing.expect_value(t, sk.selected_index(ui, size), -1)
-	testing.expect_value(t, sk.get_text(ui, size), "")
-	f, ok := sk.focused(ui)
+	testing.expect(t, kept[0] == radios[0] && !gler.is_valid(ui, radios[2]), "the first radio stays, the last went")
+	testing.expect_value(t, gler.get_text(ui, kept[1]), "XL")
+	testing.expect_value(t, gler.selected_index(ui, size), -1)
+	testing.expect_value(t, gler.get_text(ui, size), "")
+	f, ok := gler.focused(ui)
 	testing.expect(t, ok && f == radios[0], "the focused radio keeps the focus")
-	sk.key_down(ui, .Down) // arrows choose among the new items
-	testing.expect_value(t, sk.selected_index(ui, size), 1)
-	testing.expect_value(t, sk.get_text(ui, size), "XL")
+	gler.key_down(ui, .Down) // arrows choose among the new items
+	testing.expect_value(t, gler.selected_index(ui, size), 1)
+	testing.expect_value(t, gler.get_text(ui, size), "XL")
 
-	sk.set_options(ui, tabs, {"Uno", "Dos", "Tres", "Cuatro"}, 3)
-	sk.update(ui)
-	tab_list := sk.children(ui, tabs)[0]
-	testing.expect_value(t, sk.child_count(ui, tab_list), 4)
-	testing.expect_value(t, sk.get_text(ui, tabs), "Cuatro")
-	testing.expect(t, sk.is_checked(ui, sk.children(ui, tab_list)[3]) && !sk.is_checked(ui, sk.children(ui, tab_list)[2]), "the chosen tab is checked")
+	gler.set_options(ui, tabs, {"Uno", "Dos", "Tres", "Cuatro"}, 3)
+	gler.update(ui)
+	tab_list := gler.children(ui, tabs)[0]
+	testing.expect_value(t, gler.child_count(ui, tab_list), 4)
+	testing.expect_value(t, gler.get_text(ui, tabs), "Cuatro")
+	testing.expect(t, gler.is_checked(ui, gler.children(ui, tab_list)[3]) && !gler.is_checked(ui, gler.children(ui, tab_list)[2]), "the chosen tab is checked")
 
-	sk.set_options(ui, color, nil, 0)
-	testing.expect_value(t, sk.get_text(ui, color), "")
-	testing.expect_value(t, sk.click(ui, color), sk.Click_Result.Clicked)
-	testing.expect_value(t, sk.child_count(ui, color), 0) // nothing to open
+	gler.set_options(ui, color, nil, 0)
+	testing.expect_value(t, gler.get_text(ui, color), "")
+	testing.expect_value(t, gler.click(ui, color), gler.Click_Result.Clicked)
+	testing.expect_value(t, gler.child_count(ui, color), 0) // nothing to open
 }
 
 // set_action changes what a button reports, makes a col clickable, and
@@ -262,33 +262,33 @@ tree_set_options :: proc(t: ^testing.T) {
 @(test)
 tree_set_action :: proc(t: ^testing.T) {
 	ui := new_ui(`#box:enabled { color: #ff0000 } #box { height: 20px } #log { height: 100px }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.button("Go", Tree_Msg.A, id = "go"),
-		sk.col(id = "box", children = {sk.text("box")}),
-		sk.list(10, 20, id = "log"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.button("Go", Tree_Msg.A, id = "go"),
+		gler.col(id = "box", children = {gler.text("box")}),
+		gler.list(10, 20, id = "log"),
 	}))
-	go, box, log := sk.find(ui, "go"), sk.find(ui, "box"), sk.find(ui, "log")
-	sk.set_action(ui, go, Tree_Msg.B, 7)
-	sk.click(ui, go)
+	go, box, log := gler.find(ui, "go"), gler.find(ui, "box"), gler.find(ui, "log")
+	gler.set_action(ui, go, Tree_Msg.B, 7)
+	gler.click(ui, go)
 	msg, data, ok := actions_of(ui)
 	testing.expect(t, ok && msg == .B && data == 7, "the new action")
 	clear(&ui.events)
 
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, box).color != RED, "a plain col is not :enabled")
-	sk.set_action(ui, box, Tree_Msg.A, 3)
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, box).color, RED)
-	sk.click(ui, box)
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, box).color != RED, "a plain col is not :enabled")
+	gler.set_action(ui, box, Tree_Msg.A, 3)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, box).color, RED)
+	gler.click(ui, box)
 	msg, data, ok = actions_of(ui)
 	testing.expect(t, ok && msg == .A && data == 3, "the col reports it")
 	clear(&ui.events)
 
-	sk.update(ui)
-	sk.set_action(ui, log, Tree_Msg.B)
-	row := sk.children(ui, log)[2]
-	sk.click(ui, row)
+	gler.update(ui)
+	gler.set_action(ui, log, Tree_Msg.B)
+	row := gler.children(ui, log)[2]
+	gler.click(ui, row)
 	msg, data, ok = actions_of(ui)
 	testing.expect(t, ok && msg == .B && data == 2, "a row built before reports it with its index")
 }
@@ -298,18 +298,18 @@ tree_set_action :: proc(t: ^testing.T) {
 @(test)
 tree_set_placeholder :: proc(t: ^testing.T) {
 	ui := new_ui(`input:placeholder-shown { color: #ff0000 }`)
-	defer sk.destroy(ui)
-	field := sk.mount(ui, sk.input(id = "q"))
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, field).color != RED, "no placeholder")
-	sk.set_placeholder(ui, field, "Search")
-	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, field).color, RED)
-	tree := sk.a11y_tree(ui)
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.input(id = "q"))
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, field).color != RED, "no placeholder")
+	gler.set_placeholder(ui, field, "Search")
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, field).color, RED)
+	tree := gler.a11y_tree(ui)
 	for a in tree do if a.node == field do testing.expect_value(t, a.name, "Search")
-	sk.set_placeholder(ui, field, "")
-	sk.update(ui)
-	testing.expect(t, sk.computed_style(ui, field).color != RED, "placeholder gone")
+	gler.set_placeholder(ui, field, "")
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, field).color != RED, "placeholder gone")
 }
 
 // `ref` hands the app each node's handle as `mount` builds it, panels of
@@ -317,22 +317,22 @@ tree_set_placeholder :: proc(t: ^testing.T) {
 @(test)
 desc_ref_captures_handles :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	App :: struct {
-		root, name, panel_text, save, later: sk.Node,
+		root, name, panel_text, save, later: gler.Node,
 	}
 	app: App
-	app.root = sk.mount(ui, sk.col(id = "root", children = {
-		sk.input(id = "name", label = "Name", ref = &app.name),
-		sk.tabs({"A"}, {sk.col(children = {sk.text("in a panel", id = "pt", ref = &app.panel_text)})}, label = "T"),
-		sk.button("Save", Tree_Msg.A, id = "save", ref = &app.save),
+	app.root = gler.mount(ui, gler.col(id = "root", children = {
+		gler.input(id = "name", label = "Name", ref = &app.name),
+		gler.tabs({"A"}, {gler.col(children = {gler.text("in a panel", id = "pt", ref = &app.panel_text)})}, label = "T"),
+		gler.button("Save", Tree_Msg.A, id = "save", ref = &app.save),
 	}))
-	testing.expect(t, app.name == sk.find(ui, "name"), "input")
-	testing.expect(t, app.panel_text == sk.find(ui, "pt"), "inside a tab panel")
-	testing.expect(t, app.save == sk.find(ui, "save"), "button")
-	sk.insert_at(ui, app.root, 0, sk.row(ref = &app.later))
-	first, _ := sk.first_child(ui, app.root)
-	testing.expect(t, sk.is_valid(ui, app.later) && app.later == first, "insert_at fills it")
+	testing.expect(t, app.name == gler.find(ui, "name"), "input")
+	testing.expect(t, app.panel_text == gler.find(ui, "pt"), "inside a tab panel")
+	testing.expect(t, app.save == gler.find(ui, "save"), "button")
+	gler.insert_at(ui, app.root, 0, gler.row(ref = &app.later))
+	first, _ := gler.first_child(ui, app.root)
+	testing.expect(t, gler.is_valid(ui, app.later) && app.later == first, "insert_at fills it")
 }
 
 // `labelled_by` names a control by another node's id, built before it, after
@@ -341,22 +341,22 @@ desc_ref_captures_handles :: proc(t: ^testing.T) {
 @(test)
 desc_labels_and_clickable_parity :: proc(t: ^testing.T) {
 	ui := new_ui()
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.text("Volume", id = "vol-label"))
-	sk.mount(ui, sk.col(children = {
-		sk.slider(5, id = "vol", labelled_by = "vol-label"),
-		sk.checkbox("", id = "done", labelled_by = "done-label"),
-		sk.text("Buy milk", id = "done-label"),
-		sk.button("×", Tree_Msg.A, id = "rm", label = "Remove"),
-		sk.toggle("", id = "wifi", label = "Wi-Fi"),
-		sk.dialog(id = "dlg", label = "Settings"),
-		sk.list(3, 20, id = "rows", label = "Rows"),
-		sk.clickable(sk.row(id = "card", children = {sk.text("Card")}), Tree_Msg.B, disabled = true, tooltip = "A card"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.text("Volume", id = "vol-label"))
+	gler.mount(ui, gler.col(children = {
+		gler.slider(5, id = "vol", labelled_by = "vol-label"),
+		gler.checkbox("", id = "done", labelled_by = "done-label"),
+		gler.text("Buy milk", id = "done-label"),
+		gler.button("×", Tree_Msg.A, id = "rm", label = "Remove"),
+		gler.toggle("", id = "wifi", label = "Wi-Fi"),
+		gler.dialog(id = "dlg", label = "Settings"),
+		gler.list(3, 20, id = "rows", label = "Rows"),
+		gler.clickable(gler.row(id = "card", children = {gler.text("Card")}), Tree_Msg.B, disabled = true, tooltip = "A card"),
 	}))
-	sk.update(ui)
-	name_of :: proc(ui: ^sk.UI, id: string) -> string {
-		n := sk.find(ui, id)
-		for a in sk.a11y_tree(ui) do if a.node == n do return a.name
+	gler.update(ui)
+	name_of :: proc(ui: ^gler.UI, id: string) -> string {
+		n := gler.find(ui, id)
+		for a in gler.a11y_tree(ui) do if a.node == n do return a.name
 		return "<not in the tree>"
 	}
 	testing.expect_value(t, name_of(ui, "vol"), "Volume")
@@ -364,8 +364,8 @@ desc_labels_and_clickable_parity :: proc(t: ^testing.T) {
 	testing.expect_value(t, name_of(ui, "rm"), "Remove")
 	testing.expect_value(t, name_of(ui, "wifi"), "Wi-Fi")
 	testing.expect_value(t, name_of(ui, "rows"), "Rows")
-	testing.expect_value(t, sk.get_label(ui, sk.find(ui, "dlg")), "Settings")
-	card := sk.find(ui, "card")
-	testing.expect_value(t, sk.get_tooltip(ui, card), "A card")
-	testing.expect_value(t, sk.click(ui, card), sk.Click_Result.Disabled)
+	testing.expect_value(t, gler.get_label(ui, gler.find(ui, "dlg")), "Settings")
+	card := gler.find(ui, "card")
+	testing.expect_value(t, gler.get_tooltip(ui, card), "A card")
+	testing.expect_value(t, gler.click(ui, card), gler.Click_Result.Disabled)
 }

@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:sync"
 import "core:testing"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
-// The window's watcher (skald/fd_watch.odin): one thread that polls the
+// The window's watcher (gler/fd_watch.odin): one thread that polls the
 // descriptors an app serves while the main thread sleeps, wakes it, waits for
 // its answer and never polls a descriptor that was closed under it. Driven
 // here with pipes and a wake-up that counts.
@@ -40,20 +40,20 @@ settle :: proc(c: ^Wakes) {
 	for sync.sema_wait_with_timeout(&c.sema, 0) {}
 }
 
-new_pipe :: proc(t: ^testing.T) -> [2]sk.Socket {
-	p, ok := sk.socket_pair()
+new_pipe :: proc(t: ^testing.T) -> [2]gler.Socket {
+	p, ok := gler.socket_pair()
 	testing.expect(t, ok, "pipe")
 	return p
 }
 
-close_pipe :: proc(p: [2]sk.Socket) {
-	for end in p do if end != sk.NO_SOCKET do sk.socket_close(end)
+close_pipe :: proc(p: [2]gler.Socket) {
+	for end in p do if end != gler.NO_SOCKET do gler.socket_close(end)
 }
 
 // The set that waits for a byte in `p`.
-reads :: proc(p: [2]sk.Socket) -> []sk.Poll_Fd {
-	fds := make([]sk.Poll_Fd, 1, context.temp_allocator)
-	fds[0] = sk.poll_fd(p[0], true, false)
+reads :: proc(p: [2]gler.Socket) -> []gler.Poll_Fd {
+	fds := make([]gler.Poll_Fd, 1, context.temp_allocator)
+	fds[0] = gler.poll_fd(p[0], true, false)
 	return fds
 }
 
@@ -62,20 +62,20 @@ fd_watcher_wakes_until_answered_then_waits_again :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	defer close_pipe(a)
 	c: Wakes
-	w := sk.fd_watcher_start(reads(a), count_wake, &c)
-	defer sk.fd_watcher_stop(w)
+	w := gler.fd_watcher_start(reads(a), count_wake, &c)
+	defer gler.fd_watcher_stop(w)
 
 	testing.expect(t, stays_quiet(&c), "nothing ready, no wake-up")
-	sk.pair_poke(a)
+	gler.pair_poke(a)
 	testing.expect(t, woke(&c), "ready: the main thread is woken")
 	// Unanswered, the wake-up may have been lost: it is asked for again.
 	testing.expect(t, woke(&c), "asked again until answered")
 
-	sk.pair_drain(a)
-	sk.fd_watcher_answer(w, reads(a))
+	gler.pair_drain(a)
+	gler.fd_watcher_answer(w, reads(a))
 	settle(&c)
 	testing.expect(t, stays_quiet(&c), "answered and nothing ready: quiet")
-	sk.pair_poke(a)
+	gler.pair_poke(a)
 	testing.expect(t, woke(&c), "after the answer it polls again")
 }
 
@@ -87,19 +87,19 @@ fd_watcher_wakes_until_answered_then_waits_again :: proc(t: ^testing.T) {
 fd_watcher_switches_descriptors_while_held :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	c: Wakes
-	w := sk.fd_watcher_start(reads(a), count_wake, &c)
-	defer sk.fd_watcher_stop(w)
+	w := gler.fd_watcher_start(reads(a), count_wake, &c)
+	defer gler.fd_watcher_stop(w)
 	testing.expect(t, stays_quiet(&c), "nothing ready")
 
-	sk.fd_watcher_hold(w)
-	sk.pair_poke(a)
+	gler.fd_watcher_hold(w)
+	gler.pair_poke(a)
 	testing.expect(t, stays_quiet(&c), "held: not polling")
 	close_pipe(a)
 	b := new_pipe(t) // likely the numbers `a` had
 	defer close_pipe(b)
-	sk.fd_watcher_release(w, reads(b))
+	gler.fd_watcher_release(w, reads(b))
 	testing.expect(t, stays_quiet(&c), "the closed descriptor is not polled (POLLNVAL would wake)")
-	sk.pair_poke(b)
+	gler.pair_poke(b)
 	testing.expect(t, woke(&c), "polls the new one")
 }
 
@@ -109,21 +109,21 @@ fd_watcher_switches_descriptors_while_held :: proc(t: ^testing.T) {
 fd_watcher_switches_descriptors_while_awaiting_answer :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	c: Wakes
-	w := sk.fd_watcher_start(reads(a), count_wake, &c)
-	defer sk.fd_watcher_stop(w)
-	sk.pair_poke(a)
+	w := gler.fd_watcher_start(reads(a), count_wake, &c)
+	defer gler.fd_watcher_stop(w)
+	gler.pair_poke(a)
 	testing.expect(t, woke(&c), "woken")
 
-	sk.fd_watcher_hold(w)
+	gler.fd_watcher_hold(w)
 	close_pipe(a)
 	b := new_pipe(t)
 	defer close_pipe(b)
-	sk.fd_watcher_release(w, reads(b))
+	gler.fd_watcher_release(w, reads(b))
 	testing.expect(t, woke(&c), "released, it still asks for the answer")
-	sk.fd_watcher_answer(w, reads(b))
+	gler.fd_watcher_answer(w, reads(b))
 	settle(&c)
 	testing.expect(t, stays_quiet(&c), "the closed descriptor is not polled")
-	sk.pair_poke(b)
+	gler.pair_poke(b)
 	testing.expect(t, woke(&c), "polls the new one")
 }
 
@@ -132,16 +132,16 @@ fd_watcher_stops_with_a_wake_up_pending :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	defer close_pipe(a)
 	c: Wakes
-	w := sk.fd_watcher_start(reads(a), count_wake, &c)
-	sk.pair_poke(a)
+	w := gler.fd_watcher_start(reads(a), count_wake, &c)
+	gler.pair_poke(a)
 	testing.expect(t, woke(&c), "woken")
-	sk.fd_watcher_stop(w) // returns: the thread does not wait for an answer that will not come
+	gler.fd_watcher_stop(w) // returns: the thread does not wait for an answer that will not come
 	settle(&c)
 	n := sync.atomic_load(&c.count)
 	time.sleep(QUIET)
 	testing.expect_value(t, sync.atomic_load(&c.count), n) // and wakes nothing after
 
-	held := sk.fd_watcher_start(reads(a), count_wake, &c)
-	sk.fd_watcher_hold(held)
-	sk.fd_watcher_stop(held) // held, too
+	held := gler.fd_watcher_start(reads(a), count_wake, &c)
+	gler.fd_watcher_hold(held)
+	gler.fd_watcher_stop(held) // held, too
 }

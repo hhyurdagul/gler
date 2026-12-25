@@ -1,5 +1,5 @@
 #+build linux
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
@@ -8,7 +8,7 @@ import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import sk "../skald"
+import "../gler"
 
 // The AT-SPI backend against a bus of a few lines: it lets the app in, then
 // calls one method of it and counts what comes back (dbus_test.odin has the
@@ -143,23 +143,23 @@ run_bus :: proc(b: ^Bus) {
 // Drives `ui`, made by `make_ui` for the bus's address, until the call is
 // answered (or 20 s).
 @(private = "file")
-ask :: proc(t: ^testing.T, b: ^Bus, build: proc(ui: ^sk.UI)) {
-	b.path = fmt.aprintf("/tmp/skald-review-bus-%d-%x.sock", posix.getpid(), uintptr(b)) // (the tests run side by side)
+ask :: proc(t: ^testing.T, b: ^Bus, build: proc(ui: ^gler.UI)) {
+	b.path = fmt.aprintf("/tmp/gler-review-bus-%d-%x.sock", posix.getpid(), uintptr(b)) // (the tests run side by side)
 	defer delete(b.path)
-	s := sk.socket_open()
-	if !testing.expect(t, sk.socket_bind(s, b.path) && sk.socket_listen(s, 1)) do return
+	s := gler.socket_open()
+	if !testing.expect(t, gler.socket_bind(s, b.path) && gler.socket_listen(s, 1)) do return
 	b.listener = s
-	defer sk.socket_close(s)
+	defer gler.socket_close(s)
 	defer posix.unlink(strings.clone_to_cstring(b.path, context.temp_allocator))
 	th := thread.create_and_start_with_poly_data(b, run_bus)
 	defer thread.destroy(th)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = fmt.tprintf("unix:path=%s", b.path)})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = fmt.tprintf("unix:path=%s", b.path)})
+	defer gler.destroy(ui)
 	build(ui)
 	start := time.tick_now()
 	taken: u64
 	for !sync.atomic_load(&b.done) && time.tick_since(start) < 20 * time.Second {
-		_ = sk.wait(ui)
+		_ = gler.wait(ui)
 		if ui.a11y_backend.frame != taken {
 			taken = ui.a11y_backend.frame
 			b.trees += 1
@@ -182,9 +182,9 @@ review_system_dbus_root_of_an_undisplayed_window :: proc(t: ^testing.T) {
 	}) {
 		b := b
 		if b.object == "" do b.object, b.interface = "/org/a11y/atspi/accessible/root", "org.a11y.atspi.Accessible"
-		ask(t, &b, proc(ui: ^sk.UI) {
-			sk.add_stylesheet(ui, "a.css", ":root { display: none }")
-			sk.mount(ui, sk.text("x"))
+		ask(t, &b, proc(ui: ^gler.UI) {
+			gler.add_stylesheet(ui, "a.css", ":root { display: none }")
+			gler.mount(ui, gler.text("x"))
 		})
 		testing.expectf(t, b.answered == 2, "%s: %d", b.member, b.answered)
 	}
@@ -195,11 +195,11 @@ review_system_dbus_root_of_an_undisplayed_window :: proc(t: ^testing.T) {
 @(test)
 review_system_dbus_cache_of_a_big_tree :: proc(t: ^testing.T) {
 	b := Bus{member = "GetItems", object = "/org/a11y/atspi/cache", interface = "org.a11y.atspi.Cache", slow_ms = 300}
-	ask(t, &b, proc(ui: ^sk.UI) {
+	ask(t, &b, proc(ui: ^gler.UI) {
 		for _ in 0 ..< 60 {
-			rows := make([]sk.Desc, 600, context.temp_allocator)
-			for &r in rows do r = sk.text("a row of text")
-			sk.mount(ui, sk.col(children = rows))
+			rows := make([]gler.Desc, 600, context.temp_allocator)
+			for &r in rows do r = gler.text("a row of text")
+			gler.mount(ui, gler.col(children = rows))
 			free_all(context.temp_allocator)
 		}
 	})
@@ -211,10 +211,10 @@ review_system_dbus_cache_of_a_big_tree :: proc(t: ^testing.T) {
 @(test)
 review_system_dbus_animation_builds_no_trees :: proc(t: ^testing.T) {
 	b := Bus{object = "/org/a11y/atspi/accessible/root", interface = "org.a11y.atspi.Accessible", member = "GetChildren", slow_ms = 400, listens = true}
-	ask(t, &b, proc(ui: ^sk.UI) {
-		sk.add_stylesheet(ui, "a.css", "#spin { width: 20px; height: 20px; animation: spin 1s linear infinite } @keyframes spin { to { transform: rotate(360deg) } }")
-		sk.run_clock(ui) // as in a window
-		sk.mount(ui, sk.row(children = {sk.button("Spin", Act.One, id = "spin")}))
+	ask(t, &b, proc(ui: ^gler.UI) {
+		gler.add_stylesheet(ui, "a.css", "#spin { width: 20px; height: 20px; animation: spin 1s linear infinite } @keyframes spin { to { transform: rotate(360deg) } }")
+		gler.run_clock(ui) // as in a window
+		gler.mount(ui, gler.row(children = {gler.button("Spin", Act.One, id = "spin")}))
 	})
 	testing.expect_value(t, b.answered, 2)
 	testing.expectf(t, b.frames > 20, "%d frames", b.frames)

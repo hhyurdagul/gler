@@ -35,7 +35,7 @@ jobs:
           cp "$dir/vulkan-1.dll" "$dir/vk_swiftshader.dll" "$dir/vk_swiftshader_icd.json" "$RUNNER_TEMP/vulkan/"
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$RUNNER_TEMP/vulkan/vk_swiftshader_icd.json")" //t REG_DWORD //d 0 //f
           cygpath -m "$RUNNER_TEMP/vulkan" >> "$GITHUB_PATH"
-          echo "SKALD_REQUIRE_GPU=1" >> "$GITHUB_ENV"
+          echo "GLER_REQUIRE_GPU=1" >> "$GITHUB_ENV"
       - name: release
         run: tools/ci_step.sh release make -j4 release
       - name: smoke

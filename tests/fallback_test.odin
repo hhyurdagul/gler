@@ -1,12 +1,12 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:hash"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Font fallback against tiny fonts built here: each maps one codepoint to a
 // solid square (outline fonts) or a solid-color 20×20 bitmap (CBDT), so the
@@ -32,11 +32,11 @@ Font :: struct {
 
 // A UI of 400×300 px with `fonts` added (all must load) before `css`.
 @(private = "file")
-fallback_ui :: proc(t: ^testing.T, css: string, fonts: []Font) -> ^sk.UI {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	for f in fonts do testing.expectf(t, sk.add_font(ui, f.family, f.data) == "", "add_font %s", f.family)
-	sk.add_stylesheet(ui, "t.css", css)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+fallback_ui :: proc(t: ^testing.T, css: string, fonts: []Font) -> ^gler.UI {
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	for f in fonts do testing.expectf(t, gler.add_font(ui, f.family, f.data) == "", "add_font %s", f.family)
+	gler.add_stylesheet(ui, "t.css", css)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
 	return ui
 }
 
@@ -70,14 +70,14 @@ expect_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text
 #without { top: 120px; font-family: Inter }
 `}, context.temp_allocator)
 	ui := fallback_ui(t, css, {{family, font}})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text(text, id = "with", class = "t"))
-	sk.add(ui, root, sk.text(text, id = "without", class = "t"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text(text, id = "with", class = "t"))
+	gler.add(ui, root, gler.text(text, id = "without", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 
-	r := sk.rect(ui, sk.find(ui, "with"))
+	r := gler.rect(ui, gler.find(ui, "with"))
 	// The square: 2..22 px into its 24 px advance, the last in the line.
 	sx0, sx1 := int(r.x + r.w) - 22, int(r.x + r.w) - 2
 	base := int(r.y) + BASELINE
@@ -89,7 +89,7 @@ expect_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text
 	testing.expect_value(t, raster.pixel(&c, mid, base + 6).rgb, WHITE)
 
 	// Without the family Inter (or a system font) draws something else there.
-	other := int(sk.rect(ui, sk.find(ui, "without")).y) + BASELINE
+	other := int(gler.rect(ui, gler.find(ui, "without")).y) + BASELINE
 	hit, total = count_rgb(&c, sx0 + 3, other - 25, sx1 - 3, other - 3, BLACK)
 	testing.expectf(t, hit < total, "%s: Inter alone drew the square", family)
 }
@@ -111,12 +111,12 @@ fallback_color_glyph :: proc(t: ^testing.T) {
 #root { background: #ffffff }
 #e { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
 `, {{"Emo", cbdt_font(0x1F600, RED)}})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("\U0001F600", id = "e"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("\U0001F600", id = "e"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "e"))
+	r := gler.rect(ui, gler.find(ui, "e"))
 	testing.expect_value(t, r.w, 40) // the advance: one em
 	// The bitmap: x 20..60, 32 px above the baseline to 8 below.
 	base := int(r.y) + BASELINE
@@ -138,18 +138,18 @@ fallback_emoji_presentation_prefers_color :: proc(t: ^testing.T) {
 #emoji { top: 20px }
 #plain { top: 120px }
 `, {{"Txt", glyf_font(0x263A)}, {"Emo", cbdt_font(0x263A, GREEN)}})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("\u263A\uFE0F", id = "emoji", class = "t"))
-	sk.add(ui, root, sk.text("\u263A", id = "plain", class = "t"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("\u263A\uFE0F", id = "emoji", class = "t"))
+	gler.add(ui, root, gler.text("\u263A", id = "plain", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 
-	e := int(sk.rect(ui, sk.find(ui, "emoji")).y) + BASELINE
+	e := int(gler.rect(ui, gler.find(ui, "emoji")).y) + BASELINE
 	hit, total := count_rgb(&c, 24, e - 28, 56, e + 4, GREEN.rgb)
 	testing.expectf(t, hit == total, "emoji: %d of %d bitmap pixels green", hit, total)
 
-	p := int(sk.rect(ui, sk.find(ui, "plain")).y) + BASELINE
+	p := int(gler.rect(ui, gler.find(ui, "plain")).y) + BASELINE
 	hit, total = count_rgb(&c, 25, p - 25, 39, p - 3, BLACK)
 	testing.expectf(t, hit == total, "text: %d of %d square pixels black", hit, total)
 	green, _ := count_rgb(&c, 0, p - 39, 100, p + 11, GREEN.rgb)
@@ -165,14 +165,14 @@ fallback_line_height_grows :: proc(t: ^testing.T) {
 #plain { top: 20px }
 #tall { top: 100px }
 `, {{"Tall", glyf_font(0xF0000, 1500, -500)}})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("A", id = "plain", class = "t"))
-	sk.add(ui, root, sk.text("A\U000F0000", id = "tall", class = "t"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("A", id = "plain", class = "t"))
+	gler.add(ui, root, gler.text("A\U000F0000", id = "tall", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	plain := sk.rect(ui, sk.find(ui, "plain"))
-	tall := sk.rect(ui, sk.find(ui, "tall"))
+	plain := gler.rect(ui, gler.find(ui, "plain"))
+	tall := gler.rect(ui, gler.find(ui, "tall"))
 	// Inter: (1984 + 494) / 2048 em; with Tall: 1.5 em above, 0.5 below.
 	testing.expectf(t, abs(plain.h - 2478.0 / 2048 * 40) < 1, "plain line %v", plain.h)
 	testing.expectf(t, abs(tall.h - 80) < 1, "tall line %v", tall.h)
@@ -191,12 +191,12 @@ fallback_color_glyph_shadow :: proc(t: ^testing.T) {
 #root { background: #ffffff }
 #e { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo; text-shadow: 30px 0 0 #00ff00 }
 `, {{"Emo", cbdt_font(0x1F600, RED)}})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("\U0001F600", id = "e"))
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("\U0001F600", id = "e"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	base := int(sk.rect(ui, sk.find(ui, "e")).y) + BASELINE
+	base := int(gler.rect(ui, gler.find(ui, "e")).y) + BASELINE
 	// The glyph (x 20..60) over its shadow (x 50..90).
 	hit, total := count_rgb(&c, 24, base - 28, 46, base + 4, RED.rgb)
 	testing.expectf(t, hit == total, "%d of %d glyph pixels red", hit, total)
@@ -707,13 +707,13 @@ check_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text:
 // pile up with every reload.
 @(test)
 font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
 	sheet := `@font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) } #t { font-family: F }`
-	sk.mount(ui, sk.col(children = {sk.text("Reload", id = "t")}))
+	gler.mount(ui, gler.col(children = {gler.text("Reload", id = "t")}))
 	faces := len(ui.fonts.faces)
 	for i in 0 ..< 300 {
-		errs := sk.add_stylesheet(ui, "ff.css", sheet)
+		errs := gler.add_stylesheet(ui, "ff.css", sheet)
 		if len(errs) != 0 {
 			testing.expectf(t, false, "reload %d: %s", i, errs[0].message)
 			break
@@ -722,11 +722,11 @@ font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.fonts.faces), faces + 1)
 	// Another font, another weight of the same family, and the family's own
 	// glyphs still load after the reloads.
-	errs := sk.add_stylesheet(ui, "ff2.css", `@font-face { font-family: F; src: url(assets/fonts/Inter-Bold.ttf); font-weight: 700 } @font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) }`)
+	errs := gler.add_stylesheet(ui, "ff2.css", `@font-face { font-family: F; src: url(assets/fonts/Inter-Bold.ttf); font-weight: 700 } @font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) }`)
 	testing.expect_value(t, len(errs), 0)
 	testing.expect_value(t, len(ui.fonts.faces), faces + 2)
-	sk.update(ui)
-	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 0)
+	gler.update(ui)
+	testing.expect(t, gler.rect(ui, gler.find(ui, "t")).w > 0)
 }
 
 // A UI holds more than 256 faces and families: the 300th font added loads,
@@ -734,16 +734,16 @@ font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
 // its own ascent), not the one whose index has the same low 8 bits.
 @(test)
 fonts_past_256_load_and_keep_their_family :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	for k in 0 ..< 300 {
-		if !testing.expectf(t, sk.add_font(ui, fmt.tprintf("F%d", k), glyf_font(0xE001, ascent = 800 + k)) == "", "font %d", k) do return
+		if !testing.expectf(t, gler.add_font(ui, fmt.tprintf("F%d", k), glyf_font(0xE001, ascent = 800 + k)) == "", "font %d", k) do return
 		free_all(context.temp_allocator)
 	}
-	sk.add_stylesheet(ui, "t.css", `#t { font-family: F299; font-size: 100px }`)
-	sk.mount(ui, sk.col(children = {sk.text("\uE001", id = "t")}))
-	sk.update(ui)
-	h := sk.rect(ui, sk.find(ui, "t")).h
+	gler.add_stylesheet(ui, "t.css", `#t { font-family: F299; font-size: 100px }`)
+	gler.mount(ui, gler.col(children = {gler.text("\uE001", id = "t")}))
+	gler.update(ui)
+	h := gler.rect(ui, gler.find(ui, "t")).h
 	testing.expectf(t, abs(h - f32(800 + 299 + 200) / 10) < 0.01, "line height %v", h)
 }
 
@@ -751,14 +751,14 @@ fonts_past_256_load_and_keep_their_family :: proc(t: ^testing.T) {
 // rules load: the first add and an identical replacement style alike.
 @(test)
 supports_sees_the_sheets_own_font_faces :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
 	sheet := `@font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) } #t { font-family: F } @supports (font-family: F) { #t { color: #ff0000 } }`
-	sk.mount(ui, sk.col(children = {sk.text("x", id = "t")}))
+	gler.mount(ui, gler.col(children = {gler.text("x", id = "t")}))
 	for pass in 0 ..< 2 {
-		errs := sk.add_stylesheet(ui, "ff.css", sheet)
+		errs := gler.add_stylesheet(ui, "ff.css", sheet)
 		testing.expectf(t, len(errs) == 0, "pass %d: %v", pass, errs)
-		sk.update(ui)
-		testing.expectf(t, sk.computed_style(ui, sk.find(ui, "t")).color == {255, 0, 0, 255}, "pass %d: the @supports rule did not apply", pass)
+		gler.update(ui)
+		testing.expectf(t, gler.computed_style(ui, gler.find(ui, "t")).color == {255, 0, 0, 255}, "pass %d: the @supports rule did not apply", pass)
 	}
 }

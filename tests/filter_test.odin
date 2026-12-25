@@ -1,10 +1,10 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:math"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Every filter function, two chains, drop-shadow and backdrop-filter (blur
 // with mirrored edges, a color chain, under opacity), against Chromium 158.
@@ -53,85 +53,85 @@ FILTER_CSS :: `
 @(test)
 filters_match_chromium :: proc(t: ^testing.T) {
 	ui := new_ui(FILTER_CSS, {720, 460})
-	defer sk.destroy(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	sk.mount(ui, sk.col(id = "root", class = "", children = {
-		sk.col(id = "f0", class = "cell", children = {
-			sk.col(id = "b0", class = "box", children = {
-				sk.col(id = "k0", class = "kid"),
+	defer gler.destroy(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	gler.mount(ui, gler.col(id = "root", class = "", children = {
+		gler.col(id = "f0", class = "cell", children = {
+			gler.col(id = "b0", class = "box", children = {
+				gler.col(id = "k0", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f1", class = "cell", children = {
-			sk.col(id = "b1", class = "box", children = {
-				sk.col(id = "k1", class = "kid"),
+		gler.col(id = "f1", class = "cell", children = {
+			gler.col(id = "b1", class = "box", children = {
+				gler.col(id = "k1", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f2", class = "cell", children = {
-			sk.col(id = "b2", class = "box", children = {
-				sk.col(id = "k2", class = "kid"),
+		gler.col(id = "f2", class = "cell", children = {
+			gler.col(id = "b2", class = "box", children = {
+				gler.col(id = "k2", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f3", class = "cell", children = {
-			sk.col(id = "b3", class = "box", children = {
-				sk.col(id = "k3", class = "kid"),
+		gler.col(id = "f3", class = "cell", children = {
+			gler.col(id = "b3", class = "box", children = {
+				gler.col(id = "k3", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f4", class = "cell", children = {
-			sk.col(id = "b4", class = "box", children = {
-				sk.col(id = "k4", class = "kid"),
+		gler.col(id = "f4", class = "cell", children = {
+			gler.col(id = "b4", class = "box", children = {
+				gler.col(id = "k4", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f5", class = "cell", children = {
-			sk.col(id = "b5", class = "box", children = {
-				sk.col(id = "k5", class = "kid"),
+		gler.col(id = "f5", class = "cell", children = {
+			gler.col(id = "b5", class = "box", children = {
+				gler.col(id = "k5", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f6", class = "cell", children = {
-			sk.col(id = "b6", class = "box", children = {
-				sk.col(id = "k6", class = "kid"),
+		gler.col(id = "f6", class = "cell", children = {
+			gler.col(id = "b6", class = "box", children = {
+				gler.col(id = "k6", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f7", class = "cell", children = {
-			sk.col(id = "b7", class = "box", children = {
-				sk.col(id = "k7", class = "kid"),
+		gler.col(id = "f7", class = "cell", children = {
+			gler.col(id = "b7", class = "box", children = {
+				gler.col(id = "k7", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f8", class = "cell", children = {
-			sk.col(id = "b8", class = "box", children = {
-				sk.col(id = "k8", class = "kid"),
+		gler.col(id = "f8", class = "cell", children = {
+			gler.col(id = "b8", class = "box", children = {
+				gler.col(id = "k8", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f9", class = "cell", children = {
-			sk.col(id = "b9", class = "box", children = {
-				sk.col(id = "k9", class = "kid"),
+		gler.col(id = "f9", class = "cell", children = {
+			gler.col(id = "b9", class = "box", children = {
+				gler.col(id = "k9", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f10", class = "cell", children = {
-			sk.col(id = "b10", class = "box", children = {
-				sk.col(id = "k10", class = "kid"),
+		gler.col(id = "f10", class = "cell", children = {
+			gler.col(id = "b10", class = "box", children = {
+				gler.col(id = "k10", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f11", class = "cell", children = {
-			sk.col(id = "b11", class = "box", children = {
-				sk.col(id = "k11", class = "kid"),
+		gler.col(id = "f11", class = "cell", children = {
+			gler.col(id = "b11", class = "box", children = {
+				gler.col(id = "k11", class = "kid"),
 			}),
 		}),
-		sk.col(id = "f12", class = "cell stripes", children = {
-			sk.col(id = "g12", class = "glass"),
+		gler.col(id = "f12", class = "cell stripes", children = {
+			gler.col(id = "g12", class = "glass"),
 		}),
-		sk.col(id = "f13", class = "cell stripes", children = {
-			sk.col(id = "g13", class = "glass"),
+		gler.col(id = "f13", class = "cell stripes", children = {
+			gler.col(id = "g13", class = "glass"),
 		}),
-		sk.col(id = "f14", class = "cell stripes", children = {
-			sk.col(id = "g14", class = "glass"),
+		gler.col(id = "f14", class = "cell stripes", children = {
+			gler.col(id = "g14", class = "glass"),
 		}),
-		sk.col(id = "f15", class = "cell", children = {
-			sk.col(id = "b15", class = "box", children = {
-				sk.col(id = "k15", class = "kid"),
+		gler.col(id = "f15", class = "cell", children = {
+			gler.col(id = "b15", class = "box", children = {
+				gler.col(id = "k15", class = "kid"),
 			}),
 		}),
 	}))
-	c := sk.render(ui)
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	for p in ([][5]int{{15, 15, 255, 255, 255}, {15, 35, 255, 255, 255}, {15, 50, 255, 255, 255}, {15, 70, 255, 255, 255}, {15, 95, 255, 255, 255}, {45, 15, 255, 255, 255}, {45, 35, 214, 114, 94}, {45, 50, 206, 81, 57}, {45, 70, 206, 81, 57}, {45, 95, 252, 246, 245}, {90, 15, 255, 255, 255}, {90, 35, 71, 190, 111}, {90, 50, 236, 206, 67}, {90, 70, 227, 205, 69}, {90, 95, 238, 249, 242}, {138, 15, 255, 255, 255}, {138, 35, 153, 179, 236}, {138, 50, 111, 147, 228}, {138, 70, 111, 147, 228}, {138, 95, 251, 252, 254}, {160, 15, 255, 255, 255}, {160, 35, 255, 255, 255}, {160, 50, 255, 255, 255}, {160, 70, 255, 255, 255}, {160, 95, 255, 255, 255}, {195, 15, 255, 255, 255}, {195, 35, 255, 255, 255}, {195, 50, 255, 255, 255}, {195, 70, 255, 255, 255}, {195, 95, 255, 255, 255}, {225, 15, 255, 255, 255}, {225, 35, 255, 96, 58}, {225, 50, 255, 96, 58}, {225, 70, 255, 96, 58}, {225, 95, 255, 255, 255}, {270, 15, 255, 255, 255}, {270, 35, 72, 255, 145}, {270, 50, 255, 255, 96}, {270, 70, 255, 255, 96}, {270, 95, 255, 255, 255}, {318, 15, 255, 255, 255}, {318, 35, 73, 141, 255}, {318, 50, 49, 126, 255}, {318, 70, 49, 126, 255}, {318, 95, 255, 255, 255}, {340, 15, 255, 255, 255}, {340, 35, 255, 255, 255}, {340, 50, 255, 255, 255}, {340, 70, 255, 255, 255}, {340, 95, 255, 255, 255}, {375, 15, 255, 255, 255}, {375, 35, 255, 255, 255}, {375, 50, 255, 255, 255}, {375, 70, 255, 255, 255}, {375, 95, 255, 255, 255}, {405, 15, 255, 255, 255}, {405, 35, 255, 13, 0}, {405, 50, 255, 13, 0}, {405, 70, 255, 13, 0}, {405, 95, 255, 255, 255}, {450, 15, 255, 255, 255}, {450, 35, 0, 242, 73}, {450, 50, 255, 255, 13}, {450, 70, 255, 255, 13}, {450, 95, 255, 255, 255}, {498, 15, 255, 255, 255}, {498, 35, 30, 73, 255}, {498, 50, 0, 49, 255}, {498, 70, 0, 49, 255}, {498, 95, 255, 255, 255}, {520, 15, 255, 255, 255}, {520, 35, 255, 255, 255}, {520, 50, 255, 255, 255}, {520, 70, 255, 255, 255}, {520, 95, 255, 255, 255}, {555, 15, 255, 255, 255}, {555, 35, 255, 255, 255}, {555, 50, 255, 255, 255}, {555, 70, 255, 255, 255}, {555, 95, 255, 255, 255}, {585, 15, 255, 255, 255}, {585, 35, 126, 84, 76}, {585, 50, 126, 84, 76}, {585, 70, 126, 84, 76}, {585, 95, 255, 255, 255}, {630, 15, 255, 255, 255}, {630, 35, 122, 165, 137}, {630, 50, 222, 208, 165}, {630, 70, 222, 208, 165}, {630, 95, 255, 255, 255}, {678, 15, 255, 255, 255}, {678, 35, 90, 103, 139}, {678, 50, 68, 83, 124}, {678, 70, 68, 83, 124}, {678, 95, 255, 255, 255}, {700, 15, 255, 255, 255}, {700, 35, 255, 255, 255}, {700, 50, 255, 255, 255}, {700, 70, 255, 255, 255}, {700, 95, 255, 255, 255}, {15, 125, 255, 255, 255}, {15, 145, 255, 255, 255}, {15, 160, 255, 255, 255}, {15, 180, 255, 255, 255}, {15, 205, 255, 255, 255}, {45, 125, 255, 255, 255}, {45, 145, 39, 119, 0}, {45, 160, 39, 119, 0}, {45, 180, 39, 119, 0}, {45, 205, 255, 255, 255}, {90, 125, 255, 255, 255}, {90, 145, 97, 160, 255}, {90, 160, 64, 255, 160}, {90, 180, 64, 255, 160}, {90, 205, 255, 255, 255}, {138, 125, 255, 255, 255}, {138, 145, 224, 63, 147}, {138, 160, 221, 37, 133}, {138, 180, 220, 37, 133}, {138, 205, 255, 255, 255}, {160, 125, 255, 255, 255}, {160, 145, 255, 255, 255}, {160, 160, 255, 255, 255}, {160, 180, 255, 255, 255}, {160, 205, 255, 255, 255}, {195, 125, 255, 255, 255}, {195, 145, 255, 255, 255}, {195, 160, 255, 255, 255}, {195, 180, 255, 255, 255}, {195, 205, 255, 255, 255}, {225, 125, 255, 255, 255}, {225, 145, 82, 166, 181}, {225, 160, 81, 166, 181}, {225, 180, 81, 166, 181}, {225, 205, 255, 255, 255}, {270, 125, 255, 255, 255}, {270, 145, 175, 89, 146}, {270, 160, 51, 79, 166}, {270, 180, 51, 79, 166}, {270, 205, 255, 255, 255}, {318, 125, 255, 255, 255}, {318, 145, 193, 166, 94}, {318, 160, 184, 154, 71}, {318, 180, 184, 154, 72}, {318, 205, 255, 255, 255}, {340, 125, 255, 255, 255}, {340, 145, 255, 255, 255}, {340, 160, 255, 255, 255}, {340, 180, 255, 255, 255}, {340, 205, 255, 255, 255}, {375, 125, 255, 255, 255}, {375, 145, 255, 255, 255}, {375, 160, 255, 255, 255}, {375, 180, 255, 255, 255}, {375, 205, 255, 255, 255}, {405, 125, 255, 255, 255}, {405, 145, 235, 179, 169}, {405, 160, 235, 179, 169}, {405, 180, 235, 179, 169}, {405, 205, 255, 255, 255}, {450, 125, 255, 255, 255}, {450, 145, 172, 229, 192}, {450, 160, 255, 236, 179}, {450, 180, 255, 236, 179}, {450, 205, 255, 255, 255}, {498, 125, 255, 255, 255}, {498, 145, 177, 195, 243}, {498, 160, 166, 187, 241}, {498, 180, 166, 187, 241}, {498, 205, 255, 255, 255}, {520, 125, 255, 255, 255}, {520, 145, 255, 255, 255}, {520, 160, 255, 255, 255}, {520, 180, 255, 255, 255}, {520, 205, 255, 255, 255}, {555, 125, 255, 255, 255}, {555, 145, 255, 255, 255}, {555, 160, 255, 255, 255}, {555, 180, 255, 255, 255}, {555, 205, 255, 255, 255}, {585, 125, 255, 255, 255}, {585, 145, 255, 22, 0}, {585, 160, 255, 22, 0}, {585, 180, 255, 22, 0}, {585, 205, 255, 255, 255}, {630, 125, 255, 255, 255}, {630, 145, 0, 247, 12}, {630, 160, 255, 209, 0}, {630, 180, 255, 209, 0}, {630, 205, 255, 255, 255}, {678, 125, 255, 255, 255}, {678, 145, 30, 105, 255}, {678, 160, 0, 85, 255}, {678, 180, 0, 86, 255}, {678, 205, 255, 255, 255}, {700, 125, 255, 255, 255}, {700, 145, 255, 255, 255}, {700, 160, 255, 255, 255}, {700, 180, 255, 255, 255}, {700, 205, 255, 255, 255}, {15, 235, 255, 255, 255}, {15, 255, 255, 255, 255}, {15, 270, 255, 255, 255}, {15, 290, 255, 255, 255}, {15, 315, 255, 255, 255}, {45, 235, 255, 255, 255}, {45, 255, 143, 116, 89}, {45, 270, 144, 116, 89}, {45, 290, 144, 116, 89}, {45, 315, 255, 255, 255}, {90, 235, 255, 255, 255}, {90, 255, 170, 167, 125}, {90, 270, 255, 239, 176}, {90, 290, 255, 239, 176}, {90, 315, 255, 255, 255}, {138, 235, 255, 255, 255}, {138, 255, 127, 121, 114}, {138, 270, 111, 104, 96}, {138, 290, 111, 104, 97}, {138, 315, 255, 255, 255}, {160, 235, 255, 255, 255}, {160, 255, 255, 255, 255}, {160, 270, 255, 255, 255}, {160, 290, 255, 255, 255}, {160, 315, 255, 255, 255}, {195, 235, 255, 255, 255}, {195, 255, 255, 255, 255}, {195, 270, 255, 255, 255}, {195, 290, 255, 255, 255}, {195, 315, 255, 255, 255}, {225, 235, 255, 255, 255}, {225, 255, 204, 64, 39}, {225, 270, 205, 64, 39}, {225, 290, 205, 64, 39}, {225, 315, 238, 238, 238}, {270, 235, 255, 255, 255}, {270, 255, 48, 191, 97}, {270, 270, 255, 208, 64}, {270, 290, 255, 208, 64}, {270, 315, 171, 171, 171}, {318, 235, 255, 255, 255}, {318, 255, 53, 98, 218}, {318, 270, 33, 84, 221}, {318, 290, 33, 84, 220}, {318, 315, 186, 186, 186}, {340, 235, 255, 255, 255}, {340, 255, 255, 255, 255}, {340, 270, 255, 255, 255}, {340, 290, 255, 255, 255}, {340, 315, 255, 255, 255}, {375, 235, 255, 255, 255}, {375, 255, 255, 255, 255}, {375, 270, 255, 255, 255}, {375, 290, 255, 255, 255}, {375, 315, 255, 255, 255}, {405, 235, 255, 255, 255}, {405, 255, 126, 126, 126}, {405, 270, 121, 121, 121}, {405, 290, 121, 121, 121}, {405, 315, 255, 255, 255}, {450, 235, 255, 255, 255}, {450, 255, 199, 199, 199}, {450, 270, 255, 255, 255}, {450, 290, 255, 255, 255}, {450, 315, 254, 254, 254}, {498, 235, 255, 255, 255}, {498, 255, 177, 177, 177}, {498, 270, 141, 141, 141}, {498, 290, 141, 141, 141}, {498, 315, 255, 255, 255}, {520, 235, 255, 255, 255}, {520, 255, 255, 255, 255}, {520, 270, 255, 255, 255}, {520, 290, 255, 255, 255}, {520, 315, 255, 255, 255}, {555, 235, 255, 255, 255}, {555, 255, 255, 255, 255}, {555, 270, 255, 255, 255}, {555, 290, 255, 255, 255}, {555, 315, 255, 255, 255}, {585, 235, 255, 255, 255}, {585, 255, 235, 39, 4}, {585, 270, 236, 39, 4}, {585, 290, 236, 39, 4}, {585, 315, 255, 255, 255}, {630, 235, 255, 255, 255}, {630, 255, 16, 216, 85}, {630, 270, 255, 240, 39}, {630, 290, 255, 240, 39}, {630, 315, 255, 255, 255}, {678, 235, 255, 255, 255}, {678, 255, 30, 89, 255}, {678, 270, 0, 67, 255}, {678, 290, 0, 67, 255}, {678, 315, 255, 255, 255}, {700, 235, 255, 255, 255}, {700, 255, 255, 255, 255}, {700, 270, 255, 255, 255}, {700, 290, 255, 255, 255}, {700, 315, 255, 255, 255}, {15, 345, 32, 32, 32}, {15, 365, 32, 32, 32}, {15, 380, 32, 32, 32}, {15, 400, 32, 32, 32}, {15, 425, 32, 32, 32}, {45, 345, 32, 32, 32}, {45, 365, 136, 131, 113}, {45, 380, 136, 131, 113}, {45, 400, 136, 131, 113}, {45, 425, 32, 32, 32}, {90, 345, 32, 32, 32}, {90, 365, 157, 150, 125}, {90, 380, 157, 150, 125}, {90, 400, 157, 150, 125}, {90, 425, 32, 32, 32}, {138, 345, 32, 32, 32}, {138, 365, 58, 56, 50}, {138, 380, 184, 176, 143}, {138, 400, 184, 176, 143}, {138, 425, 32, 32, 32}, {160, 345, 32, 32, 32}, {160, 365, 32, 32, 32}, {160, 380, 32, 32, 32}, {160, 400, 32, 32, 32}, {160, 425, 32, 32, 32}, {195, 345, 32, 32, 32}, {195, 365, 32, 32, 32}, {195, 380, 32, 32, 32}, {195, 400, 32, 32, 32}, {195, 425, 32, 32, 32}, {225, 345, 32, 32, 32}, {225, 365, 229, 229, 229}, {225, 380, 229, 229, 229}, {225, 400, 229, 229, 229}, {225, 425, 32, 32, 32}, {270, 345, 32, 32, 32}, {270, 365, 229, 229, 229}, {270, 380, 229, 229, 229}, {270, 400, 229, 229, 229}, {270, 425, 32, 32, 32}, {318, 345, 32, 32, 32}, {318, 365, 66, 66, 66}, {318, 380, 229, 229, 229}, {318, 400, 229, 229, 229}, {318, 425, 32, 32, 32}, {340, 345, 32, 32, 32}, {340, 365, 32, 32, 32}, {340, 380, 32, 32, 32}, {340, 400, 32, 32, 32}, {340, 425, 32, 32, 32}, {375, 345, 32, 32, 32}, {375, 365, 32, 32, 32}, {375, 380, 32, 32, 32}, {375, 400, 32, 32, 32}, {375, 425, 32, 32, 32}, {405, 345, 32, 32, 32}, {405, 365, 55, 55, 55}, {405, 380, 55, 55, 55}, {405, 400, 55, 55, 55}, {405, 425, 32, 32, 32}, {450, 345, 32, 32, 32}, {450, 365, 55, 55, 55}, {450, 380, 55, 55, 55}, {450, 400, 55, 55, 55}, {450, 425, 32, 32, 32}, {498, 345, 32, 32, 32}, {498, 365, 35, 35, 35}, {498, 380, 55, 55, 55}, {498, 400, 55, 55, 55}, {498, 425, 32, 32, 32}, {520, 345, 32, 32, 32}, {520, 365, 32, 32, 32}, {520, 380, 32, 32, 32}, {520, 400, 32, 32, 32}, {520, 425, 32, 32, 32}, {555, 345, 255, 255, 255}, {555, 365, 255, 255, 255}, {555, 380, 255, 255, 255}, {555, 400, 255, 255, 255}, {555, 425, 255, 255, 255}, {585, 345, 255, 255, 255}, {585, 365, 204, 64, 39}, {585, 380, 205, 64, 39}, {585, 400, 205, 64, 39}, {585, 425, 255, 255, 255}, {630, 345, 255, 255, 255}, {630, 365, 48, 191, 97}, {630, 380, 255, 208, 64}, {630, 400, 255, 208, 64}, {630, 425, 255, 255, 255}, {678, 345, 255, 255, 255}, {678, 365, 59, 104, 224}, {678, 380, 33, 84, 221}, {678, 400, 33, 84, 220}, {678, 425, 255, 255, 255}, {700, 345, 255, 255, 255}, {700, 365, 255, 255, 255}, {700, 380, 255, 255, 255}, {700, 400, 255, 255, 255}, {700, 425, 255, 255, 255}}) {
 		got := raster.pixel(&c, p[0], p[1])
@@ -148,22 +148,22 @@ filter_transitions :: proc(t: ^testing.T) {
 #card.soft { filter: blur(8px) grayscale(1) }
 #card.other { filter: sepia(1) }
 `)
-	defer sk.destroy(ui)
-	card := sk.mount(ui, sk.col(id = "card"))
-	sk.update(ui)
-	sk.set_class(ui, card, "soft", true)
-	sk.update(ui)
-	sk.step_clock(ui, 50)
-	sk.update(ui)
-	f := sk.computed_records(ui, card).filter
+	defer gler.destroy(ui)
+	card := gler.mount(ui, gler.col(id = "card"))
+	gler.update(ui)
+	gler.set_class(ui, card, "soft", true)
+	gler.update(ui)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	f := gler.computed_records(ui, card).filter
 	testing.expect_value(t, f.count, 2)
 	testing.expect_value(t, f.ops[0].amount, 4) // half-way from 0 to 8
 	testing.expect_value(t, f.ops[1].amount, 0.5)
 	// Lists of other functions switch rather than interpolate.
-	sk.set_class(ui, card, "soft", false)
-	sk.set_class(ui, card, "other", true)
-	sk.update(ui)
-	f = sk.computed_records(ui, card).filter
+	gler.set_class(ui, card, "soft", false)
+	gler.set_class(ui, card, "other", true)
+	gler.update(ui)
+	f = gler.computed_records(ui, card).filter
 	testing.expect_value(t, f.count, 1)
 	testing.expect_value(t, f.ops[0].kind, raster.Filter_Kind.Sepia)
 }
@@ -175,18 +175,18 @@ filter_contains_fixed :: proc(t: ^testing.T) {
 #box { margin: 30px; width: 100px; height: 100px; filter: brightness(1) }
 #fixed { position: fixed; left: 10px; top: 10px; width: 20px; height: 20px }
 `)
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col())
-	box := sk.add(ui, root, sk.col(id = "box"))
-	sk.add(ui, box, sk.col(id = "fixed"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "fixed")), sk.Rect{40, 40, 20, 20})
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	box := gler.add(ui, root, gler.col(id = "box"))
+	gler.add(ui, box, gler.col(id = "fixed"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "fixed")), gler.Rect{40, 40, 20, 20})
 }
 
 @(test)
 filter_parse_errors :: proc(t: ^testing.T) {
 	ui := new_ui("")
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for css in ([]string{
 		"col { filter: url(#f) }",
 		"col { filter: blur(-1px) }",
@@ -199,9 +199,9 @@ filter_parse_errors :: proc(t: ^testing.T) {
 		"col { backdrop-filter: 3px }",
 		"col { filter: blur(1px) blur(1px) blur(1px) blur(1px) blur(1px) blur(1px) blur(1px) blur(1px) blur(1px) }",
 	}) {
-		testing.expectf(t, len(sk.add_stylesheet(ui, "bad.css", css)) == 1, "%s", css)
+		testing.expectf(t, len(gler.add_stylesheet(ui, "bad.css", css)) == 1, "%s", css)
 	}
-	testing.expect_value(t, len(sk.add_stylesheet(ui, "ok.css", "col { filter: none; backdrop-filter: blur(2px) saturate(180%) } row { filter: drop-shadow(red 1px 2px) hue-rotate(0.5turn) opacity(50%) }")), 0)
+	testing.expect_value(t, len(gler.add_stylesheet(ui, "ok.css", "col { filter: none; backdrop-filter: blur(2px) saturate(180%) } row { filter: drop-shadow(red 1px 2px) hue-rotate(0.5turn) opacity(50%) }")), 0)
 }
 
 // A blurred child filling an `overflow: hidden` card: the blur's halo stays
@@ -218,7 +218,7 @@ filtered_content_stays_in_its_ancestors_clip :: proc(t: ^testing.T) {
 			#kid { width: 100px; height: 80px; flex-shrink: 0; background: #ff0000; filter: blur(6px) }
 			#kid.more { filter: blur(8px) }
 		`, {200, 180})
-		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "card", class = "round" if rounded else "", children = {sk.col(id = "kid")})}))
+		gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "card", class = "round" if rounded else "", children = {gler.col(id = "kid")})}))
 		check :: proc(t: ^testing.T, c: ^raster.Canvas, what: string, rounded: bool) {
 			// Outside the card (40..140 x 40..120): white, all around.
 			for p in ([][2]int{{38, 80}, {35, 80}, {142, 80}, {90, 37}, {90, 123}, {30, 30}}) {
@@ -233,19 +233,19 @@ filtered_content_stays_in_its_ancestors_clip :: proc(t: ^testing.T) {
 			mid := c.pixels[80 * c.w + 90]
 			testing.expectf(t, mid.r > 200 && mid.g < 60, "rounded %v, %s: the card's middle is %v", rounded, what, mid)
 		}
-		cpu := sk.render(ui)
+		cpu := gler.render(ui)
 		check(t, &cpu, "cpu", rounded)
 		raster.destroy_canvas(&cpu)
-		s: sk.Gpu_Session
+		s: gler.Gpu_Session
 		gpu, ok := gpu_matches_cpu(t, ui, "rounded" if rounded else "square", s = &s)
 		if ok {
 			check(t, &gpu, "gpu", rounded)
 			// A partial frame over the last (the blur grows).
-			sk.set_class(ui, sk.find(ui, "kid"), "more", true)
+			gler.set_class(ui, gler.find(ui, "kid"), "more", true)
 			if part, part_ok := gpu_matches_cpu(t, ui, "rounded, partial frame" if rounded else "square, partial frame", s = &s); part_ok do check(t, &part, "gpu partial", rounded)
 		}
-		sk.end_gpu_session(&s)
-		sk.destroy(ui)
+		gler.end_gpu_session(&s)
+		gler.destroy(ui)
 	}
 }
 
@@ -347,9 +347,9 @@ blur_pyramid_gpu_matches_cpu :: proc(t: ^testing.T) {
 #root {{ padding: 100px }}
 #a {{ width: 90px; height: 70px; flex-shrink: 0; background: linear-gradient(to right, #e03020, #30c060, #2050e0); border-radius: 12px; %s }}
 `, css), {300, 280})
-		testing.expect_value(t, len(sk.style_errors(ui)), 0)
-		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a")}))
+		testing.expect_value(t, len(gler.style_errors(ui)), 0)
+		gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "a")}))
 		gpu_matches_cpu(t, ui, css)
-		sk.destroy(ui)
+		gler.destroy(ui)
 	}
 }

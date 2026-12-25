@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Loads each web example in headless Chromium and drives it with
-`window.skald.run`: the module loads, WebGPU starts (SwiftShader) and a
+`window.gler.run`: the module loads, WebGPU starts (SwiftShader) and a
 command answers. Then every app runs again drawing on the CPU (`?gpu=off`,
 the fallback for browsers without WebGPU), and once more on WebGPU with its
 device taken away until the window gives up on WebGPU
-(`window.skald.gpu(true)`, as a crashed GPU process does): after each loss
+(`window.gler.gpu(true)`, as a crashed GPU process does): after each loss
 but the last it must draw again on a new device, and after the last on the
 CPU. (Dawn runs on SwiftShader's Vulkan: through ANGLE its devices get lost
 by themselves soon after they draw.) Exits non-zero when an app fails.
@@ -17,9 +17,9 @@ draws on demand), but for its caret's blinks where a field has the focus.
 On the CPU (and after the losses) the canvas must show exactly what a
 `screenshot` renders.
 Last, the todo app runs in a page that hosts a native <input> beside a
-smaller canvas (`host`): with the input focused, Skald relaying out (the
+smaller canvas (`host`): with the input focused, Gler relaying out (the
 canvas resized) must not take the focus, and typing goes to the input; a
-press on blank page and then back on Skald's focused field (its caret
+press on blank page and then back on Gler's focused field (its caret
 unchanged) must give the typing back to the field; `quit` must end the
 app with nothing else waking the page, refuse commands after, and leave the
 page's paste and resizing without errors. Then the widgets app's name field
@@ -29,7 +29,7 @@ focused name field (during a composition too), when its field is pressed
 or tabbed to, and after it closes; its actions menu, opened by a real
 press, must be a menu of menu items in the accessibility mirror that real
 keys move through and close.
-Then the page-level API: `runSkald` resolves to a controller, and its
+Then the page-level API: `runGler` resolves to a controller, and its
 `destroy()` must take everything away (`lifecycle`: counter started on
 WebGPU, destroyed, started again on the CPU (the canvas had a WebGPU
 context), destroyed, started again on WebGPU: after each destroy the
@@ -99,7 +99,7 @@ def hung(replies):
 # WEB_GPU_LOSSES_MAX).
 GPU_LOSSES_MAX = 3
 
-# Waits for window.skald (the module loads asynchronously), runs the commands
+# Waits for window.gler (the module loads asynchronously), runs the commands
 # and writes the replies, or the page's error, into <pre id="probe">; its
 # last line is STATS: frames drawn, frames run in 2 idle seconds, on the
 # CPU how the canvas compares with a screenshot and, with `lose`, what came
@@ -114,15 +114,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // included, is what `render` draws. The clock stops first (animations), and
 // the frame that shows where it stopped is drawn.
 async function compare() {
-	window.skald.run("clock step 0");
+	window.gler.run("clock step 0");
 	await sleep(200);
 	// On a loaded machine the frame may take longer than that to reach the
 	// canvas: the comparison is made again for up to 5 s.
 	let result;
 	for (let tries = 0; tries < 25; tries++) {
-		const canvas = document.getElementById("skald");
+		const canvas = document.getElementById("gler");
 		const shown = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-		const shot = window.skald.run("screenshot probe");
+		const shot = window.gler.run("screenshot probe");
 		const bitmap = await createImageBitmap(await (await fetch(shot.png)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
 		if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) {
 			result = `canvas ${canvas.width}x${canvas.height}, screenshot ${bitmap.width}x${bitmap.height}`;
@@ -148,40 +148,40 @@ async function losses() {
 	const after = [];
 	const settled = (g, k) => g.losses >= k && g.backend !== "pending" && g.shown;
 	for (let k = 1; k <= lose; k++) {
-		for (let i = 0; i < 200 && window.skald.gpu().backend === "pending"; i++) await sleep(50);
-		const g0 = window.skald.gpu(true);
+		for (let i = 0; i < 200 && window.gler.gpu().backend === "pending"; i++) await sleep(50);
+		const g0 = window.gler.gpu(true);
 		if (g0.backend !== "gpu") break;
 		const k1 = g0.losses + 1;
-		let g = window.skald.gpu();
+		let g = window.gler.gpu();
 		for (let i = 0; i < 200 && !settled(g, k1); i++) {
 			await sleep(50);
-			g = window.skald.gpu();
+			g = window.gler.gpu();
 		}
 		after.push(settled(g, k1) ? g.backend : "nothing");
 	}
 	return after;
 }
 async function probe() {
-	const out = commands.map((c) => JSON.stringify(window.skald.run(c)));
-	const presented = () => window.skald.run("perf").perf.counters.presented;
+	const out = commands.map((c) => JSON.stringify(window.gler.run(c)));
+	const presented = () => window.gler.run("perf").perf.counters.presented;
 	for (let i = 0; i < 200 && presented() === 0; i++) await sleep(50);
 	const lost = lose ? await losses() : null;
 	await sleep(500);
-	const before = window.skald.frames, since = performance.now();
+	const before = window.gler.frames, since = performance.now();
 	await sleep(2000);
 	const idle_s = (performance.now() - since) / 1000; // (more on a busy machine)
 	// Frames drawn with WebGPU: a GPU run proves it drew on the GPU (not
 	// only on the CPU after a loss), a CPU run that it did not.
-	const g = window.skald.gpu();
-	const stats = { presented: presented(), idle_frames: window.skald.frames - before, idle_s, gpu_frames: g.frames, gpu_losses: g.losses };
-	if (lost) Object.assign(stats, { lost, gpu: window.skald.gpu() });
+	const g = window.gler.gpu();
+	const stats = { presented: presented(), idle_frames: window.gler.frames - before, idle_s, gpu_frames: g.frames, gpu_losses: g.losses };
+	if (lost) Object.assign(stats, { lost, gpu: window.gler.gpu() });
 	if (cpu || lose) stats.canvas = await compare();
 	out.push("STATS " + JSON.stringify(stats));
 	return out;
 }
 // The probe's lines, once the module has loaded (or the page shows an error).
 window.__probe = (async () => {
-	for (let i = 0; i < 600 && !(window.skald && window.skald.run) && !document.getElementById("error"); i++) await sleep(50);
+	for (let i = 0; i < 600 && !(window.gler && window.gler.run) && !document.getElementById("error"); i++) await sleep(50);
 	const err = document.getElementById("error");
 	try { return err ? ["PAGE ERROR " + err.textContent] : await probe(); }
 	catch (e) { return ["EXCEPTION " + e]; }
@@ -196,15 +196,15 @@ window.__errors = [];
 window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
 window.__ready = (async () => {
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-	for (let i = 0; i < 600 && !(window.skald && window.skald.run) && !document.getElementById("error"); i++) await sleep(50);
+	for (let i = 0; i < 600 && !(window.gler && window.gler.run) && !document.getElementById("error"); i++) await sleep(50);
 	if (document.getElementById("error")) return "PAGE ERROR " + document.getElementById("error").textContent;
-	for (let i = 0; i < 200 && window.skald.run("perf").perf.counters.presented === 0; i++) await sleep(50);
+	for (let i = 0; i < 200 && window.gler.run("perf").perf.counters.presented === 0; i++) await sleep(50);
 	return "ready";
 })();
 </script></body>'''
 
 # The host page: the canvas smaller than the window, a native input beside it.
-HOST_PAGE = '''<style>#skald { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
+HOST_PAGE = '''<style>#gler { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
 <input id="host" aria-label="host input">
 ''' + READY
 
@@ -284,11 +284,11 @@ def main():
 # heading with its level, the landmark, the live regions (a status that is
 # a node of the app, the two the page keeps for `announce`).
 MIRROR_QUERY = '''(() => {
-	const m = document.querySelector("[data-skald-a11y]");
+	const m = document.querySelector("[data-gler-a11y]");
 	const text = (e) => e && e.textContent;
 	const heading = [...m.querySelectorAll("[role=heading]")].map((e) => ({ text: text(e), level: e.getAttribute("aria-level") }));
 	const status = [...m.querySelectorAll("[role=status]")].map((e) => ({ text: text(e), live: e.getAttribute("aria-live") }));
-	const a = document.querySelector("[data-skald-announcer]");
+	const a = document.querySelector("[data-gler-announcer]");
 	const said = (role) => text(a.querySelector(`[role=${role}]`));
 	return { headings: heading, main: m.querySelectorAll("[role=main]").length, status,
 		polite: said("status"), assertive: said("alert"),
@@ -315,7 +315,7 @@ def run_mirror_todo(chromium, profile, url):
             return f'the count is not a polite live region in the mirror: {info["status"]}'
         if info['field'] != {'tag': 'TEXTAREA', 'invalid': None, 'required': 'true'}:
             return f'the focused field at load: {info["field"]}'
-        page.evaluate('window.skald.run("key enter")')
+        page.evaluate('window.gler.run("key enter")')
         time.sleep(0.3)
         info = page.evaluate(MIRROR_QUERY)
         if info['field']['invalid'] != 'true':
@@ -323,19 +323,19 @@ def run_mirror_todo(chromium, profile, url):
         if info['assertive'] != 'Type what needs doing first':
             return f'the assertive announcement: {info["assertive"]!r}'
         # Typing makes it valid again; an item added changes the count.
-        page.evaluate('window.skald.run("type \\"Buy milk\\"")')
+        page.evaluate('window.gler.run("type \\"Buy milk\\"")')
         time.sleep(0.2)
         info = page.evaluate(MIRROR_QUERY)
         if info['field']['invalid'] is not None:
             return f'typing left the field invalid: {info["field"]}'
-        page.evaluate('window.skald.run("key enter")')
+        page.evaluate('window.gler.run("key enter")')
         time.sleep(0.3)
         info = page.evaluate(MIRROR_QUERY)
         if not any(x['text'] == '1 item' and x['live'] == 'polite' for x in info['status']):
             return f'the count after adding an item: {info["status"]}'
         # A command of many keys, each with events for the app, gets its own
         # reply (not the last command's), once the app handled them all.
-        got = page.evaluate('window.skald.run("key ' + 'x enter ' * 30 + '")')
+        got = page.evaluate('window.gler.run("key ' + 'x enter ' * 30 + '")')
         if got.get('result') != 'pressed' or '31 items' not in page.tree():
             return f'the reply to a key command of 60 keys: {json.dumps(got)[:200]}'
         errors = page.evaluate('window.__errors')
@@ -360,12 +360,12 @@ def run_mirror_widgets(chromium, profile, url):
             return f'at load: {info["main"]} main landmarks, headings {info["headings"]}'
         if info['polite'] not in ('', None):
             return f'the polite region at load: {info["polite"]!r}'
-        page.evaluate('window.skald.run("click #reset")')
+        page.evaluate('window.gler.run("click #reset")')
         time.sleep(0.3)
         info = page.evaluate(MIRROR_QUERY)
         if info['headings'] != [{'text': 'Reset the controls?', 'level': '2'}]:
             return f'the open dialog\'s heading in the mirror: {info["headings"]}'
-        page.evaluate('window.skald.run("click #confirm-reset")')
+        page.evaluate('window.gler.run("click #confirm-reset")')
         time.sleep(0.3)
         info = page.evaluate(MIRROR_QUERY)
         if info['polite'] != 'Controls reset':
@@ -381,7 +381,7 @@ def run_mirror_widgets(chromium, profile, url):
 
 
 # index.html's own start, which the lifecycle test replaces with its own.
-START = 'runSkald(wasm, { gpu: params.get("gpu") !== "off" })'
+START = 'runGler(wasm, { gpu: params.get("gpu") !== "off" })'
 
 # Records what the page's scripts would leave behind: errors, console
 # errors and warnings, animation frames asked for, WebGPU devices destroyed
@@ -408,26 +408,26 @@ if (window.GPUDevice) {
 
 
 # A second canvas beside the first (`pair`).
-TWO_CANVASES = '''<style>#skald, #second { display: block; position: fixed; top: 0; width: 50vw; height: 100vh }
-#skald { left: 0 } #second { left: 50vw }</style><canvas id="second"></canvas>'''
+TWO_CANVASES = '''<style>#gler, #second { display: block; position: fixed; top: 0; width: 50vw; height: 100vh }
+#gler { left: 0 } #second { left: 50vw }</style><canvas id="second"></canvas>'''
 
 
 def manual_page(index, canvases=''):
     """index.html without its own start: the test starts and destroys."""
     assert START in index, 'index.html no longer starts the app as web_smoke expects'
-    assert '<canvas id="skald"></canvas>' in index
-    return index.replace('<canvas id="skald"></canvas>', '<canvas id="skald"></canvas>' + canvases, 1).replace(
+    assert '<canvas id="gler"></canvas>' in index
+    return index.replace('<canvas id="gler"></canvas>', '<canvas id="gler"></canvas>' + canvases, 1).replace(
         '<script src="odin.js">', SPY + '<script src="odin.js">', 1).replace(START, 'Promise.resolve()', 1)
 
 
 def run_lifecycle(chromium, profile, url):
-    """`runSkald` three times in one page, `destroy` between: nothing may be
+    """`runGler` three times in one page, `destroy` between: nothing may be
     left behind. Returns what went wrong, "" when nothing did."""
     page = Page(chromium, profile, url, gpu=True)
     try:
         evaluate = page.evaluate
         for _ in range(100):
-            if evaluate('typeof runSkald') == 'function':
+            if evaluate('typeof runGler') == 'function':
                 break
             time.sleep(0.1)
         sleep = time.sleep
@@ -440,12 +440,12 @@ def run_lifecycle(chromium, profile, url):
 
         def state():
             return {
-                'window': listeners('window'), 'document': listeners('document'), 'canvas': listeners('document.getElementById("skald")'),
+                'window': listeners('window'), 'document': listeners('document'), 'canvas': listeners('document.getElementById("gler")'),
                 'body': listeners('document.body'),
                 'nodes': evaluate('document.querySelectorAll("*").length'), 'sheets': evaluate('document.styleSheets.length'),
                 'head': evaluate('document.head.children.length'),
-                'style': evaluate('document.getElementById("skald").getAttribute("style") || ""'),
-                'skald': evaluate('"skald" in window'),
+                'style': evaluate('document.getElementById("gler").getAttribute("style") || ""'),
+                'gler': evaluate('"gler" in window'),
             }
 
         before = state()
@@ -455,26 +455,26 @@ def run_lifecycle(chromium, profile, url):
         # needs a new canvas, the old one had a WebGPU context) and the third
         # (GPU again).
         for n, gpu in enumerate(('true', 'false', 'true'), 1):
-            started = evaluate(f'(async () => {{ window.__c = await runSkald("counter.wasm", {{ gpu: {gpu} }}); '
-                               'for (let i = 0; i < 400 && window.skald.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); '
-                               'return window.skald === window.__c ? "ok" : "window.skald is not the controller"; })()')
+            started = evaluate(f'(async () => {{ window.__c = await runGler("counter.wasm", {{ gpu: {gpu} }}); '
+                               'for (let i = 0; i < 400 && window.gler.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); '
+                               'return window.gler === window.__c ? "ok" : "window.gler is not the controller"; })()')
             if started != 'ok':
                 return f'start {n}: {started}'
             if evaluate('Object.keys(window.__c).sort().join()') != 'audio,destroy,frames,gpu,run':
                 return f'start {n}: the controller is {evaluate("Object.keys(window.__c).sort().join()")}'
             if gpu == 'true':
                 for _ in range(100):
-                    if evaluate('window.skald.gpu().backend') == 'gpu' and evaluate('window.skald.gpu().frames') > 0:
+                    if evaluate('window.gler.gpu().backend') == 'gpu' and evaluate('window.gler.gpu().frames') > 0:
                         break
                     sleep(0.1)
-                if evaluate('window.skald.gpu().backend') != 'gpu':
-                    return f'start {n}: the window does not draw with WebGPU ({evaluate("window.skald.gpu().backend")})'
-            elif evaluate('window.skald.gpu().backend') not in ('cpu',) and not evaluate('window.skald.gpu().shown'):
+                if evaluate('window.gler.gpu().backend') != 'gpu':
+                    return f'start {n}: the window does not draw with WebGPU ({evaluate("window.gler.gpu().backend")})'
+            elif evaluate('window.gler.gpu().backend') not in ('cpu',) and not evaluate('window.gler.gpu().shown'):
                 return f'start {n}: the CPU start does not show a frame'
-            clicked = evaluate('window.skald.run("click #inc") && window.skald.run("tree").tree')
+            clicked = evaluate('window.gler.run("click #inc") && window.gler.run("tree").tree')
             if '#count "1"' not in (clicked or ''):
                 return f'start {n}: a click on #inc did not make #count "1" (a fresh app): {clicked}'
-            if evaluate('document.querySelectorAll("[data-skald-a11y]").length') != 1:
+            if evaluate('document.querySelectorAll("[data-gler-a11y]").length') != 1:
                 return f'start {n}: the page has no accessibility mirror'
             destroyed_before, unconfigured_before = evaluate('window.__destroyed'), evaluate('window.__unconfigured')
             evaluate('window.__c.destroy()')
@@ -489,7 +489,7 @@ def run_lifecycle(chromium, profile, url):
             if gpu == 'true' and (evaluate('window.__destroyed') != destroyed_before + 1 or evaluate('window.__unconfigured') != unconfigured_before + 1):
                 return f'after destroy {n}, the WebGPU device was destroyed {evaluate("window.__destroyed") - destroyed_before} times and the context unconfigured {evaluate("window.__unconfigured") - unconfigured_before}'
             threw = evaluate('(() => { try { window.__c.run("tree"); return "ran"; } catch (e) { return e.message; } })()')
-            if threw != 'skald: no app is running':
+            if threw != 'gler: no app is running':
                 return f'after destroy {n}, run gave: {threw}'
         for key in ('__errors', '__console'):
             got = evaluate(f'window.{key}')
@@ -512,11 +512,11 @@ def run_pair(chromium, profile, url):
     try:
         evaluate = page.evaluate
         for _ in range(100):
-            if evaluate('typeof runSkald') == 'function':
+            if evaluate('typeof runGler') == 'function':
                 break
             time.sleep(0.1)
         start = lambda name, app, canvas: evaluate(
-            f'(async () => {{ window.{name} = await runSkald("{app}.wasm", {{ gpu: false{canvas} }}); '
+            f'(async () => {{ window.{name} = await runGler("{app}.wasm", {{ gpu: false{canvas} }}); '
             f'for (let i = 0; i < 400 && window.{name}.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); return "ok"; }})()')
         if start('a', 'counter', '') != 'ok' or start('b', 'todo', ', canvas: "second"') != 'ok':
             return 'an app did not start: ' + str(evaluate('window.__errors'))
@@ -524,16 +524,16 @@ def run_pair(chromium, profile, url):
 
         def sound(how):
             got = evaluate('(() => { const ids = [...document.querySelectorAll("[id]")].map((e) => e.id); '
-                           'return { dup: ids.filter((id, i) => ids.indexOf(id) !== i), mirrors: document.querySelectorAll("[data-skald-a11y]").length, '
-                           'announcers: document.querySelectorAll("[data-skald-announcer]").length, '
-                           'after: [...document.querySelectorAll("canvas")].map((c) => c.nextElementSibling && c.nextElementSibling.hasAttribute("data-skald-a11y")) }; })()')
+                           'return { dup: ids.filter((id, i) => ids.indexOf(id) !== i), mirrors: document.querySelectorAll("[data-gler-a11y]").length, '
+                           'announcers: document.querySelectorAll("[data-gler-announcer]").length, '
+                           'after: [...document.querySelectorAll("canvas")].map((c) => c.nextElementSibling && c.nextElementSibling.hasAttribute("data-gler-a11y")) }; })()')
             return got
 
         got = sound('both')
         if got['dup'] or got['mirrors'] != 2 or got['announcers'] != 2 or got['after'] != [True, True]:
             return f'two apps in one page: {got}'
-        if evaluate('window.skald === window.b') is not True:
-            return 'window.skald is not the latest app'
+        if evaluate('window.gler === window.b') is not True:
+            return 'window.gler is not the latest app'
         # Each has its own tree, and commands reach only its own app.
         tree = lambda name: evaluate(f'window.{name}.run("tree").tree') or ''
         if '#inc' not in tree('a') or '#entry' in tree('a') or '#entry' not in tree('b') or '#inc' in tree('b'):
@@ -571,7 +571,7 @@ def run_pair(chromium, profile, url):
         if got['dup'] or got['mirrors'] != 1 or got['announcers'] != 1:
             return f'after destroying one app: {got}'
         threw = evaluate('(() => { try { window.a.run("tree"); return "ran"; } catch (e) { return e.message; } })()')
-        if threw != 'skald: no app is running':
+        if threw != 'gler: no app is running':
             return f'the destroyed app answered: {threw}'
         evaluate('window.b.run("fill #entry Milk")')
         evaluate('window.b.run("key enter")')
@@ -584,19 +584,19 @@ def run_pair(chromium, profile, url):
         sleep(0.3)
         if '"Q"' not in tree('b'):
             return 'a real press and key on the todo app after the counter was destroyed: ' + tree('b')[:300]
-        # The counter's canvas takes an app again; the latest controller is window.skald.
-        if start('c', 'counter', '') != 'ok' or evaluate('window.skald === window.c') is not True:
+        # The counter's canvas takes an app again; the latest controller is window.gler.
+        if start('c', 'counter', '') != 'ok' or evaluate('window.gler === window.c') is not True:
             return 'a new app did not start in the canvas the destroyed one left'
         evaluate('window.c.run("click #inc")')
         if '#count "1"' not in tree('c'):
             return 'the restarted counter did not count from 1'
         evaluate('window.c.destroy()')
-        if evaluate('window.skald === window.b') is not True:
-            return 'window.skald is not the app still running after the latest was destroyed'
+        if evaluate('window.gler === window.b') is not True:
+            return 'window.gler is not the app still running after the latest was destroyed'
         evaluate('window.b.destroy()')
         sleep(0.3)
         got = sound('end')
-        if got['mirrors'] or got['announcers'] or evaluate('window.skald instanceof HTMLElement ? false : "skald" in window'):
+        if got['mirrors'] or got['announcers'] or evaluate('window.gler instanceof HTMLElement ? false : "gler" in window'):
             return f'after destroying every app: {got}'
         for key in ('__errors', '__console'):
             found = evaluate(f'window.{key}')
@@ -620,7 +620,7 @@ def run_clipboard(chromium, profile, url):
             return ready
         evaluate = page.evaluate
         # Counts navigator.clipboard writes (the event path needs none) and
-        # spies on the events after Skald's own handlers.
+        # spies on the events after Gler's own handlers.
         evaluate('''(() => {
             window.__writes = 0;
             if (navigator.clipboard) { const w = navigator.clipboard.writeText; navigator.clipboard.writeText = function (t) { window.__writes++; return w.call(this, t); }; }
@@ -633,7 +633,7 @@ def run_clipboard(chromium, profile, url):
         time.sleep(0.3)
         if page.value('#name') != 'Ada':
             return f'typing into #name: {page.line("#name")}'
-        evaluate('window.skald.run("key primary+a")')
+        evaluate('window.gler.run("key primary+a")')
         time.sleep(0.2)
         # Ctrl+C is not taken from the browser...
         ctrl_c = evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true }))')
@@ -658,7 +658,7 @@ def run_clipboard(chromium, profile, url):
             return 'copy and cut wrote through navigator.clipboard, which needs permission'
         # A real Ctrl+C through the browser's own editing command.
         page.type_keys('Bo')
-        evaluate('window.skald.run("key primary+a")')
+        evaluate('window.gler.run("key primary+a")')
         evaluate('window.__events.length = 0')
         page.send('Input.dispatchKeyEvent', {'type': 'rawKeyDown', 'modifiers': 2, 'key': 'c', 'code': 'KeyC', 'windowsVirtualKeyCode': 67, 'commands': ['copy']})
         page.send('Input.dispatchKeyEvent', {'type': 'keyUp', 'modifiers': 2, 'key': 'c', 'code': 'KeyC', 'windowsVirtualKeyCode': 67})
@@ -666,7 +666,7 @@ def run_clipboard(chromium, profile, url):
         events = evaluate('window.__events')
         if events != [{'type': 'copy', 'prevented': True, 'text': 'Bo'}]:
             return f'a real Ctrl+C: {events}'
-        # A pasted image is on Skald's clipboard, for the app's Paste event; the
+        # A pasted image is on Gler's clipboard, for the app's Paste event; the
         # field stays as it is, and text pasted after it takes its place.
         evaluate('''(async () => {
             const c = document.createElement("canvas"); c.width = 5; c.height = 3; c.getContext("2d").fillRect(0, 0, 5, 3);
@@ -675,12 +675,12 @@ def run_clipboard(chromium, profile, url):
             document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
         })()''')
         time.sleep(0.4)
-        got = evaluate('window.skald.run("clipboard")')
+        got = evaluate('window.gler.run("clipboard")')
         if got.get('image') != [5, 3] or page.value('#name') != 'Bo':
             return f'a pasted image: {got}, {page.line("#name")}'
         evaluate('(() => { const dt = new DataTransfer(); dt.setData("text/plain", "Cy"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); })()')
         time.sleep(0.2)
-        got = evaluate('window.skald.run("clipboard")')
+        got = evaluate('window.gler.run("clipboard")')
         if 'image' in got or page.value('#name') != 'Cy':
             return f'text pasted after an image: {got}, {page.line("#name")}'
         errors = evaluate('window.__errors')
@@ -699,7 +699,7 @@ def run_drag(chromium, profile, url):
         ready = page.ready()
         if ready != 'ready':
             return ready
-        page.evaluate('window.skald.run("choose #tabs About")')
+        page.evaluate('window.gler.run("choose #tabs About")')
         page.evaluate('''(() => { window.__drags = []; document.addEventListener("dragend", () => window.__ended = true);
             document.addEventListener("dragstart", (e) => window.__drags.push({
             prevented: e.defaultPrevented, types: [...e.dataTransfer.types],
@@ -742,7 +742,7 @@ def run_audio(chromium, profile, url):
             return ready
         evaluate = page.evaluate
         sleep = time.sleep
-        audio = lambda: evaluate('window.skald.audio()')
+        audio = lambda: evaluate('window.gler.audio()')
 
         def until(test, seconds=8):
             for _ in range(int(seconds * 10)):
@@ -753,7 +753,7 @@ def run_audio(chromium, profile, url):
             return audio()
 
         # Playing by a command is not a user gesture: no context yet.
-        evaluate('window.skald.run("click #play")')
+        evaluate('window.gler.run("click #play")')
         sleep(0.5)
         if audio() is not None:
             return f'an audio context before any gesture: {audio()}'
@@ -768,7 +768,7 @@ def run_audio(chromium, profile, url):
         if got['audible'] <= 1000 or got['audible'] >= got['frames']:
             return f'the rendered track is silent or never quiet: {got}'
         # A pause fades out, then the context stops: no more callbacks.
-        evaluate('window.skald.run("click #play")')
+        evaluate('window.gler.run("click #play")')
         got = until(lambda a: a['state'] == 'suspended')
         if got['state'] != 'suspended':
             return f'the context did not stop after a pause: {got}'
@@ -777,7 +777,7 @@ def run_audio(chromium, profile, url):
         sleep(0.5)
         if audio()['callbacks'] != stopped:
             return 'callbacks went on in a suspended context'
-        evaluate('window.skald.run("click #play")')
+        evaluate('window.gler.run("click #play")')
         got = until(lambda a: a['state'] == 'running' and a['callbacks'] > stopped + 2)
         if got['state'] != 'running' or got['callbacks'] <= stopped + 2:
             return f'the context did not run again after a play: {got}'
@@ -800,10 +800,10 @@ def run_host(chromium, profile, url):
             return ready
         if evaluate('document.activeElement && document.activeElement.tagName') != 'TEXTAREA':
             return 'at load, the focused #entry does not have the IME textarea focused'
-        # The host's input takes focus; Skald lays out again (its canvas
+        # The host's input takes focus; Gler lays out again (its canvas
         # resized), which moves the textarea: it must not take the focus.
         evaluate('document.getElementById("host").focus()')
-        evaluate('document.getElementById("skald").style.setProperty("width", "560px", "important")')
+        evaluate('document.getElementById("gler").style.setProperty("width", "560px", "important")')
         time.sleep(0.5)
         if evaluate('document.activeElement && document.activeElement.id') != 'host':
             return f'a relayout took the focus from the host input (to {evaluate("document.activeElement && document.activeElement.tagName")})'
@@ -827,7 +827,7 @@ def run_host(chromium, profile, url):
         if page.value('#entry') != 'z':
             return f'typing after a press back on the field did not reach it: {page.line("#entry")}'
         # The browser's keys stay the browser's (not default-prevented),
-        # editing keys in the field are Skald's.
+        # editing keys in the field are Gler's.
         key = lambda k, code, alt='false': evaluate(f'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {{ key: "{k}", code: "{code}", altKey: {alt}, bubbles: true, cancelable: true }}))')
         for k, code, alt in (('F5', 'F5', 'false'), ('ArrowLeft', 'ArrowLeft', 'true'), ('ArrowRight', 'ArrowRight', 'true')):
             if key(k, code, alt) is not True:
@@ -836,21 +836,21 @@ def run_host(chromium, profile, url):
             return 'ArrowLeft in the field was left to the browser'
         # The open dropdown's combo box controls a list box; the option the
         # keyboard is on is its active descendant; Escape takes both away.
-        popup = '(() => { const c = document.querySelector("[data-skald-a11y] [role=combobox]"); if (!c) return {error: "no combobox"}; ' \
+        popup = '(() => { const c = document.querySelector("[data-gler-a11y] [role=combobox]"); if (!c) return {error: "no combobox"}; ' \
                 'const box = c.getAttribute("aria-controls") && document.getElementById(c.getAttribute("aria-controls")); ' \
                 'const act = c.getAttribute("aria-activedescendant"); const opt = act && document.getElementById(act); ' \
                 'return {box: box ? box.getAttribute("role") : null, act, opt: opt ? opt.getAttribute("role") : null, selected: opt ? opt.getAttribute("aria-selected") : null}; })()'
-        evaluate('window.skald.run("click #filter")')
+        evaluate('window.gler.run("click #filter")')
         time.sleep(0.2)
         first = evaluate(popup) or {}
         if first.get('box') != 'listbox' or first.get('opt') != 'option' or first.get('selected') != 'true':
             return f'the open dropdown in the mirror: {first}'
-        evaluate('window.skald.run("key down")')
+        evaluate('window.gler.run("key down")')
         time.sleep(0.2)
         second = evaluate(popup) or {}
         if second.get('act') == first.get('act') or second.get('selected') != 'true':
             return f'Down did not move the active option: {first} then {second}'
-        evaluate('window.skald.run("key escape")')
+        evaluate('window.gler.run("key escape")')
         time.sleep(0.2)
         closed = evaluate(popup) or {}
         if closed.get('box') is not None or closed.get('act') is not None:
@@ -864,13 +864,13 @@ def run_host(chromium, profile, url):
         # `quit` on an idle page ends the app without anything else waking
         # it; no command runs after; the page's paste and the canvas's
         # resizing reach no module.
-        evaluate('window.skald.run("quit")')
+        evaluate('window.gler.run("quit")')
         time.sleep(0.5)
-        after = evaluate('(() => { try { window.skald.run("tree"); return "ran"; } catch (e) { return String(e.message); } })()')
-        if after != 'skald: no app is running':
+        after = evaluate('(() => { try { window.gler.run("tree"); return "ran"; } catch (e) { return String(e.message); } })()')
+        if after != 'gler: no app is running':
             return f'after quit, a command got: {after}'
         evaluate('document.getElementById("host").blur(); document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true }))')
-        evaluate('document.getElementById("skald").style.setProperty("width", "500px", "important")')
+        evaluate('document.getElementById("gler").style.setProperty("width", "500px", "important")')
         time.sleep(0.3)
         errors = evaluate('window.__errors')
         if errors:
@@ -924,7 +924,7 @@ def run_dialog(chromium, profile, url):
         # the press, the release and the app's open_dialog in one turn, so
         # the textarea is beside #name as its part of the page goes inert):
         # keys, inserted text and a composition go to the dialog's field.
-        page.evaluate('window.skald.run("click #save-as")')
+        page.evaluate('window.gler.run("click #save-as")')
         settle()
         problem = opened('the dialog opened over the focused #name') or expect_focus('TEXTAREA Preset name', 'the dialog opened over the focused #name')
         page.type_keys('Ev')
@@ -986,7 +986,7 @@ def run_dialog(chromium, profile, url):
         press_on('#name')
         page.compose('あ')
         settle()
-        page.evaluate('window.skald.run("click #save-as")')
+        page.evaluate('window.gler.run("click #save-as")')
         settle()
         problem = opened('the dialog opened during a composition') or expect_focus('TEXTAREA Preset name', 'the dialog opened during a composition')
         page.type_keys('ok')
@@ -1011,7 +1011,7 @@ def run_dialog(chromium, profile, url):
         # items (Size opens a submenu); a real ArrowDown puts DOM focus on an
         # item; Escape closes it.
         press_on('#more')
-        menu = page.evaluate('(() => { const m = document.querySelector("[data-skald-a11y] [role=menu]"); if (!m) return null; '
+        menu = page.evaluate('(() => { const m = document.querySelector("[data-gler-a11y] [role=menu]"); if (!m) return null; '
                              'const items = [...m.querySelectorAll("[role=menuitem]")]; '
                              'return {items: items.length, submenus: items.filter(e => e.getAttribute("aria-haspopup") === "menu").length}; })()')
         if not menu or menu.get('items') != 4 or menu.get('submenus') != 1:
@@ -1065,7 +1065,7 @@ def run(chromium, profile, url, press, pinch=None):
                 time.sleep(0.1)
         if lines is None:
             return ['NO PROBE (the page never ran it)']
-        tree = evaluate('window.skald ? window.skald.run("tree").tree : ""') or ''
+        tree = evaluate('window.gler ? window.gler.run("tree").tree : ""') or ''
         at = re.search(re.escape(press or pinch) + r'\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree) if press or pinch else None
         if at and pinch:
             x, y, w, h = map(int, at.groups())
@@ -1078,7 +1078,7 @@ def run(chromium, profile, url, press, pinch=None):
             browser.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session)
             browser.send('Input.dispatchMouseEvent', {'type': 'mouseWheel', 'x': x, 'y': y, 'deltaX': 0, 'deltaY': -120, 'modifiers': 2}, session)
             time.sleep(0.3)
-            lines.append('POINTER ' + json.dumps(evaluate('window.skald.run("tree")')))
+            lines.append('POINTER ' + json.dumps(evaluate('window.gler.run("tree")')))
         elif at:
             x, y, w, h = map(int, at.groups())
             x, y = x + w / 2, y + h / 2
@@ -1087,7 +1087,7 @@ def run(chromium, profile, url, press, pinch=None):
             browser.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]}, session)
             browser.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session)
             time.sleep(0.3)
-            lines.append('POINTER ' + json.dumps(evaluate('window.skald.run("tree")')))
+            lines.append('POINTER ' + json.dumps(evaluate('window.gler.run("tree")')))
         return lines
     except TimeoutError:
         return ['TIMEOUT (the browser stopped answering)']
@@ -1155,7 +1155,7 @@ class Page:
         self.send('Input.imeSetComposition', {'text': text, 'selectionStart': len(text), 'selectionEnd': len(text)})
 
     def tree(self):
-        return self.evaluate('window.skald.run("tree").tree') or ''
+        return self.evaluate('window.gler.run("tree").tree') or ''
 
     def line(self, key):
         """Node `key`'s line in `tree`."""

@@ -1,6 +1,6 @@
-# Working on Skald
+# Working on Gler
 
-Skald is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
+Gler is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
 changing architecture; `docs/CSS.md` and `docs/DRIVING.md` are the contracts
 for stylesheets and for driving apps (control socket and commands files).
 
@@ -13,21 +13,21 @@ Builds run inside the Nix dev shell. With direnv it loads by itself when you
 nix develop            # odin (+ wgpu-native), ols, make, SDL3, Vulkan loader
 nix develop -c make check
 nix develop .#ci       # CI's shell: also Mesa's software Vulkan (Lavapipe,
-                       # SKALD_REQUIRE_GPU=1), and
+                       # GLER_REQUIRE_GPU=1), and
                        # Chromium for make web-smoke
 ```
 
 The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 `vendor:wgpu` bindings expect (linked statically), `LD_LIBRARY_PATH`, and
-`SKALD_RPATH`. The Makefile bakes `SKALD_RPATH` into built apps as their
+`GLER_RPATH`. The Makefile bakes `GLER_RPATH` into built apps as their
 runpath, so `./build/counter` also runs from a plain terminal (it finds the
 Vulkan loader and the Wayland and X11 libraries SDL loads in the Nix store). SDL3 is linked statically, built
 with only what a window needs (`sdlStatic` in `flake.nix`).
 
 On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
 the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
-so (on 6 cores). It keeps only what Skald uses: the Vulkan backend, taking
-SPIR-V as it is (`SKALD_WGPU_SPIRV=1`, exported by the shell: the Makefile
+so (on 6 cores). It keeps only what Gler uses: the Vulkan backend, taking
+SPIR-V as it is (`GLER_WGPU_SPIRV=1`, exported by the shell: the Makefile
 then leaves the shader's text out of apps) and compiling WGSL for the apps that
 ask it to (a GPU canvas's shaders; the compiler, 0.9 MB, is only linked into
 those: `nix/wgpu-hal-shader-compiler.rs`); it is link-time optimized for size,
@@ -41,7 +41,7 @@ of up to 2 MiB, where freeing them made every frame of a large tree allocate
 and free its upload's memory: a 1920x34 window holds 2-18 MiB less GPU
 memory, a usual one 6 MiB less); a device lost at a submit,
 a poll or a surface texture is reported instead of aborting (patched too;
-the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
+the shell exports `GLER_WGPU_REPORTS_LOSS=1`, which lets the test of that
 case run). A shell entered
 before the flake changed keeps the old `ODIN_ROOT` (and library) and
 variables: after pulling a flake change, enter it again or prefix commands
@@ -75,9 +75,9 @@ wgpu-native's too, but builds kb_text_shape and stb_truetype with every
 patch of theirs in `nix/`.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
-`SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
+`GLER_A11Y=1` puts headless apps and `run` on it too, `GLER_A11Y=0` keeps
 every app off (`docs/DRIVING.md`; on Windows it keeps an app off UI
-Automation). The test suite unsets `SKALD_A11Y` itself
+Automation). The test suite unsets `GLER_A11Y` itself
 (`tests/machine_test.odin`).
 
 ### Platforms
@@ -124,7 +124,7 @@ The flake only provides these; any machine with them works:
 - **SDL3** (`libSDL3`, development files, and at run time unless it is the static
   library) and the **Vulkan loader**
   (`libvulkan.so.1`, with a driver) on Linux. When they are not on the default
-  library path, set `SKALD_RPATH=/dir1:/dir2` so the Makefile bakes it into
+  library path, set `GLER_RPATH=/dir1:/dir2` so the Makefile bakes it into
   the apps' runpath, or use `LD_LIBRARY_PATH`.
 - For `make web` only: **clang** (with the `wasm32` target), **lld**
   (`wasm-ld`), **binaryen** (`wasm-opt`) and `python3` to serve `build/web/`.
@@ -136,23 +136,23 @@ stylesheet hot reload (`build/release/`).
 
 | Command | What it does |
 |---|---|
-|`make check`|Reject `core:slice` sorts in `skald/` (each element type instantiates its own ~40 KB sort; use `sort_by`/`sort_by_ctx` from `skald/sort.odin`), then type-check every package with `-vet -strict-style -vet-nil-deref -vet-uninitialized` (the core also with `-vet-atomic-access`) (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the opt-in format packages (`skald/formats/*`) natively and for `js_wasm32` and `windows_amd64`, the core also for `windows_amd64`, the core, the examples and `tests` also for `darwin_arm64` (`make check-darwin` alone: against a copy of Odin's root made of links, with an empty stand-in for wgpu-native's macOS library when the root has none, since a check links nothing), the core and every example also for `js_wasm32`, and `examples/counter` (the core also for `js_wasm32`) with `-define:SKALD_TOOLING=false` (no way to drive the app: `docs/DRIVING.md`, "Building without tooling") |
-| `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
+|`make check`|Reject `core:slice` sorts in `gler/` (each element type instantiates its own ~40 KB sort; use `sort_by`/`sort_by_ctx` from `gler/sort.odin`), then type-check every package with `-vet -strict-style -vet-nil-deref -vet-uninitialized` (the core also with `-vet-atomic-access`) (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the opt-in format packages (`gler/formats/*`) natively and for `js_wasm32` and `windows_amd64`, the core also for `windows_amd64`, the core, the examples and `tests` also for `darwin_arm64` (`make check-darwin` alone: against a copy of Odin's root made of links, with an empty stand-in for wgpu-native's macOS library when the root has none, since a check links nothing), the core and every example also for `js_wasm32`, and `examples/counter` (the core also for `js_wasm32`) with `-define:GLER_TOOLING=false` (no way to drive the app: `docs/DRIVING.md`, "Building without tooling") |
+| `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `GLER_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, and mutated font, image and SVG files (the SVG fixtures of `tests/data/svg`), 22 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; the font workers mutate Inter, or the fonts `FUZZ_FONTS` lists (`FUZZ_FONTS=a.otf:b.ttc:c.ttf`: CFF, CFF2, gvar and CBDT fonts reach parsers Inter does not); the `ci` shell sets it to Inter, a CFF font (Source Code Pro), CFF2 and gvar variable fonts (Source Sans 3 VF, OpenType and TrueType) and a CBDT emoji font (Noto Color Emoji), all from nixpkgs; a crash leaves its input in `build/fuzz/` (`FUZZ_DIR` to change it; it outlives the dev shell, whose `TMPDIR` goes with it), replay it with `make fuzz-repro FUZZ_REPRO=FILE`; `make fuzz-asan` runs them under AddressSanitizer |
 | `make counter`, `make todo`, `make widgets`, `make music`, `make cube` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music`, `build/cube` (`cube`: 3D the app draws with wgpu; run without options: they open their window; `music` also plays its synthesized tracks through miniaudio, and in a browser through Web Audio) |
 | `make release` | The five examples with `-o:speed` (`OPT=size`: 0.7 MB smaller, 5 to 10% more CPU time), no `-debug` and no stylesheet hot reload, linked with unused sections and unwinding tables (`tools/release.ld`) dropped, relocations packed (glibc 2.36 or newer to run; `RELR=0` for older) and symbols and debug info stripped, in `build/release/`|
-| `make shaders` | Compile `skald/shaders/ui.wgsl` to the SPIR-V that Linux apps carry (`skald/shaders/ui.spv`, `skald/ui_spirv.odin`) and to the text without comments that the others do (`ui.min.wgsl`), with `tools/shader` and SPIR-V's own tools from Nix |
+| `make shaders` | Compile `gler/shaders/ui.wgsl` to the SPIR-V that Linux apps carry (`gler/shaders/ui.spv`, `gler/ui_spirv.odin`) and to the text without comments that the others do (`ui.min.wgsl`), with `tools/shader` and SPIR-V's own tools from Nix |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 | `make bench` | A report, not a gate: builds the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`, 1,500 blocks) like `release` into `build/bench/`, runs their bench files without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (for `tools/bench.py` directly: `--runs N` takes each time's minimum over N runs and prints their spread, `--json OUT` writes the result, `--compare BASE` puts the change from another app, run alternately, or from a `--json` file beside every time and fails when a counter grew). Times vary from run to run, counters do not; fails when a command fails |
 | `make budget` | The gate: runs `tools/budget_test.py`, builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact; px per frame, partial and skipped frames are reported, not gated), each bench's peak memory and scale; a scenario or counter measured without a budget, or budgeted and no longer measured, fails too. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |
 | `make budget-update` | Writes what was measured, with headroom, into `tools/budgets.json` and prints what grew or shrank (for the commit message); on a machine without a section of its own it starts one from another machine's files and bench apps; review the diff before committing it |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets`, `?app=cube` or `?app=music`; other `app` values are refused; draws with WebGPU, else, or with `&gpu=off`, on the CPU) |
-| `make web-smoke` | Builds `web`, loads each example in headless Chromium (driven over the DevTools protocol, in real time) with SwiftShader's WebGPU, again on the CPU (`?gpu=off`) and once more on WebGPU with its device taken away until it gives WebGPU up (`window.skald.gpu(true)`: after each loss but the last it must draw again on a new device, after the last on the CPU; Dawn runs on SwiftShader's Vulkan, where devices do not get lost by themselves as through ANGLE), drives it with `window.skald.run`, a real mouse click and a finger's tap, and checks that it drew (with WebGPU in the GPU variants, never with `?gpu=off`: `window.skald.gpu().frames`), that it runs no frames while idle and, on the CPU, that the canvas is the `screenshot`; last, todo in a page with a native input beside the canvas: a relayout must not take that input's focus, a press back on Skald's field must give typing back to it, F5 and Alt+arrows must stay the browser's, the open dropdown must be a list box its combo box points at, and `quit` must end the app at once and leave the page without errors; last, widgets' name field and its Save dialog's field with real keys, inserted text and IME compositions: typing must reach the focused field as the dialog opens over the focused name field (during a composition too), when its field is pressed or tabbed to, and after it closes; then the page API: two apps in one page (counter and todo, each in its canvas) must keep their mirrors, ids and input apart and survive each other's `destroy`; `runSkald`'s controller started, destroyed and started again (WebGPU, CPU, WebGPU) must leave no listener, node, style sheet, animation frame or error behind and destroy the WebGPU device, the widgets field's copy and cut events must carry its selection, and the music example, after a real press, must run an audio context that renders its track (suspended by a pause, running again by a play; no sound hardware needed) (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
+| `make web-smoke` | Builds `web`, loads each example in headless Chromium (driven over the DevTools protocol, in real time) with SwiftShader's WebGPU, again on the CPU (`?gpu=off`) and once more on WebGPU with its device taken away until it gives WebGPU up (`window.gler.gpu(true)`: after each loss but the last it must draw again on a new device, after the last on the CPU; Dawn runs on SwiftShader's Vulkan, where devices do not get lost by themselves as through ANGLE), drives it with `window.gler.run`, a real mouse click and a finger's tap, and checks that it drew (with WebGPU in the GPU variants, never with `?gpu=off`: `window.gler.gpu().frames`), that it runs no frames while idle and, on the CPU, that the canvas is the `screenshot`; last, todo in a page with a native input beside the canvas: a relayout must not take that input's focus, a press back on Gler's field must give typing back to it, F5 and Alt+arrows must stay the browser's, the open dropdown must be a list box its combo box points at, and `quit` must end the app at once and leave the page without errors; last, widgets' name field and its Save dialog's field with real keys, inserted text and IME compositions: typing must reach the focused field as the dialog opens over the focused name field (during a composition too), when its field is pressed or tabbed to, and after it closes; then the page API: two apps in one page (counter and todo, each in its canvas) must keep their mirrors, ids and input apart and survive each other's `destroy`; `runGler`'s controller started, destroyed and started again (WebGPU, CPU, WebGPU) must leave no listener, node, style sheet, animation frame or error behind and destroy the WebGPU device, the widgets field's copy and cut events must carry its selection, and the music example, after a real press, must run an audio context that renders its track (suspended by a pause, running again by a play; no sound hardware needed) (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
 
-`make` builds an app again when Skald, the app's own directory or the flags
+`make` builds an app again when Gler, the app's own directory or the flags
 changed (`make -B` always); Android's and iOS's packages every time.
 
-Every Skald app can be driven from the command line, no extra tool:
+Every Gler app can be driven from the command line, no extra tool:
 
 ```sh
 make counter
@@ -177,11 +177,11 @@ the music example's scenarios.
 
 ## Layout
 
-- `skald/` public API and core stages; `platform.odin` the platform contract
+- `gler/` public API and core stages; `platform.odin` the platform contract
   (`docs/DESIGN.md`, "Platform contract"), implemented by `window.odin` +
   `gpu_native.odin` (desktop, SDL3) and `web.odin` (browser); `gpu.odin` +
-  `gpu_wgpu.odin` + `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser;
-  `skald/raster/` CPU rasterizer. Files, process and args go through `sys_*`
+  `gpu_wgpu.odin` + `shaders/ui.wgsl` (GPU renderer); `gler/css/` parser;
+  `gler/raster/` CPU rasterizer. Files, process and args go through `sys_*`
   procs (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core
   builds for `js_wasm32`.
 - The larger stages span files by role:
@@ -221,7 +221,7 @@ the music example's scenarios.
     `control_path.odin` (discovery, stale sockets) and `control_dial.odin`
     (`ctl`'s connection), on `socket_posix.odin` and `socket_windows.odin`
     (sockets, polling, the socket's file, directory, lock and peer checks).
-- `web/` the page, `skald.js` (loader, `window.skald` controller: `run`,
+- `web/` the page, `gler.js` (loader, `window.gler` controller: `run`,
   `destroy`; IME textarea, accessibility mirror DOM, copy/cut/paste events,
   Web Audio output) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
@@ -234,9 +234,9 @@ the music example's scenarios.
   `ci` shell).
 - `assets/fonts/` bundled fonts, `assets/hyphen/` hyphenation patterns
   (embedded with `#load`: US English in the core, German, French, Spanish
-  and Turkish by `skald/hyphen`, only into apps that add them),
+  and Turkish by `gler/hyphen`, only into apps that add them),
   `assets/words/` ICU's word lists of Thai, Lao, Khmer and Myanmar
-  (`skald/words`, the same).
+  (`gler/words`, the same).
 
 ## Conventions
 
@@ -247,8 +247,8 @@ the music example's scenarios.
 - What is public is a promise from v1 on (`docs/DESIGN.md`, "What may change").
   Make a procedure `@(private)`; one that only tests or a host need ends its
   comment with the line `// Internal: may change in any release.`.
-- Every tree or state change goes through the procedures in `skald/node.odin`,
-  `skald/input.odin`, `skald/focus.odin` or `skald/edit.odin` so dirty bits,
+- Every tree or state change goes through the procedures in `gler/node.odin`,
+  `gler/input.odin`, `gler/focus.odin` or `gler/edit.odin` so dirty bits,
   events and command replies stay correct.
 - Remove a subtree with `drop_subtree`, never `detach` + `remove_subtree`: it
   blurs focus inside the subtree first, while the tree is whole.
@@ -259,10 +259,10 @@ the music example's scenarios.
   style, and the other piecewise-kept state (ink) against computing it whole.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
-- Only the main thread touches the UI; other threads report with `sk.post`
-  (`skald/post.odin`).
+- Only the main thread touches the UI; other threads report with `gler.post`
+  (`gler/post.odin`).
 - New CSS properties: a longhand is a `Prop` value with its row in
-  `PROP_INFO` (`skald/prop.odin`): name, effect (what a change makes Skald
+  `PROP_INFO` (`gler/prop.odin`): name, effect (what a change makes Gler
   redo: `.Layout`, `.Ink` or `.Paint`), flags (`.Inherited`, `.Animated`,
   `.Reaching`) and parser (keywords, a length, a color... or `.Custom`, then
   a case in `parse_longhand`, `parse_style.odin`); a shorthand is a
@@ -277,12 +277,12 @@ the music example's scenarios.
   an `.Animated` one its `anim_get`/`anim_set` cases (transition.odin):
   `style_prop_table` checks both. List it in `docs/CSS.md` and test what it
   does in `tests/style_test.odin`.
-- New commands: implement in `execute` (`skald/commands.odin`), add them to
+- New commands: implement in `execute` (`gler/commands.odin`), add them to
   `COMMANDS_HELP`, `COMMAND_NAMES` and `docs/DRIVING.md`, add a test in
   `tests/commands_test.odin`.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.
-- Rendering changes go into both renderers (`skald/raster` and
+- Rendering changes go into both renderers (`gler/raster` and
   `shaders/ui.wgsl`; run `make shaders` after changing it: builds fail until then); `render_gpu_matches_cpu` in `tests/render_test.odin`
   keeps them pixel-equal, and new parity scenes go through its
   `gpu_matches_cpu` helper. Tests create UIs with `no_window = true`, and with
@@ -290,13 +290,13 @@ the music example's scenarios.
   could contain characters Inter lacks, so measured widths do not depend on
   the machine's fonts. A test that cannot run on this machine (no GPU adapter,
   hot reload compiled out) says so with `log.warn` instead of returning silently (a missing GPU also
-  fails when `SKALD_REQUIRE_GPU=1`); fixtures go to the temp directory, not
+  fails when `GLER_REQUIRE_GPU=1`); fixtures go to the temp directory, not
   the source tree.
 - To look at a real window on niri:
   `niri msg action screenshot-window --id ID --path ABS.png` (ids from
   `niri msg --json windows`; it also replaces the clipboard).
-- In a browser, drive a web build with `window.skald.run("click #inc")`
-  (same JSON replies as `ctl`); `window.skald.frames` counts the frames the
+- In a browser, drive a web build with `window.gler.run("click #inc")`
+  (same JSON replies as `ctl`); `window.gler.frames` counts the frames the
   page ran (it draws on demand: none while idle). Headless Chromium on NixOS needs
   `env -u LD_LIBRARY_PATH chromium --headless=new --enable-unsafe-webgpu
   --enable-unsafe-swiftshader --use-angle=swiftshader --enable-features=Vulkan

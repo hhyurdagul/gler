@@ -1,7 +1,7 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import jpeg "../skald/formats/jpeg"
+import jpeg "../gler/formats/jpeg"
 
 // A JPEG shows the way up its Exif orientation says, as in browsers: the
 // corners of a 32 × 16 image (red, green / blue, white) as ImageMagick's

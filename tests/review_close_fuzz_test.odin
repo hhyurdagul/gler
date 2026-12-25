@@ -1,17 +1,17 @@
 #+build !js
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:fmt"
 import "core:math/rand"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Random closings of random windows, from handlers of the app and of widgets:
 // what the closing rules promise is checked against a record kept beside the
 // windows. Worth running under AddressSanitizer too (the UIs are on libc's heap):
 //
-//	odin test tests -sanitize:address -debug -define:ODIN_TEST_NAMES=skald_tests.random_closings -define:CLOSE_FUZZ_ROUNDS=2000
+//	odin test tests -sanitize:address -debug -define:ODIN_TEST_NAMES=gler_tests.random_closings -define:CLOSE_FUZZ_ROUNDS=2000
 
 @(private = "file")
 ROUNDS :: #config(CLOSE_FUZZ_ROUNDS, 60)
@@ -30,7 +30,7 @@ Msg :: enum {
 @(private = "file")
 Rec :: struct {
 	id:       int,
-	ui:       ^sk.UI,
+	ui:       ^gler.UI,
 	opener:   ^Rec, // nil once that window is gone
 	attached: bool,
 	gone:     bool,
@@ -46,7 +46,7 @@ Rec :: struct {
 @(private = "file")
 Fuzz :: struct {
 	t:       ^testing.T,
-	main:    ^sk.UI,
+	main:    ^gler.UI,
 	recs:    [dynamic]^Rec,
 	left:    int, // things to do before the app is quiet
 	ended:   bool, // quit
@@ -71,8 +71,8 @@ fail :: proc(f: ^Fuzz, format: string, args: ..any) {
 }
 
 @(private = "file")
-rec_of :: proc(ui: ^sk.UI) -> ^Rec {
-	return (^Rec)(sk.window_data(ui))
+rec_of :: proc(ui: ^gler.UI) -> ^Rec {
+	return (^Rec)(gler.window_data(ui))
 }
 
 // Whether `r` closes along with `g`.
@@ -87,10 +87,10 @@ along :: proc(r, g: ^Rec) -> bool {
 }
 
 @(private = "file")
-open :: proc(f: ^Fuzz, from: ^sk.UI, attached: bool) {
+open :: proc(f: ^Fuzz, from: ^gler.UI, attached: bool) {
 	r := new(Rec)
 	r.id, r.opener, r.attached = len(f.recs), rec_of(from), attached
-	win, err := sk.open_window(from, {name = fmt.tprintf("n%d", r.id), attached = attached, data = r})
+	win, err := gler.open_window(from, {name = fmt.tprintf("n%d", r.id), attached = attached, data = r})
 	if err != "" {
 		free(r)
 		say(f, "open from %d: %s", rec_of(from).id, err)
@@ -103,19 +103,19 @@ open :: proc(f: ^Fuzz, from: ^sk.UI, attached: bool) {
 }
 
 @(private = "file")
-Widget :: struct {ui: ^sk.UI}
+Widget :: struct {ui: ^gler.UI}
 
 // Two widgets: one keeps its events, the other hands them on.
 @(private = "file")
-furnish :: proc(ui: ^sk.UI) {
+furnish :: proc(ui: ^gler.UI) {
 	st := Widget{ui}
-	sk.mount(ui, sk.col(children = {
-		sk.widget(sk.col(id = "keeps"), &st, proc(ui: ^sk.UI, node: sk.Node, s: ^Widget, ev: sk.Event) -> bool {
-			if _, ok := sk.action(ev, Msg); ok do act(fuzz, ui)
+	gler.mount(ui, gler.col(children = {
+		gler.widget(gler.col(id = "keeps"), &st, proc(ui: ^gler.UI, node: gler.Node, s: ^Widget, ev: gler.Event) -> bool {
+			if _, ok := gler.action(ev, Msg); ok do act(fuzz, ui)
 			return true
 		}),
-		sk.widget(sk.col(id = "hands"), &st, proc(ui: ^sk.UI, node: sk.Node, s: ^Widget, ev: sk.Event) -> bool {return false}, on_remove = proc(s: ^Widget) {
-			sk.post(s.ui, Msg.Tick) // (as its thread may, to the last)
+		gler.widget(gler.col(id = "hands"), &st, proc(ui: ^gler.UI, node: gler.Node, s: ^Widget, ev: gler.Event) -> bool {return false}, on_remove = proc(s: ^Widget) {
+			gler.post(s.ui, Msg.Tick) // (as its thread may, to the last)
 		}),
 	}))
 }
@@ -132,7 +132,7 @@ refuse :: proc(f: ^Fuzz, r: ^Rec) {
 		r.refusals += 1
 		r.agreed = false
 	}
-	sk.refuse_close(r.ui)
+	gler.refuse_close(r.ui)
 }
 
 @(private = "file")
@@ -142,10 +142,10 @@ want :: proc(f: ^Fuzz, r: ^Rec) {
 
 // One random thing an app does.
 @(private = "file")
-act :: proc(f: ^Fuzz, ui: ^sk.UI) {
+act :: proc(f: ^Fuzz, ui: ^gler.UI) {
 	if f.left <= 0 do return
 	f.left -= 1
-	list := sk.windows(ui)
+	list := gler.windows(ui)
 	win := rand.choice(list)
 	r := rec_of(win)
 	me := rec_of(ui)
@@ -153,39 +153,39 @@ act :: proc(f: ^Fuzz, ui: ^sk.UI) {
 	case 0 ..< 28:
 		want(f, r)
 		say(f, "[%d] ask_to_close %d", me.id, r.id)
-		sk.ask_to_close(win)
+		gler.ask_to_close(win)
 	case 28 ..< 36:
 		want(f, f.recs[0])
 		say(f, "[%d] ask_to_quit", me.id)
-		sk.ask_to_quit(win)
+		gler.ask_to_quit(win)
 	case 36 ..< 46:
 		if r.id == 0 do break
 		r.forced = true
 		say(f, "[%d] close_window %d", me.id, r.id)
-		if rand.int_max(2) == 0 do sk.close_window(win)
-		else do sk.destroy(win)
+		if rand.int_max(2) == 0 do gler.close_window(win)
+		else do gler.destroy(win)
 	case 46 ..< 64:
 		if len(list) < MOST do open(f, win, rand.int_max(3) > 0)
 	case 64 ..< 72:
 		refuse(f, r)
 	case 72 ..< 84:
-		sk.post(win, Msg.Tick)
+		gler.post(win, Msg.Tick)
 	case 84 ..< 98:
 		say(f, "[%d] widget events for %d", me.id, r.id)
-		sk.post(win, Msg.Tick)
-		sk.post(win, Msg.Widget, owner = sk.find(win, "keeps"))
-		sk.post(win, Msg.Tick, owner = sk.find(win, "hands"))
-		sk.post(win, Msg.Widget, owner = sk.find(win, "keeps"))
+		gler.post(win, Msg.Tick)
+		gler.post(win, Msg.Widget, owner = gler.find(win, "keeps"))
+		gler.post(win, Msg.Tick, owner = gler.find(win, "hands"))
+		gler.post(win, Msg.Widget, owner = gler.find(win, "keeps"))
 	case:
 		if rand.int_max(6) != 0 do break
 		say(f, "[%d] quit", me.id)
-		sk.quit(win)
+		gler.quit(win)
 		f.ended = true
 	}
 }
 
 @(private = "file")
-handle :: proc(f: ^Fuzz, ui: ^sk.UI, events: []sk.Event) {
+handle :: proc(f: ^Fuzz, ui: ^gler.UI, events: []gler.Event) {
 	r := rec_of(ui)
 	before := r.refusals
 	told := false
@@ -208,7 +208,7 @@ handle :: proc(f: ^Fuzz, ui: ^sk.UI, events: []sk.Event) {
 check_gone :: proc(f: ^Fuzz) {
 	open :: proc(f: ^Fuzz, r: ^Rec) -> bool {
 		if f.main.quit && !f.ended do return false // the app ends: all of them go
-		for w in sk.windows(f.main) do if rec_of(w) == r do return true
+		for w in gler.windows(f.main) do if rec_of(w) == r do return true
 		return false
 	}
 	forced :: proc(r: ^Rec) -> bool {
@@ -236,7 +236,7 @@ check_quiet :: proc(f: ^Fuzz) {
 		for r in f.recs do if r.refusals > 0 && (along(r, g) || g.id == 0) do kept = true
 		if !kept do fail(f, "window %d was asked to close, nobody refused, and it is open", g.id)
 	}
-	for w in sk.windows(f.main) do if w.closing != nil && !f.main.quit do fail(f, "window %d is still closing", rec_of(w).id)
+	for w in gler.windows(f.main) do if w.closing != nil && !f.main.quit do fail(f, "window %d is still closing", rec_of(w).id)
 	if len(f.main.posts.queue) > 0 && !f.main.quit do fail(f, "a post to a window that went is still there")
 	closings := 0
 	for g in f.recs do closings += g.wanted
@@ -255,20 +255,20 @@ round :: proc(t: ^testing.T, seed: u64) -> (ok: bool) {
 	defer fuzz = nil
 	main := new(Rec)
 	append(&f.recs, main)
-	f.main = sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, data = main})
+	f.main = gler.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, data = main})
 	main.ui = f.main
 	furnish(f.main)
-	for _ in 0 ..< 3 do open(&f, rand.choice(sk.windows(f.main)), rand.int_max(3) > 0)
+	for _ in 0 ..< 3 do open(&f, rand.choice(gler.windows(f.main)), rand.int_max(3) > 0)
 	bursts: for b in 0 ..< BURSTS {
 		f.left = 10
 		say(&f, "-- burst %d", b)
-		for w in sk.windows(f.main) do if rand.int_max(2) == 0 do sk.post(w, Msg.Tick)
-		for turns := 0; sk.wait(f.main); turns += 1 {
+		for w in gler.windows(f.main) do if rand.int_max(2) == 0 do gler.post(w, Msg.Tick)
+		for turns := 0; gler.wait(f.main); turns += 1 {
 			check_gone(&f)
 			if turns > 300 do fail(&f, "the windows never come to rest")
 			if f.failed do break bursts
 			say(&f, "batch")
-			for w in sk.windows(f.main) do handle(&f, w, sk.poll(w))
+			for w in gler.windows(f.main) do handle(&f, w, gler.poll(w))
 			if rand.int_max(400) == 0 do break bursts // the app ends in the middle of it
 			free_all(context.temp_allocator)
 		}
@@ -277,7 +277,7 @@ round :: proc(t: ^testing.T, seed: u64) -> (ok: bool) {
 		if f.failed || f.main.quit do break
 	}
 	if f.failed do fmt.eprintfln("(round %d)", seed)
-	sk.destroy(f.main)
+	gler.destroy(f.main)
 	for r in f.recs do free(r)
 	for l in f.log do delete(l)
 	delete(f.recs)

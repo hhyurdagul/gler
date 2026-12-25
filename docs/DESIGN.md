@@ -1,6 +1,6 @@
-# Skald design
+# Gler design
 
-Skald is a retained-mode GUI framework for Odin. One codebase draws every pixel
+Gler is a retained-mode GUI framework for Odin. One codebase draws every pixel
 itself, so an app draws the same pixels on every platform it runs on (see
 "Platforms" below for which those are). It is built to be driven by AI agents as easily as by people.
 
@@ -44,7 +44,7 @@ OS calls outside `sys_*`. What runs where, as of today:
 |---|---|---|---|---|---|---|
 | Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | yes (CI, `make release smoke test` on macOS 15, arm64) | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make | built, installed and driven on an emulator (CI, `make android-smoke`) | built, installed and driven in Apple's simulator (CI, `make ios-smoke`); never on a device |
 | Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal), or the CPU | SDL3 + wgpu-native (Vulkan), or the CPU | SDL3 + wgpu-native (Vulkan); one window, touch, on-screen keyboard | SDL3 + wgpu-native (Metal); one window, touch, on-screen keyboard |
-| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) | debug builds, through adb | debug builds in the simulator, `--control PATH` |
+| Control socket, `--headless`, `ctl` | yes | no (`window.gler.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) | debug builds, through adb | debug builds in the simulator, `--control PATH` |
 | Accessibility | AT-SPI2 | mirror DOM | NSAccessibility (`a11y_ns*.odin`), driven by a client in CI | UI Automation (`a11y_uia*.odin`), driven by a client in CI | none yet | none yet |
 | System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` | `/system/fonts`, `/product/fonts` | `/System/Library/Fonts` |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no | n/a | n/a |
@@ -58,7 +58,7 @@ depend on the platform; windows differ by GPU driver within the tolerances
 The core reaches the system only through one interface, which each
 platform implements as a set of files picked by build tags, every one
 defining the same procedures with the same signatures (no function
-tables): `skald/platform.odin` states it, `window.odin` (SDL3, every
+tables): `gler/platform.odin` states it, `window.odin` (SDL3, every
 non-web target) and `web.odin` (the browser) implement it. Adding a
 platform (a native macOS or Windows window) means a new file
 set with these procedures and the tags that select it; nothing in the core
@@ -83,7 +83,7 @@ state and the GPU's recovery counters; the platform's own state is
 
 | Procedure | Called by | Does |
 |---|---|---|
-| `WINDOW_LOOP_HOSTED` | `loop`, `wait` | false: `sk.wait` drives the app and blocks in `window_wait`; true: the host owns the loop (`loop` calls `window_host_loop(ui)` and returns, the host calls back: the web's `skald_frame` and input exports; `wait` panics) |
+| `WINDOW_LOOP_HOSTED` | `loop`, `wait` | false: `gler.wait` drives the app and blocks in `window_wait`; true: the host owns the loop (`loop` calls `window_host_loop(ui)` and returns, the host calls back: the web's `gler_frame` and input exports; `wait` panics) |
 | `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`window_sized`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
 | `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: at the start an error means the CPU backend, `window_use_cpu`; later it is retried) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
 | `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); the thread that wakes it is stopped first (the core stops the window's watcher before) |
@@ -95,11 +95,11 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
 | `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen (all of it where the screen's own buffer is new); false when it cannot now: the frame is shown whole later |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
-| `window_minimize(ui)`, `window_set_maximized(ui, on)`, `window_set_fullscreen(ui, on)`, `window_set_hidden(ui, on)`, `window_raise(ui)` | the procedures of `window_control.odin`, `focus_window`, title bar buttons | window management (in a browser only fullscreen, through `skald.js`, and hiding the canvas); the platform reports what came of it with `window_state_changed` |
+| `window_minimize(ui)`, `window_set_maximized(ui, on)`, `window_set_fullscreen(ui, on)`, `window_set_hidden(ui, on)`, `window_raise(ui)` | the procedures of `window_control.odin`, `focus_window`, title bar buttons | window management (in a browser only fullscreen, through `gler.js`, and hiding the canvas); the platform reports what came of it with `window_state_changed` |
 | `window_set_icon(ui, img)`, `window_normal(ui) -> (size, position, positioned)` | `set_window_icon`, `window_placement` | the icon; the size and place the window has when neither maximized nor fullscreen |
 | `window_set_title(ui, title)` | `set_window_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
-| `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
-| `window_drag_start(ui, out) -> string` | `start_drag` while a window is open | the system's drag with `out`'s data, begun by the press that still holds the button; `window_drag_poll(ui)` (each `update` while it goes on) says how it ended (`drag_out_ended`), `window_drag_watch(ui)` keeps what Wayland needs to begin one, `window_drag_close(ui)` ends it with the window. Web: the page calls `skald_drag_start` and `skald_drag_end` |
+| `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `gler_files_end` brings it |
+| `window_drag_start(ui, out) -> string` | `start_drag` while a window is open | the system's drag with `out`'s data, begun by the press that still holds the button; `window_drag_poll(ui)` (each `update` while it goes on) says how it ended (`drag_out_ended`), `window_drag_watch(ui)` keeps what Wayland needs to begin one, `window_drag_close(ui)` ends it with the window. Web: the page calls `gler_drag_start` and `gler_drag_end` |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
 | `window_clipboard_has_image() -> bool`, `window_clipboard_image(allocator) -> (png, err)`, `window_clipboard_set_image(png, img) -> err` | pasting, `clipboard_image`, `set_clipboard_image` while a window is open | the image on it, as PNG; on Windows, whose clipboard has bitmaps, made from one and into one (`decode_bmp`, `encode_bmp`) |
@@ -179,11 +179,11 @@ anything else, which finds a lost device, and nothing is submitted once
 `Gpu.lost` is set. A loss the driver reports first at a submit, a poll or
 a surface texture aborts the process in wgpu-native as released; the
 flake's build reports it instead (nothing submitted: index 0; the texture
-`Lost`), which Skald takes as a lost device (`SKALD_WGPU_REPORTS_LOSS`,
+`Lost`), which Gler takes as a lost device (`GLER_WGPU_REPORTS_LOSS`,
 and `lose_gpu_device(at_submit = true)` in tests). Tests destroy
 a session's device (`lose_gpu_device`) and check the next frame against the
 CPU (`tests/platform_test.odin`); `make web-smoke` takes the browser's
-device away until the window draws on the CPU (`window.skald.gpu(true)`),
+device away until the window draws on the CPU (`window.gler.gpu(true)`),
 checking that each loss but the last is followed by a frame on a new
 device, and the last by one on the CPU. (Headless Chromium runs Dawn on
 SwiftShader's Vulkan for it: through ANGLE its devices get lost by
@@ -322,7 +322,7 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 An animation in a real window (2026-12-16; the music example's release
 build playing on its library page, 931x1002 at scale 1, niri, Intel
 graphics): about 156 frames a second (the display's rate) take 9.6% of a
-core, utime and stime from `/proc/PID/stat` over 30 s. Skald's own stages
+core, utime and stime from `/proc/PID/stat` over 30 s. Gler's own stages
 are 5.8% of it: per frame paint 87 µs (the whole tree, 1200 commands, for
 the bars that move), damage 27 µs, encode 77 µs (8 instances), update
 24 µs; wgpu's submit and present 116 µs and the wait for the frame before
@@ -339,24 +339,24 @@ been run.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
-| `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
-| `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path, canvases and SVG images fill with, `region_mask` that coverage over a rect at once); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
-| `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), turned the way up their Exif orientation says, registered by importing it: `import _ "skald/formats/jpeg"` |
-| `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
-| `skald/formats/svg/` | `skald_svg` | Opt-in SVG images: an XML reader, a static subset of SVG drawn on the CPU with `skald/raster` at the size each image shows at; `import _ "skald/formats/svg"` |
-| `skald/formats/woff/` | `skald_woff` | Opt-in WOFF 1.0 fonts: zlib-inflated tables (`core:compress`), laid out in the file's order (the original font back) |
-| `skald/formats/woff2/` | `skald_woff2` | Opt-in WOFF2 fonts: a Brotli decoder (RFC 7932, with its static dictionary, `assets/brotli/`), the glyf/loca and hmtx transforms rebuilt |
-| `skald/formats/sfnt/` | `skald_sfnt` | What the WOFF decoders share: big-endian reads, checksums, writing an sfnt from its tables |
-| `skald/formats/prefix/` | `skald_prefix` | What VP8L and Brotli share: an LSB-first bit reader and canonical prefix codes |
-| `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
+| `gler/` | `gler` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
+| `gler/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
+| `gler/css/` | `gler_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
+| `gler/raster/` | `gler_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path, canvases and SVG images fill with, `region_mask` that coverage over a rect at once); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
+| `gler/formats/jpeg/` | `gler_jpeg` | Opt-in JPEG images (`core:image/jpeg`), turned the way up their Exif orientation says, registered by importing it: `import _ "gler/formats/jpeg"` |
+| `gler/formats/webp/` | `gler_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
+| `gler/formats/svg/` | `gler_svg` | Opt-in SVG images: an XML reader, a static subset of SVG drawn on the CPU with `gler/raster` at the size each image shows at; `import _ "gler/formats/svg"` |
+| `gler/formats/woff/` | `gler_woff` | Opt-in WOFF 1.0 fonts: zlib-inflated tables (`core:compress`), laid out in the file's order (the original font back) |
+| `gler/formats/woff2/` | `gler_woff2` | Opt-in WOFF2 fonts: a Brotli decoder (RFC 7932, with its static dictionary, `assets/brotli/`), the glyf/loca and hmtx transforms rebuilt |
+| `gler/formats/sfnt/` | `gler_sfnt` | What the WOFF decoders share: big-endian reads, checksums, writing an sfnt from its tables |
+| `gler/formats/prefix/` | `gler_prefix` | What VP8L and Brotli share: an LSB-first bit reader and canonical prefix codes |
+| `web/` | | `gler.js` (loader and `window.gler.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
-| `tests/` | `skald_tests` | Black-box tests against the public API |
+| `tests/` | `gler_tests` | Black-box tests against the public API |
 
 ## Core model
 
-- **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
+- **Node** (`gler.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
   What the UI itself keeps of a node across changes (focus, the pointer's
   press, selection and drags, the `:hover`/`:active` chains, the open
@@ -365,9 +365,9 @@ been run.
   node's index, reused, is never taken for it.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
-  `Option` (built by Skald inside an open dropdown), `Slider`,
+  `Option` (built by Gler inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  Skald), `List`, `Span` and `Link` (runs of a paragraph's text, below),
+  Gler), `List`, `Span` and `Link` (runs of a paragraph's text, below),
   `Popover`, `Menu` with its `Menu_Item`s, and `Separator`.
   CSS type selectors use the lowercase kind name, with `-`
   for `_` (`radio-group`, `tab-panel`).
@@ -404,7 +404,7 @@ been run.
   `clickable` takes `disabled` and `tooltip`. `ref: ^Node` is where
   `mount`, `add` and `insert_*` store the handle of the node they build
   from that Desc, so an app gets its handles while it describes the tree
-  (`sk.text("0", ref = &app.count)`), with no `find` by id afterwards.
+  (`gler.text("0", ref = &app.count)`), with no `find` by id afterwards.
 - **Tree changes** (`node.odin`): `mount`/`add` build a Desc last,
   `insert_at(parent, index, desc)` and `insert_before(sibling, desc)` in
   place; `remove`, `clear_children` (every child, as `remove` does each:
@@ -431,14 +431,14 @@ been run.
   `set_lang` (the language of a node and its subtree, a BCP 47 tag, as
   `Desc.lang`: `hyphens: auto` takes its patterns; the root's is the
   document's).
-  Nodes Skald builds and places (radios, tabs, a list's rows, popups, the
+  Nodes Gler builds and places (radios, tabs, a list's rows, popups, the
   title bar) are not the app's to move or insert beside, and a node whose
-  children Skald builds (a dropdown, a group, a list) takes none from the
+  children Gler builds (a dropdown, a group, a list) takes none from the
   app (`add`, `insert_*`): those assert. So do setters on a kind they do not
   apply to: `set_checked` takes a checkbox or toggle, `set_selected_index` and
   `set_options` a dropdown, radio group or tabs, `set_slider_value` and
   `set_slider_range` a slider, and `set_text` refuses the kinds whose text
-  Skald keeps from their options or value (those, their options, radios
+  Gler keeps from their options or value (those, their options, radios
   and tabs, a slider).
 - **Memory of results**: results an app keeps or frees itself (snapshots,
   screenshots, `render`, `explain`, `check_usability`) default to
@@ -456,8 +456,8 @@ been run.
   `@(private)`: a test of one observes it through those public procedures.
 - **File formats**: the core reads PNG images and sfnt fonts (TrueType,
   OpenType, their collections); every other format is an opt-in package
-  under `skald/formats/` that registers itself from an `@(init)` procedure
-  when the app imports it (`import _ "skald/formats/jpeg"`), so an app
+  under `gler/formats/` that registers itself from an `@(init)` procedure
+  when the app imports it (`import _ "gler/formats/jpeg"`), so an app
   that reads no JPEG carries no JPEG decoder (about 180 KB of a release
   binary, measured on `counter` at `-o:speed`). An image format is a `raster.Image_Format` (a name, a `sniff`
   of the file's signature, a decoder to `raster.Image_Samples`: 1 to 4
@@ -472,14 +472,14 @@ been run.
   name, a `sniff`, a decoder to the sfnt the file holds) given to
   `register_font_format`; `add_font` and `@font-face` pass every file
   through `decode_font_file`, which returns an sfnt as it is (no copy) and
-  a registered format's file decoded. Bytes of a format Skald knows whose
+  a registered format's file decoded. Bytes of a format Gler knows whose
   package is not imported (JPEG, WebP, SVG, WOFF, WOFF2, by signature) are
-  refused as data: "format not enabled: import skald/formats/jpeg";
+  refused as data: "format not enabled: import gler/formats/jpeg";
   `raster.decode_image_with` and `decode_font_file_with` read only the
   formats they are given (an app taking untrusted files can narrow them).
   The registries are fixed arrays written only by `@(init)` procedures, so
   decoding reads them without locks. The decoders written in Odin
-  (`skald/formats/webp`, `woff`, `woff2`) check every length and offset
+  (`gler/formats/webp`, `woff`, `woff2`) check every length and offset
   against their data (32-bit `int`s on the web included) and fail with a
   message, never a bounds-check panic: `make fuzz` mutates WebP, JPEG,
   WOFF and WOFF2 files. **WebP** decodes in Odin rather than through
@@ -491,7 +491,7 @@ been run.
   YUV-to-RGB constants), so a WebP shows the pixels a browser shows.
   Images are at most 2^28 pixels (VP8L's own limit; an animation's
   canvas too). Of an animated WebP the first frame shows, placed at its
-  offset on a transparent canvas of the animation's size (Skald images
+  offset on a transparent canvas of the animation's size (Gler images
   are still; playing frames would need a timeline per image). **WOFF**
   keeps each table zlib-compressed in the original font's order, so the
   decoded font is the original, byte for byte. **WOFF2** compresses all
@@ -516,7 +516,7 @@ been run.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
-  RGBA8, decoded by `skald/raster/image.odin`, which also area-averages
+  RGBA8, decoded by `gler/raster/image.odin`, which also area-averages
   color glyph bitmaps down to their size; images over 2048 px a side (unless the app asks for more: large images, below) are
   box-filtered down by a whole factor
   (the last row and column of cells take what is left of a side the factor
@@ -551,7 +551,7 @@ been run.
   its own at its natural size, drawn as a run of its own with that texture
   bound as the images. Those textures are uploaded once and kept while frames
   draw them, so no image is left out and a steady frame uploads nothing.
-  **SVG images** (`skald/formats/svg`, opt-in) are drawn on the CPU, so
+  **SVG images** (`gler/formats/svg`, opt-in) are drawn on the CPU, so
   both renderers draw their pixels like any image's and stay equal by
   construction. When loaded, an SVG is drawn at its natural size (the root's
   width and height, one of them from the viewBox's ratio, else the
@@ -596,7 +596,7 @@ been run.
   drawn), open layers (8), edges (4M), px filled and edge work when
   drawn; past a limit the rest is not drawn. Not read: text, raster
   images, clipPath, mask, filter, pattern, marker, `<style>` sheets,
-  scripts, animation and other files (`skald/formats/svg/svg.odin` lists
+  scripts, animation and other files (`gler/formats/svg/svg.odin` lists
   what is).
   `add_rgba_image(ui, name, w, h, pixels)` registers straight-alpha RGBA8
   pixels as they are (no PNG round trip; nil: transparent);
@@ -626,7 +626,7 @@ been run.
   `canvas(name)` is a node showing it (an `image` node: CSS sizes it,
   object-fit places it, it is sampled from its mip chain when smaller). The
   drawing procedures rasterize at once on the CPU into its pixels with
-  `skald/raster` (`canvas_clear`, `canvas_rect` with radius and border,
+  `gler/raster` (`canvas_clear`, `canvas_rect` with radius and border,
   `canvas_line`, `canvas_path` with SVG path data flattened as clip-path's,
   `canvas_image` of another image, mip chain and all, `canvas_text` of a line
   of text through the same shaping and glyph masks as a text node's), or the
@@ -640,7 +640,7 @@ been run.
   renderers draw the same image by construction.
 - **GPU canvases** (`gpu_canvas.odin`): images the app draws itself with
   `vendor:wgpu` (a 3D view, a map, a video, a shader): `add_gpu_canvas(ui,
-  name, draw, &state)`, shown by `canvas(name)` and CSS as any image. Skald
+  name, draw, &state)`, shown by `canvas(name)` and CSS as any image. Gler
   makes the texture, as large as the largest box it shows at
   (`gpu_canvas_shows`; or the size given), and calls `draw` with a
   `Gpu_Draw` (device, queue, a command encoder, the view) while it encodes a
@@ -876,7 +876,7 @@ been run.
   clock; on a paused one only `clock step` reaches them. The `clock`
   command's `update` fires them, so `run_step`/`control_process` see events
   and hand them to the app before the next command; the web frame loop and
-  `skald_run` dispatch them likewise.
+  `gler_run` dispatch them likewise.
 - **Posts** (`post.odin`): `post(ui, msg, data)` is the one procedure any
   thread may call. It appends an Action to a queue under a mutex (the queue
   is on the default allocator, as `ui.allocator` need not be thread-safe)
@@ -951,7 +951,7 @@ been run.
   `Config.min_size` is the smallest the user (or the `size` command) can
   make it, and the opening size grows to it; `fixed_size` stops the user
   resizing it (no resize edges, no maximize, no maximize button on
-  Skald's bar; the `size` command still does) and `maximized` opens it
+  Gler's bar; the `size` command still does) and `maximized` opens it
   maximized. `create` prints why a
   window cannot open (no display, no GPU) and exits; `try_create` returns
   that as an error string instead (also for `headless` with
@@ -977,16 +977,16 @@ been run.
   descriptor of the set it holds the watcher out of poll() and lets it go
   with the new set (`watcher_hold`, `watcher_release`), so no thread polls a
   closed descriptor, or another file that got its number.
-- **Title bar** (`titlebar.odin`): the window is borderless and Skald draws
+- **Title bar** (`titlebar.odin`): the window is borderless and Gler draws
   its own bar, as Tern does: `row #titlebar` with `#window-title` and the
   buttons `#window-minimize`, `#window-maximize`, `#window-close`, built as
   the root's first child when the window opens (headless and `run` have
   none). UA rules give it the app's background and text color; app CSS can
-  restyle it. Its buttons are handled by Skald (never Action events), take
+  restyle it. Its buttons are handled by Gler (never Action events), take
   no focus and are skipped by Tab. SDL's hit test makes the bar drag the
   window and the 6 px edges resize it, natively on every platform (not a
   `fixed_size` window, whose bar has no maximize button either).
-  `Config.titlebar` / `--titlebar`: `skald` (default), `system` (platform
+  `Config.titlebar` / `--titlebar`: `gler` (default), `system` (platform
   decorations), `none`. On Linux SDL is asked for Wayland first: by itself
   it picks Xwayland on compositors without `wp_fifo_v1` (niri), which only
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
@@ -1030,7 +1030,7 @@ been run.
   batch holding it is handled (`clear_events` lets them go, from `wait`,
   `take_batch` and node removal): on the desktop a file is its path
   (`read_file` reads it), in a browser its name and contents (up to
-  `MAX_DROP_BYTES`, read by `skald.js` before the drop reaches the
+  `MAX_DROP_BYTES`, read by `gler.js` before the drop reaches the
   module). Events carry the node
   (none for timers and posts); the app reads values with `get_text`. Removing a node
   drops the events about it the app was not handed yet (not `Key` or
@@ -1063,7 +1063,7 @@ been run.
   `Pointer_Move` to the release point).
 - **A finger held still** (`touch_hold.odin`, 500 ms): on text it is the left
   button pressed twice (a word, more of them as it moves on) and, lifted, opens
-  a menu of what to do with the selection (`#window-edit`, Skald's own like the
+  a menu of what to do with the selection (`#window-edit`, Gler's own like the
   title bar: its choices are the editing keys), elsewhere the right button.
 - **Zooming** (`zoom.odin`, `set_zoomable`): a pinch over a zoomable node, or the
   wheel with Primary held, is a Zoom event (`zoom` the factor since the last,
@@ -1278,7 +1278,7 @@ been run.
   16 ms, less near the edge.
 - **Touch and flicks** (`fling.odin`): one finger (SDL's `FINGER_*` of direct
   touch devices, the touch mouse events SDL adds are ignored; on the web the
-  primary touch pointer, `skald_touch`) is a tap (a press and release where
+  primary touch pointer, `gler_touch`) is a tap (a press and release where
   it went down; two close ones count as a double click) unless it moves 8
   px (`TOUCH_SLOP`): then it scrolls what is under where it went down by
   its steps (never eased), and when it lifts within 100 ms still faster than
@@ -1350,10 +1350,10 @@ been run.
   came or moved with its surroundings is summed up. When that left something
   out, every change is kept for the `diff` command.
 
-An app hands its state and a handler to `sk.loop`, which calls the handler
+An app hands its state and a handler to `gler.loop`, which calls the handler
 with each round's events and destroys the UI when the app ends. It runs on
 the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
-returns; skald.js calls back in on input and on the animation frames the UI
+returns; gler.js calls back in on input and on the animation frames the UI
 asks for). An optional `on_quit` runs once as the app ends (the window
 closed, which the app can refuse in its Close_Request event, `quit`, the
 command of that name, the end of the commands), before
@@ -1362,18 +1362,18 @@ a browser also when the page goes away (`pagehide`), where the page may
 come back from the back/forward cache and go on:
 
 ```odin
-sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+gler.loop(ui, App{label = gler.find(ui, "count")}, proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 	for ev in events {
-		msg := sk.action(ev, Msg) or_continue
+		msg := gler.action(ev, Msg) or_continue
 		switch msg { /* ... */ }
 	}
-}, proc(ui: ^sk.UI, app: ^App) {
+}, proc(ui: ^gler.UI, app: ^App) {
 	save_settings(ui, app) // on_quit
 })
 ```
 
 Desktop-only programs and tests can drive the loop themselves:
-`for sk.wait(ui) { for ev in sk.poll(ui) {...} }`.
+`for gler.wait(ui) { for ev in gler.poll(ui) {...} }`.
 
 ### Windows
 
@@ -1467,7 +1467,7 @@ property: `docs/CSS.md`.
   wheel turns, or a turn at another position, ends the run, so each turn
   scrolls what was under the pointer when it turned. All of it is flushed
   before any other event so a press sees the pointer where it is. In a
-  browser `skald.js` holds them back the same way until the next frame or
+  browser `gler.js` holds them back the same way until the next frame or
   other input.
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
@@ -1597,7 +1597,7 @@ property: `docs/CSS.md`.
   own rules, rules in no layer above all (at most 127 ranks; past them the
   rest share the last, reported). It runs when sheets change and when an
   `@media` condition flips (a layer named only inside it moves). The
-  built-in user-agent sheet (`skald:ua`) comes first, its rules (but the
+  built-in user-agent sheet (`gler:ua`) comes first, its rules (but the
   title bar's) in an anonymous layer, so any app rule beats them.
 - The parser flattens nested rules (`&` becomes an `:is()` of the parent's
   selectors) and conditional blocks into one rule list in CSS order; each
@@ -1815,7 +1815,7 @@ collapses to its end on that side. Words (word moves, double click) are
 of whole clusters starting with a letter, digit or `_`, so an emoji's
 joiner sequence or a flag stays whole; on a line with right-to-left text a
 word move goes the way the arrow points (`word_target`).
-`stb_truetype`'s rasterizer draws the glyphs (outlines Skald reads itself,
+`stb_truetype`'s rasterizer draws the glyphs (outlines Gler reads itself,
 below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
 allocates through Odin's heap. It computes the key of its shape-config cache
 by placing the whole config on every shaping call (a quarter of a
@@ -1843,11 +1843,11 @@ metrics, 'cmap'; `shaper_font_data`), else it shaped without 'cmap' or
 Collections whose directories all come first (Noto CJK's) are handed as
 they are. A font is handed so too without what it cannot be trusted with:
 layout tables that do not hold together, a second table of one tag, every
-variation table and the variation store of 'GDEF' (Skald moves advances
+variation table and the variation store of 'GDEF' (Gler moves advances
 itself, and the shaper checks neither their axes nor their indices), with
 the default instance's features in the place of 'GSUB' and 'GPOS' feature
 variations (`layout_at_default`), and with the one 'cmap' subtable
-Skald reads (for all of Unicode before the BMP's). A run over 1 KB, in
+Gler reads (for all of Unicode before the BMP's). A run over 1 KB, in
 either direction, is shaped in pieces, so that a keystroke in a long text
 shapes again only those it changes (`shape_piece`; the others come from the
 shape cache). They are cut after a space (`shape_split.odin`),
@@ -1891,7 +1891,7 @@ N0-N2) over each, the implicit levels (I1-I2) and L1's white space and
 isolate controls at the paragraph's level. It agrees with every case of
 the UCD's BidiTest.txt and BidiCharacterTest.txt (861,948;
 `tests/bidi_conformance_test.odin` runs the ones with explicit controls
-sampled in `tests/data`, all of them with `SKALD_UCD_DIR` set to a
+sampled in `tests/data`, all of them with `GLER_UCD_DIR` set to a
 directory holding the two files). `bidi_resolve` gives an app the levels
 of a line (and P2/P3's paragraph level). It shapes each piece of one face and level in its direction and
 reorders the pieces for display (L2). `Shaped.edges` stay logical advances (widths, wrapping and
@@ -2008,13 +2008,13 @@ every font. A file that is not an sfnt font, or whose
 pointers to them are held while shaping loads one. Font files are not trusted (`add_font`, `@font-face` and
 system fonts can all hand over a damaged one): `sfnt_parse` (`sfnt.odin`)
 checks a font before a face is built from it (signature, table directory,
-every table Skald uses inside the file and big enough for the fields read,
+every table Gler uses inside the file and big enough for the fields read,
 `unitsPerEm` 16 to 16384, a usable `cmap` subtable, `loca` monotonic and
 inside `glyf`), and a font that fails is a load error: `add_font` returns
 false, `@font-face` reports why as a style error, a system font is skipped
-and not tried again. Everything else is read by Skald with bounds checks
+and not tried again. Everything else is read by Gler with bounds checks
 (codepoint lookup `cmap_glyph`, advances `face_advance`, outlines, bitmaps);
-stb_truetype never sees font data, only the outlines Skald converts for its
+stb_truetype never sees font data, only the outlines Gler converts for its
 rasterizer. A glyph whose own data is damaged draws nothing. TrueType
 outlines (`glyf`) come from `font_gvar.odin`'s reader (tuple deltas with
 IUP, composites, advances from phantom points, applied to
@@ -2091,7 +2091,7 @@ offsets. Thai, Lao, Khmer and Myanmar are written without spaces between words:
 where theirs end takes a word list (`word_list.odin`, `add_word_list`), cut by
 ICU's algorithm, so lines break where browsers break them (compared on real
 articles: the same but inside a grapheme); word moves and double clicks stop
-there too. The lists are data the app opts into (`skald/words`, ICU's, 0.5 to
+there too. The lists are data the app opts into (`gler/words`, ICU's, 0.5 to
 2 MB), sorted and used in place: a prefix's words are a range of the list, which
 each further letter narrows. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
 and with `hyphens: auto` Liang's algorithm over the TeX patterns of the
@@ -2105,7 +2105,7 @@ English (one trie for the process, about 73 KB, built once on the first
 several threads, and only read after); other languages are data the app
 opts into: `add_hyphenation(ui, lang, patterns, exceptions, left, right)`
 builds a trie of hyph-utf8's `.pat.txt` form for the UI (matched by tag,
-then by primary subtag: "de-CH" takes "de"), and the `skald/hyphen`
+then by primary subtag: "de-CH" takes "de"), and the `gler/hyphen`
 package's `german`, `french`, `spanish` and `turkish` pass it bundled
 patterns (assets/hyphen), each linked only into apps that call it. Text
 in a language without patterns gets soft hyphens alone, as in browsers. A
@@ -2282,7 +2282,7 @@ to whole pixels (in their local space), border and outline widths to
 whole device pixels (at least 1), glyphs are rasterized at the scaled
 size. Outlines are border-only rects painted after the node's children.
 
-- **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
+- **CPU** (`gler/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
   Under a transform each primitive walks its transformed bounds and samples
   at the pixel center mapped back to local space (glyph masks that were not
@@ -2465,7 +2465,7 @@ size. Outlines are border-only rects painted after the node's children.
 - Startup: creating a Vulkan instance loads every installed
   driver, which wakes a sleeping discrete GPU on hybrid laptops (~2 s) and brings
   in the software driver's LLVM (25 MB
-  resident, 30 ms), so with `Low_Power` on Linux Skald sets
+  resident, 30 ms), so with `Low_Power` on Linux Gler sets
   `VK_LOADER_DRIVERS_SELECT` to the display GPU's driver (`boot_vga`: Intel
   or AMD) while the instance is created, unless the user chose the drivers
   through the loader's variables (`VK_LOADER_DRIVERS_SELECT`,
@@ -2487,13 +2487,13 @@ size. Outlines are border-only rects painted after the node's children.
   driver has them in no cache (an app's first start; a phone) music's first frame
   took 244 ms instead of 452 (Mesa on Intel, its cache off); with Mesa's cache, 35
   either way. Android's drivers keep nothing from one
-  start to the next, so Skald does (`pipelines_save`, `android.odin`). On Wayland
+  start to the next, so Gler does (`pipelines_save`, `android.odin`). On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the
   first frame is drawn before the window is mapped, so it never shows empty.
   On a compositor without server-side decorations SDL manages every window
-  through libdecor: a borderless window (Skald's title bar, or none) makes
+  through libdecor: a borderless window (Gler's title bar, or none) makes
   it run its built-in plugin, which draws and loads nothing; `titlebar =
   .System` gets its Cairo frame. Its GTK plugin is never used (100 ms more,
   and its wait for the first configure hung one launch in five on niri),
@@ -2508,11 +2508,11 @@ size. Outlines are border-only rects painted after the node's children.
   submitting it 17 (one kernel call, the driver's first execbuffer). Shown
   and idle it keeps about 40 MB resident (17 MB of it its own, the rest
   mapped libraries and drivers) and does not wake.
-- wgpu-native: on Linux the flake builds it from source with only what Skald
+- wgpu-native: on Linux the flake builds it from source with only what Gler
   uses (Vulkan, taking SPIR-V), link-time optimized at
   opt-level "z", aborting on a panic, and with wgpu's `Manual` memory hint
   patched in (the C API cannot pass one; it reaches a device requested with
-  a descriptor, as Skald's are, not one requested with none): the Vulkan
+  a descriptor, as Gler's are, not one requested with none): the Vulkan
   allocator takes GPU memory in blocks that start at 256 KiB and double with
   each block of a memory type, up to 64 MiB (half that, from 128 KiB, for
   memory the CPU can map, which is all of it on an integrated GPU), instead
@@ -2529,7 +2529,7 @@ size. Outlines are border-only rects painted after the node's children.
   55.5), frame times unchanged. The driver's own pools and the swapchain
   are most of a window's memory. As the driver reports it (Intel, Mesa;
   what `memory.gpu_kib` reads): a bare Vulkan device takes 24 MiB (the
-  driver's state pools), a wgpu device 30 MiB, with Skald's pipelines 36
+  driver's state pools), a wgpu device 30 MiB, with Gler's pipelines 36
   MiB, and the music player drawing 1676×1804 px frames 60 MiB (the frame
   texture 12 MiB of it; the swapchain not counted; measured with 8 MiB
   blocks).
@@ -2564,23 +2564,23 @@ size. Outlines are border-only rects painted after the node's children.
   0.3 MB nothing reads, as Odin has no exceptions and wgpu-native aborts on
   a panic), and packs the relative relocations (0.5 MB; glibc 2.36 or newer
   to run, `RELR=0` for older). A release app is about 6.6 MB (`music`
-  7.2 MB): wgpu-native with Rust's runtime about 1.2 MB of code, Skald's own
+  7.2 MB): wgpu-native with Rust's runtime about 1.2 MB of code, Gler's own
   about 2.2 MB, Odin's core library about 0.5 MB, the three embedded Inter
   weights about 0.9 MB, kb_text_shape about 0.55 MB (its Unicode tables
-  included). Of Skald's own the tooling is about 0.2 MB (0.5 MB with what
-  only it uses; `SKALD_TOOLING=false`), AT-SPI 92 KB, grid 76 KB,
+  included). Of Gler's own the tooling is about 0.2 MB (0.5 MB with what
+  only it uses; `GLER_TOOLING=false`), AT-SPI 92 KB, grid 76 KB,
   transitions and animations 68 KB, COLR, gvar and CFF2 fonts 64 KB,
   filters 38 KB, container queries 20 KB, vertical writing 17 KB: a flag
   for one of those would save under 1% each, so there are none. The two
-  heavier Inter weights are 0.6 MB (`SKALD_BOLD_FONTS=false`). Sorting in the core goes through one small stable merge sort
+  heavier Inter weights are 0.6 MB (`GLER_BOLD_FONTS=false`). Sorting in the core goes through one small stable merge sort
   (`sort.odin`) shared by every element type, not a sort compiled per type.
 - GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
   integrated; `High_Performance` = discrete), overridable with `--gpu
-  low|high|off`. Skald never wakes the discrete GPU unless asked. `Off`, and a
+  low|high|off`. Gler never wakes the discrete GPU unless asked. `Off`, and a
   machine whose GPU cannot start, draws on the CPU: the same pixels (parity is
   tested), only the damaged rects, no GPU memory. Each system has one GPU API
   (`GPU_BACKENDS`): Vulkan on Linux and Windows, Metal on macOS. Not Direct3D 12: wgpu compiles its shaders
-  with FXC, about 20 s for Skald's pipelines, and every GPU vendor's Windows
+  with FXC, about 20 s for Gler's pipelines, and every GPU vendor's Windows
   driver has Vulkan.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel. With a `Gpu_Session` it keeps its
@@ -2593,11 +2593,11 @@ draw list (`gpu.odin` is backend-independent).
 
 `-target:js_wasm32` builds the same app for a browser (`make
 web`: `build/web/`, serve it over HTTP). The page has a `<canvas
-id="skald">` sized by its CSS (`Config.canvas` names another: the app tells
-`skald.js` which when it opens its window, `skald_canvas`, and a page without
+id="gler">` sized by its CSS (`Config.canvas` names another: the app tells
+`gler.js` which when it opens its window, `gler_canvas`, and a page without
 it fails the load); the canvas
-backing store follows its CSS size times `devicePixelRatio`: `skald.js`
-re-syncs it (`skald_resized`) on a `ResizeObserver` on the canvas and a
+backing store follows its CSS size times `devicePixelRatio`: `gler.js`
+re-syncs it (`gler_resized`) on a `ResizeObserver` on the canvas and a
 `matchMedia` resolution listener, besides the window's `resize`. Platform code
 is `web.odin` (input, cursor, clipboard, frames, the WebGPU requests) and
 `sys_web.odin` ("Platform contract"); everything above them is shared,
@@ -2605,17 +2605,17 @@ including the WebGPU renderer (`gpu_wgpu.odin`, set up asynchronously:
 frames start once the device arrives) and the CPU backend (`present.odin`).
 
 - Loading: `index.html` starts fetching the module before its scripts load;
-  `skald.js` compiles it as it downloads (`instantiateStreaming`, when the
+  `gler.js` compiles it as it downloads (`instantiateStreaming`, when the
   server says `application/wasm`) while the browser looks for a WebGPU
   adapter, and runs the app (`main`: fonts, stylesheets, the app's tree)
-  without waiting for one: the adapter's answer (`skald_webgpu`) chooses
+  without waiting for one: the adapter's answer (`gler_webgpu`) chooses
   the backend when it comes. Frames before then are skipped, the UI still
   updating and answering commands.
 - Backends (`Window_Backend`): with WebGPU the window draws on the GPU as on
   the desktop. Without it (no `navigator.gpu`, no adapter, a device or
   pipelines refused before the canvas took a WebGPU context, or the page's
-  `?gpu=off`, `runSkald(wasm, {gpu: false})`) it draws on the CPU: the same
-  draw list and damage (`present_frame`), rasterized by `skald/raster` (as
+  `?gpu=off`, `runGler(wasm, {gpu: false})`) it draws on the CPU: the same
+  draw list and damage (`present_frame`), rasterized by `gler/raster` (as
   screenshots are, `raster_draw`) into a frame it keeps, and copied to the
   canvas's 2D context with `putImageData`, only the damaged rects of a
   partial frame. Those are also all it rasterizes: each damaged rect in
@@ -2626,15 +2626,15 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   and a frame of its running animation 0.2 ms.
 - Frames on demand: nothing runs while nothing changes. Every input
   handler, command, resize, media change and the GPU getting ready calls
-  `skald_wake`, which asks for one animation frame; the frame
-  (`skald_frame`) updates, draws and says when the next is due
+  `gler_wake`, which asks for one animation frame; the frame
+  (`gler_frame`) updates, draws and says when the next is due
   (`web_next_ms`: now while something is left to handle or show or a
   transition or animation runs, else after the next timer, tooltip or caret
-  blink, else never), and `skald.js` asks for that frame (a timeout first
-  when it is more than a frame away). `window.skald.frames` counts the
-  frames run; an idle page runs none. The media queries Skald reads
+  blink, else never), and `gler.js` asks for that frame (a timeout first
+  when it is more than a frame away). `window.gler.frames` counts the
+  frames run; an idle page runs none. The media queries Gler reads
   (`prefers-color-scheme` and the rest) are read when the window opens and
-  when one fires its `change` event (`skald_media_changed`), not per frame.
+  when one fires its `change` event (`gler_media_changed`), not per frame.
 
 - kb_text_shape is compiled from its single header to a wasm32 object by
   clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
@@ -2649,17 +2649,17 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   never runs it).
 - Input: pointer events (mouse, pen, touch) on the canvas, keys and pastes
   of the page that target the
-  canvas, the mirror DOM or the IME textarea, or `<body>` while Skald is
-  what the user last engaged (`skald_key_ours`; a page's own inputs keep
+  canvas, the mirror DOM or the IME textarea, or `<body>` while Gler is
+  what the user last engaged (`gler_key_ours`; a page's own inputs keep
   their keys: Backspace, Tab, paste, ...; Cmd works as Ctrl). A letter key
   is the letter the user's layout types (`KeyboardEvent.key`, as SDL's
   keycodes are on the desktop: Ctrl+Z is wherever the layout has Z), any
   other key goes by position (`KeyboardEvent.code`). Text comes through a transparent textarea
-  `skald.js` keeps at the focused field's caret (`skald_ime`, synced from
+  `gler.js` keeps at the focused field's caret (`gler_ime`, synced from
   `ime_area` after each frame and each input event, as the desktop places
-  SDL's IME area): its `input` events type text (`skald_text`), its
+  SDL's IME area): its `input` events type text (`gler_text`), its
   composition events show the composition as the preedit and commit it
-  (`skald_preedit`; `skald_compose_start` and `skald_commit`, through
+  (`gler_preedit`; `gler_compose_start` and `gler_commit`, through
   `begin_composition` and `commit_composition`, type a commit only into the
   field the composition began in, if it kept focus all along), so input
   methods, dead keys and emoji pickers work; a
@@ -2674,7 +2674,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   or digit while Alt is held (AltGr, which reports Ctrl+Alt on Windows; a
   Mac's Option) is text for the textarea, not a key for the app. On a Mac
   Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
-  line's ends. Pointer events come from `skald.js` (`skald_pointer_down`
+  line's ends. Pointer events come from `gler.js` (`gler_pointer_down`
   and the rest, with the DOM's button and modifiers; a Mac's Ctrl+click is
   the right button), which captures the pointer while the left button is
   pressed (moves and the release keep coming off the canvas); the canvas's
@@ -2682,43 +2682,43 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   browser's context menu, back and forward) are prevented. Files dragged
   onto the canvas hover what they are over; a drop reads each file
   (`arrayBuffer`, up to `MAX_DROP_BYTES`) and then hands them over
-  (`skald_drop_file`, `skald_drop_end`) as one Drop. Mouse and pen press and drag;
+  (`gler_drop_file`, `gler_drop_end`) as one Drop. Mouse and pen press and drag;
   the primary finger is a tap (a press and release where it went down)
   unless it moves 8 px, then it scrolls what is under where it went down
   (as a wheel turned the other way), coasting after a flick with an
   exponential slowdown until it stops or nothing scrolls (the core's
-  `touch_*`: skald.js only passes the finger's points to `skald_touch`); the canvas has
+  `touch_*`: gler.js only passes the finger's points to `gler_touch`); the canvas has
   `touch-action: none`. Points go through the canvas's
   box on screen (a CSS transform on the canvas scales them), and a window
   that loses focus (or the browser cancelling the pointer) with the button
   down releases it where the pointer was.
-- Several apps can run in one page at once (`runSkald(wasm, {canvas})` names
+- Several apps can run in one page at once (`runGler(wasm, {canvas})` names
   the canvas an app draws on, an element or an id, instead of the one it
-  names itself; `skald_canvas` hands the id in use back to the module, which
+  names itself; `gler_canvas` hands the id in use back to the module, which
   addresses its canvas by id). Everything an app adds to the page that has an
   id (mirror, the options in it, announcer) takes it from a number of its
   own, each has its own listeners, IME textarea and clipboard events, and
   `destroy()` of one leaves the others running. A key or paste that targets
   `<body>` goes to the app the user last engaged; at load, only the first
   app of a page counts as engaged, the others wait for a press or focus on
-  theirs. `window.skald` is the latest app still running; use the
-  controllers `runSkald` resolved to for the others (`make web-smoke`:
+  theirs. `window.gler` is the latest app still running; use the
+  controllers `runGler` resolved to for the others (`make web-smoke`:
   counter and todo side by side).
-- `runSkald` resolves to a controller (also `window.skald`): `{ run, destroy,
-  frames, gpu, audio }`. `destroy()` ends the app as `quit` does (`skald_shutdown`:
+- `runGler` resolves to a controller (also `window.gler`): `{ run, destroy,
+  frames, gpu, audio }`. `destroy()` ends the app as `quit` does (`gler_shutdown`:
   `on_quit`, then the UI is destroyed: its window's listeners, the IME
   and mirror notices, its WebGPU surface unconfigured and its device
   destroyed, not only released, so the browser's GPU memory is free) and
-  cleans what `skald.js` added: the pending frame and timer, every listener
+  cleans what `gler.js` added: the pending frame and timer, every listener
   on the window, document and canvas (all added with one `AbortSignal`), the
   `ResizeObserver`, the matchMedia listeners, the IME textarea and password
   input, the mirror container and its `<style>`, the audio graph, and the canvas's
   styles (touch-action, cursor, min-width and height); the canvas is
   replaced by a copy of itself (a canvas keeps for good the context, WebGPU
-  or 2D, it was first asked for), and `window.skald` is removed. The
+  or 2D, it was first asked for), and `window.gler` is removed. The
   module's instance, memory and import closures are then referenced by
   nothing the page holds (a WebGPU request still in flight is answered and
-  released by the old instance, then it is garbage). `runSkald` can then
+  released by the old instance, then it is garbage). `runGler` can then
   start an app in the same page, on the same canvas, with any
   backend; a start that fails (a page without the canvas, a module that
   does not load) cleans up the same way before it throws. Calling `destroy`
@@ -2729,10 +2729,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   checks that no animation frame is asked for, the device was destroyed and
   the context unconfigured, and no error or console warning came.
 - Sound (examples/music; any app can do the same): the module exports
-  `skald_audio_fill(frames)`, which returns that many interleaved stereo
-  f32 frames at 48 kHz in its memory, and asks `skald.js` for sound
-  with `skald_audio_play(rate)` (and `_suspend`, `_running`, `_close`).
-  `skald.js` keeps a `ScriptProcessorNode` (4096 frames per callback, about
+  `gler_audio_fill(frames)`, which returns that many interleaved stereo
+  f32 frames at 48 kHz in its memory, and asks `gler.js` for sound
+  with `gler_audio_play(rate)` (and `_suspend`, `_running`, `_close`).
+  `gler.js` keeps a `ScriptProcessorNode` (4096 frames per callback, about
   85 ms: the module renders on the page's thread, synchronously, from the
   state the app sets, as miniaudio's callback does on the desktop;
   an AudioWorklet would need its own instance of the synthesizer) on an
@@ -2745,7 +2745,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   that cannot give 48 kHz) leaves the app silent, its UI clock
   running. The renderer (`examples/music/render.odin`) is shared with
   the desktop; nothing of this is in a module that does not call
-  `skald_audio_play`, and `window.skald.audio()` reports the context's
+  `gler_audio_play`, and `window.gler.audio()` reports the context's
   state and what its callbacks rendered (the smoke test checks a running
   context and a non-silent track after a real press, a stop after a pause
   and a restart after a play, without sound hardware).
@@ -2754,43 +2754,43 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   that is released, not used (`web_window_gen`). A WebGPU adapter or device
   that is refused (or never comes back usable: `requestAdapter` resolves
   null on a blocklisted GPU, which the wgpu.js shim passes on as a success,
-  so `skald.js` asks first) makes the window draw on the CPU; the console
+  so `gler.js` asks first) makes the window draw on the CPU; the console
   says why. A device the browser takes away (`GPUDevice.lost`) is replaced
   by a new adapter and device, the frame drawn again whole; after
   `WEB_GPU_LOSSES_MAX` (3) lost devices, or a replacement refused, the
   window draws on the CPU, on a fresh copy of the canvas (one that had a
-  WebGPU context has no 2D one). `window.skald.gpu(lose)` reports the
+  WebGPU context has no 2D one). `window.gler.gpu(lose)` reports the
   backend and the losses and can take the device away, for tests.
 - Clipboard: the page's `paste`, `copy` and `cut` events, so the browser's
   Edit menu, its permission model and non-HTTPS origins work: the keys
   (Ctrl/Cmd+V, +C, +X) are left to the browser (`web_key_down` does not
   take them, nor prevent them), which fires the event on the focused
   element (the IME textarea holds the focused field's selection). A paste
-  hands the event's text over (`skald_paste`); a copy or cut runs the app's
-  own (`skald_copy`: Primary+C or +X, whatever is selected, a field or
+  hands the event's text over (`gler_paste`); a copy or cut runs the app's
+  own (`gler_copy`: Primary+C or +X, whatever is selected, a field or
   static text, as on the desktop) and puts the text it copied into the
-  event's `clipboardData` (only for events that target Skald: the canvas,
+  event's `clipboardData` (only for events that target Gler: the canvas,
   the mirror or, with focus nowhere, `<body>`; a page's own inputs keep
   theirs), or leaves the event to the browser when it copied nothing (a
   password field). The `clipboard` command and an app's own `set_clipboard`
   outside an event still write through `navigator.clipboard`, which needs
   a secure context and the page's permission, and fails silently without.
   Reading is the page's paste events' only: `clipboard` returns the text
-  Skald last copied or the paste event's, not what other apps copied since.
-  A paste of a PNG without text comes through `skald_paste_image`.
+  Gler last copied or the paste event's, not what other apps copied since.
+  A paste of a PNG without text comes through `gler_paste_image`.
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
-  `skald.js` keeps over the canvas (the element with a `data-skald-a11y`
+  `gler.js` keeps over the canvas (the element with a `data-gler-a11y`
   attribute; its id, like the options' in it, the announcer's and the style sheet's selectors,
   is made from a number per app, so apps in one page do not clash). After each frame, input
-  event and `skald.run` command that recomputed the UI, the tree is diffed
+  event and `gler.run` command that recomputed the UI, the tree is diffed
   against the one last published and the changes go to the page as one
-  binary batch (`skald_a11y`: removals, then whole records of the new and
+  binary batch (`gler_a11y`: removals, then whole records of the new and
   changed nodes, with their children where those changed); nothing goes
   when nothing changed. The container is placed over the canvas (its box
-  read) only when Skald's size changes, the canvas's box does
+  read) only when Gler's size changes, the canvas's box does
   (`ResizeObserver`) or the page scrolls or resizes, not per batch. The
   mirror has one element per node, nested as the
-  tree is, each at its bounds (the container is scaled from Skald's px,
+  tree is, each at its bounds (the container is scaled from Gler's px,
   which are CSS px, to the canvas's CSS box), with its ARIA role (the window
   an `application`, labels `role=none` text, sliders an `<input
   type=range>`, whose value assistive technology can set), `aria-label`,
@@ -2804,7 +2804,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   element (labels, headings, statuses: a browser announces a live region's
   changes). `announce` puts its message, as a new element, in one of two
   live regions (`role=status`, `role=alert`) the page keeps beside the
-  mirror (`data-skald-announcer`, outside it so that an inert subtree
+  mirror (`data-gler-announcer`, outside it so that an inert subtree
   cannot silence it), which clear after ten seconds; it travels in the
   same batch (record 3). An open dropdown's popup is a
   `listbox` of `option`s: its combo box has `aria-controls` on it and
@@ -2814,8 +2814,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   `visibility: hidden`, which would take it out of the page's
   accessibility tree. Focusable nodes get `tabindex=-1` (a slider's
   `<input>` always, so it never joins the page's Tab order, and `disabled`
-  while its node is): when Skald's focus moves, DOM focus follows to the
-  element, whose keys still reach Skald's key listener. While a modal
+  while its node is): when Gler's focus moves, DOM focus follows to the
+  element, whose keys still reach Gler's key listener. While a modal
   dialog is open, every element outside it (its ancestors aside) is
   `inert`, so assistive technology can neither read nor focus what the
   dialog covers. A focused text field is the IME textarea's instead (a
@@ -2832,10 +2832,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   the textarea other than typing (a replacement, a soft keyboard's deletion,
   a value set by assistive technology) runs `a11y_set_text` with the
   textarea's text and caret. Focus moved while the mirror is being written
-  is Skald's own and is not sent back.
+  is Gler's own and is not sent back.
 - No file system, no control socket, no title bar (the browser frames the
   page). File commands fail with a reason; `screenshot` replies with the PNG
-  as a data URL. Agents drive the page with `window.skald.run(command)`, the
+  as a data URL. Agents drive the page with `window.gler.run(command)`, the
   same commands and JSON replies as the socket (`docs/DRIVING.md`).
 - The window's `Config`: the page sizes the canvas, so `size` is only what
   the UI lays out to before the canvas has a box, `min_size` becomes the
@@ -2843,7 +2843,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   than squeezing the UI), and `fixed_size` and `maximized` are ignored: a
   page has no window to resize or maximize. `try_create` never fails for
   the window (a page without WebGPU draws on the CPU).
-- Ending: the app's `on_quit` (`sk.loop`) runs when the app quits (the
+- Ending: the app's `on_quit` (`gler.loop`) runs when the app quits (the
   frame that finds `quit` set, before `destroy`) and on the window's
   `pagehide` (the tab closing, a navigation away: the last moment a page
   reliably runs code), registered through odin.js by name since
@@ -2948,10 +2948,10 @@ every other client read an app. SDL made the window, so the backend adds the
 three methods AppKit starts from (`accessibilityChildren`,
 `accessibilityHitTest:`, `accessibilityFocusedUIElement`) to the class of
 its content view, and the last to the window's class, once a window is
-open (`SKALD_A11Y=0` keeps it off). Nothing else happens until AppKit
+open (`GLER_A11Y=0` keeps it off). Nothing else happens until AppKit
 calls one of them, which it does when assistive technology looks at the
 window: until then no tree is built and nothing is posted. An element is
-an object of a class registered at run time (`SkaldAccessibilityElement`, a
+an object of a class registered at run time (`GlerAccessibilityElement`, a
 subclass of NSAccessibilityElement) that holds a node's handle and computes
 each answer from the published tree. It answers by attribute name
 (`a11y_ns_element.odin`; names, roles, actions and notifications in
@@ -3002,7 +3002,7 @@ format, non-blocking I/O; no libdbus), answering requests in
 `a11y_atspi_iface.odin`, sending events from `a11y_atspi_events.odin`, with
 the interfaces' names, roles, states and introspection data in
 `a11y_atspi_defs.odin`. It connects once a window is open, or
-with `SKALD_A11Y=1` (`0` keeps it off): the session bus's `org.a11y.Bus`
+with `GLER_A11Y=1` (`0` keeps it off): the session bus's `org.a11y.Bus`
 gives the accessibility bus (`AT_SPI_BUS_ADDRESS` overrides it, and
 `Config.a11y_bus`, which also connects without a window, that), where the
 app embeds its root under the registry's desktop as GTK and Qt do. Each
@@ -3098,7 +3098,7 @@ window) and call COM objects. Until that message comes the backend only waits:
 no tree, no thread, and `UIAutomationCore.dll` not loaded (its procedures are
 looked up by name, so an app starts where one is missing; without the first
 ones there is no accessibility, without `UiaRaiseNotificationEvent`, before
-Windows 10 1709, no `announce`). `SKALD_A11Y=0` keeps it off. The window is
+Windows 10 1709, no `announce`). `GLER_A11Y=0` keeps it off. The window is
 the fragment root (its host's element gives it the title bar and the Window
 pattern); each Accessible a client reaches gets one element, kept until its
 node leaves the tree, whose automation id is the node's id and whose runtime
@@ -3155,7 +3155,7 @@ an app with every widget and reads and drives it from outside through
 One text command per line in, one JSON line out, two ways in. The control
 socket: every app with a window, and every `--headless` app, listens by
 default (like Tern), so an agent can drive an app it did not start:
-`<runtime dir>/skald/APP-PID.sock` (a `0700` directory of the user, checked before use), readable and writable by the user only.
+`<runtime dir>/gler/APP-PID.sock` (a `0700` directory of the user, checked before use), readable and writable by the user only.
 The same binary is the client (`APP ctl COMMAND`) and finds the running
 instance itself. Commands find nodes by selector, key, or what they show and
 are (`target.odin`: `:text()`, `:contains()`, `:role()`, over the accessible
@@ -3163,10 +3163,10 @@ name and role, kept out of the CSS parser), a reply lists the events its
 command made (`log_event`, called where a batch is handed over and only
 while a reply waits), and an app adds commands of its own as Action events
 (`app_command.odin`). Off with `--no-control`, `Config.no_control` or
-`-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
+`-define:GLER_CONTROL=false` (`--headless` refuses `--no-control`: nothing
 could drive it). A `wait` that does not hold yet (`Waiting`, expect.odin) is
 checked again each turn of the loop and holds back only its own client's
-commands; its deadline is one of `next_tick_ms`. `-define:SKALD_TOOLING=false` removes all of it (socket, `ctl`,
+commands; its deadline is one of `next_tick_ms`. `-define:GLER_TOOLING=false` removes all of it (socket, `ctl`,
 `run`, commands, recording, the web bridge) from the binary, for apps that must
 not be drivable (`docs/DRIVING.md`, "Building without tooling"). And `run`: a batch from a file or a pipe (`APP run [FILE]`,
 `Config.commands`), replies on stdout, exit status for CI. No MCP server, no
@@ -3252,7 +3252,7 @@ scrolled (`rescroll`). The walks over the tree recurse (up to about 3.5 KB of
 stack a level, painting nested stacking contexts), so it nests 200 boxes deep
 at most: what an app nests deeper goes beside its parent (`nest_in`), as
 browsers do parsing HTML, and `check` reports it. Unicode line breaking
-with word lists an app adds (`skald/words`: Thai, Lao, Khmer, Myanmar;
+with word lists an app adds (`gler/words`: Thai, Lao, Khmer, Myanmar;
 without one they break only at spaces; hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling
 (`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`

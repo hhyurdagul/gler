@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:os"
@@ -6,11 +6,11 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Font files that are empty, cut off or damaged are refused when they are
-// added (`add_font`, `@font-face`) and never crash the app: Skald checks a
+// added (`add_font`, `@font-face`) and never crash the app: Gler checks a
 // font's tables before it uses them, reads glyph data with bounds checks, and
 // the faces that did load keep drawing text. The fonts are Inter and the
 // tiny ones fallback_test.odin builds, with bytes changed.
@@ -96,7 +96,7 @@ damaged_fonts :: proc(font: []byte, outlines: string) -> []Damaged {
 		damage_record(&out, font, tag, "length")
 		damage_record(&out, font, tag, "length", 0)
 	}
-	// Smaller than the fields Skald reads.
+	// Smaller than the fields Gler reads.
 	damage_record(&out, font, "head", "length", 20)
 	damage_record(&out, font, "hhea", "length", 20)
 	damage_record(&out, font, "maxp", "length", 4)
@@ -145,26 +145,26 @@ damaged_fonts :: proc(font: []byte, outlines: string) -> []Damaged {
 
 // A 400×100 UI.
 @(private = "file")
-text_ui :: proc() -> ^sk.UI {
-	return sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+text_ui :: proc() -> ^gler.UI {
+	return gler.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 }
 
 // Styles #a and #b black on white in `family` then Inter (`family`'s fonts
 // are added before this), and renders them with `render_ink_b`.
 @(private = "file")
-ink_of_b :: proc(ui: ^sk.UI, family: string) -> int {
+ink_of_b :: proc(ui: ^gler.UI, family: string) -> int {
 	css := fmt.tprintf("#root {{ background: #ffffff }} #a, #b {{ font-family: %s, Inter; font-size: 24px; color: #000000 }}", family)
-	sk.add_stylesheet(ui, "t.css", css)
+	gler.add_stylesheet(ui, "t.css", css)
 	return render_ink_b(ui)
 }
 
 // Mounts "Wg" as #a and #b, renders, and counts the non-white pixels of #b.
 @(private = "file")
-render_ink_b :: proc(ui: ^sk.UI) -> int {
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Wg", id = "a"), sk.text("Wg", id = "b")}))
-	c := sk.render(ui)
+render_ink_b :: proc(ui: ^gler.UI) -> int {
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("Wg", id = "a"), gler.text("Wg", id = "b")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "b"))
+	r := gler.rect(ui, gler.find(ui, "b"))
 	ink := 0
 	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
 		if raster.pixel(&c, x, y).rgb != {255, 255, 255} do ink += 1
@@ -173,8 +173,8 @@ render_ink_b :: proc(ui: ^sk.UI) -> int {
 }
 
 @(private = "file")
-expect_refused :: proc(t: ^testing.T, ui: ^sk.UI, cases: []Damaged) {
-	for c in cases do testing.expectf(t, sk.add_font(ui, "Dmg", c.font) != "", "%s: the font loaded", c.name)
+expect_refused :: proc(t: ^testing.T, ui: ^gler.UI, cases: []Damaged) {
+	for c in cases do testing.expectf(t, gler.add_font(ui, "Dmg", c.font) != "", "%s: the font loaded", c.name)
 }
 
 // 'loca' damaged: an entry smaller than the one before, the last one past
@@ -222,7 +222,7 @@ damage_loca :: proc(out: ^[dynamic]Damaged, font: []byte) {
 @(test)
 font_load_refuses_damaged_truetype :: proc(t: ^testing.T) {
 	ui := text_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	all := make([dynamic]Damaged, context.temp_allocator)
 	append(&all, ..damaged_fonts(INTER, "glyf"))
 	damage_loca(&all, INTER)
@@ -234,7 +234,7 @@ font_load_refuses_damaged_truetype :: proc(t: ^testing.T) {
 @(test)
 font_load_refuses_damaged_color_and_cff2_fonts :: proc(t: ^testing.T) {
 	ui := text_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for font, k in ([2][]byte{synthetic_cff2_font(0xE001), synthetic_cbdt_font(0x1F600, {255, 0, 0, 255})}) {
 		outlines := "CFF2" if k == 0 else "CBDT"
 		cases := make([dynamic]Damaged, context.temp_allocator)
@@ -247,9 +247,9 @@ font_load_refuses_damaged_color_and_cff2_fonts :: proc(t: ^testing.T) {
 		// hmtx shorter than hhea.numberOfHMetrics (2) asks.
 		damage_record(&cases, font, "hmtx", "length", 4)
 		if k == 1 do damage_record(&cases, font, "CBLC", "length", 6)
-		for c in cases do testing.expectf(t, sk.add_font(ui, "Dmg", c.font) != "", "%s %s: the font loaded", outlines, c.name)
+		for c in cases do testing.expectf(t, gler.add_font(ui, "Dmg", c.font) != "", "%s %s: the font loaded", outlines, c.name)
 		// The undamaged font loads.
-		testing.expectf(t, sk.add_font(ui, "Ok", font) == "", "%s: the intact font did not load", outlines)
+		testing.expectf(t, gler.add_font(ui, "Ok", font) == "", "%s: the intact font did not load", outlines)
 	}
 	testing.expect(t, ink_of_b(ui, "Ok") > 0)
 }
@@ -259,13 +259,13 @@ font_load_refuses_damaged_color_and_cff2_fonts :: proc(t: ^testing.T) {
 @(test)
 font_load_truncated :: proc(t: ^testing.T) {
 	ui := text_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	for tag in ([?]string{"cmap", "head", "hhea", "hmtx", "maxp", "glyf", "loca"}) {
 		at, size := table_at(INTER, tag)
-		testing.expectf(t, sk.add_font(ui, "Cut", INTER[:at + size - 1]) != "", "cut inside '%s': the font loaded", tag)
+		testing.expectf(t, gler.add_font(ui, "Cut", INTER[:at + size - 1]) != "", "cut inside '%s': the font loaded", tag)
 	}
-	for n := 0; n < 300; n += 7 do testing.expectf(t, sk.add_font(ui, "Cut", INTER[:n]) != "", "%d bytes loaded", n)
-	for k in 1 ..< 64 do _ = sk.add_font(ui, "Cut", INTER[:len(INTER) * k / 64])
+	for n := 0; n < 300; n += 7 do testing.expectf(t, gler.add_font(ui, "Cut", INTER[:n]) != "", "%d bytes loaded", n)
+	for k in 1 ..< 64 do _ = gler.add_font(ui, "Cut", INTER[:len(INTER) * k / 64])
 	testing.expect(t, ink_of_b(ui, "Cut") > 0)
 }
 
@@ -291,14 +291,14 @@ font_load_damaged_glyph_data :: proc(t: ^testing.T) {
 			for _ in 0 ..< 3000 do f[glyf + next(&state) % glyf_size] = byte(next(&state))
 		}
 		ui := text_ui()
-		defer sk.destroy(ui)
-		testing.expectf(t, sk.add_font(ui, "Dmg", f) == "", "seed %d: the font did not load", seed)
+		defer gler.destroy(ui)
+		testing.expectf(t, gler.add_font(ui, "Dmg", f) == "", "seed %d: the font did not load", seed)
 		ink := ink_of_b(ui, "Dmg")
 		// Components naming components until the data ends draw nothing.
 		if seed % 3 == 1 do testing.expectf(t, ink == 0, "seed %d: %d pixels of ink from unreadable glyphs", seed, ink)
 		// The other faces still draw.
 		other := text_ui()
-		defer sk.destroy(other)
+		defer gler.destroy(other)
 		plain := ink_of_b(other, "Inter")
 		testing.expectf(t, plain > 0, "seed %d: Inter drew nothing", seed)
 	}
@@ -313,8 +313,8 @@ font_load_damaged_cff2_charstrings :: proc(t: ^testing.T) {
 		f := copy_of(font)
 		for i in 0 ..< size do if (i * 7 + seed * 13) % 5 == 0 do f[at + i] = byte(i * 31 + seed * 17)
 		ui := text_ui()
-		defer sk.destroy(ui)
-		_ = sk.add_font(ui, "Dmg", f)
+		defer gler.destroy(ui)
+		_ = gler.add_font(ui, "Dmg", f)
 		testing.expectf(t, ink_of_b(ui, "Inter") > 0, "seed %d", seed)
 	}
 }
@@ -420,14 +420,14 @@ charstring :: proc(code: string) -> []byte {
 // 50 × 70 px, its bottom on the baseline 80 px down.
 @(private = "file")
 cff1_square_ink :: proc(font: []byte) -> (x0, y0, x1, y1, dark: int) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	if sk.add_font(ui, "Ops", font) != "" do return
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Ops; font-size: 100px; line-height: 100px; color: #000000 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	if gler.add_font(ui, "Ops", font) != "" do return
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Ops; font-size: 100px; line-height: 100px; color: #000000 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE001", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	x0, y0, x1, y1 = 1 << 30, 1 << 30, -1, -1
 	for y in 0 ..< c.h do for x in 0 ..< c.w {
 		if raster.pixel(&c, x, y).r >= 128 do continue
@@ -604,14 +604,14 @@ Cff1_Ink :: struct {
 
 @(private = "file")
 cff1_ink :: proc(font: []byte) -> (ink: Cff1_Ink) {
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	if sk.add_font(ui, "Seac", font) != "" do return
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Seac; font-size: 100px; line-height: 100px; color: #000000 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	if gler.add_font(ui, "Seac", font) != "" do return
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Seac; font-size: 100px; line-height: 100px; color: #000000 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE001", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	ink.square, ink.accent = {1 << 30, 1 << 30, -1, -1}, {1 << 30, 1 << 30, -1, -1}
 	for y in 0 ..< c.h do for x in 0 ..< c.w {
 		if raster.pixel(&c, x, y).r >= 128 do continue
@@ -628,20 +628,20 @@ font_load_damaged_cff1 :: proc(t: ^testing.T) {
 	table, charstrings_end := cff1_table()
 	font := synthetic_font_with(0x4F54544F, 0xE001, "CFF ", table)
 	ui := text_ui()
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	at, size := table_at(font, "CFF ")
 	// Cut before the end of the CharStrings, the CFF is refused (cut later,
 	// glyphs lose their local subroutines and draw nothing).
 	for n in 0 ..< charstrings_end {
 		f := copy_of(font)
 		wr32(f, record_of(f, "CFF ") + 12, n)
-		testing.expectf(t, sk.add_font(ui, "Dmg", f) != "", "'CFF ' cut to %d bytes loaded", n)
+		testing.expectf(t, gler.add_font(ui, "Dmg", f) != "", "'CFF ' cut to %d bytes loaded", n)
 	}
 	// Bytes changed: loads or not, never a crash.
 	for seed in 0 ..< 64 {
 		f := copy_of(font)
 		for i in 0 ..< size do if (i * 7 + seed * 13) % 9 == 0 do f[at + i] = byte(i * 31 + seed * 17)
-		_ = sk.add_font(ui, "Dmg", f)
+		_ = gler.add_font(ui, "Dmg", f)
 	}
 	testing.expect(t, ink_of_b(ui, "Dmg") > 0)
 }
@@ -710,12 +710,12 @@ font_collection_face_by_family :: proc(t: ^testing.T) {
 	check_fallback_square(t, "Other", ttc, "A\uE001")
 
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-collection-%d.ttc", tmp, os.get_pid())
+	path := fmt.tprintf("%s/gler-collection-%d.ttc", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, ttc), nil)
 	defer os.remove(path)
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: Beta; src: url(%s) }}
 @font-face {{ font-family: Beta; src: url(%s); font-weight: 700 }}
 #root {{ background: #ffffff }}
@@ -723,13 +723,13 @@ text {{ position: absolute; left: 20px; font-family: Beta; font-size: 100px; lin
 #regular {{ top: 0 }}
 #bold {{ top: 100px; font-weight: 700 }}
 `, path, path))
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE060", id = "regular"), sk.text("\u263A", id = "bold")}))
-	c := sk.render(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "style errors: %v", gler.style_errors(ui))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE060", id = "regular"), gler.text("\u263A", id = "bold")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// Each square (fallback_test.odin's glyph, 50 × 70 px at 100px) solid black.
 	for id in ([2]string{"regular", "bold"}) {
-		r := sk.rect(ui, sk.find(ui, id))
+		r := gler.rect(ui, gler.find(ui, id))
 		dark := 0
 		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if raster.pixel(&c, x, y).r < 128 do dark += 1
 		testing.expectf(t, dark == 50 * 70, "%s: %d dark pixels, want the 50 × 70 square", id, dark)
@@ -740,15 +740,15 @@ text {{ position: absolute; left: 20px; font-family: Beta; font-size: 100px; lin
 // the page keeps drawing with the fonts it has.
 @(test)
 font_face_rule_reports_damaged_file :: proc(t: ^testing.T) {
-	path := tmp_path("skald-damaged-font-%d.ttf", os.get_pid())
+	path := tmp_path("gler-damaged-font-%d.ttf", os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, INTER[:300]), nil)
 	defer os.remove(path)
-	empty := tmp_path("skald-empty-font-%d.ttf", os.get_pid())
+	empty := tmp_path("gler-empty-font-%d.ttf", os.get_pid())
 	testing.expect_value(t, os.write_entire_file(empty, ""), nil)
 	defer os.remove(empty)
 
-	ui := sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	css := fmt.tprintf(
 		`
 @font-face {{ font-family: Cut; src: url(%s) }}
@@ -759,8 +759,8 @@ font_face_rule_reports_damaged_file :: proc(t: ^testing.T) {
 		path,
 		empty,
 	)
-	sk.add_stylesheet(ui, "t.css", css)
-	errs := sk.style_errors(ui)
+	gler.add_stylesheet(ui, "t.css", css)
+	errs := gler.style_errors(ui)
 	testing.expect_value(t, len(errs), 2)
 	for e in errs {
 		testing.expectf(t, strings.contains(e.message, "no src loads"), "%s", e.message)

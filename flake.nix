@@ -1,5 +1,5 @@
 {
-  description = "Skald: a retained-mode GUI framework for Odin";
+  description = "Gler: a retained-mode GUI framework for Odin";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -26,7 +26,7 @@
       };
 
       # Linux builds nixpkgs' wgpu-native (the same release) from source as a
-      # static library with only what Skald uses: the Vulkan backend, taking
+      # static library with only what Gler uses: the Vulkan backend, taking
       # SPIR-V (a machine without Vulkan draws on the CPU). One link-time optimized
       # codegen unit at opt-level "z", aborting on a panic without unwind
       # tables (a panic cannot unwind into Odin anyway): a release app is about
@@ -35,7 +35,7 @@
         assert pkgs.lib.assertMsg (pkgs.wgpu-native.version == wgpuVersion)
           "nixpkgs' wgpu-native is ${pkgs.wgpu-native.version}; vendor:wgpu needs ${wgpuVersion}";
         pkgs.wgpu-native.overrideAttrs (old: {
-          pname = "wgpu-native-skald";
+          pname = "wgpu-native-gler";
           outputs = [ "out" ];
           # wgpu-native creates every device with wgpu's default memory hint,
           # Performance, whose Vulkan allocator takes memory in blocks
@@ -65,9 +65,9 @@
           # do configuring the surface and releasing the texture or the
           # device afterwards: those
           # report instead (nothing submitted: index 0; a poll: false; the
-          # texture: Lost) or do what is left to do, and Skald starts the GPU again as it does for
-          # every other loss (SKALD_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
-          # Skald gives its shader as SPIR-V, compiled ahead (`make shaders`):
+          # texture: Lost) or do what is left to do, and Gler starts the GPU again as it does for
+          # every other loss (GLER_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
+          # Gler gives its shader as SPIR-V, compiled ahead (`make shaders`):
           # parsing and compiling the WGSL took wgpu 10-25 ms of every
           # start. The device takes it as it is with a feature the C API has
           # no name for (PASSTHROUGH_SHADERS). An app that compiles WGSL of
@@ -77,7 +77,7 @@
           # (nix/wgpu-hal-shader-compiler.rs), and wgpu-core's own compute
           # shaders (indirect draws, timestamps) are cut, so the linker
           # leaves it out of every other app: 0.9 MB. The shell exports
-          # SKALD_WGPU_SPIRV=1 for it (gpu_shader, gpu_wgpu.odin).
+          # GLER_WGPU_SPIRV=1 for it (gpu_shader, gpu_wgpu.odin).
           # What the driver made of the pipelines can be taken out and given
           # back at the next start (nix/wgpu-hal-pipelines.rs; Android's
           # drivers forget it: pipelines_save, android.odin).
@@ -128,7 +128,7 @@
           '';
           cargoBuildNoDefaultFeatures = true;
           # Rust's standard library built along, for size and without what
-          # prints backtraces (Skald's apps carry no symbols for it).
+          # prints backtraces (Gler's apps carry no symbols for it).
           cargoBuildFlags = [ "-Zbuild-std=std,panic_abort" "-Zbuild-std-features=optimize_for_size" ];
           auditable = false;
           cargoBuildFeatures = [ "vulkan" "wgsl" ];
@@ -146,7 +146,7 @@
         });
     in
     {
-      # `make shaders`: skald/shaders/ui.wgsl as SPIR-V, shrunk and checked.
+      # `make shaders`: gler/shaders/ui.wgsl as SPIR-V, shrunk and checked.
       packages = forAllSystems (pkgs:
         let
           compiler = pkgs.rustPlatform.buildRustPackage {
@@ -157,9 +157,9 @@
           };
         in
         {
-          shaders = pkgs.runCommand "skald-shaders" { nativeBuildInputs = [ compiler pkgs.spirv-tools ]; } ''
+          shaders = pkgs.runCommand "gler-shaders" { nativeBuildInputs = [ compiler pkgs.spirv-tools ]; } ''
             mkdir $out
-            ui-spirv ${./skald/shaders/ui.wgsl} ui.spv $out/ui.min.wgsl $out/ui_spirv.odin
+            ui-spirv ${./gler/shaders/ui.wgsl} ui.spv $out/ui.min.wgsl $out/ui_spirv.odin
             spirv-opt --strip-debug --ssa-rewrite --eliminate-dead-code-aggressive --simplify-instructions \
               --redundancy-elimination --merge-blocks --cfg-cleanup --eliminate-dead-const --unify-const --compact-ids \
               ui.spv -o $out/ui.spv
@@ -270,10 +270,10 @@
             traySupport = false;
             vulkanSupport = false; # wgpu makes its surfaces itself
           }).overrideAttrs (old: {
-            pname = "sdl3-skald";
+            pname = "sdl3-gler";
             outputs = [ "out" ];
             # Its table for swapping SDL at run time refers to every function:
-            # without it the linker leaves out what Skald does not call.
+            # without it the linker leaves out what Gler does not call.
             postPatch = old.postPatch + ''
               substituteInPlace src/dynapi/SDL_dynapi.h --replace-fail "#define SDL_DYNAMIC_API 1" "#define SDL_DYNAMIC_API 0"
             '';
@@ -321,13 +321,13 @@
               binaryen
               brotli # `make budget` measures the web build as browsers download it
             ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.vulkan-loader;
-            # SKALD_RPATH is baked into binaries by the Makefile, so apps built
+            # GLER_RPATH is baked into binaries by the Makefile, so apps built
             # here also run from a plain terminal.
             shellHook = ''
               export ODIN_ROOT=${odinRoot}/
-              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1 SKALD_WGPU_SPIRV=1"}
-              export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
-              export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export GLER_WGPU_REPORTS_LOSS=1 GLER_WGPU_SPIRV=1"}
+              export GLER_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
+              export LD_LIBRARY_PATH=$GLER_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
           };
         in
@@ -338,7 +338,7 @@
           # android-smoke` on a machine without a phone.
           android-ci = android.overrideAttrs (old: {
             shellHook = old.shellHook + ''
-              export SKALD_AVD_SDK=${(androidSdk {
+              export GLER_AVD_SDK=${(androidSdk {
                 includeEmulator = true;
                 includeSystemImages = true;
                 systemImageTypes = [ "default" ]; # (without Google's apps, which keep a small machine busy)
@@ -363,7 +363,7 @@
                 postFetch = "unzip -q $out/SDL3-3.4.20.aar -d $TMPDIR/aar && rm -r $out && mv $TMPDIR/aar $out";
               };
               sdlLibrary = abi: pkgs.stdenvNoCC.mkDerivation {
-                name = "sdl3-skald-android-${abi}";
+                name = "sdl3-gler-android-${abi}";
                 src = assert pkgs.sdl3.version == "3.4.20"; pkgs.sdl3.src;
                 nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.python3 ];
                 cmakeFlags = [
@@ -387,7 +387,7 @@
               llvm = "${ndk}/toolchains/llvm/prebuilt/linux-x86_64";
               # The library Linux has, for a phone's processor.
               wgpu = arch: (wgpuFromSource pkgs).overrideAttrs (old: {
-                pname = "wgpu-native-skald-android-${arch}";
+                pname = "wgpu-native-gler-android-${arch}";
                 buildPhase = ''
                   runHook preBuild
                   export BINDGEN_EXTRA_CLANG_ARGS="--target=${arch}-linux-android29 --sysroot=${llvm}/sysroot -resource-dir=$(echo ${llvm}/lib/clang/*)"
@@ -403,8 +403,8 @@
               packages = [ pkgs.jdk17_headless pkgs.zip ];
               shellHook = default.shellHook + ''
                 export ANDROID_HOME=${sdk.androidsdk}/libexec/android-sdk
-                export SKALD_ANDROID_SDL=${sdl}
-                export SKALD_ANDROID_WGPU=${pkgs.linkFarm "wgpu-android" [
+                export GLER_ANDROID_SDL=${sdl}
+                export GLER_ANDROID_WGPU=${pkgs.linkFarm "wgpu-android" [
                   { name = "wgpu-android-aarch64-release"; path = wgpu "aarch64"; }
                   { name = "wgpu-android-x86_64-release"; path = wgpu "x86_64"; }
                 ]}
@@ -414,9 +414,9 @@
         } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # CI on a machine without a GPU (`nix develop .#ci`): Mesa's software
           # Vulkan driver (Lavapipe), so the GPU tests run and must pass
-          # (SKALD_REQUIRE_GPU=1), and Chromium for `make web-smoke`.
+          # (GLER_REQUIRE_GPU=1), and Chromium for `make web-smoke`.
           # FUZZ_FONTS lists the fonts `make fuzz` mutates besides the
-          # bundled Inter, one of each kind of outline or bitmap Skald reads:
+          # bundled Inter, one of each kind of outline or bitmap Gler reads:
           # CFF (Source Code Pro), CFF2 and gvar variable fonts (Source Sans
           # 3 VF, as OpenType and as TrueType) and CBDT color bitmaps (Noto
           # Color Emoji, 10 MB), all OFL and from nixpkgs, so no font
@@ -426,7 +426,7 @@
             packages = [ pkgs.chromium pkgs.elfutils ]; # (eu-stack: tests/fuzz/stuck_test.odin)
             shellHook = default.shellHook + ''
               export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
-              export SKALD_REQUIRE_GPU=1
+              export GLER_REQUIRE_GPU=1
               export FUZZ_FONTS=${./assets/fonts/Inter-Regular.ttf}:${pkgs.source-code-pro}/share/fonts/opentype/SourceCodePro-Regular.otf:${pkgs.source-sans}/share/fonts/opentype/SourceSans3VF-Italic.otf:${pkgs.source-sans}/share/fonts/truetype/SourceSans3VF-Italic.ttf:${pkgs.noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf
             '';
           };

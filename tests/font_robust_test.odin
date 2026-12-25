@@ -1,12 +1,12 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:sync"
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 // Font parsing details that damaged or unusual fonts reach, against tiny
 // fonts built here (fallback_test.odin's builders): which 'cmap' subtable is
@@ -20,18 +20,18 @@ BLACK3 :: [3]u8{0, 0, 0}
 // pen) is drawn solid in the text color.
 @(private = "file")
 square_drawn :: proc(t: ^testing.T, family: string, font: []byte, text: string, system_fonts := false) -> bool {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system_fonts})
-	defer sk.destroy(ui)
-	if font != nil do testing.expectf(t, sk.add_font(ui, family, font) == "", "add_font %s", family)
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system_fonts})
+	defer gler.destroy(ui)
+	if font != nil do testing.expectf(t, gler.add_font(ui, family, font) == "", "add_font %s", family)
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #000000; font-family: Inter, Sq }
 `)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text(text, id = "t"))
-	c := sk.render(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text(text, id = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	sx0, sx1 := int(r.x + r.w) - 22, int(r.x + r.w) - 2
 	base := int(r.y) + 39
 	for y in base - 25 ..< base - 3 do for x in sx0 + 3 ..< sx1 - 3 {
@@ -213,18 +213,18 @@ line_metrics_stay_inside_their_table :: proc(t: ^testing.T) {
 	post := []byte{0, 3, 0, 0}
 	after := []byte{0, 0, 0, 0, 0xFF, 0x38, 0, 200, 0, 0, 0, 0} // underlinePosition -200, thickness 200, were it 'post'
 	font := synthetic_glyf_font_with(0xE100, {"post", "zzzz"}, {post, after})
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Sq", font) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Sq", font) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 150px; color: #000000; font-family: Sq; text-decoration: underline; text-decoration-thickness: from-font }
 `)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("\uE100", id = "t"))
-	c := sk.render(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("\uE100", id = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	rows := 0
 	for y in int(r.y) ..< int(r.y + r.h) {
 		if raster.pixel(&c, int(r.x) + 30, y).r < 128 do rows += 1
@@ -246,16 +246,16 @@ color_strike_of_size_zero_is_unusable :: proc(t: ^testing.T) {
 		at := int(font[rec + 8]) << 24 | int(font[rec + 9]) << 16 | int(font[rec + 10]) << 8 | int(font[rec + 11])
 		font[at + 8 + 45] = 0
 	}
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", font) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Emo", font) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
 `)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("\U0001F600", id = "t"))
-	c := sk.render(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("\U0001F600", id = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	red := 0
 	for p in c.pixels do if p.r == 255 && p.g == 0 && p.b == 0 do red += 1
@@ -309,18 +309,18 @@ count_color :: proc(c: ^raster.Canvas, x0, y0, x1, y1: int, want: [4]u8) -> (hit
 // The keycap draws the font's bitmap, whole, where the digit alone has none.
 @(test)
 keycap_sequence_uses_color_font_ligature :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", keycap_font(RED4)) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Emo", keycap_font(RED4)) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
 `)
-	root := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root, sk.text("1\uFE0F\u20E3", id = "t"))
-	c := sk.render(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root, gler.text("1\uFE0F\u20E3", id = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	testing.expect_value(t, r.w, 40)
 	base := int(r.y) + 39
 	hit, total := count_color(&c, 24, base - 28, 56, base + 4, RED4)
@@ -424,7 +424,7 @@ with_cmap_length :: proc(font: []byte, size: int) -> []byte {
 system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	if !only_known_system_fonts("system_fonts_are_found_and_damaged_ones_skipped") do return
 	sync.mutex_guard(&env_lock)
-	root := tmp_path("skald-sysfont-%d", os.get_pid())
+	root := tmp_path("gler-sysfont-%d", os.get_pid())
 	defer os.remove_all(root)
 	good :: proc(cp: rune) -> []byte {return synthetic_glyf_font(cp)}
 	scenario :: proc(t: ^testing.T, name, root: string, vars: []Env_Var, drawn, absent: []rune) {
@@ -493,7 +493,7 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 	if !only_known_system_fonts("system_fonts_keep_their_rank_order") do return
 	sync.mutex_guard(&env_lock)
-	root := tmp_path("skald-sysrank-%d", os.get_pid())
+	root := tmp_path("gler-sysrank-%d", os.get_pid())
 	defer os.remove_all(root)
 	// The square font mapping `groups` (cmap12's), its full name 'name' 4 and
 	// glyph 1's advance.
@@ -516,17 +516,17 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 	saved := env_set(vars)
 	defer env_restore(saved)
 
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", "text { position: absolute; font-family: Inter; font-size: 100px; line-height: 100px }")
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("\U000F0120", id = "sans"),
-		sk.text("\U000F0130", id = "serif"),
-		sk.text("\U000F0131", id = "bold"),
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", "text { position: absolute; font-family: Inter; font-size: 100px; line-height: 100px }")
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.text("\U000F0120", id = "sans"),
+		gler.text("\U000F0130", id = "serif"),
+		gler.text("\U000F0131", id = "bold"),
 	}))
-	sk.update(ui)
+	gler.update(ui)
 	for c in ([?]struct {id: string, w: f32}{{"sans", 90}, {"serif", 70}, {"bold", 30}}) {
-		w := sk.rect(ui, sk.find(ui, c.id)).w
+		w := gler.rect(ui, gler.find(ui, c.id)).w
 		testing.expectf(t, abs(w - c.w) < 0.5, "%s: %v px wide, want %v", c.id, w, c.w)
 	}
 }
@@ -539,7 +539,7 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	if !only_known_system_fonts("color_font_in_the_family_list_beats_system_fonts") do return
 	sync.mutex_guard(&env_lock)
-	root := tmp_path("skald-sysemoji-%d", os.get_pid())
+	root := tmp_path("gler-sysemoji-%d", os.get_pid())
 	defer os.remove_all(root)
 	dir, vars := system_fonts_in(root)
 	put_file(fmt.tprintf("%s/green.ttf", dir), synthetic_cbdt_font(0x1F600, GREEN4))
@@ -547,26 +547,26 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	saved := env_set(vars)
 	defer env_restore(saved)
 
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", synthetic_cbdt_font(0x1F600, RED4)) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Emo", synthetic_cbdt_font(0x1F600, RED4)) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 .t { position: absolute; left: 20px; font-size: 40px; line-height: 50px; color: #0000ff }
 #own { top: 20px; font-family: Emo }
 #key { top: 100px; font-family: Inter }
 `)
-	root_node := sk.mount(ui, sk.col(id = "root"))
-	sk.add(ui, root_node, sk.text("\U0001F600", id = "own", class = "t"))
-	sk.add(ui, root_node, sk.text("1\uFE0F\u20E3", id = "key", class = "t"))
-	c := sk.render(ui)
+	root_node := gler.mount(ui, gler.col(id = "root"))
+	gler.add(ui, root_node, gler.text("\U0001F600", id = "own", class = "t"))
+	gler.add(ui, root_node, gler.text("1\uFE0F\u20E3", id = "key", class = "t"))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	own := int(sk.rect(ui, sk.find(ui, "own")).y) + 39
+	own := int(gler.rect(ui, gler.find(ui, "own")).y) + 39
 	hit, total := count_color(&c, 24, own - 28, 56, own + 4, RED4)
 	testing.expectf(t, hit == total, "own font: %d of %d bitmap pixels red", hit, total)
 	green, _ := count_color(&c, 0, 0, 400, 80, GREEN4)
 	testing.expect_value(t, green, 0)
-	key := int(sk.rect(ui, sk.find(ui, "key")).y) + 39
+	key := int(gler.rect(ui, gler.find(ui, "key")).y) + 39
 	hit, total = count_color(&c, 24, key - 28, 56, key + 4, GREEN4)
 	testing.expectf(t, hit == total, "system keycap: %d of %d bitmap pixels green", hit, total)
 }
@@ -578,17 +578,17 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 system_colr_font_draws_emoji_fallback :: proc(t: ^testing.T) {
 	if !only_known_system_fonts("system_colr_font_draws_emoji_fallback") do return
 	sync.mutex_guard(&env_lock)
-	root := tmp_path("skald-syscolr-%d", os.get_pid())
+	root := tmp_path("gler-syscolr-%d", os.get_pid())
 	defer os.remove_all(root)
 	dir, vars := system_fonts_in(root)
 	put_file(fmt.tprintf("%s/colr.ttf", dir), synthetic_colr_emoji_font(0x1F600))
 	saved := env_set(vars)
 	defer env_restore(saved)
-	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true})
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #0000ff }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\U0001F600", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true})
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #0000ff }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\U0001F600", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	red, _ := count_color(&c, 0, 0, 400, 200, RED4)
 	blue, _ := count_color(&c, 0, 0, 400, 200, [4]u8{0, 0, 255, 255})
@@ -634,19 +634,19 @@ cff2_variable_font :: proc(delta := 200, long := false) -> []byte {
 // default weight and 32 at wght 900.
 @(test)
 cff2_advance_follows_hvar :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
 	font := cff2_variable_font()
-	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
-	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
-	sk.add_stylesheet(ui, "t.css", `
+	testing.expect(t, gler.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, gler.add_font(ui, "V", font, 900) == "")
+	gler.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-family: V; font-size: 40px }
 #bold { font-weight: 900 }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "regular"), sk.text("\uE001", id = "bold")}))
-	sk.update(ui)
-	regular, bold := sk.rect(ui, sk.find(ui, "regular")).w, sk.rect(ui, sk.find(ui, "bold")).w
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE001", id = "regular"), gler.text("\uE001", id = "bold")}))
+	gler.update(ui)
+	regular, bold := gler.rect(ui, gler.find(ui, "regular")).w, gler.rect(ui, gler.find(ui, "bold")).w
 	testing.expectf(t, abs(regular - 24) < 0.01, "regular advance %v", regular)
 	testing.expectf(t, abs(bold - 32) < 0.01, "bold advance %v", bold)
 }
@@ -656,13 +656,13 @@ text { font-family: V; font-size: 40px }
 // 2^31) was lost.
 @(test)
 cff2_advance_follows_negative_long_hvar_delta :: proc(t: ^testing.T) {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", cff2_variable_font(-200, long = true), 900) == "")
-	sk.add_stylesheet(ui, "t.css", `#root { align-items: start } text { font-family: V; font-size: 40px; font-weight: 900 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "bold")}))
-	sk.update(ui)
-	bold := sk.rect(ui, sk.find(ui, "bold")).w
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "V", cff2_variable_font(-200, long = true), 900) == "")
+	gler.add_stylesheet(ui, "t.css", `#root { align-items: start } text { font-family: V; font-size: 40px; font-weight: 900 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE001", id = "bold")}))
+	gler.update(ui)
+	bold := gler.rect(ui, gler.find(ui, "bold")).w
 	testing.expectf(t, abs(bold - 16) < 0.01, "bold advance %v", bold)
 }
 
@@ -680,14 +680,14 @@ font_with_broken_layout_tables_shapes_without_them :: proc(t: ^testing.T) {
 	// offset's high byte of feature record 33 (`make fuzz`'s input).
 	for k in 268244 + 585 ..< 268244 + 589 do bad[k] = 0
 	ui := new_ui(`#t { font-family: Bad; font-size: 20px } #u { font-family: Good; font-size: 20px }`)
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Bad", bad) == "", "the font is refused")
-	testing.expect(t, sk.add_font(ui, "Good", good) == "")
-	sk.mount(ui, sk.col(children = {sk.text("Hello fi ffl 123", id = "t"), sk.text("Hello fi ffl 123", id = "u")}))
-	sk.update(ui)
-	c := sk.render(ui)
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Bad", bad) == "", "the font is refused")
+	testing.expect(t, gler.add_font(ui, "Good", good) == "")
+	gler.mount(ui, gler.col(children = {gler.text("Hello fi ffl 123", id = "t"), gler.text("Hello fi ffl 123", id = "u")}))
+	gler.update(ui)
+	c := gler.render(ui)
 	raster.destroy_canvas(&c)
-	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 50)
+	testing.expect(t, gler.rect(ui, gler.find(ui, "t")).w > 50)
 }
 
 // A font whose 'GDEF' mark glyph sets are not format 1 (kb_text_shape
@@ -722,14 +722,14 @@ font_with_damaged_gdef_shapes_without_it :: proc(t: ^testing.T) {
 	assert(len(gpos) == 70)
 	font := synthetic_glyf_font_with(0x41, {"GDEF", "GPOS"}, {gdef[:], gpos[:]})
 
-	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "G", font) == "")
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: G; font-size: 100px; line-height: 100px; color: #000000 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "G", font) == "")
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: G; font-size: 100px; line-height: 100px; color: #000000 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	dark := 0
 	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
 		if raster.pixel(&c, x, y).rgb == BLACK3 do dark += 1
@@ -781,15 +781,15 @@ steep_edge_ending_by_a_pixel_edge_draws :: proc(t: ^testing.T) {
 		font[at + 18], font[at + 19] = 0x08, 0x00
 	}
 
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Steep", font) == "")
-	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 300.75px; top: 200px; font-family: Steep; font-size: 17px; color: #000000 }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
-	c := sk.render(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer gler.destroy(ui)
+	testing.expect(t, gler.add_font(ui, "Steep", font) == "")
+	gler.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 300.75px; top: 200px; font-family: Steep; font-size: 17px; color: #000000 }`)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("\uE001", id = "t")}))
+	c := gler.render(ui)
 	defer raster.destroy_canvas(&c)
 	// The edge's column, about 4 px right of the pen.
-	r := sk.rect(ui, sk.find(ui, "t"))
+	r := gler.rect(ui, gler.find(ui, "t"))
 	ink := 0
 	for y in 0 ..< c.h do for x in int(r.x) + 2 ..< int(r.x) + 8 do if raster.pixel(&c, x, y).r < 255 do ink += 1
 	testing.expectf(t, ink > 0, "the edge drew no ink near x %v", r.x)
@@ -820,25 +820,25 @@ generic_font :: proc(family: string, advance: int, weight := 400, italic := fals
 // system fonts are the ones under `dir` (system_fonts_in), or Inter's
 // only with `system` false.
 @(private = "file")
-width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^sk.UI) = nil, system := true, style := "") -> f32 {
+width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^gler.UI) = nil, system := true, style := "") -> f32 {
 	_, vars := system_fonts_in(dir)
 	saved := env_set(vars)
 	defer env_restore(saved)
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system})
-	defer sk.destroy(ui)
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system})
+	defer gler.destroy(ui)
 	if extra != nil do extra(ui)
-	errs := sk.add_stylesheet(ui, "t.css", fmt.tprintf("text {{ position: absolute; font-family: %s; font-size: 100px; %s }}", family, style))
+	errs := gler.add_stylesheet(ui, "t.css", fmt.tprintf("text {{ position: absolute; font-family: %s; font-size: 100px; %s }}", family, style))
 	testing.expectf(t, len(errs) == 0, "font-family: %s: %v", family, errs)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "a")}))
-	sk.update(ui)
-	return sk.rect(ui, sk.find(ui, "a")).w
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("A", id = "a")}))
+	gler.update(ui)
+	return gler.rect(ui, gler.find(ui, "a")).w
 }
 
 @(test)
 generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
 	if !only_known_system_fonts("generic_families_resolve_through_system_fonts") do return
 	sync.mutex_guard(&env_lock)
-	root := tmp_path("skald-generic-%d", os.get_pid())
+	root := tmp_path("gler-generic-%d", os.get_pid())
 	defer os.remove_all(root)
 	// Monospace: the first family of the preference list the system has, not
 	// the first file (Liberation Mono sorts before it); its styles are faces of
@@ -872,15 +872,15 @@ generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
 	testing.expect_value(t, width_of_a(t, fmt.tprintf("%s/b", root), "monospace"), 45)
 	// A quoted name is a family name, not the generic: no such family.
 	{
-		ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-		defer sk.destroy(ui)
-		testing.expect_value(t, len(sk.add_stylesheet(ui, "t.css", `text { font-family: "monospace" }`)), 1)
-		testing.expect_value(t, len(sk.add_stylesheet(ui, "t.css", `text { font-family: monospace }`)), 0)
+		ui := gler.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer gler.destroy(ui)
+		testing.expect_value(t, len(gler.add_stylesheet(ui, "t.css", `text { font-family: "monospace" }`)), 1)
+		testing.expect_value(t, len(gler.add_stylesheet(ui, "t.css", `text { font-family: monospace }`)), 0)
 	}
 	// An app's own family of the generic's name beats the system's, and is the
 	// way to give a web build (no system fonts) a font for it.
-	own :: proc(ui: ^sk.UI) {
-		_ = sk.add_font(ui, "monospace", generic_font("Mine", 900))
+	own :: proc(ui: ^gler.UI) {
+		_ = gler.add_font(ui, "monospace", generic_font("Mine", 900))
 	}
 	testing.expect_value(t, width_of_a(t, a, "monospace", own), 90)
 	testing.expect_value(t, width_of_a(t, a, "monospace", own, system = false), 90)

@@ -1,12 +1,12 @@
-package skald_tests
+package gler_tests
 
 import "core:math"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 // Layout checked against Chromium: each case's expected boxes are what
 // headless Chromium lays out for the same tree and CSS, every element a
-// border-box flex column (Skald's defaults), text in Inter 14px, the root
+// border-box flex column (Gler's defaults), text in Inter 14px, the root
 // 780 × 600 px.
 
 @(private = "file")
@@ -24,12 +24,12 @@ Oracle_Case :: struct {
 // Mounts `tree` under the root: `id ["text"] [( children )]`, a text node
 // when it has text, else a column.
 @(private = "file")
-mount_tree :: proc(ui: ^sk.UI, parent: sk.Node, src: string) {
+mount_tree :: proc(ui: ^gler.UI, parent: gler.Node, src: string) {
 	pos := 0
 	skip :: proc(src: string, pos: ^int) {
 		for pos^ < len(src) && (src[pos^] == ' ' || src[pos^] == '\n' || src[pos^] == '\t') do pos^ += 1
 	}
-	node :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
+	node :: proc(ui: ^gler.UI, parent: gler.Node, src: string, pos: ^int) {
 		skip(src, pos)
 		start := pos^
 		for pos^ < len(src) && src[pos^] != ' ' && src[pos^] != '(' && src[pos^] != ')' && src[pos^] != '"' do pos^ += 1
@@ -39,11 +39,11 @@ mount_tree :: proc(ui: ^sk.UI, parent: sk.Node, src: string) {
 			pos^ += 1
 			t := pos^
 			for src[pos^] != '"' do pos^ += 1
-			sk.add(ui, parent, sk.text(src[t:pos^], id = id))
+			gler.add(ui, parent, gler.text(src[t:pos^], id = id))
 			pos^ += 1
 			return
 		}
-		n := sk.add(ui, parent, sk.col(id = id))
+		n := gler.add(ui, parent, gler.col(id = id))
 		if pos^ < len(src) && src[pos^] == '(' {
 			pos^ += 1
 			for {
@@ -70,17 +70,17 @@ check_cases :: proc(t: ^testing.T, cases: []Oracle_Case) {
 @(private = "file")
 check_case :: proc(t: ^testing.T, name, css, tree: string, want: []Want, scroll := [2]f32{}) {
 	ui := new_ui(css, {780, 600})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
 	mount_tree(ui, root, tree)
-	sk.update(ui)
-	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", name, sk.style_errors(ui))
+	gler.update(ui)
+	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", name, gler.style_errors(ui))
 	if scroll != {} {
-		sk.scroll_to(ui, sk.find(ui, "s"), scroll)
-		sk.update(ui)
+		gler.scroll_to(ui, gler.find(ui, "s"), scroll)
+		gler.update(ui)
 	}
 	for w in want {
-		r := sk.rect(ui, sk.find(ui, w.id))
+		r := gler.rect(ui, gler.find(ui, w.id))
 		got := [4]f32{r.x, r.y, r.w, r.h}
 		ok := true
 		for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
@@ -209,11 +209,11 @@ abspos_auto_margins_match_chromium :: proc(t: ^testing.T) {
 	})
 	// A fixed box centers in the window.
 	ui := new_ui("#a1 { position: fixed; inset: 0; width: 100px; height: 100px; margin: auto }", {780, 600})
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
 	mount_tree(ui, root, "b(a1)")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")), sk.Rect{340, 250, 100, 100})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a1")), gler.Rect{340, 250, 100, 100})
 }
 
 // position: sticky, at a scroll offset of its scroll container #s.
@@ -241,33 +241,33 @@ sticky_follows_scrolling :: proc(t: ^testing.T) {
 #h { position: sticky; top: 0; height: 40px; background-color: #eeeeee }
 #c { height: 600px }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "s", children = {sk.col(id = "top", children = {sk.text("x")}), sk.col(id = "h", children = {sk.dropdown({"One", "Two"}, id = "d")}), sk.col(id = "c")})}))
-	sk.update(ui)
-	h := sk.find(ui, "h")
-	y0 := sk.rect(ui, h).y
-	testing.expect(t, sk.pointer_wheel(ui, {50, 100}, {0, 150}))
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")), [2]f32{0, 150})
-	testing.expect_value(t, sk.rect(ui, h).y, 0)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "s", children = {gler.col(id = "top", children = {gler.text("x")}), gler.col(id = "h", children = {gler.dropdown({"One", "Two"}, id = "d")}), gler.col(id = "c")})}))
+	gler.update(ui)
+	h := gler.find(ui, "h")
+	y0 := gler.rect(ui, h).y
+	testing.expect(t, gler.pointer_wheel(ui, {50, 100}, {0, 150}))
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "s")), [2]f32{0, 150})
+	testing.expect_value(t, gler.rect(ui, h).y, 0)
 	testing.expect(t, y0 > 0)
-	d := sk.find(ui, "d")
-	at, ok := sk.node_at(ui, {300, 20})
+	d := gler.find(ui, "d")
+	at, ok := gler.node_at(ui, {300, 20})
 	testing.expect(t, ok && at == d)
 
-	sk.click(ui, d)
-	sk.update(ui)
-	found, err := sk.find_all(ui, "#d .options")
+	gler.click(ui, d)
+	gler.update(ui)
+	found, err := gler.find_all(ui, "#d .options")
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(found), 1)
 	if len(found) != 1 do return
-	popup := sk.rect(ui, found[0])
-	dr := sk.rect(ui, d)
+	popup := gler.rect(ui, found[0])
+	dr := gler.rect(ui, d)
 	testing.expectf(t, abs(popup.y - (dr.y + dr.h)) < 8, "popup at %v, dropdown at %v", popup, dr)
 }
 
 // Baseline alignment (first baseline) across flex rows and along grid rows.
-// Texts have explicit line heights: Skald's normal line height is the
+// Texts have explicit line heights: Gler's normal line height is the
 // font's unrounded one, Chromium's its rounded ascent plus descent.
 @(test)
 baseline_matches_chromium :: proc(t: ^testing.T) {
@@ -293,10 +293,10 @@ baseline_matches_chromium :: proc(t: ^testing.T) {
 @(test)
 baseline_aligns_controls_by_their_text :: proc(t: ^testing.T) {
 	ui := new_ui("#r { flex-direction: row; align-items: baseline }", {600, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.row(id = "r", children = {sk.text("Name", id = "l"), sk.input(id = "f"), sk.button("Go", Msg.Inc, id = "b")})}))
-	sk.update(ui)
-	l, f, b := sk.rect(ui, sk.find(ui, "l")), sk.rect(ui, sk.find(ui, "f")), sk.rect(ui, sk.find(ui, "b"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.row(id = "r", children = {gler.text("Name", id = "l"), gler.input(id = "f"), gler.button("Go", Msg.Inc, id = "b")})}))
+	gler.update(ui)
+	l, f, b := gler.rect(ui, gler.find(ui, "l")), gler.rect(ui, gler.find(ui, "f")), gler.rect(ui, gler.find(ui, "b"))
 	testing.expect_value(t, f.y, 0)
 	testing.expect_value(t, b.y, 0)
 	testing.expect_value(t, l.y, 7)
@@ -307,18 +307,18 @@ baseline_aligns_controls_by_their_text :: proc(t: ^testing.T) {
 @(test)
 baseline_follows_incremental_changes :: proc(t: ^testing.T) {
 	ui := new_ui("#r { flex-direction: row; align-items: baseline; line-height: 20px } .big { font-size: 28px; line-height: 40px }", {600, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.row(id = "r", children = {sk.text("Aa", id = "a"), sk.col(id = "c", children = {sk.col(children = {sk.text("Bb", id = "b")})})})}))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 0)
-	sk.set_classes(ui, sk.find(ui, "b"), "big")
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.row(id = "r", children = {gler.text("Aa", id = "a"), gler.col(id = "c", children = {gler.col(children = {gler.text("Bb", id = "b")})})})}))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a")).y, 0)
+	gler.set_classes(ui, gler.find(ui, "b"), "big")
+	gler.update(ui)
 	// The big line's baseline is 30px down (1.5px half-leading floored, 27px ascent).
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 15)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "r")).h, 40)
-	sk.set_classes(ui, sk.find(ui, "b"), "")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 0)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a")).y, 15)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "r")).h, 40)
+	gler.set_classes(ui, gler.find(ui, "b"), "")
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a")).y, 0)
 }
 
 // Logical properties, mapped by each element's own writing mode and
@@ -344,18 +344,18 @@ logical_properties_match_chromium :: proc(t: ^testing.T) {
 @(test)
 flex_reverse_scrolls_from_main_end :: proc(t: ^testing.T) {
 	ui := new_ui("#b { flex-direction: column-reverse; height: 100px; overflow: auto } #b > * { height: 40px; flex-shrink: 0 }")
-	defer sk.destroy(ui)
-	root := sk.mount(ui, sk.col(id = "root"))
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
 	mount_tree(ui, root, "b(a1 a2 a3)")
-	sk.update(ui)
-	b := sk.find(ui, "b")
+	gler.update(ui)
+	b := gler.find(ui, "b")
 	// Unscrolled, the first item sits at the bottom and the third pokes out above.
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")).y, 60)
-	testing.expect(t, sk.scroll_to(ui, b, {0, 20}))
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, b), [2]f32{0, 20})
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a3")).y, 0)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")).y, 80)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a1")).y, 60)
+	testing.expect(t, gler.scroll_to(ui, b, {0, 20}))
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, b), [2]f32{0, 20})
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a3")).y, 0)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "a1")).y, 80)
 }
 
 @(private = "file")

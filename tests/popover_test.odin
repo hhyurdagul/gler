@@ -1,37 +1,37 @@
-package skald_tests
+package gler_tests
 
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Act :: enum {Open, Other, Copy, Cut, Paste, Copy_Link, Small, Large, Done}
 
 @(private = "file")
-middle :: proc(ui: ^sk.UI, id: string) -> [2]f32 {
-	r := sk.rect(ui, sk.find(ui, id))
+middle :: proc(ui: ^gler.UI, id: string) -> [2]f32 {
+	r := gler.rect(ui, gler.find(ui, id))
 	return {r.x + r.w / 2, r.y + r.h / 2}
 }
 
 @(private = "file")
-focused_id :: proc(ui: ^sk.UI) -> string {
-	f, ok := sk.focused(ui)
-	return sk.node_id(ui, f) if ok else ""
+focused_id :: proc(ui: ^gler.UI) -> string {
+	f, ok := gler.focused(ui)
+	return gler.node_id(ui, f) if ok else ""
 }
 
 // The events raised since the last call, as "Close:id", "Action:Msg" or
 // "Kind", then cleared.
 @(private = "file")
-take_events :: proc(ui: ^sk.UI) -> string {
+take_events :: proc(ui: ^gler.UI) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	for ev in sk.poll(ui) {
+	for ev in gler.poll(ui) {
 		if ev.kind == .Focus || ev.kind == .Blur do continue // focus moves: not what these tests count
 		if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
-		if msg, ok := sk.action(ev, Act); ok {
+		if msg, ok := gler.action(ev, Act); ok {
 			fmt.sbprintf(&b, "Action:%v", msg)
 		} else if ev.kind == .Close {
-			fmt.sbprintf(&b, "Close:%s", sk.node_id(ui, ev.node))
+			fmt.sbprintf(&b, "Close:%s", gler.node_id(ui, ev.node))
 		} else {
 			fmt.sbprintf(&b, "%v", ev.kind)
 		}
@@ -48,44 +48,44 @@ take_events :: proc(ui: ^sk.UI) -> string {
 @(test)
 popover_placed_against_its_anchor :: proc(t: ^testing.T) {
 	ui := new_ui("#root { flex: 1; padding: 20px; align-items: flex-start } #pop { width: 120px; height: 60px }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.popover(id = "pop", children = {sk.text("Hi")}))
-	sk.mount(ui, sk.col(id = "root", children = {sk.button("Open", Act.Open, id = "open")}))
-	pop, open := sk.find(ui, "pop"), sk.find(ui, "open")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{}) // hidden until opened
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.popover(id = "pop", children = {gler.text("Hi")}))
+	gler.mount(ui, gler.col(id = "root", children = {gler.button("Open", Act.Open, id = "open")}))
+	pop, open := gler.find(ui, "pop"), gler.find(ui, "open")
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop), gler.Rect{}) // hidden until opened
 
-	sk.open_popover(ui, pop, open)
-	sk.update(ui)
-	a := sk.rect(ui, open)
-	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{a.x, a.y + a.h + 4, 120, 60})
+	gler.open_popover(ui, pop, open)
+	gler.update(ui)
+	a := gler.rect(ui, open)
+	testing.expect_value(t, gler.rect(ui, pop), gler.Rect{a.x, a.y + a.h + 4, 120, 60})
 	// Above and before it there is no room (20px): it goes below, after.
-	sk.open_popover(ui, pop, open, .Above)
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop).y, a.y + a.h + 4)
-	sk.open_popover(ui, pop, open, .Start)
-	sk.update(ui)
-	p := sk.rect(ui, pop)
+	gler.open_popover(ui, pop, open, .Above)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop).y, a.y + a.h + 4)
+	gler.open_popover(ui, pop, open, .Start)
+	gler.update(ui)
+	p := gler.rect(ui, pop)
 	testing.expect_value(t, p.x, a.x + a.w + 4)
 	// Beside it, its content is level with the anchor (12px padding and a
 	// 1px border before it).
 	testing.expect_value(t, p.y, a.y - 13)
 
 	// At a point near the right edge: moved back into the window, 4px off its edge.
-	sk.open_popover_at(ui, pop, {390, 10})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{276, 10, 120, 60})
+	gler.open_popover_at(ui, pop, {390, 10})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop), gler.Rect{276, 10, 120, 60})
 	// Low in the window: above the point.
-	sk.open_popover_at(ui, pop, {100, 280})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop), sk.Rect{100, 220, 120, 60})
+	gler.open_popover_at(ui, pop, {100, 280})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop), gler.Rect{100, 220, 120, 60})
 	// Right to left: it opens back from the point.
-	sk.add_stylesheet(ui, "rtl.css", "#pop { direction: rtl }")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop).x, 4) // 100 - 120, moved back in
-	sk.open_popover_at(ui, pop, {300, 100})
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pop).x, 180)
+	gler.add_stylesheet(ui, "rtl.css", "#pop { direction: rtl }")
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop).x, 4) // 100 - 120, moved back in
+	gler.open_popover_at(ui, pop, {300, 100})
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pop).x, 180)
 }
 
 // Where neither side has the room, it takes the larger one and scrolls.
@@ -98,45 +98,45 @@ popover_shrinks_and_follows_a_scrolled_anchor :: proc(t: ^testing.T) {
 .pad { height: 200px; flex-shrink: 0 }
 #pop { height: 400px }
 `, {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.popover(id = "pop", children = {sk.text("Tall")}))
-	sk.mount(ui, sk.col(children = {
-		sk.col(id = "list", children = {sk.col(class = "pad"), sk.button("Open", Act.Open, id = "open"), sk.col(class = "pad")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.popover(id = "pop", children = {gler.text("Tall")}))
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "list", children = {gler.col(class = "pad"), gler.button("Open", Act.Open, id = "open"), gler.col(class = "pad")}),
 	}))
-	pop, open := sk.find(ui, "pop"), sk.find(ui, "open")
-	testing.expect(t, sk.focus(ui, open)) // scrolls it into #list's view
-	sk.open_popover(ui, pop, open)
-	sk.update(ui)
-	a, p := sk.rect(ui, open), sk.rect(ui, pop)
+	pop, open := gler.find(ui, "pop"), gler.find(ui, "open")
+	testing.expect(t, gler.focus(ui, open)) // scrolls it into #list's view
+	gler.open_popover(ui, pop, open)
+	gler.update(ui)
+	a, p := gler.rect(ui, open), gler.rect(ui, pop)
 	room_below := 300 - (a.y + a.h + 4)
 	room_above := a.y - 4
 	if room_below >= room_above {
-		testing.expect_value(t, p, sk.Rect{a.x, a.y + a.h + 4, p.w, room_below})
+		testing.expect_value(t, p, gler.Rect{a.x, a.y + a.h + 4, p.w, room_below})
 	} else {
-		testing.expect_value(t, p, sk.Rect{a.x, 0, p.w, room_above})
+		testing.expect_value(t, p, gler.Rect{a.x, 0, p.w, room_above})
 	}
 
-	sk.close_popover(ui, pop)
-	sk.add_stylesheet(ui, "short.css", "#pop { height: 40px }")
-	sk.open_popover(ui, pop, open)
-	sk.update(ui)
-	before := sk.rect(ui, open)
-	testing.expect(t, sk.pointer_wheel(ui, {a.x + 2, before.y + 2}, {0, -30}), "the list scrolls")
-	sk.update(ui)
-	a = sk.rect(ui, open)
+	gler.close_popover(ui, pop)
+	gler.add_stylesheet(ui, "short.css", "#pop { height: 40px }")
+	gler.open_popover(ui, pop, open)
+	gler.update(ui)
+	before := gler.rect(ui, open)
+	testing.expect(t, gler.pointer_wheel(ui, {a.x + 2, before.y + 2}, {0, -30}), "the list scrolls")
+	gler.update(ui)
+	a = gler.rect(ui, open)
 	testing.expect_value(t, a.y, before.y + 30)
-	testing.expect_value(t, sk.rect(ui, pop).y, a.y + a.h + 4)
+	testing.expect_value(t, gler.rect(ui, pop).y, a.y + a.h + 4)
 }
 
 @(private = "file")
-mount_popover :: proc(ui: ^sk.UI) {
-	sk.mount(ui, sk.row(id = "root", children = {
-		sk.button("Open", Act.Open, id = "open"),
-		sk.input(id = "name"),
-		sk.button("Other", Act.Other, id = "other"),
+mount_popover :: proc(ui: ^gler.UI) {
+	gler.mount(ui, gler.row(id = "root", children = {
+		gler.button("Open", Act.Open, id = "open"),
+		gler.input(id = "name"),
+		gler.button("Other", Act.Other, id = "other"),
 	}))
-	sk.mount(ui, sk.popover(id = "pop", children = {sk.text("Find"), sk.input(id = "field"), sk.button("Done", Act.Done, id = "done")}))
-	sk.mount(ui, sk.popover(id = "info", children = {sk.text("Just text")}))
+	gler.mount(ui, gler.popover(id = "pop", children = {gler.text("Find"), gler.input(id = "field"), gler.button("Done", Act.Done, id = "done")}))
+	gler.mount(ui, gler.popover(id = "info", children = {gler.text("Just text")}))
 }
 
 // Opening moves focus into the popover; Escape closes it and gives focus
@@ -146,91 +146,91 @@ mount_popover :: proc(ui: ^sk.UI) {
 @(test)
 popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_popover(ui)
-	pop, open := sk.find(ui, "pop"), sk.find(ui, "open")
-	sk.focus(ui, open)
-	sk.open_popover(ui, pop, open)
-	testing.expect(t, sk.is_popover_open(ui, pop))
+	pop, open := gler.find(ui, "pop"), gler.find(ui, "open")
+	gler.focus(ui, open)
+	gler.open_popover(ui, pop, open)
+	testing.expect(t, gler.is_popover_open(ui, pop))
 	testing.expect_value(t, focused_id(ui), "field")
-	tree := sk.snapshot_text(ui, context.temp_allocator)
+	tree := gler.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "popover #pop focus-within open") || strings.contains(tree, "popover #pop open"), "%s", tree)
 
-	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.is_popover_open(ui, pop))
+	gler.key_down(ui, .Escape)
+	testing.expect(t, !gler.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop")
 	testing.expect_value(t, focused_id(ui), "open")
 
 	// Not modal: a press elsewhere goes where it lands.
-	sk.open_popover(ui, pop, open)
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "other")), sk.Click_Result.Clicked)
-	testing.expect(t, !sk.is_popover_open(ui, pop))
+	gler.open_popover(ui, pop, open)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "other")), gler.Click_Result.Clicked)
+	testing.expect(t, !gler.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop Action:Other")
 	testing.expect_value(t, focused_id(ui), "other")
 
 	// A press on its anchor leaves it to the anchor's button.
-	sk.open_popover(ui, pop, open)
-	sk.click(ui, open)
-	testing.expect(t, sk.is_popover_open(ui, pop))
+	gler.open_popover(ui, pop, open)
+	gler.click(ui, open)
+	testing.expect(t, gler.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Action:Open")
 
 	// Tab moves through it; focus leaving it closes it.
-	sk.close_popover(ui, pop)
-	sk.open_popover(ui, pop, open)
-	sk.key_down(ui, .Tab)
+	gler.close_popover(ui, pop)
+	gler.open_popover(ui, pop, open)
+	gler.key_down(ui, .Tab)
 	testing.expect_value(t, focused_id(ui), "done")
-	testing.expect(t, sk.is_popover_open(ui, pop))
-	sk.key_down(ui, .Tab) // round to its anchor (where a press would not close it either)
+	testing.expect(t, gler.is_popover_open(ui, pop))
+	gler.key_down(ui, .Tab) // round to its anchor (where a press would not close it either)
 	testing.expect_value(t, focused_id(ui), "open")
-	testing.expect(t, sk.is_popover_open(ui, pop))
-	sk.key_down(ui, .Tab)
-	testing.expect(t, !sk.is_popover_open(ui, pop))
+	testing.expect(t, gler.is_popover_open(ui, pop))
+	gler.key_down(ui, .Tab)
+	testing.expect(t, !gler.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop")
 
 	// The app's close: no event, and focus that was inside goes back.
-	sk.focus(ui, sk.find(ui, "name"))
-	sk.open_popover(ui, pop, open)
-	sk.close_popover(ui, pop)
+	gler.focus(ui, gler.find(ui, "name"))
+	gler.open_popover(ui, pop, open)
+	gler.close_popover(ui, pop)
 	testing.expect_value(t, take_events(ui), "")
 	testing.expect_value(t, focused_id(ui), "name")
 
 	// One with nothing to focus leaves focus where it is; opening another
 	// closes it (no event: the app did).
-	info := sk.find(ui, "info")
-	sk.open_popover(ui, info, open)
+	info := gler.find(ui, "info")
+	gler.open_popover(ui, info, open)
 	testing.expect_value(t, focused_id(ui), "name")
-	sk.open_popover(ui, pop, sk.find(ui, "name"))
-	testing.expect(t, !sk.is_popover_open(ui, info) && sk.is_popover_open(ui, pop))
+	gler.open_popover(ui, pop, gler.find(ui, "name"))
+	testing.expect(t, !gler.is_popover_open(ui, info) && gler.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "")
 
 	// Removing its anchor leaves it where it was; removing it forgets it.
-	sk.update(ui)
-	at := sk.rect(ui, pop)
-	sk.remove(ui, sk.find(ui, "name"))
-	sk.update(ui)
-	testing.expect(t, sk.is_popover_open(ui, pop))
-	testing.expect_value(t, sk.rect(ui, pop), at)
-	sk.remove(ui, pop)
-	sk.open_popover(ui, info, open)
-	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.is_popover_open(ui, info))
+	gler.update(ui)
+	at := gler.rect(ui, pop)
+	gler.remove(ui, gler.find(ui, "name"))
+	gler.update(ui)
+	testing.expect(t, gler.is_popover_open(ui, pop))
+	testing.expect_value(t, gler.rect(ui, pop), at)
+	gler.remove(ui, pop)
+	gler.open_popover(ui, info, open)
+	gler.key_down(ui, .Escape)
+	testing.expect(t, !gler.is_popover_open(ui, info))
 }
 
 @(private = "file")
-mount_menu :: proc(ui: ^sk.UI) {
-	sk.mount(ui, sk.col(id = "root", children = {sk.input(id = "name"), sk.button("After", Act.Other, id = "after")}))
-	sk.mount(ui, menu_desc())
+mount_menu :: proc(ui: ^gler.UI) {
+	gler.mount(ui, gler.col(id = "root", children = {gler.input(id = "name"), gler.button("After", Act.Other, id = "after")}))
+	gler.mount(ui, menu_desc())
 }
 
 @(private = "file")
-menu_desc :: proc() -> sk.Desc {
-	return sk.menu(id = "ctx", items = {
-		sk.menu_item("Copy", Act.Copy, id = "copy"),
-		sk.menu_item("Cut", Act.Cut, id = "cut", disabled = true),
-		sk.separator(),
-		sk.menu_item("Paste", Act.Paste, id = "paste"),
-		sk.menu_item("Copy link", Act.Copy_Link, id = "copy-link"),
-		sk.submenu("More", id = "more", items = {sk.menu_item("Small", Act.Small, id = "small"), sk.menu_item("Large", Act.Large, id = "large")}),
+menu_desc :: proc() -> gler.Desc {
+	return gler.menu(id = "ctx", items = {
+		gler.menu_item("Copy", Act.Copy, id = "copy"),
+		gler.menu_item("Cut", Act.Cut, id = "cut", disabled = true),
+		gler.separator(),
+		gler.menu_item("Paste", Act.Paste, id = "paste"),
+		gler.menu_item("Copy link", Act.Copy_Link, id = "copy-link"),
+		gler.submenu("More", id = "more", items = {gler.menu_item("Small", Act.Small, id = "small"), gler.menu_item("Large", Act.Large, id = "large")}),
 	})
 }
 
@@ -242,58 +242,58 @@ menu_desc :: proc() -> sk.Desc {
 @(test)
 menu_by_keyboard :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_menu(ui)
-	ctx := sk.find(ui, "ctx")
-	sk.focus(ui, sk.find(ui, "name"))
-	sk.open_popover_at(ui, ctx, {50, 50})
+	ctx := gler.find(ui, "ctx")
+	gler.focus(ui, gler.find(ui, "name"))
+	gler.open_popover_at(ui, ctx, {50, 50})
 	testing.expect_value(t, focused_id(ui), "ctx")
 	steps := []struct {
-		key:  sk.Key,
+		key:  gler.Key,
 		want: string,
 	}{{.Down, "copy"}, {.Down, "paste"}, {.Up, "copy"}, {.Up, "more"}, {.Home, "copy"}, {.End, "more"}, {.Down, "copy"}}
 	for s in steps {
-		sk.key_down(ui, s.key)
+		gler.key_down(ui, s.key)
 		testing.expectf(t, focused_id(ui) == s.want, "%v: %q, want %q", s.key, focused_id(ui), s.want)
 	}
 	// Type-ahead: the next item starting with the letter, the same letter
 	// again the one after; a longer prefix stays while it matches; a pause
 	// of a second starts over.
-	sk.key_down(ui, .C)
+	gler.key_down(ui, .C)
 	testing.expect_value(t, focused_id(ui), "copy-link")
-	sk.key_down(ui, .C)
+	gler.key_down(ui, .C)
 	testing.expect_value(t, focused_id(ui), "copy")
-	sk.key_down(ui, .O)
+	gler.key_down(ui, .O)
 	testing.expect_value(t, focused_id(ui), "copy")
-	sk.key_down(ui, .P)
-	sk.key_down(ui, .Y, {.Shift})
-	sk.key_down(ui, .Space)
-	testing.expect(t, !sk.is_popover_open(ui, ctx), "Space chose Copy")
+	gler.key_down(ui, .P)
+	gler.key_down(ui, .Y, {.Shift})
+	gler.key_down(ui, .Space)
+	testing.expect(t, !gler.is_popover_open(ui, ctx), "Space chose Copy")
 	testing.expect_value(t, take_events(ui), "Action:Copy")
 	testing.expect_value(t, focused_id(ui), "name")
 
-	sk.open_popover_at(ui, ctx, {50, 50})
-	sk.step_clock(ui, 1001) // "ccopy" was typed a moment ago: a pause starts over
-	sk.key_down(ui, .M)
+	gler.open_popover_at(ui, ctx, {50, 50})
+	gler.step_clock(ui, 1001) // "ccopy" was typed a moment ago: a pause starts over
+	gler.key_down(ui, .M)
 	testing.expect_value(t, focused_id(ui), "more")
-	sk.step_clock(ui, 1001)
-	sk.key_down(ui, .P)
+	gler.step_clock(ui, 1001)
+	gler.key_down(ui, .P)
 	testing.expect_value(t, focused_id(ui), "paste")
-	sk.key_down(ui, .X) // nothing starts with "px": focus stays
+	gler.key_down(ui, .X) // nothing starts with "px": focus stays
 	testing.expect_value(t, focused_id(ui), "paste")
-	sk.key_down(ui, .Enter)
+	gler.key_down(ui, .Enter)
 	testing.expect_value(t, take_events(ui), "Action:Paste")
 	testing.expect_value(t, focused_id(ui), "name")
 
-	sk.open_popover_at(ui, ctx, {50, 50})
-	sk.key_down(ui, .Down)
-	sk.key_down(ui, .Tab)
-	testing.expect(t, !sk.is_popover_open(ui, ctx))
+	gler.open_popover_at(ui, ctx, {50, 50})
+	gler.key_down(ui, .Down)
+	gler.key_down(ui, .Tab)
+	testing.expect(t, !gler.is_popover_open(ui, ctx))
 	testing.expect_value(t, take_events(ui), "Close:ctx")
 	testing.expect_value(t, focused_id(ui), "after")
 
-	sk.open_popover_at(ui, ctx, {50, 50})
-	sk.key_down(ui, .Escape)
+	gler.open_popover_at(ui, ctx, {50, 50})
+	gler.key_down(ui, .Escape)
 	testing.expect_value(t, take_events(ui), "Close:ctx")
 	testing.expect_value(t, focused_id(ui), "after")
 }
@@ -305,78 +305,78 @@ menu_by_keyboard :: proc(t: ^testing.T) {
 @(test)
 submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	ui := new_ui("", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_menu(ui)
-	ctx, more := sk.find(ui, "ctx"), sk.find(ui, "more")
-	sub := sk.children(ui, more)[0]
-	sk.focus(ui, sk.find(ui, "name"))
-	sk.open_popover_at(ui, ctx, {20, 20})
-	sk.update(ui)
-	sk.pointer_move(ui, middle(ui, "paste"))
+	ctx, more := gler.find(ui, "ctx"), gler.find(ui, "more")
+	sub := gler.children(ui, more)[0]
+	gler.focus(ui, gler.find(ui, "name"))
+	gler.open_popover_at(ui, ctx, {20, 20})
+	gler.update(ui)
+	gler.pointer_move(ui, middle(ui, "paste"))
 	testing.expect_value(t, focused_id(ui), "paste")
-	visible, _ := sk.find_all(ui, "#paste:focus-visible")
+	visible, _ := gler.find_all(ui, "#paste:focus-visible")
 	testing.expect(t, len(visible) == 0, "the pointer's focus shows no ring")
-	sk.pointer_move(ui, middle(ui, "more"))
+	gler.pointer_move(ui, middle(ui, "more"))
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, sk.is_popover_open(ui, sub))
-	sk.update(ui)
-	m, s := sk.rect(ui, more), sk.rect(ui, sub)
+	testing.expect(t, gler.is_popover_open(ui, sub))
+	gler.update(ui)
+	m, s := gler.rect(ui, more), gler.rect(ui, sub)
 	testing.expect_value(t, s.x, m.x + m.w + 4)
 	testing.expect_value(t, s.y, m.y - 5) // its first item level with More (4px padding, 1px border)
-	sk.pointer_move(ui, middle(ui, "large"))
+	gler.pointer_move(ui, middle(ui, "large"))
 	testing.expect_value(t, focused_id(ui), "large")
 	// Back over another item of the menu: the submenu closes.
-	sk.pointer_move(ui, middle(ui, "copy"))
-	testing.expect(t, !sk.is_popover_open(ui, sub))
-	sk.pointer_move(ui, middle(ui, "more"))
-	sk.update(ui)
-	testing.expect_value(t, sk.click(ui, sk.find(ui, "large")), sk.Click_Result.Clicked)
-	testing.expect(t, !sk.is_popover_open(ui, ctx) && !sk.is_popover_open(ui, sub))
+	gler.pointer_move(ui, middle(ui, "copy"))
+	testing.expect(t, !gler.is_popover_open(ui, sub))
+	gler.pointer_move(ui, middle(ui, "more"))
+	gler.update(ui)
+	testing.expect_value(t, gler.click(ui, gler.find(ui, "large")), gler.Click_Result.Clicked)
+	testing.expect(t, !gler.is_popover_open(ui, ctx) && !gler.is_popover_open(ui, sub))
 	testing.expect_value(t, take_events(ui), "Action:Large")
 	testing.expect_value(t, focused_id(ui), "name")
 
 	// Near the right edge it opens to the left.
-	sk.open_popover_at(ui, ctx, {300, 20})
-	sk.key_down(ui, .End)
-	sk.key_down(ui, .Right)
+	gler.open_popover_at(ui, ctx, {300, 20})
+	gler.key_down(ui, .End)
+	gler.key_down(ui, .Right)
 	testing.expect_value(t, focused_id(ui), "small")
-	sk.update(ui)
-	m, s = sk.rect(ui, more), sk.rect(ui, sub)
+	gler.update(ui)
+	m, s = gler.rect(ui, more), gler.rect(ui, sub)
 	testing.expect_value(t, s.x + s.w, m.x - 4)
 	// Its item stays highlighted (:open) while focus is in the submenu and
 	// the pointer is elsewhere; another item is not.
-	sk.pointer_move(ui, {5, 295})
-	testing.expect_value(t, sk.computed_style(ui, more).background, sk.Color{0xe9, 0xeb, 0xef, 0xff})
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "copy")).background, sk.Color{})
-	sk.key_down(ui, .Left)
+	gler.pointer_move(ui, {5, 295})
+	testing.expect_value(t, gler.computed_style(ui, more).background, gler.Color{0xe9, 0xeb, 0xef, 0xff})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "copy")).background, gler.Color{})
+	gler.key_down(ui, .Left)
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, !sk.is_popover_open(ui, sub) && sk.is_popover_open(ui, ctx))
-	sk.key_down(ui, .Enter)
+	testing.expect(t, !gler.is_popover_open(ui, sub) && gler.is_popover_open(ui, ctx))
+	gler.key_down(ui, .Enter)
 	testing.expect_value(t, focused_id(ui), "small")
-	sk.key_down(ui, .Escape)
+	gler.key_down(ui, .Escape)
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, sk.is_popover_open(ui, ctx))
+	testing.expect(t, gler.is_popover_open(ui, ctx))
 	testing.expect_value(t, take_events(ui), "") // a submenu is its menu's
 	// A press outside closes them all: one Close, for the menu the app opened.
-	sk.key_down(ui, .Space)
-	testing.expect(t, sk.is_popover_open(ui, sub))
-	sk.pointer_down(ui, {399, 299})
-	sk.pointer_up(ui, {399, 299})
-	testing.expect(t, !sk.is_popover_open(ui, ctx) && !sk.is_popover_open(ui, sub))
+	gler.key_down(ui, .Space)
+	testing.expect(t, gler.is_popover_open(ui, sub))
+	gler.pointer_down(ui, {399, 299})
+	gler.pointer_up(ui, {399, 299})
+	testing.expect(t, !gler.is_popover_open(ui, ctx) && !gler.is_popover_open(ui, sub))
 	testing.expect_value(t, take_events(ui), "Close:ctx")
 
 	// Assistive technology: a menu of menu items, More expandable.
-	sk.open_popover_at(ui, ctx, {20, 20})
-	sk.key_down(ui, .End)
-	sk.key_down(ui, .Right)
-	sk.update(ui)
-	roles := make(map[string]sk.Accessible, context.temp_allocator)
-	for a in sk.a11y_tree(ui) do if id := sk.node_id(ui, a.node); id != "" do roles[id] = a
-	testing.expect_value(t, roles["ctx"].role, sk.Role.Menu)
-	testing.expect_value(t, roles["copy"].role, sk.Role.Menu_Item)
+	gler.open_popover_at(ui, ctx, {20, 20})
+	gler.key_down(ui, .End)
+	gler.key_down(ui, .Right)
+	gler.update(ui)
+	roles := make(map[string]gler.Accessible, context.temp_allocator)
+	for a in gler.a11y_tree(ui) do if id := gler.node_id(ui, a.node); id != "" do roles[id] = a
+	testing.expect_value(t, roles["ctx"].role, gler.Role.Menu)
+	testing.expect_value(t, roles["copy"].role, gler.Role.Menu_Item)
 	testing.expect(t, .Disabled in roles["cut"].states)
 	testing.expect(t, roles["more"].states & {.Expandable, .Expanded} == {.Expandable, .Expanded})
-	testing.expect(t, sk.a11y_do(ui, sk.find(ui, "large"), .Activate))
+	testing.expect(t, gler.a11y_do(ui, gler.find(ui, "large"), .Activate))
 	testing.expect_value(t, take_events(ui), "Action:Large")
 }
 
@@ -386,49 +386,49 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 @(test)
 submenu_stays_open_on_the_way_to_it :: proc(t: ^testing.T) {
 	ui := new_ui("#more .item { height: 30px }", {500, 400})
-	defer sk.destroy(ui)
-	sk.pause_clock(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.menu(id = "ctx", items = {
-			sk.submenu("More", id = "more", items = {sk.menu_item("Small", Act.Small, class = "item"), sk.menu_item("Medium", Act.Small, class = "item"), sk.menu_item("Large", Act.Large, id = "large", class = "item")}),
-			sk.menu_item("Below", Act.Copy, id = "below"),
-			sk.menu_item("Last", Act.Copy, id = "last"),
+	defer gler.destroy(ui)
+	gler.pause_clock(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.menu(id = "ctx", items = {
+			gler.submenu("More", id = "more", items = {gler.menu_item("Small", Act.Small, class = "item"), gler.menu_item("Medium", Act.Small, class = "item"), gler.menu_item("Large", Act.Large, id = "large", class = "item")}),
+			gler.menu_item("Below", Act.Copy, id = "below"),
+			gler.menu_item("Last", Act.Copy, id = "last"),
 		}),
 	}))
-	more, below := sk.find(ui, "more"), sk.find(ui, "below")
-	sub := sk.children(ui, more)[0]
-	open :: proc(ui: ^sk.UI, more: sk.Node) {
-		sk.open_popover_at(ui, sk.find(ui, "ctx"), {20, 20})
-		sk.pointer_move(ui, middle(ui, "more"))
-		sk.update(ui)
-		m := sk.rect(ui, more)
-		sk.pointer_move(ui, {m.x + m.w - 12, m.y + m.h - 2})
+	more, below := gler.find(ui, "more"), gler.find(ui, "below")
+	sub := gler.children(ui, more)[0]
+	open :: proc(ui: ^gler.UI, more: gler.Node) {
+		gler.open_popover_at(ui, gler.find(ui, "ctx"), {20, 20})
+		gler.pointer_move(ui, middle(ui, "more"))
+		gler.update(ui)
+		m := gler.rect(ui, more)
+		gler.pointer_move(ui, {m.x + m.w - 12, m.y + m.h - 2})
 	}
 	open(ui, more)
-	b, l := sk.rect(ui, below), sk.rect(ui, sk.find(ui, "large"))
+	b, l := gler.rect(ui, below), gler.rect(ui, gler.find(ui, "large"))
 	at := [2]f32{b.x + b.w - 4, b.y + 3} // right and down, toward Large
-	sk.pointer_move(ui, at)
-	testing.expect(t, sk.is_popover_open(ui, sub), "crossing an item on the way closed it")
-	sk.pointer_move(ui, {l.x + 5, l.y + l.h / 2})
-	testing.expect(t, sk.is_popover_open(ui, sub))
+	gler.pointer_move(ui, at)
+	testing.expect(t, gler.is_popover_open(ui, sub), "crossing an item on the way closed it")
+	gler.pointer_move(ui, {l.x + 5, l.y + l.h / 2})
+	testing.expect(t, gler.is_popover_open(ui, sub))
 	testing.expect_value(t, focused_id(ui), "large")
 	// Resting on the item on the way takes it.
-	sk.close_popover(ui, sk.find(ui, "ctx"))
+	gler.close_popover(ui, gler.find(ui, "ctx"))
 	open(ui, more)
-	sk.pointer_move(ui, at)
-	sk.step_clock(ui, 200)
-	sk.update(ui)
-	testing.expect(t, sk.is_popover_open(ui, sub))
-	sk.step_clock(ui, 60)
-	sk.update(ui)
-	testing.expect(t, !sk.is_popover_open(ui, sub), "resting on another item keeps the submenu")
+	gler.pointer_move(ui, at)
+	gler.step_clock(ui, 200)
+	gler.update(ui)
+	testing.expect(t, gler.is_popover_open(ui, sub))
+	gler.step_clock(ui, 60)
+	gler.update(ui)
+	testing.expect(t, !gler.is_popover_open(ui, sub), "resting on another item keeps the submenu")
 	testing.expect_value(t, focused_id(ui), "below")
 	// So does turning away from it, at once.
-	sk.close_popover(ui, sk.find(ui, "ctx"))
+	gler.close_popover(ui, gler.find(ui, "ctx"))
 	open(ui, more)
-	sk.pointer_move(ui, at)
-	sk.pointer_move(ui, {b.x + 10, b.y + b.h / 2})
-	testing.expect(t, !sk.is_popover_open(ui, sub))
+	gler.pointer_move(ui, at)
+	gler.pointer_move(ui, {b.x + 10, b.y + b.h / 2})
+	testing.expect(t, !gler.is_popover_open(ui, sub))
 	testing.expect_value(t, focused_id(ui), "below")
 }
 
@@ -437,25 +437,25 @@ submenu_stays_open_on_the_way_to_it :: proc(t: ^testing.T) {
 @(test)
 popover_keeps_off_the_windows_edge :: proc(t: ^testing.T) {
 	ui := new_ui("#end { align-self: flex-end; margin-right: 20px } #pp { width: 150px }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {
-		sk.button("At the end", Act.Copy, id = "end"),
-		sk.button("At the edge", Act.Copy, id = "edge"),
-		sk.popover(id = "pp", children = {sk.text("Hello")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.button("At the end", Act.Copy, id = "end"),
+		gler.button("At the edge", Act.Copy, id = "edge"),
+		gler.popover(id = "pp", children = {gler.text("Hello")}),
 	}))
-	pp := sk.find(ui, "pp")
-	sk.open_popover(ui, pp, sk.find(ui, "end"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pp).x + sk.rect(ui, pp).w, 380)
-	sk.close_popover(ui, pp)
-	sk.open_popover(ui, pp, sk.find(ui, "edge")) // it fits from its start, at the very edge
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pp).x, sk.rect(ui, sk.find(ui, "edge")).x)
-	sk.add_stylesheet(ui, "wide.css", "#pp { width: 385px }")
-	sk.close_popover(ui, pp)
-	sk.open_popover(ui, pp, sk.find(ui, "end"))
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, pp).x + sk.rect(ui, pp).w, 396)
+	pp := gler.find(ui, "pp")
+	gler.open_popover(ui, pp, gler.find(ui, "end"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pp).x + gler.rect(ui, pp).w, 380)
+	gler.close_popover(ui, pp)
+	gler.open_popover(ui, pp, gler.find(ui, "edge")) // it fits from its start, at the very edge
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pp).x, gler.rect(ui, gler.find(ui, "edge")).x)
+	gler.add_stylesheet(ui, "wide.css", "#pp { width: 385px }")
+	gler.close_popover(ui, pp)
+	gler.open_popover(ui, pp, gler.find(ui, "end"))
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, pp).x + gler.rect(ui, pp).w, 396)
 }
 
 // A menu an app sheet shows in the flow while closed: its item's submenu,
@@ -466,25 +466,25 @@ popover_keeps_off_the_windows_edge :: proc(t: ^testing.T) {
 @(test)
 closed_submenu_of_a_shown_menu_collapses :: proc(t: ^testing.T) {
 	ui := new_ui("#ctx { display: flex }", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_menu(ui)
-	ctx, more, small := sk.find(ui, "ctx"), sk.find(ui, "more"), sk.find(ui, "small")
-	sub := sk.children(ui, more)[0]
-	sk.open_popover_at(ui, ctx, {20, 20})
-	sk.update(ui)
-	sk.pointer_move(ui, middle(ui, "more"))
-	sk.update(ui)
-	testing.expect(t, sk.is_popover_open(ui, sub) && sk.rect(ui, small).w > 0)
-	sk.close_popover(ui, ctx)
-	sk.update(ui)
-	r := sk.rect(ui, small)
+	ctx, more, small := gler.find(ui, "ctx"), gler.find(ui, "more"), gler.find(ui, "small")
+	sub := gler.children(ui, more)[0]
+	gler.open_popover_at(ui, ctx, {20, 20})
+	gler.update(ui)
+	gler.pointer_move(ui, middle(ui, "more"))
+	gler.update(ui)
+	testing.expect(t, gler.is_popover_open(ui, sub) && gler.rect(ui, small).w > 0)
+	gler.close_popover(ui, ctx)
+	gler.update(ui)
+	r := gler.rect(ui, small)
 	testing.expectf(t, r.w == 0 && r.h == 0, "the closed submenu's item keeps a box: %v", r)
 	// Incremental layouts after it (compared with whole ones under CHECKED).
-	sk.set_text(ui, sk.find(ui, "copy"), "Copy all")
-	sk.update(ui)
-	sk.set_text(ui, sk.find(ui, "paste"), "Paste here")
-	sk.update(ui)
-	r = sk.rect(ui, small)
+	gler.set_text(ui, gler.find(ui, "copy"), "Copy all")
+	gler.update(ui)
+	gler.set_text(ui, gler.find(ui, "paste"), "Paste here")
+	gler.update(ui)
+	r = gler.rect(ui, small)
 	testing.expect(t, r.w == 0 && r.h == 0)
 }
 
@@ -494,18 +494,18 @@ closed_submenu_of_a_shown_menu_collapses :: proc(t: ^testing.T) {
 @(test)
 shown_closed_submenu_is_placed_by_its_item :: proc(t: ^testing.T) {
 	ui := new_ui("#ctx, #more > menu { display: flex; position: relative; left: 3.5px }", {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	mount_menu(ui)
-	sk.update(ui)
-	sub := sk.children(ui, sk.find(ui, "more"))[0]
-	first := sk.rect(ui, sub)
-	sk.set_text(ui, sk.find(ui, "copy"), "Copy all")
-	sk.update(ui)
-	sk.set_text(ui, sk.find(ui, "paste"), "Paste here")
-	sk.update(ui)
-	testing.expect_value(t, sk.rect(ui, sub).x, first.x)
-	testing.expect_value(t, sk.rect(ui, sub).y, first.y)
-	item := sk.rect(ui, sk.find(ui, "more"))
+	gler.update(ui)
+	sub := gler.children(ui, gler.find(ui, "more"))[0]
+	first := gler.rect(ui, sub)
+	gler.set_text(ui, gler.find(ui, "copy"), "Copy all")
+	gler.update(ui)
+	gler.set_text(ui, gler.find(ui, "paste"), "Paste here")
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, sub).x, first.x)
+	testing.expect_value(t, gler.rect(ui, sub).y, first.y)
+	item := gler.rect(ui, gler.find(ui, "more"))
 	testing.expectf(t, first.x >= item.x + 3.5 && first.x < item.x + item.w + 3.5 && first.y >= item.y && first.y < item.y + item.h, "the submenu %v is not at its item %v", first, item)
 }
 
@@ -515,16 +515,16 @@ shown_closed_submenu_is_placed_by_its_item :: proc(t: ^testing.T) {
 @(test)
 menu_by_commands :: proc(t: ^testing.T) {
 	run :: proc(commands: string) -> (failure: string, events: [dynamic]string) {
-		ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "menu.txt", commands = commands})
-		defer sk.destroy(ui)
+		ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "menu.txt", commands = commands})
+		defer gler.destroy(ui)
 		mount_popover(ui)
-		sk.mount(ui, menu_desc())
+		gler.mount(ui, menu_desc())
 		events = make([dynamic]string, context.temp_allocator)
-		for sk.wait(ui) do for ev in sk.poll(ui) {
-			if msg, ok := sk.action(ev, Act); ok do append(&events, fmt.tprintf("%v", msg))
+		for gler.wait(ui) do for ev in gler.poll(ui) {
+			if msg, ok := gler.action(ev, Act); ok do append(&events, fmt.tprintf("%v", msg))
 			if ev.kind == .Close do append(&events, "Close")
 		}
-		return strings.clone(sk.run_failure(ui), context.temp_allocator), events
+		return strings.clone(gler.run_failure(ui), context.temp_allocator), events
 	}
 	failure, events := run(`
 popover #ctx 40 30
@@ -574,48 +574,48 @@ click #other
 @(test)
 dropdown_type_ahead_and_pages :: proc(t: ^testing.T) {
 	ui := new_ui("#lang .options { max-height: 66px }", {300, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.dropdown({"English", "Deutsch", "Français", "Türkçe", "Dansk", "Eesti"}, id = "lang")}))
-	lang := sk.find(ui, "lang")
-	sk.focus(ui, lang)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.dropdown({"English", "Deutsch", "Français", "Türkçe", "Dansk", "Eesti"}, id = "lang")}))
+	lang := gler.find(ui, "lang")
+	gler.focus(ui, lang)
 	steps := []struct {
-		key:  sk.Key,
+		key:  gler.Key,
 		want: string,
 	}{{.D, "Deutsch"}, {.D, "Dansk"}, {.D, "Deutsch"}, {.A, "Deutsch"}}
 	for s in steps {
-		sk.key_down(ui, s.key)
-		testing.expectf(t, sk.get_text(ui, lang) == s.want, "%v: %q, want %q", s.key, sk.get_text(ui, lang), s.want)
+		gler.key_down(ui, s.key)
+		testing.expectf(t, gler.get_text(ui, lang) == s.want, "%v: %q, want %q", s.key, gler.get_text(ui, lang), s.want)
 	}
 	testing.expect_value(t, take_events(ui), "Change Change Change")
-	sk.step_clock(ui, 1001)
-	sk.key_down(ui, .T)
-	testing.expect_value(t, sk.get_text(ui, lang), "Türkçe")
-	sk.step_clock(ui, 1001)
-	sk.key_down(ui, .E)
-	sk.key_down(ui, .E)
-	testing.expect_value(t, sk.get_text(ui, lang), "English")
+	gler.step_clock(ui, 1001)
+	gler.key_down(ui, .T)
+	testing.expect_value(t, gler.get_text(ui, lang), "Türkçe")
+	gler.step_clock(ui, 1001)
+	gler.key_down(ui, .E)
+	gler.key_down(ui, .E)
+	testing.expect_value(t, gler.get_text(ui, lang), "English")
 	clear(&ui.events)
 
-	highlight :: proc(ui: ^sk.UI) -> string {
-		found, _ := sk.find_all(ui, "#lang option.highlight")
-		return sk.get_text(ui, found[0]) if len(found) > 0 else ""
+	highlight :: proc(ui: ^gler.UI) -> string {
+		found, _ := gler.find_all(ui, "#lang option.highlight")
+		return gler.get_text(ui, found[0]) if len(found) > 0 else ""
 	}
-	sk.key_down(ui, .Space)
-	sk.update(ui)
-	sk.step_clock(ui, 1001)
-	sk.key_down(ui, .F)
+	gler.key_down(ui, .Space)
+	gler.update(ui)
+	gler.step_clock(ui, 1001)
+	gler.key_down(ui, .F)
 	testing.expect_value(t, highlight(ui), "Français")
-	testing.expect_value(t, sk.get_text(ui, lang), "English") // open: only the highlight moves
+	testing.expect_value(t, gler.get_text(ui, lang), "English") // open: only the highlight moves
 	// The popup shows two options (66px less its edges): a page is two.
-	sk.key_down(ui, .Page_Down)
+	gler.key_down(ui, .Page_Down)
 	testing.expect_value(t, highlight(ui), "Dansk")
-	sk.key_down(ui, .Page_Down)
-	sk.key_down(ui, .Page_Down)
+	gler.key_down(ui, .Page_Down)
+	gler.key_down(ui, .Page_Down)
 	testing.expect_value(t, highlight(ui), "Eesti")
-	sk.key_down(ui, .Page_Up)
+	gler.key_down(ui, .Page_Up)
 	testing.expect_value(t, highlight(ui), "Türkçe")
-	sk.key_down(ui, .Enter)
-	testing.expect_value(t, sk.get_text(ui, lang), "Türkçe")
+	gler.key_down(ui, .Enter)
+	testing.expect_value(t, gler.get_text(ui, lang), "Türkçe")
 	testing.expect_value(t, take_events(ui), "Change")
 }
 
@@ -625,41 +625,41 @@ dropdown_type_ahead_and_pages :: proc(t: ^testing.T) {
 @(test)
 tooltip_on_keyboard_focus :: proc(t: ^testing.T) {
 	ui := new_ui("#root { padding: 40px; align-items: flex-start }", {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.button("Save", Act.Done, id = "save", tooltip = "Save the file"),
-		sk.button("Plain", Act.Other, id = "plain"),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.button("Save", Act.Done, id = "save", tooltip = "Save the file"),
+		gler.button("Plain", Act.Other, id = "plain"),
 	}))
-	shown :: proc(ui: ^sk.UI) -> string {
-		sk.update(ui)
-		for c in sk.children(ui, sk.root(ui)) do if sk.node_kind(ui, c) == .Tooltip do return sk.get_text(ui, c)
+	shown :: proc(ui: ^gler.UI) -> string {
+		gler.update(ui)
+		for c in gler.children(ui, gler.root(ui)) do if gler.node_kind(ui, c) == .Tooltip do return gler.get_text(ui, c)
 		return ""
 	}
-	sk.key_down(ui, .Tab)
+	gler.key_down(ui, .Tab)
 	testing.expect_value(t, shown(ui), "")
-	sk.step_clock(ui, 500)
+	gler.step_clock(ui, 500)
 	testing.expect_value(t, shown(ui), "Save the file")
-	r := sk.rect(ui, sk.find(ui, "save"))
-	for c in sk.children(ui, sk.root(ui)) do if sk.node_kind(ui, c) == .Tooltip do testing.expect_value(t, sk.rect(ui, c).y, r.y + r.h + 6)
+	r := gler.rect(ui, gler.find(ui, "save"))
+	for c in gler.children(ui, gler.root(ui)) do if gler.node_kind(ui, c) == .Tooltip do testing.expect_value(t, gler.rect(ui, c).y, r.y + r.h + 6)
 	// The pointer coming to a node without a tooltip leaves it.
-	sk.pointer_move(ui, {390, 290})
+	gler.pointer_move(ui, {390, 290})
 	testing.expect_value(t, shown(ui), "Save the file")
 	clear(&ui.events)
-	sk.key_down(ui, .Escape)
+	gler.key_down(ui, .Escape)
 	testing.expect_value(t, shown(ui), "")
 	testing.expect_value(t, take_events(ui), "") // no Key event: Escape only hid it
-	sk.key_down(ui, .Escape)
+	gler.key_down(ui, .Escape)
 	testing.expect_value(t, take_events(ui), "Key")
-	sk.key_down(ui, .Tab)
-	sk.step_clock(ui, 500)
+	gler.key_down(ui, .Tab)
+	gler.step_clock(ui, 500)
 	testing.expect_value(t, shown(ui), "")
-	sk.key_down(ui, .Tab, {.Shift})
-	sk.step_clock(ui, 500)
+	gler.key_down(ui, .Tab, {.Shift})
+	gler.step_clock(ui, 500)
 	testing.expect_value(t, shown(ui), "Save the file")
-	sk.blur(ui)
+	gler.blur(ui)
 	testing.expect_value(t, shown(ui), "")
 	// Focus from a click shows none (the press hides the pointer's).
-	sk.click(ui, sk.find(ui, "save"))
-	sk.step_clock(ui, 500)
+	gler.click(ui, gler.find(ui, "save"))
+	gler.step_clock(ui, 500)
 	testing.expect_value(t, shown(ui), "")
 }

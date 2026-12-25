@@ -1,11 +1,11 @@
-package skald_tests
+package gler_tests
 
 import "core:testing"
-import sk "../skald"
-import raster "../skald/raster"
+import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
-w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+w :: proc(ui: ^gler.UI, id: string) -> f32 {return gler.rect(ui, gler.find(ui, id)).w}
 
 // Counters, quotes and attr() resolve as browsers do: each generated text
 // measures as the literal text it stands for.
@@ -26,31 +26,31 @@ col { align-items: start }
 #lower::before { content: counter(x, lower-alpha) counter(y, lower-greek) }
 #lower { counter-reset: x 28 y 2 }
 `, {600, 600})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(class = "ol", children = {sk.text("A", id = "o1"), sk.text("B", id = "o2"), sk.text("C", id = "o3")}),
-		sk.text("1. A", id = "r1"), sk.text("2. B", id = "r2"), sk.text("3. C", id = "r3"),
-		sk.col(class = "roman", children = {sk.text("x", id = "x4"), sk.text("x", id = "x5")}),
-		sk.text("IV) x", id = "r4"), sk.text("V) x", id = "r5"),
-		sk.col(class = "outer", children = {
-			sk.text("a", id = "n1"),
-			sk.col(children = {sk.text("b", id = "n11"), sk.text("c", id = "n12")}),
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(class = "ol", children = {gler.text("A", id = "o1"), gler.text("B", id = "o2"), gler.text("C", id = "o3")}),
+		gler.text("1. A", id = "r1"), gler.text("2. B", id = "r2"), gler.text("3. C", id = "r3"),
+		gler.col(class = "roman", children = {gler.text("x", id = "x4"), gler.text("x", id = "x5")}),
+		gler.text("IV) x", id = "r4"), gler.text("V) x", id = "r5"),
+		gler.col(class = "outer", children = {
+			gler.text("a", id = "n1"),
+			gler.col(children = {gler.text("b", id = "n11"), gler.text("c", id = "n12")}),
 		}),
-		sk.text("1 a", id = "m1"), sk.text("1.1 b", id = "m11"), sk.text("1.2 c", id = "m12"),
-		sk.col(id = "q", children = {sk.text("quoted", id = "inner")}),
-		sk.text("‹quoted›", id = "rq"),
-		sk.text("hi", id = "attr"),
-		sk.text("attr: hi", id = "rattr"),
-		sk.text("", id = "lower"),
-		sk.text("abβ", id = "rlower"),
+		gler.text("1 a", id = "m1"), gler.text("1.1 b", id = "m11"), gler.text("1.2 c", id = "m12"),
+		gler.col(id = "q", children = {gler.text("quoted", id = "inner")}),
+		gler.text("‹quoted›", id = "rq"),
+		gler.text("hi", id = "attr"),
+		gler.text("attr: hi", id = "rattr"),
+		gler.text("", id = "lower"),
+		gler.text("abβ", id = "rlower"),
 	}))
-	sk.update(ui)
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	gler.update(ui)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
 	pairs := [][2]string{{"o1", "r1"}, {"o2", "r2"}, {"o3", "r3"}, {"x4", "r4"}, {"x5", "r5"}, {"n1", "m1"}, {"n11", "m11"}, {"n12", "m12"}, {"inner", "rq"}, {"attr", "rattr"}, {"lower", "rlower"}}
 	for p in pairs do testing.expectf(t, abs(w(ui, p[0]) - w(ui, p[1])) < 0.01, "%s is %v wide, %q %v", p[0], w(ui, p[0]), p[1], w(ui, p[1]))
 	// The outer quotes are boxes of #q (a column) around its child.
-	q := sk.rect(ui, sk.find(ui, "q"))
-	inner := sk.rect(ui, sk.find(ui, "inner"))
+	q := gler.rect(ui, gler.find(ui, "q"))
+	inner := gler.rect(ui, gler.find(ui, "inner"))
 	testing.expectf(t, inner.y > q.y && inner.y + inner.h < q.y + q.h, "column quotes are blocks above and below: %v in %v", inner, q)
 }
 
@@ -66,26 +66,26 @@ generated_boxes_are_items_of_their_element :: proc(t: ^testing.T) {
 #row.off::before { content: none }
 text:first-child { color: #00ff00 }
 `, {400, 300})
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.row(id = "row", children = {sk.text("one", id = "one"), sk.text("two", id = "two")})}))
-	sk.update(ui)
-	row := sk.find(ui, "row")
-	testing.expect_value(t, len(sk.children(ui, row)), 2)
-	one := sk.rect(ui, sk.find(ui, "one"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.row(id = "row", children = {gler.text("one", id = "one"), gler.text("two", id = "two")})}))
+	gler.update(ui)
+	row := gler.find(ui, "row")
+	testing.expect_value(t, len(gler.children(ui, row)), 2)
+	one := gler.rect(ui, gler.find(ui, "one"))
 	testing.expectf(t, one.x == 40, "the ::before box comes first: %v", one)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "one")).color, sk.Color{0, 255, 0, 255})
-	testing.expect(t, sk.computed_style(ui, sk.find(ui, "two")).color != sk.Color{0, 255, 0, 255})
+	testing.expect_value(t, gler.computed_style(ui, gler.find(ui, "one")).color, gler.Color{0, 255, 0, 255})
+	testing.expect(t, gler.computed_style(ui, gler.find(ui, "two")).color != gler.Color{0, 255, 0, 255})
 	// The overlay covers the row and hits as it.
-	hit, ok := sk.node_at(ui, {one.x + 2, one.y + 2})
+	hit, ok := gler.node_at(ui, {one.x + 2, one.y + 2})
 	testing.expect(t, ok && hit == row, "the ::after overlay hits as its element")
 	// A child added later goes before ::after; content: none removes ::before.
-	sk.add(ui, row, sk.text("three", id = "three"))
-	sk.set_class(ui, row, "off", true)
-	sk.update(ui)
-	testing.expect_value(t, len(sk.children(ui, row)), 3)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "one")).x, 0)
-	three := sk.rect(ui, sk.find(ui, "three"))
-	testing.expectf(t, three.x > sk.rect(ui, sk.find(ui, "two")).x, "three after two: %v", three)
+	gler.add(ui, row, gler.text("three", id = "three"))
+	gler.set_class(ui, row, "off", true)
+	gler.update(ui)
+	testing.expect_value(t, len(gler.children(ui, row)), 3)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "one")).x, 0)
+	three := gler.rect(ui, gler.find(ui, "three"))
+	testing.expectf(t, three.x > gler.rect(ui, gler.find(ui, "two")).x, "three after two: %v", three)
 }
 
 // Inline runs: a text node's ::before text wraps with its own text, and
@@ -98,19 +98,19 @@ generated_runs_flow_and_select :: proc(t: ^testing.T) {
 #p::before { content: "Note: "; font-weight: 700; padding-right: 10px }
 #ref { width: 150px }
 `, {400, 300})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	TEXT :: "generated content flows with the paragraph text"
-	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "p"), sk.text("Note: " + TEXT, id = "ref")}))
-	sk.update(ui)
-	p, ref := sk.rect(ui, sk.find(ui, "p")), sk.rect(ui, sk.find(ui, "ref"))
+	gler.mount(ui, gler.col(id = "root", children = {gler.text(TEXT, id = "p"), gler.text("Note: " + TEXT, id = "ref")}))
+	gler.update(ui)
+	p, ref := gler.rect(ui, gler.find(ui, "p")), gler.rect(ui, gler.find(ui, "ref"))
 	testing.expectf(t, p.h >= ref.h && p.h > 20, "the prefix wraps with the text: %v (plain %v)", p.h, ref.h)
 	// Drag across the first line from the prefix: the selection starts at
 	// the node's own text.
-	node := sk.find(ui, "p")
-	sk.pointer_down(ui, {p.x + 2, p.y + 10})
-	sk.pointer_move(ui, {p.x + 140, p.y + 10})
-	sk.pointer_up(ui, {p.x + 140, p.y + 10})
-	anchor, caret := sk.selection(ui, node)
+	node := gler.find(ui, "p")
+	gler.pointer_down(ui, {p.x + 2, p.y + 10})
+	gler.pointer_move(ui, {p.x + 140, p.y + 10})
+	gler.pointer_up(ui, {p.x + 140, p.y + 10})
+	anchor, caret := gler.selection(ui, node)
 	testing.expectf(t, anchor == 0 && caret > 3 && caret < len(TEXT), "selection %d..%d", anchor, caret)
 }
 
@@ -124,24 +124,24 @@ generated_var_values_survive_restyles :: proc(t: ^testing.T) {
 .it { counter-increment: var(--n); quotes: var(--q) }
 .it::before { content: open-quote var(--label) counter(n) ": " close-quote }
 `, {400, 1200})
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	N :: 32
-	kids: [N + 1]sk.Desc
-	for &k in kids[:N] do k = sk.text("a", class = "it")
-	kids[N] = sk.text("<Item 1: >a", id = "ref")
-	sk.mount(ui, sk.col(id = "root", children = kids[:]))
-	sk.update(ui)
-	root := sk.find(ui, "root")
-	first := sk.children(ui, root)[0]
+	kids: [N + 1]gler.Desc
+	for &k in kids[:N] do k = gler.text("a", class = "it")
+	kids[N] = gler.text("<Item 1: >a", id = "ref")
+	gler.mount(ui, gler.col(id = "root", children = kids[:]))
+	gler.update(ui)
+	root := gler.find(ui, "root")
+	first := gler.children(ui, root)[0]
 	want := w(ui, "ref")
-	testing.expect_value(t, sk.rect(ui, first).w, want)
+	testing.expect_value(t, gler.rect(ui, first).w, want)
 	// Each restyle reparses the 32 values: past 65536 parses in all.
 	for k in 0 ..< 2100 {
-		sk.set_class(ui, root, "alt", k % 2 == 0)
-		sk.update(ui)
+		gler.set_class(ui, root, "alt", k % 2 == 0)
+		gler.update(ui)
 	}
-	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	testing.expect_value(t, sk.rect(ui, first).w, want)
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
+	testing.expect_value(t, gler.rect(ui, first).w, want)
 }
 
 // A style change on an inline ::before lays its line out again.
@@ -152,12 +152,12 @@ generated_run_style_change_relayouts :: proc(t: ^testing.T) {
 #t::before { content: "AB"; font-size: 10px }
 #t.big::before { font-size: 40px; padding-left: 30px }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("x", id = "t")}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("x", id = "t")}))
+	gler.update(ui)
 	before := w(ui, "t")
-	sk.set_class(ui, sk.find(ui, "t"), "big", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "t"), "big", true)
+	gler.update(ui)
 	testing.expectf(t, w(ui, "t") > before + 30, "%v wide, was %v", w(ui, "t"), before)
 }
 
@@ -170,14 +170,14 @@ generated_box_text_keeps_layout :: proc(t: ^testing.T) {
 #c::before { content: "label" }
 #c.red { color: #ff0000 }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "c", children = {sk.text("body")})}))
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "c", children = {gler.text("body")})}))
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "root"), 400)
-	// Only a layout reads the window size: shrink it behind Skald's back.
+	// Only a layout reads the window size: shrink it behind Gler's back.
 	ui.size.x = 200
-	sk.set_class(ui, sk.find(ui, "c"), "red", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "c"), "red", true)
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "root"), 400)
 }
 
@@ -190,22 +190,22 @@ generated_url_content_changes_image :: proc(t: ^testing.T) {
 #c::before { content: url(a) }
 #c.b::before { content: url(b) }
 `)
-	defer sk.destroy(ui)
+	defer gler.destroy(ui)
 	png :: proc(pw, ph: int) -> []byte {
 		c := raster.make_canvas(pw, ph, {255, 0, 0, 255}, context.temp_allocator)
 		data, ok := raster.encode_png(&c, context.temp_allocator)
 		assert(ok)
 		return data
 	}
-	testing.expect_value(t, sk.add_image(ui, "a", png(10, 10)), "")
-	testing.expect_value(t, sk.add_image(ui, "b", png(50, 30)), "")
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "c")}))
-	sk.update(ui)
+	testing.expect_value(t, gler.add_image(ui, "a", png(10, 10)), "")
+	testing.expect_value(t, gler.add_image(ui, "b", png(50, 30)), "")
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "c")}))
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "c"), 10)
-	sk.set_class(ui, sk.find(ui, "c"), "b", true)
-	sk.update(ui)
+	gler.set_class(ui, gler.find(ui, "c"), "b", true)
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "c"), 50)
-	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c")).h, 30)
+	testing.expect_value(t, gler.rect(ui, gler.find(ui, "c")).h, 30)
 }
 
 // attr(title) follows set_tooltip.
@@ -215,11 +215,11 @@ generated_attr_title_follows_tooltip :: proc(t: ^testing.T) {
 #root { align-items: start }
 #tip::before { content: "[" attr(title) "]" }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("x", id = "tip", tooltip = "one"), sk.text("[two]x", id = "ref")}))
-	sk.update(ui)
-	sk.set_tooltip(ui, sk.find(ui, "tip"), "two")
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("x", id = "tip", tooltip = "one"), gler.text("[two]x", id = "ref")}))
+	gler.update(ui)
+	gler.set_tooltip(ui, gler.find(ui, "tip"), "two")
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "tip"), w(ui, "ref"))
 }
 
@@ -231,19 +231,19 @@ generated_attr_class_follows_set_class :: proc(t: ^testing.T) {
 #root { align-items: start }
 #tip::before { content: "[" attr(class) "]" }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("x", id = "tip", class = "one"), sk.text("[one two]x", id = "ref")}))
-	sk.update(ui)
-	sk.set_class(ui, sk.find(ui, "tip"), "two", true)
-	sk.update(ui)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.text("x", id = "tip", class = "one"), gler.text("[one two]x", id = "ref")}))
+	gler.update(ui)
+	gler.set_class(ui, gler.find(ui, "tip"), "two", true)
+	gler.update(ui)
 	testing.expect_value(t, w(ui, "tip"), w(ui, "ref"))
 
 	plain := new_ui("#root { align-items: start }")
-	defer sk.destroy(plain)
-	sk.mount(plain, sk.col(id = "root", children = {sk.text("x", id = "tip")}))
-	sk.update(plain)
-	sk.set_class(plain, sk.find(plain, "tip"), "untested", true)
-	testing.expect(t, !sk.update(plain), "a class no selector or content reads changes nothing")
+	defer gler.destroy(plain)
+	gler.mount(plain, gler.col(id = "root", children = {gler.text("x", id = "tip")}))
+	gler.update(plain)
+	gler.set_class(plain, gler.find(plain, "tip"), "untested", true)
+	testing.expect(t, !gler.update(plain), "a class no selector or content reads changes nothing")
 }
 
 // A generated box shows its own cursor.
@@ -253,13 +253,13 @@ generated_box_cursor :: proc(t: ^testing.T) {
 #root { align-items: start }
 #c::before { content: "click me"; cursor: pointer }
 `)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "c", children = {sk.text("body", id = "body")})}))
-	sk.update(ui)
-	c, body := sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "c", children = {gler.text("body", id = "body")})}))
+	gler.update(ui)
+	c, body := gler.rect(ui, gler.find(ui, "c")), gler.rect(ui, gler.find(ui, "body"))
 	testing.expectf(t, body.y > c.y + 5, "the ::before box comes first: %v in %v", body, c)
-	testing.expect_value(t, sk.cursor_at(ui, {c.x + 2, c.y + 2}), sk.Cursor.Pointer)
-	testing.expect(t, sk.cursor_at(ui, {body.x + 2, body.y + 2}) != sk.Cursor.Pointer)
+	testing.expect_value(t, gler.cursor_at(ui, {c.x + 2, c.y + 2}), gler.Cursor.Pointer)
+	testing.expect(t, gler.cursor_at(ui, {body.x + 2, body.y + 2}) != gler.Cursor.Pointer)
 }
 
 // Generated content inside a subtree that stops displaying goes with it:
@@ -272,36 +272,36 @@ generated_content_leaves_a_hidden_subtree :: proc(t: ^testing.T) {
 #root, #page { align-items: start }
 .hidden { display: none }
 `)
-	defer sk.destroy(ui)
-	sk.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.col(id = "page", children = {sk.col(id = "c", children = {sk.text("body", id = "body")}), sk.text("label", id = "label")}),
-		sk.text("label", id = "plain"),
+	defer gler.destroy(ui)
+	gler.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.col(id = "page", children = {gler.col(id = "c", children = {gler.text("body", id = "body")}), gler.text("label", id = "label")}),
+		gler.text("label", id = "plain"),
 	}))
-	sk.update(ui)
-	c, body := sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	gler.update(ui)
+	c, body := gler.rect(ui, gler.find(ui, "c")), gler.rect(ui, gler.find(ui, "body"))
 	testing.expect(t, body.y > c.y + 5, "the ::before box comes first")
 	testing.expect(t, w(ui, "label") > w(ui, "plain"), "the ::before run widens its text")
 
-	page := sk.find(ui, "page")
-	sk.set_class(ui, page, "hidden", true)
-	sk.update(ui)
-	testing.expect(t, sk.remove_stylesheet(ui, "marks.css"))
-	sk.update(ui)
-	sk.set_class(ui, page, "hidden", false)
-	sk.update(ui)
-	c, body = sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	page := gler.find(ui, "page")
+	gler.set_class(ui, page, "hidden", true)
+	gler.update(ui)
+	testing.expect(t, gler.remove_stylesheet(ui, "marks.css"))
+	gler.update(ui)
+	gler.set_class(ui, page, "hidden", false)
+	gler.update(ui)
+	c, body = gler.rect(ui, gler.find(ui, "c")), gler.rect(ui, gler.find(ui, "body"))
 	testing.expect_value(t, body.y, c.y)
 	testing.expect_value(t, w(ui, "label"), w(ui, "plain"))
 
 	// Hidden and shown with the rule still there, the content comes back.
-	sk.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
-	sk.update(ui)
-	sk.set_class(ui, page, "hidden", true)
-	sk.update(ui)
-	sk.set_class(ui, page, "hidden", false)
-	sk.update(ui)
-	c, body = sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	gler.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
+	gler.update(ui)
+	gler.set_class(ui, page, "hidden", true)
+	gler.update(ui)
+	gler.set_class(ui, page, "hidden", false)
+	gler.update(ui)
+	c, body = gler.rect(ui, gler.find(ui, "c")), gler.rect(ui, gler.find(ui, "body"))
 	testing.expect(t, body.y > c.y + 5, "the ::before box is back")
 	testing.expect(t, w(ui, "label") > w(ui, "plain"), "the ::before run is back")
 }

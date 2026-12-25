@@ -1,4 +1,4 @@
-package skald_tests
+package gler_tests
 
 import "base:runtime"
 import "core:os"
@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "core:thread"
-import sk "../skald"
+import "../gler"
 
 @(private = "file")
 Msg_ :: enum {Home, Save, Save_As, Ignored, Export, Widget_Command, Swallowed}
@@ -20,80 +20,80 @@ Asker :: struct {
 
 @(private = "file")
 run_asker :: proc(a: ^Asker) {
-	conn: sk.Connection
+	conn: gler.Connection
 	err := "not tried"
 	for _ in 0 ..< 200 {
-		if conn, err = sk.connect_control(a.path, 1000); err == "" do break
+		if conn, err = gler.connect_control(a.path, 1000); err == "" do break
 	}
 	if err != "" do return
-	defer sk.disconnect(&conn)
+	defer gler.disconnect(&conn)
 	for r in a.requests {
-		reply, _ := sk.round_trip(&conn, r, 10_000)
+		reply, _ := gler.round_trip(&conn, r, 10_000)
 		append(&a.replies, strings.clone(reply, runtime.heap_allocator()))
 	}
-	sk.round_trip(&conn, "quit", 10_000)
+	gler.round_trip(&conn, "quit", 10_000)
 }
 
 @(private = "file")
-app_ui :: proc(path: string) -> ^sk.UI {
-	ui := sk.create({title = "Agent", size = {400, 500}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
-	sk.add_stylesheet(ui, "a.css", ".gone { display: none }")
-	swallow :: proc(ui: ^sk.UI, node: sk.Node, s: ^int, ev: sk.Event) -> bool {
-		m, ok := sk.action(ev, Msg_)
-		if ok && m == .Widget_Command do sk.reply_command(ui, fmt.tprintf("widget got %d", len(sk.command_args(ev))))
+app_ui :: proc(path: string) -> ^gler.UI {
+	ui := gler.create({title = "Agent", size = {400, 500}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
+	gler.add_stylesheet(ui, "a.css", ".gone { display: none }")
+	swallow :: proc(ui: ^gler.UI, node: gler.Node, s: ^int, ev: gler.Event) -> bool {
+		m, ok := gler.action(ev, Msg_)
+		if ok && m == .Widget_Command do gler.reply_command(ui, fmt.tprintf("widget got %d", len(gler.command_args(ev))))
 		return ok
 	}
-	widget: sk.Node
-	box := sk.widget(sk.col(id = "box", children = {sk.button("Swallow", Msg_.Swallowed, id = "swallow")}), new(int, context.temp_allocator), swallow)
+	widget: gler.Node
+	box := gler.widget(gler.col(id = "box", children = {gler.button("Swallow", Msg_.Swallowed, id = "swallow")}), new(int, context.temp_allocator), swallow)
 	box.ref = &widget
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.clickable(sk.row(id = "nav-home", class = "nav-item", children = {sk.col(class = "icon"), sk.text("Home")}), Msg_.Home),
-		sk.row(id = "bar", children = {
-			sk.button("Save", Msg_.Save, id = "save"),
-			sk.button("Save as (copy)", Msg_.Save_As, class = "wide"),
-			sk.button("Ignored", Msg_.Ignored, id = "ignored", disabled = false),
-			sk.button("Save", Msg_.Save, id = "hidden-save", class = "gone"),
-			sk.button("Off", Msg_.Save, id = "off", disabled = true),
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.clickable(gler.row(id = "nav-home", class = "nav-item", children = {gler.col(class = "icon"), gler.text("Home")}), Msg_.Home),
+		gler.row(id = "bar", children = {
+			gler.button("Save", Msg_.Save, id = "save"),
+			gler.button("Save as (copy)", Msg_.Save_As, class = "wide"),
+			gler.button("Ignored", Msg_.Ignored, id = "ignored", disabled = false),
+			gler.button("Save", Msg_.Save, id = "hidden-save", class = "gone"),
+			gler.button("Off", Msg_.Save, id = "off", disabled = true),
 		}),
-		sk.input("secret", id = "pw", password = true, label = "Password"),
-		sk.input("Ada", id = "name", placeholder = "Your name"),
-		sk.checkbox("Agree", id = "agree", checked = true),
-		sk.heading("Recent files", id = "title"),
-		sk.text("", id = "status"),
+		gler.input("secret", id = "pw", password = true, label = "Password"),
+		gler.input("Ada", id = "name", placeholder = "Your name"),
+		gler.checkbox("Agree", id = "agree", checked = true),
+		gler.heading("Recent files", id = "title"),
+		gler.text("", id = "status"),
 		box,
 	}))
-	sk.add_command(ui, "export", "PATH [as FORMAT]: write the document", Msg_.Export)
-	sk.add_command(ui, "poke", "WORD...: the widget's", Msg_.Widget_Command, owner = widget)
+	gler.add_command(ui, "export", "PATH [as FORMAT]: write the document", Msg_.Export)
+	gler.add_command(ui, "poke", "WORD...: the widget's", Msg_.Widget_Command, owner = widget)
 	return ui
 }
 
 // The replies to `requests`, sent one by one over the control socket.
 @(private = "file")
 ask :: proc(t: ^testing.T, name: string, requests: []string) -> []string {
-	a := Asker{path = tmp_path("skald-agent-%s-%d.sock", name, os.get_pid()), requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
+	a := Asker{path = tmp_path("gler-agent-%s-%d.sock", name, os.get_pid()), requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
 	ui := app_ui(a.path)
 	th := thread.create_and_start_with_poly_data(&a, run_asker)
-	status := sk.find(ui, "status")
-	for sk.wait(ui) do for ev in sk.poll(ui) {
-		msg := sk.action(ev, Msg_) or_continue
+	status := gler.find(ui, "status")
+	for gler.wait(ui) do for ev in gler.poll(ui) {
+		msg := gler.action(ev, Msg_) or_continue
 		#partial switch msg {
 		case .Export:
-			args := sk.command_args(ev)
+			args := gler.command_args(ev)
 			testing.expect(t, ev.node == {} && ev.source == .Command)
 			if len(args) == 0 {
-				sk.fail_command(ui, "usage: export PATH")
+				gler.fail_command(ui, "usage: export PATH")
 			} else {
-				sk.set_text(ui, status, "Exported")
-				sk.reply_command(ui, strings.join(args, "|", context.temp_allocator))
+				gler.set_text(ui, status, "Exported")
+				gler.reply_command(ui, strings.join(args, "|", context.temp_allocator))
 			}
 		case .Swallowed, .Widget_Command:
 			testing.fail_now(t, "the widget consumed it")
 		case .Ignored:
 		case:
-			sk.set_text(ui, status, ev.action.name)
+			gler.set_text(ui, status, ev.action.name)
 		}
 	}
-	sk.destroy(ui)
+	gler.destroy(ui)
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, len(a.replies), len(requests))
@@ -216,27 +216,27 @@ agent_no_match_suggests :: proc(t: ^testing.T) {
 // widget's go with it. Every built-in name is a command `help` lists.
 @(test)
 agent_commands_in_a_file :: proc(t: ^testing.T) {
-	ui := sk.create({quiet = true, ignore_args = true, no_window = true, commands_name = "app.txt", commands = "go\npoke\ngo stop\ngo never\n"})
-	defer sk.destroy(ui)
+	ui := gler.create({quiet = true, ignore_args = true, no_window = true, commands_name = "app.txt", commands = "go\npoke\ngo stop\ngo never\n"})
+	defer gler.destroy(ui)
 	seen := 0
-	widget := sk.mount(ui, sk.widget(sk.col(), new(int, context.temp_allocator), proc(ui: ^sk.UI, node: sk.Node, s: ^int, ev: sk.Event) -> bool {return true}))
-	sk.add_command(ui, "go", "", Msg_.Home)
-	sk.add_command(ui, "poke", "", Msg_.Save, owner = widget)
-	for sk.wait(ui) do for ev in sk.poll(ui) {
-		if _, ok := sk.action(ev, Msg_); !ok do continue
+	widget := gler.mount(ui, gler.widget(gler.col(), new(int, context.temp_allocator), proc(ui: ^gler.UI, node: gler.Node, s: ^int, ev: gler.Event) -> bool {return true}))
+	gler.add_command(ui, "go", "", Msg_.Home)
+	gler.add_command(ui, "poke", "", Msg_.Save, owner = widget)
+	for gler.wait(ui) do for ev in gler.poll(ui) {
+		if _, ok := gler.action(ev, Msg_); !ok do continue
 		seen += 1
-		if len(sk.command_args(ev)) > 0 do sk.fail_command(ui, "stopped")
+		if len(gler.command_args(ev)) > 0 do gler.fail_command(ui, "stopped")
 	}
-	testing.expect_value(t, sk.run_failure(ui), "app.txt:3: go stop: stopped")
+	testing.expect_value(t, gler.run_failure(ui), "app.txt:3: go stop: stopped")
 	testing.expect_value(t, seen, 2)
-	sk.remove(ui, widget)
-	sk.add_command(ui, "poke", "again", Msg_.Save) // free again
+	gler.remove(ui, widget)
+	gler.add_command(ui, "poke", "again", Msg_.Save) // free again
 
-	for n in sk.COMMAND_NAMES {
-		testing.expectf(t, strings.contains(sk.COMMANDS_HELP, fmt.tprintf("\n  %s", n)), "%s is not in help", n)
-		one := sk.create({quiet = true, ignore_args = true, no_window = true, commands = fmt.tprintf("%s ( ( ( ( ( ( (\n", n)})
-		for sk.wait(one) {}
-		testing.expectf(t, !strings.contains(sk.run_failure(one), "unknown command"), "%s: %s", n, sk.run_failure(one))
-		sk.destroy(one)
+	for n in gler.COMMAND_NAMES {
+		testing.expectf(t, strings.contains(gler.COMMANDS_HELP, fmt.tprintf("\n  %s", n)), "%s is not in help", n)
+		one := gler.create({quiet = true, ignore_args = true, no_window = true, commands = fmt.tprintf("%s ( ( ( ( ( ( (\n", n)})
+		for gler.wait(one) {}
+		testing.expectf(t, !strings.contains(gler.run_failure(one), "unknown command"), "%s: %s", n, gler.run_failure(one))
+		gler.destroy(one)
 	}
 }
