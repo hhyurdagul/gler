@@ -219,6 +219,9 @@ def music(app):
 
 
 def cube(app):
+    if not app.window()['gpu']:  # (an old Android's emulator has none for it)
+        print('cube     has no GPU to turn on')
+        return
     app.wait(lambda: app.frames() > 5, 'the cube does not turn')
 
 

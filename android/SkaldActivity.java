@@ -30,7 +30,11 @@ public class SkaldActivity extends SDLActivity {
         Window window = getWindow();
         View decor = window.getDecorView();
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
-        else decor.setSystemUiVisibility(UNDER_BARS);
+        else decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            // (Again when it is lost: SDL sets flags of its own as it makes its window.)
+            int flags = decor.getSystemUiVisibility();
+            if ((flags & UNDER_BARS) != UNDER_BARS) decor.setSystemUiVisibility(flags | UNDER_BARS);
+        });
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setNavigationBarContrastEnforced(false);
@@ -55,7 +59,6 @@ public class SkaldActivity extends SDLActivity {
                 int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 decor.getWindowInsetsController().setSystemBarsAppearance(dark ? both : 0, both);
             } else {
-                // (With the rest: SDL sets them all when it makes its window.)
                 decor.setSystemUiVisibility(UNDER_BARS | (dark ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
             }
         });

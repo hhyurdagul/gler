@@ -109,6 +109,7 @@ root_for() { # ABI ARCH
 		echo "$stamp" >"$new/stamp"
 		mv "$new" "$root"
 	fi
+	trap - EXIT # (from here on the lock is another script's)
 	rmdir "$lock"
 }
 library() { # CC SOURCE.c LIB.a

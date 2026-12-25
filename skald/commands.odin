@@ -950,7 +950,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			strings.write_string(&b, `,"title":`)
 			write_json_string(&b, window_title(w))
 			fmt.sbprintf(&b, `,"size":[%v,%v],"fullscreen":%v,"maximized":%v,"hidden":%v`, w.size.x, w.size.y, w.window.fullscreen, w.window.maximized, w.window.hidden)
-			when MOBILE do fmt.sbprintf(&b, `,"scale":%v,"place":[%d,%d]`, w.window.scale, w.window.place.x, w.window.place.y)
+			when MOBILE do fmt.sbprintf(&b, `,"scale":%v,"place":[%d,%d],"gpu":%v`, w.window.scale, w.window.place.x, w.window.place.y, w.window.backend == .Gpu)
 			strings.write_byte(&b, '}')
 		}
 		strings.write_byte(&b, ']')

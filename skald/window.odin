@@ -97,6 +97,8 @@ window_open :: proc(ui: ^UI) -> string {
 	// builds that load libdecor at run time; one linked against it, as on
 	// NixOS, ignores the hint.)
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
+	// SDL is for games: it would keep the screen from turning off.
+	SDL.SetHint(SDL.HINT_VIDEO_ALLOW_SCREENSAVER, "1")
 	when ODIN_PLATFORM_SUBTARGET == .Android do SDL.SetHint(SDL.HINT_ANDROID_TRAP_BACK_BUTTON, "1") // (back_pressed)
 	// Else SDL follows a close request with a QUIT of its own: the app would
 	// be asked twice, the second time after it refused.
