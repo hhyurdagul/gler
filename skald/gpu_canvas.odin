@@ -35,7 +35,7 @@ Gpu_Draw :: struct {
 	size:       [2]u32,              // ...and px; it may differ from call to call
 	scale:      f32,                 // px per logical px
 	time_ms:    i64,                 // `clock_ms`: what moves goes by it, and stands still while the clock is paused
-	new_device: bool,                // the first call with this device: make buffers and pipelines now. Those made before were another's (one that was lost): release them
+	new_device: bool,                // this canvas's first call with this device (two that share a `state` each get one): make buffers and pipelines now. Those made before were another's (one that was lost): release them
 	again:      bool,                // set it to be called for the next frame too, for as long as the canvas shows
 }
 
@@ -68,9 +68,13 @@ GPU_CANVAS_MAX_SIDE :: 8192 // every device makes textures this large
 
 // Registers the GPU canvas `name`, for `canvas(name)`: `draw` draws it, called
 // with `state`, which must stay where it is while the UI lives. It is as sharp
-// as the screen at the size it shows at; with `w` and `h` its texture has that
+// as the screen at the size layout gives it (a transform scales its picture); with `w` and `h` its texture has that
 // size instead, and is scaled as an image. Replaces an earlier image of that
 // name. Returns an error message, "" when registered.
+//
+// `draw` runs in the middle of a frame: it reads and writes the app's own
+// state, and may ask for another drawing (`redraw_gpu_canvas`), but must not
+// change the tree or the images (asserted).
 //
 //	draw_scene :: proc(d: ^sk.Gpu_Draw, scene: ^Scene) {
 //		if d.new_device do scene_load(scene, d)
@@ -183,13 +187,13 @@ gpu_canvas_key :: proc(img: ^raster.Image) -> u64 {
 }
 
 // Has the app draw canvas `c` into `view`, a texture of the size of its image,
-// on `g`'s device. False when the device was lost.
+// on `g`'s device. Returns the version drawn, false when the device was lost.
 @(private)
-gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> bool {
+gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> (version: u32, ok: bool) {
 	// (Making the encoder finds a lost device: Gpu.lost.)
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
-	if gpu_lost(g) do return false
+	if gpu_lost(g) do return 0, false
 	d := Gpu_Draw {
 		device = g.device,
 		queue = g.queue,
@@ -205,7 +209,10 @@ gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> bool
 	// What the app does wrong is the app's: said once, and Skald's own frame
 	// goes on.
 	wgpu.DevicePushErrorScope(g.device, .Validation)
+	version = c.image.version // (a redraw asked for meanwhile is another)
+	c.ui.drawing = true
 	c.draw(&d, c.state)
+	c.ui.drawing = false
 	c.again = d.again
 	cmd := wgpu.CommandEncoderFinish(encoder, nil)
 	failed := false
@@ -220,7 +227,7 @@ gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> bool
 		wgpu.CommandBufferRelease(cmd)
 	}
 	wgpu.DevicePopErrorScope(g.device, {mode = .AllowSpontaneos, callback = gpu_canvas_error})
-	return !gpu_lost(g)
+	return version, !gpu_lost(g)
 }
 
 @(private = "file")
@@ -246,7 +253,7 @@ gpu_canvas_texture :: proc(g: ^Gpu, key: u64, img: ^raster.Image) {
 		t.texture = gpu_canvas_target(g, size)
 		t.view = wgpu.TextureCreateView(t.texture, nil)
 	}
-	if t.version != img.version && gpu_canvas_draw(g, (^Gpu_Canvas)(img.drawn), t.view) do t.version = img.version
+	if t.version != img.version do if v, ok := gpu_canvas_draw(g, (^Gpu_Canvas)(img.drawn), t.view); ok do t.version = v
 	t.used = g.frame_no
 	g.big_textures[key] = t
 }
@@ -281,9 +288,10 @@ gpu_canvases_read :: proc(ui: ^UI) {
 			defer wgpu.TextureRelease(target)
 			view := wgpu.TextureCreateView(target, nil)
 			defer wgpu.TextureViewRelease(view)
-			if !gpu_canvas_draw(g, c, view) do continue
+			version, drawn := gpu_canvas_draw(g, c, view)
+			if !drawn do continue
 			img.pixels, _ = gpu_read_texture(g, target, {u32(img.w), u32(img.h)}, nil, false, ui.allocator)
-			c.read = img.version
+			c.read = version
 		}
 	}
 }

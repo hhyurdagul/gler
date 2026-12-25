@@ -152,6 +152,7 @@ UI :: struct {
 
 	images:         map[string]^raster.Image, // image.odin: by name or path
 	gpu_canvases:   [dynamic]^Gpu_Canvas, // the images among them the app draws on the GPU (gpu_canvas.odin)
+	drawing:      bool,         // a GPU canvas is being drawn: the app's code runs in the middle of a frame
 	gpu_offscreen:  ^Gpu, // the main window's: draws them for what draws on the CPU; nil until needed
 	gpu_offscreen_tried: bool,
 	paint_scale:    f32, // physical px per logical px of the frame being painted
@@ -686,6 +687,8 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.drag_out.phase == .Going && !ui.drag_out.simulated do window_drag_poll(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
+	assert(!ui.drawing || ui.dirty == {.Paint}, "the UI was changed while a GPU canvas is drawn")
+	if ui.drawing do return false // (a redraw asked for: the next frame's)
 	// (.Paint alone, on a tree that was up to date, is what animations do.)
 	if !(calm && ui.dirty == {.Paint} && anim_next_ms(ui) >= 0) do ui.a11y_due = true
 	scrolled := .Scroll in ui.dirty

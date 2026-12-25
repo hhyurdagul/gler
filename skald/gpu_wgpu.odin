@@ -672,7 +672,7 @@ gpu_big_texture :: proc(g: ^Gpu, b: Gpu_Big_Image) {
 	}
 	writes := make([dynamic]Image_Upload, context.temp_allocator)
 	if !part do image_writes(&writes, img, {}, b.mipped, stale)
-	else if image_part_stale(stale, b.level, b.part) do image_part_writes(&writes, img, b.level, b.part)
+	else do image_part_writes(&writes, img, b.level, b.part, stale)
 	t.image = img
 	for w in writes do gpu_write_image(g, t.texture, w)
 	if len(writes) > 0 do g.stats.uploads += 1
@@ -889,11 +889,12 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	for b in f.big do gpu_big_texture(g, b)
 	// Images left out of a partial frame are still on it: their textures
 	// stay (with or without the mip column).
-	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw[:] {
+	if !f.damage.full && len(g.big_textures) > 0 do for cmd, k in draw[:] {
 		d, is_image := cmd.(Draw_Image)
 		if !is_image do continue
 		if image_large(d.image) {
-			for _, &t in g.big_textures do if t.image == d.image do t.used = g.frame_no
+			// (One that was drawn again took the tiles it shows: gpu_big_texture.)
+			if !damage_hits(&f.damage, g.history.next[k].bounds) do for _, &t in g.big_textures do if t.image == d.image do t.used = g.frame_no
 			continue
 		}
 		for key in ([2]u64{image_key(d.image), image_key(d.image) | IMAGE_MIPPED}) {

@@ -108,7 +108,8 @@ Scroll_Input :: struct {
 	edit_target:     Edit_Target, // what it is about
 	pressing:        bool,   // it went down on a node that tracks the pointer: it presses it (no scroll, no tap)
 	start:           [2]f32, // where it went down
-	last:            [2]f32,
+	at:              [2]f32, // where it is
+	last:            [2]f32, // ...when it last scrolled
 	last_ms:         i64,
 	v:               [2]f32, // px/ms in wheel delta terms (what the content should move by)
 	tap_ms:          i64,    // the last tap, for counting double taps
@@ -165,6 +166,7 @@ set_touchpad_momentum :: proc(ui: ^UI, on: bool) {
 touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	stop_scrolling_input(ui)
 	t := &ui.scroll_input
+	t.at = pos
 	update(ui)
 	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags {
 		t.touching, t.pressing, t.last = true, true, pos
@@ -178,6 +180,7 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 // The finger moved to `pos`.
 touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
+	t.at = pos
 	if t.pinch.on do pinch_move(ui, 0, pos)
 	if !t.touching do return
 	if t.pressing {

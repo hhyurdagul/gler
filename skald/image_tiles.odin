@@ -112,32 +112,36 @@ image_part_texels :: proc(r: [4]int) -> [2]int {
 	return {w + (w + 1) / 2, h}
 }
 
-// The writes that fill it. (`r`'s corner is even: a texel of the next level
+// The writes that bring it up to date with what changed of the image (`changed`:
+// x0, y0, x1, y1 in its px). (`r`'s corner is even: a texel of the next level
 // covers two by two of this one.)
 @(private)
-image_part_writes :: proc(out: ^[dynamic]Image_Upload, img: ^raster.Image, level: int, r: [4]int) {
-	w, h := r[2] - r[0], r[3] - r[1]
-	level_writes(out, img, level, {r[0], r[1], w, h}, 0)
-	if level + 1 < raster.mip_levels(img.w, img.h) do level_writes(out, img, level + 1, {r[0] / 2, r[1] / 2, (w + 1) / 2, (h + 1) / 2}, w)
+image_part_writes :: proc(out: ^[dynamic]Image_Upload, img: ^raster.Image, level: int, r: [4]int, changed: [4]int) {
+	level_writes(out, img, level, r, changed, 0)
+	if level + 1 < raster.mip_levels(img.w, img.h) do level_writes(out, img, level + 1, {r[0] / 2, r[1] / 2, r[0] / 2 + (r[2] - r[0] + 1) / 2, r[1] / 2 + (r[3] - r[1] + 1) / 2}, changed, r[2] - r[0])
 
-	level_writes :: proc(out: ^[dynamic]Image_Upload, img: ^raster.Image, level: int, r: [4]int, x: int) {
+	level_writes :: proc(out: ^[dynamic]Image_Upload, img: ^raster.Image, level: int, r: [4]int, changed: [4]int, x: int) {
+		c := level_rect(changed, level)
+		x0, y0, x1, y1 := max(r[0], c[0]), max(r[1], c[1]), min(r[2], c[2]), min(r[3], c[3])
+		if x1 <= x0 || y1 <= y0 do return
 		pixels, stride := img.pixels, img.w
 		if level > 0 {
 			_, _, row := raster.mip_level(img.w, img.h, level)
 			stride = (img.w + 1) / 2
 			pixels = img.mips[row * stride:]
 		}
-		append(out, Image_Upload{i32(x), 0, i32(r[2]), i32(r[3]), pixels[r[1] * stride + r[0]:], i32(stride)})
+		append(out, Image_Upload{i32(x + x0 - r[0]), i32(y0 - r[1]), i32(x1 - x0), i32(y1 - y0), pixels[y0 * stride + x0:], i32(stride)})
 	}
 }
 
-// Whether what changed of an image (x0, y0, x1, y1 in its px) reaches part `r`
-// of its level `level`, or of the next.
-@(private)
-image_part_stale :: proc(changed: [4]int, level: int, r: [4]int) -> bool {
-	if changed[2] <= changed[0] do return false
+// The texels of mip level `level` that `changed` (x0, y0, x1, y1 in the image's
+// px) reaches; empty for none.
+@(private = "file")
+level_rect :: proc(changed: [4]int, level: int) -> [4]int {
+	if changed[2] <= changed[0] do return {}
 	k := f32(int(1) << uint(level))
-	x0, y0 := int(math.floor(f32(changed[0]) / k)) - 1, int(math.floor(f32(changed[1]) / k)) - 1
-	x1, y1 := int(math.ceil(f32(changed[2]) / k)) + 1, int(math.ceil(f32(changed[3]) / k)) + 1
-	return x0 < r[2] && y0 < r[3] && x1 > r[0] && y1 > r[1]
+	return {
+		int(math.floor(f32(changed[0]) / k)) - 1, int(math.floor(f32(changed[1]) / k)) - 1,
+		int(math.ceil(f32(changed[2]) / k)) + 1, int(math.ceil(f32(changed[3]) / k)) + 1,
+	}
 }

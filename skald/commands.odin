@@ -593,14 +593,17 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		return {}, true
 
 	case "zoom":
-		usage :: "usage: zoom SEL FACTOR | zoom X Y FACTOR (2: twice as large, 0.5: half)"
-		if len(args) != 2 && len(args) != 3 do return failed(usage), false
-		factor, ok := parse_finite_f32(args[len(args) - 1])
+		usage :: "usage: zoom SEL FACTOR | zoom X Y FACTOR [DX DY] (2: twice as large, 0.5: half; DX DY: how far the fingers moved to X Y)"
+		if len(args) != 2 && len(args) != 3 && len(args) != 5 do return failed(usage), false
+		factor, ok := parse_finite_f32(args[1 if len(args) == 2 else 2])
 		if !ok || factor <= 0 do return failed(usage), false
-		at: [2]f32
-		if len(args) == 3 {
+		at, moved: [2]f32
+		if len(args) > 2 {
 			for k in 0 ..< 2 {
 				at[k], ok = parse_finite_f32(args[k])
+				if !ok do return failed(usage), false
+				if len(args) < 5 do continue
+				moved[k], ok = parse_finite_f32(args[3 + k])
 				if !ok do return failed(usage), false
 			}
 		} else {
@@ -610,7 +613,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			if !ok do return failed("%s does not show", node_key(ui, node.index)), false
 		}
 		p := begin_pending(ui, origin, "")
-		p.result = "zoomed" if pointer_zoom(ui, at, factor) else "nothing to zoom"
+		p.result = "zoomed" if pointer_zoom(ui, at, factor, moved) else "nothing to zoom"
 		return {}, true
 
 	case "scroll":

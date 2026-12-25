@@ -1,6 +1,7 @@
 #+build !js
 package skald_tests
 
+import "core:os"
 import "core:strings"
 import "core:testing"
 import SDL "vendor:sdl3"
@@ -166,3 +167,64 @@ sdl_pinch_events_zoom :: proc(t: ^testing.T) {
 
 @(private = "file")
 Zoom_Turn :: enum {Go}
+
+// Two fingers keep to what they went down on, count from where the first is
+// (not from where it went down), and say how far they came in the node's space.
+@(test)
+a_pinch_stays_with_its_node :: proc(t: ^testing.T) {
+	ui := new_ui("#a, #b { width: 100px; height: 100px; }", {200, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.row(children = {sk.col(id = "a"), sk.col(id = "b")}))
+	for id in ([]string{"a", "b"}) do sk.set_zoomable(ui, sk.find(ui, id), true)
+	sk.update(ui)
+	_ = events(ui)
+	sk.touch_down(ui, {30, 50})
+	sk.touch_move(ui, {35, 50}) // (within a tap's slop)
+	sk.touch_second_down(ui, {75, 50})
+	sk.touch_move(ui, {35, 50})
+	testing.expect_value(t, len(events(ui)), 0)
+	zoom, moved := f32(1), f32(0)
+	for k in 1 ..= 10 {
+		sk.touch_move(ui, {35 + 10 * f32(k), 50})
+		sk.touch_second_move(ui, {75 + 10 * f32(k), 50})
+		for e in events(ui) {
+			testing.expect(t, e.node == sk.find(ui, "a"))
+			zoom *= e.zoom
+			moved += e.moved.x
+		}
+	}
+	testing.expect(t, near(zoom, 1) && near(moved, 100))
+	sk.touch_second_up(ui)
+	sk.touch_up(ui, {135, 50})
+	sk.add_stylesheet(ui, "half.css", "#a { transform-origin: 0 0; transform: scale(0.5); }")
+	testing.expect(t, sk.pointer_zoom(ui, {20, 20}, 1, {5, 0}))
+	ev := events(ui)
+	testing.expect(t, len(ev) == 1 && ev[0].local == {40, 40} && ev[0].moved == {10, 0})
+}
+
+@(test)
+zooms_are_recorded_as_they_were :: proc(t: ^testing.T) {
+	path := tmp_path("skald-record-zoom-%d.txt", os.get_pid())
+	defer os.remove(path)
+	ui := mounted()
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	for _ in 0 ..< 60 do sk.pointer_zoom(ui, {50, 150}, 1 / 1.2)
+	sk.pointer_zoom(ui, {60, 150}, 1.5, {10, 0})
+	_, _, _ = sk.stop_recording(ui)
+	_ = events(ui)
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	testing.expectf(t, strings.contains(string(data), "zoom 50 150 1.77") && strings.contains(string(data), "zoom 60 150 1.5 10.0 0.0\n"), "%s", string(data))
+	again := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = string(data)})
+	defer sk.destroy(again)
+	sk.add_stylesheet(again, "a.css", "#map { width: 200px; height: 200px; }")
+	sk.set_zoomable(again, sk.mount(again, sk.col(id = "map")), true)
+	zooms, moved := 0, f32(0)
+	for sk.wait(again) do for ev in sk.poll(again) do if ev.kind == .Zoom {
+		zooms += 1
+		moved += ev.moved.x
+	}
+	testing.expect_value(t, sk.run_failure(again), "")
+	testing.expect(t, zooms == 2 && moved == 10)
+}

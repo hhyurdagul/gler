@@ -1189,6 +1189,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			// The quad: dest within mask (the mask on repeated axes), out to
 			// whole pixels for the edges' ramp.
 			db := d.dest
+			if image_large(img) { // (one tile that covers it all is no pattern, and may be drawn from its sharpest level)
+				if d.dest.x <= d.mask.x + 0.01 && d.dest.x + d.dest.w >= d.mask.x + d.mask.w - 0.01 do d.repeat.x = false
+				if d.dest.y <= d.mask.y + 0.01 && d.dest.y + d.dest.h >= d.mask.y + d.mask.h - 0.01 do d.repeat.y = false
+			}
 			if d.repeat.x do db.x, db.w = d.mask.x, d.mask.w
 			if d.repeat.y do db.y, db.h = d.mask.y, d.mask.h
 			x0, y0 := math.floor(max(db.x, d.mask.x)), math.floor(max(db.y, d.mask.y))

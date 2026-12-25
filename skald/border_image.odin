@@ -58,7 +58,9 @@ bi_px :: proc(s: Border_Image_Sides, font_size: f32) -> Border_Image_Sides {
 border_image_ready :: proc(ui: ^UI, s: ^Style) -> bool {
 	if s.border_image == 0 do return false
 	im := bg_images(ui, s.border_image)[0]
-	return im.kind != .Url || lookup_image(ui, im.url).w > 0
+	if im.kind != .Url do return true
+	img := lookup_image(ui, im.url)
+	return img.w > 0 && img.drawn == nil // (a GPU canvas is none)
 }
 // 1-4 sides of numbers and what `prop` allows (slice: %, fill; width: lengths,
 // %, auto; outset: lengths), expanded the CSS way.

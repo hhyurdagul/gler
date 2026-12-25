@@ -74,7 +74,10 @@ Normal_Place :: struct {
 window_open :: proc(ui: ^UI) -> string {
 	if ui.main != ui do return window_open_another(ui)
 	w := &ui.window
-	when ODIN_OS == .Windows do sys_console_let_go()
+	when ODIN_OS == .Windows {
+		sys_console_let_go()
+		window_watch_wheel()
+	}
 	// SDL picks X11 (Xwayland) over Wayland when the compositor lacks
 	// wp_fifo_v1, to protect GL/Vulkan FIFO frame pacing; our wgpu surface
 	// presents in Mailbox mode, so native Wayland is the better choice. A
@@ -414,6 +417,14 @@ window_min_size :: proc(ui: ^UI, units: f32) {
 	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(f32(max(m.x, 0)) * units)), i32(math.round(f32(max(m.y, 0)) * units)))
 }
 
+// What a wheel event holds down beside the keyboard's keys: a Windows touchpad's
+// pinch is a wheel with Ctrl held in its message alone, which SDL leaves out.
+@(private = "file")
+window_wheel_mods :: proc() -> Mods {
+	when ODIN_OS == .Windows do return {.Ctrl} if window_wheel_ctrl() else {}
+	else do return {}
+}
+
 // A touchpad's pinch, which SDL has since 3.4 and the bindings do not.
 @(private = "file")
 SDL_PINCH_BEGIN :: SDL.EventType(0x710)
@@ -750,10 +761,11 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 			// already applied by the system (`direction` only reports it).
 			// A wheel's notches are whole numbers; a touchpad's steps are not.
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
-			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
+			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()) + window_wheel_mods(), !whole)
 		case SDL_PINCH_BEGIN:
 			ui.window.os.pinch = 1
 		case SDL_PINCH_UPDATE:
+			when MOBILE do break // (the two fingers come too, and pinch: zoom.odin)
 			if factor := window_pinch(ui, &e); factor > 0 {
 				x, y: f32
 				_ = SDL.GetMouseState(&x, &y)
@@ -778,6 +790,7 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 window_of_event :: proc(ui: ^UI, e: ^SDL.Event) -> ^UI {
 	if len(ui.windows) == 1 do return ui
 	handle := SDL.GetWindowFromEvent(e^)
+	if handle == nil && (e.type == SDL_PINCH_BEGIN || e.type == SDL_PINCH_UPDATE) do handle = SDL.GetMouseFocus() // (macOS does not say)
 	if handle != nil do for w in ui.windows do if w.window.os.handle == handle do return w
 	return ui
 }
@@ -821,10 +834,12 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		if e.type == .QUIT do w.os.gone = window_server_gone(ui)
 	case .FINGER_DOWN:
 		// One finger of a touch screen scrolls or taps (touch_down).
-		if w.os.finger == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
+		if SDL.GetTouchDeviceType(e.tfinger.touchID) != .DIRECT do break
+		if w.os.finger == 0 {
+			if w.os.second != 0 do break // the first came back in a pinch: it begins nothing before the second lifts
 			w.os.finger = e.tfinger.fingerID
 			touch_down(ui, finger_point(ui, e))
-		} else if w.os.finger != 0 && w.os.second == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
+		} else if w.os.second == 0 {
 			w.os.second = e.tfinger.fingerID
 			touch_second_down(ui, finger_point(ui, e))
 		}

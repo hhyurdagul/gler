@@ -31,6 +31,7 @@ Scene :: struct {
 	time:           i64,
 	color:          [4]f32,
 	again, broken:  bool,
+	redraws:        ^sk.UI, // asks for another drawing while it draws
 	uniform:        wgpu.Buffer,
 	pipeline:       wgpu.RenderPipeline,
 	group:          wgpu.BindGroup,
@@ -76,6 +77,7 @@ scene_draw :: proc(d: ^sk.Gpu_Draw, s: ^Scene) {
 	wgpu.RenderPassEncoderEnd(pass)
 	wgpu.RenderPassEncoderRelease(pass)
 	d.again = s.again
+	if s.redraws != nil do sk.redraw_gpu_canvas(s.redraws, "scene")
 }
 
 // Whether there is a GPU to test with.
@@ -265,4 +267,25 @@ gpu_canvas_without_a_gpu_is_empty :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.image_size(ui, n), [2]int{300, 150})
 	testing.expect_value(t, px(draws(ui), 30, 20), [4]u8{7, 7, 7, 255})
 	testing.expect_value(t, s.calls, 0)
+}
+
+// A canvas may ask for its next drawing in the middle of one; a border image it
+// cannot be, so the border stays.
+@(test)
+gpu_canvas_asks_again_while_drawn :: proc(t: ^testing.T) {
+	if !gpu_there(t) do return
+	s := Scene{color = {0, 0, 1, 1}}
+	ui := new_ui("#v { width: 60px; height: 40px; } #b { width: 60px; height: 40px; border: 10px solid #00ff00; border-image: url(scene) 10; }", {200, 100})
+	defer scene_free(&s)
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_gpu_canvas(ui, "scene", scene_draw, &s), "")
+	sk.mount(ui, sk.col(children = {sk.canvas("scene", id = "v"), sk.col(id = "b")}))
+	s.redraws = ui
+	for _ in 0 ..< 3 do _ = draws(ui)
+	testing.expect_value(t, s.calls, 3)
+	s.redraws = nil
+	_ = draws(ui)
+	c := draws(ui)
+	testing.expect_value(t, s.calls, 4)
+	testing.expect_value(t, px(c, 5, 60), [4]u8{0, 255, 0, 255})
 }

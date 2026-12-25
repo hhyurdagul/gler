@@ -1072,7 +1072,7 @@ been run.
   start of the pinch on Wayland and X11), from Windows and browsers as a wheel
   with Ctrl held; a touch screen's from its two fingers
   (`touch_second_down`: over something zoomable the second one calls off what
-  the first began). In a browser a pinch over anything else zooms the page.
+  the first began). In a browser a touchpad's pinch over anything else zooms the page.
 - **Dragging out** (`drag_out.odin`, `set_draggable`): a left press on a
   draggable node that moves 3 px is a `Drag_Start` event instead of a click or a
   selection; the app answers in its handler with `start_drag(ui, text, files,
@@ -3252,4 +3252,5 @@ command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notch
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
 nothing visible changed. Only the left
-mouse button is used. One finger only (no pinch or two-finger scroll).
+mouse button is used. A second finger pinches (`set_zoomable`); there is no
+two-finger scroll.

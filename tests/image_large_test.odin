@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -82,6 +83,9 @@ large_images_as_backgrounds :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(id = "b"))
 	sk.mount(ui, sk.col(id = "c"))
 	_, _ = gpu_matches_cpu(t, ui)
+	// Over the whole of its box, by default a pattern of one tile: as sharp as an image.
+	sk.add_stylesheet(ui, "cover.css", "#b { background: url(photo) center / 1600px 960px; }")
+	_, _ = gpu_matches_cpu(t, ui, "cover")
 }
 
 @(test)
@@ -100,4 +104,31 @@ images_are_kept_as_large_as_asked :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.add_image(ui, "b", png, sk.MAX_LARGE_IMAGE_SIDE), "")
 	testing.expect_value(t, sk.image_size(ui, n), [2]int{3000, 10})
 	testing.expect(t, sk.add_rgba_image(ui, "c", 20000, 1, nil) != "")
+}
+
+// What the GPU holds goes by the window: a photo dragged about in part of it,
+// where every frame draws a part, keeps none of the tiles left behind.
+@(test)
+large_images_leave_no_tiles_behind :: proc(t: ^testing.T) {
+	px := picture()
+	defer delete(px)
+	ui := new_ui(UI_CSS, {800, 600})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_rgba_image(ui, "photo", W, H, px), "")
+	sk.mount(ui, sk.col(id = "view", children = {sk.image("photo", id = "photo")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	for k in 0 ..< 30 {
+		sk.add_stylesheet(ui, "at.css", fmt.tprintf("#photo {{ left: %dpx; top: %dpx; }}", -k * 150, -k * 90))
+		sk.update(ui)
+		if _, ok := sk.render_gpu(ui, context.temp_allocator, session = &s); !ok do return
+	}
+	testing.expectf(t, len(s.gpu.big_textures) <= 4, "%d textures of one photo", len(s.gpu.big_textures))
+	// A small change of one sends that alone up.
+	stats: sk.Gpu_Stats
+	patch := make([]u8, 4 * 4 * 4, context.temp_allocator)
+	testing.expect_value(t, sk.update_rgba_image(ui, "photo", 29 * 150 + 50, 29 * 90 + 50, 4, 4, patch), "")
+	sk.update(ui)
+	_, _ = sk.render_gpu(ui, context.temp_allocator, stats = &stats, session = &s)
+	testing.expectf(t, stats.bytes > 0 && stats.bytes < 1000, "%d bytes for 4 x 4 px", stats.bytes)
 }

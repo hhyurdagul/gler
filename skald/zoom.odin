@@ -13,9 +13,9 @@ ZOOM_NOTCH :: 1.2
 
 // Makes `node` zoomable: a pinch over it, or the wheel with Primary (Ctrl,
 // Command on a Mac) held, becomes Zoom events for it instead of scrolling.
-// Elsewhere the two do what they did: the wheel scrolls, a pinch nothing (in a
-// browser the page zooms). What was at the point `ev.pos - ev.moved` should be
-// at `ev.pos` after:
+// Elsewhere the two do what they did: the wheel scrolls, a pinch nothing (a
+// touchpad's zooms the page in a browser). What was at the point
+// `ev.local - ev.moved` of the node should be at `ev.local` after:
 //
 //	case .Zoom:
 //		p := ev.local
@@ -33,13 +33,19 @@ pointer_zoom :: proc(ui: ^UI, pos: [2]f32, factor: f32, moved := [2]f32{}) -> bo
 	update(ui)
 	z := zoomable_at(ui, pos)
 	if z == 0 do return false
-	if factor == 1 && moved == {} do return true
-	record_zoom(ui, pos, factor)
+	zoom_node(ui, z, pos, factor, moved)
+	return true
+}
+
+@(private = "file")
+zoom_node :: proc(ui: ^UI, z: u32, pos: [2]f32, factor: f32, moved: [2]f32) {
+	if factor == 1 && moved == {} do return
+	record_zoom(ui, pos, factor, moved)
 	dismiss_tooltip(ui)
 	stop_fling(ui)
 	r := ui.nodes[z].rect
-	append(&ui.events, Event{kind = .Zoom, node = handle(ui, z), pos = pos, local = to_local(ui, z, pos) - {r.x, r.y}, zoom = factor, moved = moved})
-	return true
+	at := to_local(ui, z, pos)
+	append(&ui.events, Event{kind = .Zoom, node = handle(ui, z), pos = pos, local = at - {r.x, r.y}, zoom = factor, moved = at - to_local(ui, z, pos - moved)})
 }
 
 // The zoomable node under `pos`, 0 for none.
@@ -57,8 +63,9 @@ zoomable_at :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 
 @(private)
 Pinch :: struct {
-	on: bool,
-	at: [2][2]f32, // the fingers
+	on:   bool,
+	node: Node,      // what they pinch, wherever they go
+	at:   [2][2]f32, // the fingers
 }
 
 // A second finger went down at `pos` while the first is: over something
@@ -68,13 +75,14 @@ touch_second_down :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
 	if !t.touching || t.pinch.on do return
 	update(ui)
-	first := t.last
-	if zoomable_at(ui, (first + pos) / 2) == 0 {
+	first := t.at
+	z := zoomable_at(ui, (first + pos) / 2)
+	if z == 0 {
 		t.down_ms = max(i64) / 2 // two fingers hold nothing
 		return
 	}
 	touch_cancel(ui)
-	t.pinch = {on = true, at = {first, pos}}
+	t.pinch = {on = true, node = handle(ui, z), at = {first, pos}}
 }
 
 // The second finger moved to `pos`.
@@ -98,5 +106,6 @@ pinch_move :: proc(ui: ^UI, finger: int, pos: [2]f32) {
 		return max(math.sqrt(d.x * d.x + d.y * d.y), 1)
 	}
 	center := (p.at[0] + p.at[1]) / 2
-	pointer_zoom(ui, center, apart(p.at) / apart(was), center - (was[0] + was[1]) / 2)
+	update(ui)
+	if z := live(ui, p.node); z != 0 && .Disabled not_in ui.nodes[z].flags do zoom_node(ui, z, center, apart(p.at) / apart(was), center - (was[0] + was[1]) / 2)
 }

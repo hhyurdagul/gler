@@ -34,6 +34,7 @@ Recording :: struct {
 	wheel_at: [2]f32,
 	wheel:    [2]f32,
 	zoom_at:  [2]f32,
+	zoom_moved: [2]f32,
 	zoom:     f32,
 	pressing: bool,
 	press_at: [2]f32,
@@ -188,7 +189,8 @@ record_flush :: proc(ui: ^UI) {
 		write_record_line(r, fmt.tprintf("wheel %v %v %v %v", math.round(r.wheel_at.x), math.round(r.wheel_at.y), math.round(r.wheel.x), math.round(r.wheel.y)))
 		r.wheel = {}
 	case .Zoom:
-		write_record_line(r, fmt.tprintf("zoom %v %v %.4f", math.round(r.zoom_at.x), math.round(r.zoom_at.y), r.zoom))
+		moved := fmt.tprintf(" %.1f %.1f", r.zoom_moved.x, r.zoom_moved.y) if r.zoom_moved != {} else ""
+		write_record_line(r, fmt.tprintf("zoom %v %v %.6g%s", math.round(r.zoom_at.x), math.round(r.zoom_at.y), r.zoom, moved))
 	case .Click:
 		write_record_line(r, fmt.tprintf("click%s%s %s", fmt.tprintf(" --clicks %d", r.clicks) if r.clicks > 1 else "", mods_flag(r.click_mods), r.click))
 		delete(r.click, r.allocator)
@@ -491,14 +493,15 @@ record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 
 // Zooms at one place are one, the factors multiplied.
 @(private)
-record_zoom :: proc(ui: ^UI, pos: [2]f32, factor: f32) {
+record_zoom :: proc(ui: ^UI, pos: [2]f32, factor: f32, moved: [2]f32) {
 	when SKALD_TOOLING {
 		r := live_recording(ui)
 		if r == nil do return
 		at := pos - {0, record_top(ui)}
-		if r.merging == .Zoom && r.zoom_at != at do record_flush(ui)
+		if r.merging == .Zoom && (r.zoom_at != at || moved != {}) do record_flush(ui)
 		if r.merging != .Zoom do record_flush(ui)
 		r.zoom = r.zoom * factor if r.merging == .Zoom else factor
+		if r.merging != .Zoom do r.zoom_moved = moved
 		r.merging, r.zoom_at = .Zoom, at
 	}
 }
