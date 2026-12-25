@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -16,6 +17,11 @@ import sk "../skald"
 // app in a process of its own, whose mouse a thread moves as a hand would
 // (`hand`, drag_hand_*_test.odin), drags onto itself and clicks after. In CI
 // only: the mouse is the user's.
+
+// Held by a test whose app's window must be the one on the screen where it is (a
+// point looked up, the mouse pressed there).
+@(private)
+screen_lock: sync.Mutex
 
 @(private)
 Hand :: enum {Move, Down, Drag, Up}
@@ -102,6 +108,7 @@ dragging_out_of_a_real_window :: proc(t: ^testing.T) {
 	whole := make([]string, len(env) + 1, context.temp_allocator)
 	copy(whole, env)
 	whole[len(env)] = "SKALD_DRAG_TEST_APP=1"
+	sync.guard(&screen_lock)
 	state, out, said, err := os.process_exec({command = {exe}, env = whole}, context.temp_allocator)
 	testing.expect(t, err == nil && state.exit_code == 0)
 	s := string(out)

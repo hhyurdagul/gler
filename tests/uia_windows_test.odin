@@ -309,6 +309,7 @@ same_words :: proc(a, b: string) -> bool {
 
 @(test)
 uia_client_reads_and_drives_a_window :: proc(t: ^testing.T) {
+	sync.guard(&screen_lock)
 	app: App
 	defer {
 		uc_forget(&app.ear)

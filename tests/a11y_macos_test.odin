@@ -9,6 +9,7 @@ import "core:mem"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import CF "core:sys/darwin/CoreFoundation"
@@ -483,6 +484,7 @@ ax_line :: proc(f: ^os.File) -> (string, bool) {
 
 @(test)
 a11y_macos_client :: proc(t: ^testing.T) {
+	sync.guard(&screen_lock)
 	NS.scoped_autoreleasepool()
 	if !AXIsProcessTrusted() {
 		if os.get_env("CI", context.temp_allocator) != "" {
