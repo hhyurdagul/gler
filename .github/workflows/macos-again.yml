@@ -1,7 +1,7 @@
 name: macos-again
 
 # GitHub gives up on a Mac job that found no free machine ("The job was not acquired
-# by Runner of type hosted"), and calls it cancelled: asks again, some time later.
+# by Runner of type hosted"), calling it failed or cancelled: asks again, some time later.
 on:
   workflow_run:
     workflows: [macos]
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   again:
-    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 5
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -21,7 +21,9 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: again, unless something newer was pushed
+      - name: again, when no machine took it and nothing newer was pushed
         run: |
+          steps=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '[.jobs[].steps | length] | add')
+          if [ "${steps:-0}" -gt 0 ]; then exit 0; fi
           sleep 900
           if [ "$(gh api "repos/$GH_REPO/commits/$BRANCH" --jq .sha)" = "$SHA" ]; then gh run rerun "$RUN"; fi

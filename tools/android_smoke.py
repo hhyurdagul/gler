@@ -153,7 +153,7 @@ class App:
 
     def on_screen(self):
         """The screen shows what the app means to draw, soon."""
-        until = time.monotonic() + 20
+        until = time.monotonic() + 40
         while wrong := self.off_screen():
             assert time.monotonic() < until, f'the screen shows something else: {wrong}'
             # The emulator shows a picture that its software GPU takes long for as
@@ -167,6 +167,8 @@ class App:
         self.wait(lambda: self.ctl('screenshot shot').get('ok'), 'no screenshot')  # in the app's own directory
         meant = adb('exec-out', 'run-as', self.id, 'cat', 'files/screenshots/shot.png', binary=True)
         data = adb('exec-out', 'screencap', binary=True)  # width, height, format (and color space), RGBA
+        if len(data) < 1000:  # (a busy emulator's pipe can end early, again and again: by a file then)
+            data = adb('exec-out', 'screencap /data/local/tmp/screen; cat /data/local/tmp/screen', binary=True)
         w, h = struct.unpack('<II', data[:8].ljust(8, b'\0'))
         start = len(data) - w * h * 4
         if start not in (12, 16):  # (the connection was lost on the way)
