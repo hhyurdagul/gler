@@ -12,6 +12,7 @@ CONTROL_SUPPORTED :: true
 // replaced.
 @(private)
 control_open :: proc(ui: ^UI, path: string) -> bool {
+	when ODIN_PLATFORM_SUBTARGET == .Android do return android_control_open(ui, path)
 	if !socket_path_fits(path) {
 		fmt.eprintfln("skald: socket path too long: %s", path)
 		return false

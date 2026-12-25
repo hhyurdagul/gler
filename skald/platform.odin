@@ -42,6 +42,16 @@ Window_Backend :: enum u8 {
 	Cpu,
 }
 
+// A phone or tablet: one window as large as the screen, of which the system
+// keeps the edges, and no title bar.
+@(private)
+MOBILE :: ODIN_PLATFORM_SUBTARGET == .Android || ODIN_PLATFORM_SUBTARGET == .iPhone || ODIN_PLATFORM_SUBTARGET == .iPhoneSimulator
+
+// Whether a phone's app is driven like the others: a build for trying it, over
+// adb (android_control_open).
+@(private)
+PHONE_CONTROL :: ODIN_PLATFORM_SUBTARGET == .Android && ODIN_DEBUG
+
 // The window as the core sees it. The platform sets `open`, `scale`,
 // `pixel_size` and `backend` and keeps `os`; present.odin does the rest.
 @(private)
@@ -52,7 +62,9 @@ Window :: struct {
 	gpu:              Gpu,           // with the CPU backend only `history` and `atlas_epoch` (present_frame's)
 	cpu_frame:        raster.Canvas, // the CPU backend's frame, kept for partial redraws
 	scale:            f32,           // physical px per logical px
-	pixel_size:       [2]u32,
+	pixel_size:       [2]u32,        // of what the UI draws
+	surface_size:     [2]u32,        // of the whole window: more where the system keeps its edges (a phone's status bar)
+	place:            [2]u32,        // px of the UI's top-left corner in it
 	presented_frame:  u64,
 	needs_redraw:     bool,
 	exposed:          bool,   // the screen lost what it showed (window_exposed): the CPU backend puts all of the next frame there

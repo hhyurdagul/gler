@@ -1401,3 +1401,18 @@ tree
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `text #ed "all new" focus selection=0-7`), "the tree shows its text and selection:\n%s", tree)
 }
+
+// A command without its words says what it wants, whatever it is.
+@(test)
+bare_commands_are_answered :: proc(t: ^testing.T) {
+	help := sk.COMMANDS_HELP
+	for line in strings.split_lines_iterator(&help) {
+		word := strings.trim_space(line)
+		if end := strings.index_byte(word, ' '); end > 0 do word = word[:end]
+		if word == "" || word == "wait" do continue // (which waits)
+		ui := sk.create({quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = word})
+		defer sk.destroy(ui)
+		for sk.wait(ui) do _ = sk.poll(ui)
+		if word == "window" do testing.expect(t, strings.contains(sk.run_failure(ui), "usage: window"))
+	}
+}

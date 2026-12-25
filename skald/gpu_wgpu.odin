@@ -2,6 +2,7 @@ package skald
 
 import "base:intrinsics"
 import "base:runtime"
+import "core:slice"
 import "core:fmt"
 import "core:mem"
 import "core:time"
@@ -69,6 +70,9 @@ Gpu :: struct {
 	status:        ^Gpu_Status, // the device's, shared by the windows that draw with it (desktop; gpu_share)
 	queue:         wgpu.Queue,
 	surface:       wgpu.Surface,
+	place:         [2]u32,   // px of the frame's corner on the surface
+	frame_size:    [2]u32,
+	margin:        [4]u8,    // the color around it
 	config:        wgpu.SurfaceConfiguration,
 	module:        wgpu.ShaderModule,
 	bind_layout:   wgpu.BindGroupLayout,
@@ -770,9 +774,13 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	g.history.valid = false
 	mode := wgpu.PresentMode.Fifo
 	format := GPU_FORMAT
+	alpha := wgpu.CompositeAlphaMode.Opaque
 	if caps, status := wgpu.SurfaceGetCapabilities(g.surface, g.adapter); status == .Success {
 		for m in caps.presentModes[:caps.presentModeCount] do if m == .Mailbox do mode = .Mailbox
 		format = surface_format(caps.formats[:caps.formatCount])
+		// (Android has only what the window is, which is opaque.)
+		modes := caps.alphaModes[:caps.alphaModeCount]
+		if len(modes) > 0 && !slice.contains(modes, alpha) do alpha = modes[0]
 		wgpu.SurfaceCapabilitiesFreeMembers(caps)
 	}
 	if format != g.config.format && g.pipelines[.Present] != nil {
@@ -786,7 +794,7 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 		width       = size.x,
 		height      = size.y,
 		presentMode = mode,
-		alphaMode   = .Opaque,
+		alphaMode   = alpha,
 	}
 	wgpu.SurfaceConfigure(g.surface, &g.config)
 }
@@ -1058,7 +1066,9 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 		}
 	}
 	// The frame texture onto the target.
-	pass = begin(g, encoder, {view = view, size = size}, .Clear, {1, 1, 1, 1}, count, globals, &slot)
+	pass = begin(g, encoder, {view = view, size = size}, .Clear, {f64(g.margin.r) / 255, f64(g.margin.g) / 255, f64(g.margin.b) / 255, 1}, count, globals, &slot)
+	// (The surface's top-left is left and above the frame's.)
+	if g.place != {} do globals[slot - 1][0] = {f32(g.config.width), f32(g.config.height), -f32(g.place.x), -f32(g.place.y)}
 	gpu_use(g, pass, .Layer if format == GPU_FORMAT else .Present)
 	wgpu.RenderPassEncoderSetBindGroup(pass, 1, gpu_pair(g, &g.main, &g.empty))
 	wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
@@ -1127,7 +1137,7 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
 	t := time.tick_now()
-	cmd := gpu_encode(g, encoder, draw, arena, {g.config.width, g.config.height}, view, g.config.format, damage)
+	cmd := gpu_encode(g, encoder, draw, arena, g.frame_size, view, g.config.format, damage)
 	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
 	if gpu_lost(g) do return false // found while encoding: nothing goes to the device
@@ -1149,6 +1159,6 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 		return false
 	}
 	perf_add(perf, .Submit, t)
-	perf_drawn(perf, &g.frame, {g.config.width, g.config.height})
+	perf_drawn(perf, &g.frame, g.frame_size)
 	return true
 }

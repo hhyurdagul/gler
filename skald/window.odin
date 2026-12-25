@@ -10,7 +10,7 @@ import "core:time"
 import raster "raster"
 import SDL "vendor:sdl3"
 import "vendor:wgpu"
-import "vendor:wgpu/sdl3glue"
+@(require) import "vendor:wgpu/sdl3glue"
 
 // The desktop platform's window (platform.odin has the contract): SDL3 for
 // the window and input, wgpu for drawing. Frames are drawn only when
@@ -53,6 +53,7 @@ Platform_Window :: struct {
 	file_call:     ^File_Call, // the file dialog that shows (file_dialog_sdl.odin)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
+	bars:          enum u8 {Unset, Light, Dark}, // the system bars' icons, on a phone (window_bars)
 	drag:          Drag_Window, // what is dragged out of it (drag_out.odin)
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
@@ -78,7 +79,7 @@ window_open :: proc(ui: ^UI) -> string {
 	// wp_fifo_v1, to protect GL/Vulkan FIFO frame pacing; our wgpu surface
 	// presents in Mailbox mode, so native Wayland is the better choice. A
 	// user's SDL_VIDEO_DRIVER still wins (env beats a normal-priority hint).
-	SDL.SetHint(SDL.HINT_VIDEO_DRIVER, "wayland,x11,cocoa,windows")
+	SDL.SetHint(SDL.HINT_VIDEO_DRIVER, "wayland,x11,cocoa,windows,android,uikit")
 	// On a compositor without server-side decorations (niri, GNOME) SDL
 	// manages every window through libdecor, and shows one by waiting for its
 	// first configure inside libdecor's dispatch, without a timeout. With
@@ -93,6 +94,7 @@ window_open :: proc(ui: ^UI) -> string {
 	// builds that load libdecor at run time; one linked against it, as on
 	// NixOS, ignores the hint.)
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
+	when ODIN_PLATFORM_SUBTARGET == .Android do SDL.SetHint(SDL.HINT_ANDROID_TRAP_BACK_BUTTON, "1") // (back_pressed)
 	// Else SDL follows a close request with a QUIT of its own: the app would
 	// be asked twice, the second time after it refused.
 	SDL.SetHint(SDL.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
@@ -120,6 +122,7 @@ window_open :: proc(ui: ^UI) -> string {
 		return err
 	}
 	w.os.wake_event = SDL.RegisterEvents(1)
+	when MOBILE do _ = SDL.AddEventWatch(window_background, ui)
 	window_handshake(ui)
 
 	gpu_mark = time.tick_now()
@@ -256,21 +259,27 @@ window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 		return ""
 	}
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
-		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
+		when ODIN_PLATFORM_SUBTARGET == .Android {
+			window := SDL.GetPointerProperty(SDL.GetWindowProperties((^SDL.Window)(data)), SDL.PROP_WINDOW_ANDROID_WINDOW_POINTER, nil)
+			if window == nil do return nil // (in the background)
+			return wgpu.InstanceCreateSurface(instance, &{nextInChain = &wgpu.SurfaceSourceAndroidNativeWindow{chain = {sType = .SurfaceSourceAndroidNativeWindow}, window = window}})
+		} else {
+			return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
+		}
 	}
 	for o in ui.main.windows {
 		if o == ui || o.window.backend != .Gpu || !o.window.gpu.ready || gpu_lost(&o.window.gpu) do continue
 		if !gpu_share(&w.gpu, &o.window.gpu, surface_for_window, w.os.handle, ui.allocator) do continue
 		gpu_release_instance(first)
 		w.backend = .Gpu
-		gpu_configure(&w.gpu, w.pixel_size)
+		gpu_configure(&w.gpu, w.surface_size)
 		return ""
 	}
 	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator, first); err != "" {
 		return fmt.tprintf("wgpu: %s", err)
 	}
 	w.backend = .Gpu
-	gpu_configure(&w.gpu, w.pixel_size)
+	gpu_configure(&w.gpu, w.surface_size)
 	return ""
 }
 
@@ -290,6 +299,7 @@ window_close :: proc(ui: ^UI) {
 	id := SDL.GetWindowID(w.os.handle)
 	SDL.DestroyWindow(w.os.handle)
 	if ui.main == ui {
+		when MOBILE do SDL.RemoveEventWatch(window_background, ui)
 		SDL.Quit() // the last one
 	} else {
 		SDL.FilterEvents(window_event_stays, rawptr(uintptr(id)))
@@ -335,21 +345,43 @@ window_sync_size :: proc(ui: ^UI) {
 		scale = SDL.GetWindowPixelDensity(w.os.handle)
 	}
 	if w.os.units != units do window_min_size(ui, w.os.units)
+	surface := [2]u32{u32(pw), u32(ph)}
+	pixels, place := surface, [2]u32{}
+	when MOBILE do pixels, place = window_room(ui, surface, {f32(pw) / f32(max(lw, 1)), f32(ph) / f32(max(lh, 1))})
+	if surface != w.surface_size {
+		w.surface_size = surface
+		gpu_configure(&w.gpu, surface)
+	}
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
 	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.os.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
 	}
 	// One change can come as several events (resized, pixel size, display
 	// scale): only the first has anything to draw again.
-	pixels := [2]u32{u32(pw), u32(ph)}
-	if pixels != w.pixel_size || scale != w.scale do w.needs_redraw = true
-	w.scale = scale
-	if pixels != w.pixel_size {
-		w.pixel_size = pixels
-		gpu_configure(&w.gpu, w.pixel_size)
-	}
-	window_sized(ui, {f32(lw), f32(lh)} / w.os.units)
+	if pixels != w.pixel_size || place != w.place || scale != w.scale do w.needs_redraw = true
+	w.scale, w.pixel_size, w.place = scale, pixels, place
+	if pixels == surface do window_sized(ui, {f32(lw), f32(lh)} / w.os.units)
+	else do window_sized(ui, {f32(pixels.x), f32(pixels.y)} / scale)
 	media_sync(ui) // the scale may have changed alone
+}
+
+// The part of a window of `surface` px that is the app's: what the status bar,
+// the camera and the on-screen keyboard leave. `density`: px to a window
+// coordinate.
+@(private)
+window_room :: proc(ui: ^UI, surface: [2]u32, density: [2]f32) -> (size, place: [2]u32) {
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		// (SDL counts the edges that take the system's gestures too.)
+		edges := window_edges(ui.window.os.wake_event)
+	} else {
+		safe: SDL.Rect
+		if !SDL.GetWindowSafeArea(ui.window.os.handle, &safe) || safe.w <= 0 || safe.h <= 0 do return surface, {}
+		x, y := i32(math.ceil(f32(safe.x) * density.x)), i32(math.ceil(f32(safe.y) * density.y))
+		edges := [4]i32{x, y, i32(surface.x) - i32(f32(safe.x + safe.w) * density.x), i32(surface.y) - i32(f32(safe.y + safe.h) * density.y)}
+	}
+	w, h := i32(surface.x) - edges[0] - edges[2], i32(surface.y) - edges[1] - edges[3]
+	if w < 1 || h < 1 do return surface, {}
+	return {u32(w), u32(h)}, {u32(edges[0]), u32(edges[1])}
 }
 
 // Gives SDL `Config.min_size` in its window coordinates (`units` of them a
@@ -392,13 +424,14 @@ window_pinch :: proc(ui: ^UI, e: ^SDL.Event) -> f32 {
 // Where a finger event is, in logical px (SDL gives it relative to the window).
 @(private)
 finger_point :: proc(ui: ^UI, e: ^SDL.Event) -> [2]f32 {
-	return {e.tfinger.x * ui.size.x, e.tfinger.y * ui.size.y}
+	w := &ui.window
+	return {e.tfinger.x * f32(w.surface_size.x) - f32(w.place.x), e.tfinger.y * f32(w.surface_size.y) - f32(w.place.y)} / w.scale
 }
 
 // A point in SDL's window coordinates, in logical px.
 @(private)
 window_point :: proc(ui: ^UI, x, y: f32) -> [2]f32 {
-	return {x, y} / ui.window.os.units
+	return {x, y} / ui.window.os.units - {f32(ui.window.place.x), f32(ui.window.place.y)} / ui.window.scale
 }
 
 // Reads the system's light or dark theme (prefers-color-scheme).
@@ -561,7 +594,8 @@ window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
 	if want == .Off do return
 	// (SDL takes window coordinates.)
 	u := w.os.units
-	rect := SDL.Rect{i32(f32(area[0]) * u), i32(f32(area[1]) * u), i32(f32(area[2]) * u), i32(f32(area[3]) * u)}
+	at := [2]f32{f32(w.place.x), f32(w.place.y)} / w.scale
+	rect := SDL.Rect{i32((f32(area[0]) + at.x) * u), i32((f32(area[1]) + at.y) * u), i32(f32(area[2]) * u), i32(f32(area[3]) * u)}
 	_ = SDL.SetTextInputArea(w.os.handle, &rect, i32(f32(area[4]) * u))
 }
 
@@ -740,6 +774,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.os.wake_event {
 		for o in ui.main.windows do watcher_woken(o)
+		when MOBILE do window_sync_size(ui) // (the on-screen keyboard)
 		return
 	}
 	#partial switch e.type {
@@ -843,6 +878,10 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .WINDOW_FOCUS_GAINED:
 		window_focus_moved(ui, true)
 	case .KEY_DOWN:
+		if e.key.key == SDL.K_AC_BACK {
+			back_pressed(ui)
+			break
+		}
 		mods := sdl_mods(e.key.mod)
 		key := sdl_key(e.key.key)
 		// A shortcut on a layout without Latin letters (Cyrillic, Greek, ...)
@@ -855,7 +894,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .TEXT_EDITING:
 		text := string(e.edit.text)
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
-	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED:
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED, .WINDOW_SAFE_AREA_CHANGED:
 		// SDL emptied the surface CPU frames go to, also when the window has
 		// its old size again by now.
 		if w.backend == .Cpu do w.needs_redraw = true
@@ -868,13 +907,30 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		for o in ui.main.windows do window_sync_theme(o)
 	case .WINDOW_EXPOSED:
 		window_exposed(ui)
-	case .WILL_ENTER_BACKGROUND:
-		// A phone's or tablet's app going to the home screen; its surface may
-		// be gone when it comes back. (Desktops keep drawing as they did.)
-		when ODIN_PLATFORM_SUBTARGET != .Default do for o in ui.main.windows do window_suspend(o)
-	case .DID_ENTER_FOREGROUND:
-		when ODIN_PLATFORM_SUBTARGET != .Default do for o in ui.main.windows do window_resume(o)
 	}
+}
+
+// A phone's or tablet's app goes to the home screen, or comes back. (Told as it
+// happens, on this thread: waiting for events stops until it is back, and its
+// surface is gone by then.)
+@(private)
+window_background :: proc "c" (data: rawptr, e: ^SDL.Event) -> bool {
+	context = runtime.default_context()
+	main := (^UI)(data)
+	#partial switch e.type {
+	case .WILL_ENTER_BACKGROUND: for o in main.windows do window_suspend(o)
+	case .DID_ENTER_FOREGROUND:  for o in main.windows do window_resume(o)
+	}
+	return true
+}
+
+// Android's back button or gesture closes what is open over the app, as Escape
+// does; with nothing open it asks to close the app (Close_Request, which an app
+// with pages refuses to go back a page: `refuse_close`).
+@(private)
+back_pressed :: proc(ui: ^UI) {
+	if live(ui, ui.open_dropdown) != 0 || len(ui.popovers) > 0 || len(ui.modals) > 0 do key_down(ui, .Escape)
+	else do close_request(ui)
 }
 
 // The drop that SDL finished: a Drop event with its files and text.

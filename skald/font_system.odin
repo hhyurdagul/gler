@@ -35,6 +35,8 @@ sys_font_files :: proc(allocator := context.allocator) -> []string {
 		if home := os.get_env("HOME", context.temp_allocator); home != "" {
 			append(&dirs, strings.concatenate({home, "/Library/Fonts"}, context.temp_allocator))
 		}
+	} else when ODIN_PLATFORM_SUBTARGET == .Android {
+		append(&dirs, "/system/fonts", "/product/fonts")
 	} else {
 		env := Fontconfig_Env {
 			home        = os.get_env("HOME", context.temp_allocator),

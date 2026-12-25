@@ -405,6 +405,10 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 			if !cfg.ignore_args && len(args) > 0 && args[0] == "--" do args = args[1:]
 		}
 	}
+	when MOBILE {
+		cfg.titlebar = .None
+		cfg.no_control ||= !PHONE_CONTROL
+	}
 	exit_on_failure := mode == .Run
 	// Driven without a window (`run FILE`, `--headless`): the same on every
 	// machine, wherever its user left the window.

@@ -102,6 +102,9 @@ Scroll_Input :: struct {
 	// One finger on a touch screen.
 	touching:        bool,
 	scrolling:       bool,   // it moved past the slop: it scrolls, it is no tap
+	held:            Hold,   // it stayed where it went down (touch_hold.odin)
+	down_ms:         i64,
+	edit_menu:       Node,   // the menu a held finger on text opens
 	pressing:        bool,   // it went down on a node that tracks the pointer: it presses it (no scroll, no tap)
 	start:           [2]f32, // where it went down
 	last:            [2]f32,
@@ -167,7 +170,7 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 		pointer_down(ui, pos)
 		return
 	}
-	t.touching, t.scrolling, t.pressing = true, false, false
+	t.touching, t.scrolling, t.pressing, t.held, t.down_ms = true, false, false, .No, clock_ms(ui)
 	t.start, t.last, t.last_ms, t.v = pos, pos, clock_ms(ui), {}
 }
 
@@ -179,6 +182,10 @@ touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	if t.pressing {
 		t.last = pos
 		pointer_move(ui, pos)
+		return
+	}
+	if t.held != .No {
+		if t.held == .Text do pointer_move(ui, pos)
 		return
 	}
 	d := pos - t.start
@@ -205,6 +212,11 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 		pointer_up(ui, pos)
 		return
 	}
+	if t.held != .No {
+		hold_up(ui, pos)
+		t.held = .No
+		return
+	}
 	now := clock_ms(ui)
 	if t.scrolling {
 		if now - t.last_ms < FLING_LIFT_MS && math.hypot(t.v.x, t.v.y) > FLING_MIN do fling_start(ui, t.start, t.v)
@@ -227,8 +239,8 @@ touch_cancel :: proc(ui: ^UI) {
 	ui.scroll_input.pinch = {}
 	ui.scroll_input.touching = false
 	ui.scroll_input.scrolling = false
-	if ui.scroll_input.pressing {
-		ui.scroll_input.pressing = false
+	if ui.scroll_input.pressing || ui.scroll_input.held == .Text {
+		ui.scroll_input.pressing, ui.scroll_input.held = false, .No
 		pointer_cancel(ui)
 	}
 }
@@ -305,6 +317,7 @@ scroll_tick :: proc(ui: ^UI) {
 	s := &ui.scroll_input
 	if s.fling.on || s.pad.on do fling_tick(ui)
 	if s.hold.on do track_hold_tick(ui)
+	if s.touching || s.edit_menu != {} do hold_tick(ui)
 	if s.auto_live || s.reselect do autoscroll_tick(ui)
 	if len(ui.state_chains[0]) > 0 || len(s.bars) > 0 do bars_tick(ui)
 }
@@ -315,7 +328,7 @@ scroll_tick :: proc(ui: ^UI) {
 scroll_next_ms :: proc(ui: ^UI, frame: i64) -> i64 {
 	s := &ui.scroll_input
 	if s.fling.on || s.pad.on || s.hold.on || s.auto_live || s.reselect do return frame
-	next: i64 = -1
+	next := hold_left_ms(ui)
 	now := clock_ms(ui)
 	for &b in s.bars {
 		if b.active do continue

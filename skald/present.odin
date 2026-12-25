@@ -27,7 +27,9 @@ present_frame :: proc(ui: ^UI) {
 	paint_tree(ui, w.scale, &ui.draw)
 	perf_add(&ui.perf, .Paint, t)
 	ui.perf.draw_cmds = len(ui.draw)
-	size := w.pixel_size if w.backend == .Cpu else [2]u32{w.gpu.config.width, w.gpu.config.height}
+	size := w.pixel_size
+	w.gpu.place, w.gpu.frame_size, w.gpu.margin = w.place, size, root_color(ui)
+	when MOBILE do window_bars(ui, w.gpu.margin)
 	t = time.tick_now()
 	damage := draw_damage(&w.gpu.history, ui.draw[:], size, w.scale)
 	perf_add(&ui.perf, .Damage, t)
@@ -244,4 +246,12 @@ window_wait_ms :: proc(ui: ^UI) -> i64 {
 		}
 	}
 	return next
+}
+
+// The color around the UI where it does not fill its window (Window.place): the
+// root's, as a page's reaches past its box.
+@(private)
+root_color :: proc(ui: ^UI) -> [4]u8 {
+	c := ui.nodes[ui.root].style.background
+	return c if c.a == 255 else {255, 255, 255, 255}
 }

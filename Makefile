@@ -38,13 +38,13 @@ else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
-.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
+.PHONY: android android-smoke all check check-darwin check-android test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
 
 APPS := counter todo widgets music cube
 
 all: check test
 
-check: check-darwin
+check: check-darwin check-android
 	@! grep -rnE 'slice\.(sort|stable_sort|reverse_sort)' skald --include='*.odin' || { echo 'skald/: sort with sort_by or sort_by_ctx (skald/sort.odin), not core:slice: each element type would add its own sort, ~40 KB'; exit 1; }
 	$(ODIN) check skald -no-entry-point $(VET) -vet-atomic-access
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
@@ -96,6 +96,22 @@ check-darwin:
 	$(DARWIN_CHECK) examples/cube $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) tests -no-entry-point $(VET) -target:darwin_arm64
 
+# The core and an example type-checked for Android, the same way: a check needs
+# none of the NDK, only its directory to be named.
+ANDROID_ROOT := $(abspath $(BUILD))/odin-root-android/
+ANDROID_WGPU := $(ANDROID_ROOT)vendor/wgpu/lib/wgpu-linux-aarch64-release/lib/libwgpu_native.a
+ANDROID_CHECK := ODIN_ANDROID_SDK=$(ANDROID_ROOT) ODIN_ANDROID_NDK=$(ANDROID_ROOT) ODIN_ROOT=$(ANDROID_ROOT) $(ODIN) check
+check-android:
+	@rm -rf $(ANDROID_ROOT)
+	@mkdir -p $(ANDROID_ROOT)vendor/miniaudio/lib/android/arm64-v8a
+	@for f in $(abspath $(ODIN_ROOT))/*; do [ $${f##*/} = vendor ] || ln -s "$$f" $(ANDROID_ROOT); done
+	@for f in $(abspath $(ODIN_ROOT))/vendor/*; do case $${f##*/} in wgpu|miniaudio) ;; *) ln -s "$$f" $(ANDROID_ROOT)vendor/ ;; esac; done
+	@for d in wgpu miniaudio; do mkdir -p $(ANDROID_ROOT)vendor/$$d; for f in $(abspath $(ODIN_ROOT))/vendor/$$d/*; do [ $${f##*/} = lib ] || ln -s "$$f" $(ANDROID_ROOT)vendor/$$d/; done; done
+	@mkdir -p $(dir $(ANDROID_WGPU)) && touch $(ANDROID_WGPU) $(ANDROID_ROOT)vendor/miniaudio/lib/android/arm64-v8a/miniaudio.a
+	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android
+	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android -debug
+	$(ANDROID_CHECK) examples/music $(VET) -target:linux_arm64 -subtarget:android
+
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
 # log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
@@ -138,6 +154,20 @@ release: $(APPS:%=$(BUILD)/release/%)
 $(BUILD)/release/%: FORCE $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
 	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:$(OPT) -define:SKALD_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
+
+# The examples for Android, for phones and tablets (arm64) and the emulator:
+# build/android/<app>.apk (tools/android.sh; `nix develop .#android` has the SDK).
+# ANDROID_FLAGS="--debug --install" for one to try and drive.
+ANDROID_ABI ?= arm64-v8a,x86_64
+android: $(APPS:%=android-%)
+android-%: FORCE
+	BUILD=$(BUILD) tools/android.sh examples/$* --abi $(ANDROID_ABI) $(ANDROID_FLAGS)
+
+# Installs the debug packages on the device adb finds, or on an emulator it starts
+# (`nix develop .#android-ci`), and tries them (tools/android_smoke.py).
+android-smoke:
+	$(MAKE) android ANDROID_FLAGS=--debug
+	python3 tools/android_smoke.py
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.

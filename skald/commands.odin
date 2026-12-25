@@ -946,14 +946,16 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			write_json_string(&b, w.config.name)
 			strings.write_string(&b, `,"title":`)
 			write_json_string(&b, window_title(w))
-			fmt.sbprintf(&b, `,"size":[%v,%v],"fullscreen":%v,"maximized":%v,"hidden":%v}`, w.size.x, w.size.y, w.window.fullscreen, w.window.maximized, w.window.hidden)
+			fmt.sbprintf(&b, `,"size":[%v,%v],"fullscreen":%v,"maximized":%v,"hidden":%v`, w.size.x, w.size.y, w.window.fullscreen, w.window.maximized, w.window.hidden)
+			when MOBILE do fmt.sbprintf(&b, `,"scale":%v,"place":[%d,%d]`, w.window.scale, w.window.place.x, w.window.place.y)
+			strings.write_byte(&b, '}')
 		}
 		strings.write_byte(&b, ']')
 
 	case "window":
 		what := args[0] if len(args) == 1 || (len(args) == 2 && (args[1] == "on" || args[1] == "off")) else ""
 		if len(args) == 2 && what != "fullscreen" && what != "maximized" do what = ""
-		on := len(args) == 1 || args[1] == "on"
+		on := len(args) != 2 || args[1] == "on"
 		p: ^Pending
 		switch what {
 		case "fullscreen":

@@ -1,0 +1,27 @@
+name: android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      # The emulator runs on the machine's own virtualization.
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: packages (arm64)
+        run: nix develop .#android -c tools/ci_step.sh packages make android ANDROID_ABI=arm64-v8a
+      - name: smoke (emulator)
+        run: nix develop .#android-ci -c tools/ci_step.sh smoke make android-smoke ANDROID_ABI=x86_64

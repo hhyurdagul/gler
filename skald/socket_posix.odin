@@ -386,6 +386,9 @@ peer_is_me :: proc(fd: Socket) -> bool {
 		cred: Ucred
 		n := posix.socklen_t(size_of(cred))
 		if posix.getsockopt(fd, posix.SOL_SOCKET, posix.Sock_Option(SO_PEERCRED), &cred, &n) != .OK do return false
+		// On Android the computer that debugs it asks, through adb: the shell's
+		// user, or root. (Apps have users of their own.)
+		when ODIN_PLATFORM_SUBTARGET == .Android do if cred.uid == 2000 || cred.uid == 0 do return true
 		return posix.uid_t(cred.uid) == posix.geteuid()
 	} else {
 		uid: posix.uid_t

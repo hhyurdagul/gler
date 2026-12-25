@@ -404,7 +404,7 @@ window_sync_size :: proc(ui: ^UI) {
 	if size.x <= 0 || size.y <= 0 do size = ui.size
 	pixels := [2]u32{u32(math.round(size.x * w.scale)), u32(math.round(size.y * w.scale))}
 	if pixels != w.pixel_size {
-		w.pixel_size = pixels
+		w.pixel_size, w.surface_size = pixels, pixels
 		js.set_element_key_f64(w.os.canvas, "width", f64(pixels.x))
 		js.set_element_key_f64(w.os.canvas, "height", f64(pixels.y))
 		if w.gpu.ready do gpu_configure(&w.gpu, pixels)

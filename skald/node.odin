@@ -472,7 +472,7 @@ skald_built :: proc(ui: ^UI, i: u32) -> bool {
 	#partial switch ui.nodes[i].kind {
 	case .Radio, .Tab, .Tab_List, .Tab_Panel, .Option, .Tooltip: return true
 	}
-	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == live(ui, ui.titlebar)
+	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == live(ui, ui.titlebar) || i == live(ui, ui.scroll_input.edit_menu)
 }
 
 // The app changed the spans of paragraph `p`, or a style showed or hid one:
@@ -1147,7 +1147,8 @@ valid_id :: proc(id: string) -> bool {
 	return true
 }
 
-// Ids Skald gives the window's title bar and its parts (titlebar.odin):
+// Ids Skald gives the window's title bar and its parts (titlebar.odin) and the
+// menu of a held finger (touch_hold.odin):
 // an app's node with one would be styled as the bar and clicked as its
 // buttons (`click #window-close`).
 @(private)

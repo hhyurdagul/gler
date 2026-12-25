@@ -9,6 +9,7 @@ import "core:strings"
 // This process's socket: <control dir>/<program>-<pid>.sock
 @(private)
 default_control_path :: proc() -> string {
+	when ODIN_PLATFORM_SUBTARGET == .Android do return fmt.tprintf("skald-%s", sys_args()[0]) // (the package)
 	return fmt.tprintf("%s/%s-%d.sock", control_dir(), program_name(), os.get_pid())
 }
 

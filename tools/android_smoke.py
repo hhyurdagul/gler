@@ -1,0 +1,248 @@
+"""Runs the examples on an Android device or emulator (`make android-smoke`).
+
+Each debug package (build/android/<app>.apk) is installed and started, and
+driven two ways at once: by Android itself (`adb shell input`: fingers, the
+keyboard, the back button, the home screen, turning the screen) and by its own
+control socket, which adb forwards to this computer, to say what came of it.
+Without a device it starts an emulator (SKALD_AVD_SDK, in the `android-ci` dev
+shell) and stops it after.
+"""
+
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+ADB = [os.path.join(os.environ['ANDROID_HOME'], 'platform-tools', 'adb')]
+
+
+def adb(*args, binary=False, check=True):
+    r = subprocess.run([*ADB, *args], capture_output=True, timeout=120)
+    if check and r.returncode:
+        raise RuntimeError(f'adb {" ".join(args)}: {r.stderr.decode(errors="replace").strip() or r.stdout.decode(errors="replace").strip()}')
+    return r.stdout if binary else r.stdout.decode(errors='replace').strip()
+
+
+class App:
+    """One example on the device."""
+
+    def __init__(self, name, work):
+        self.name, self.id, self.sock = name, f'org.skald.{name}', os.path.join(work, f'{name}.sock')
+        adb('uninstall', self.id, check=False)
+        adb('install', '-r', f'build/android/{name}.apk')
+        adb('logcat', '-c')
+        self.start()
+        adb('forward', f'localfilesystem:{self.sock}', f'localabstract:skald-{self.id}')
+        self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 60)
+        self.wait(lambda: self.frames() > 0, 'no frame was drawn')
+
+    def start(self):
+        adb('shell', 'am', 'start', '-n', f'{self.id}/org.skald.SkaldActivity')
+
+    def ctl(self, line):
+        """One command's reply ({} while the app does not answer)."""
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(20)
+            try:
+                s.connect(self.sock)
+                s.sendall(line.encode() + b'\n')
+                data = b''
+                while not data.endswith(b'\n'):
+                    more = s.recv(1 << 16)
+                    if not more:
+                        return {}
+                    data += more
+                return json.loads(data)
+            except OSError:
+                return {}
+
+    def window(self):
+        return self.ctl('windows')['windows'][0]
+
+    def frames(self):
+        return self.ctl('perf').get('perf', {}).get('counters', {}).get('presented', 0)
+
+    def wait(self, test, what, seconds=15):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if got := test():
+                return got
+            time.sleep(0.2)
+        raise AssertionError(f'{what}; it shows:\n{self.ctl("tree").get("tree", "(nothing)")}')
+
+    def shows(self, text):
+        self.wait(lambda: text in self.ctl('tree').get('tree', ''), f'no {text!r}')
+
+    def open(self, node):
+        """Whether the menu or dialog shows."""
+        return re.search(re.escape(node) + r' [^\n\[]*\bopen\b', self.ctl('tree').get('tree', ''))
+
+    def px(self, node, dx=0.5):
+        """Screen px at `dx` of the node's width, in its middle."""
+        window = self.window()
+        place, scale = window['place'], window['scale']
+        at = re.search(re.escape(node) + r'(?= ).*?\[(-?\d+),(-?\d+) (\d+)x(\d+)\]', self.ctl('tree')['tree'])
+        x, y, w, h = map(int, at.groups())
+        return round((x + w * dx) * scale + place[0]), round((y + h / 2) * scale + place[1])
+
+    def tap(self, node, dx=0.5):
+        x, y = self.px(node, dx)
+        adb('shell', 'input', 'tap', str(x), str(y))
+
+    def hold(self, node, dx=0.5):
+        x, y = self.px(node, dx)
+        adb('shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '900')
+
+    def key(self, code):
+        adb('shell', 'input', 'keyevent', code)
+
+    def running(self):
+        return bool(adb('shell', 'pidof', self.id, check=False))
+
+    def stop(self):
+        adb('forward', '--remove', f'localfilesystem:{self.sock}', check=False)
+        adb('shell', 'am', 'force-stop', self.id, check=False)
+
+
+def png_colors(data):
+    """How many colors a screenshot has (8 bit RGB or RGBA, not interlaced)."""
+    w, h, depth, kind = struct.unpack('>IIBB', data[16:26])
+    step = 4 if kind == 6 else 3
+    body, at = b'', 8
+    while at < len(data):
+        n, name = struct.unpack('>I4s', data[at:at + 8])
+        if name == b'IDAT':
+            body += data[at + 8:at + 8 + n]
+        at += n + 12
+    raw = zlib.decompress(body)
+    # (Filtered bytes, not colors: a blank screen has next to none either way.)
+    return len({raw[k:k + step] for k in range(1, len(raw), step * 7)}) if depth == 8 else 0
+
+
+def counter(app):
+    app.tap('#inc')
+    app.tap('#inc')
+    app.shows('#count "2"')
+    drawn = png_colors(adb('exec-out', 'screencap', '-p', binary=True))
+    assert drawn > 20, f'the screen shows {drawn} colors'
+    before = app.frames()
+    time.sleep(2)
+    assert app.frames() == before, f'{app.frames() - before} frames drawn while nothing happens'
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: not app.running(), 'the back button did not end the app')
+    app.start()
+    app.shows('#count "0"')
+
+
+def todo(app):
+    tall = app.window()['size'][1]
+    app.tap('#new')
+    app.wait(lambda: app.window()['size'][1] < tall * 0.8, 'the keyboard takes no room')
+    adb('shell', 'input', 'text', 'Buy%smilk')
+    app.key('KEYCODE_ENTER')
+    app.shows('"Buy milk"')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: app.window()['size'][1] == tall, 'the room does not come back with the keyboard gone')
+    # What is open over the app closes first.
+    app.tap('#filter')
+    app.shows('"Active"')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: '"Active"' not in app.ctl('tree')['tree'], 'the back button did not close the menu')
+    # Away and back, and on its side: everything is still there.
+    app.key('KEYCODE_HOME')
+    time.sleep(2)
+    app.start()
+    app.shows('"Buy milk"')
+    before = app.frames()
+    adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
+    adb('shell', 'settings', 'put', 'system', 'user_rotation', '1')
+    try:
+        app.wait(lambda: (lambda s: s[0] > s[1])(app.window()['size']), 'it does not turn')
+        app.wait(lambda: app.frames() > before, 'nothing was drawn after coming back')
+        app.shows('"Buy milk"')
+    finally:
+        adb('shell', 'settings', 'put', 'system', 'user_rotation', '0')
+
+
+def widgets(app):
+    app.tap('#name')
+    adb('shell', 'input', 'text', 'Ada%sLovelace')
+    app.shows('"Ada Lovelace"')
+    app.hold('#name', 0.3)
+    app.wait(lambda: app.open('#window-edit'), 'holding text offers nothing')
+    app.tap('#window-edit/menu-item[0]')  # Cut
+    app.shows('#name "Ada "')
+    app.hold('#root')
+    app.wait(lambda: app.open('#actions'), 'no context menu')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: not app.open('#actions'), 'the back button did not close the menu')
+
+
+def music(app):
+    app.shows('Skald Music')
+
+
+def cube(app):
+    app.wait(lambda: app.frames() > 5, 'the cube does not turn')
+
+
+def emulator(sdk, work):
+    env = {**os.environ, 'ANDROID_HOME': sdk, 'ANDROID_SDK_ROOT': sdk, 'ANDROID_AVD_HOME': work, 'ANDROID_EMULATOR_HOME': work, 'QT_QPA_PLATFORM': 'offscreen'}
+    for name in ('DISPLAY', 'WAYLAND_DISPLAY'):
+        env.pop(name, None)
+    tools = os.path.join(sdk, 'cmdline-tools', sorted(os.listdir(os.path.join(sdk, 'cmdline-tools')))[-1], 'bin')
+    image = os.path.join(sdk, 'system-images')
+    level = sorted(os.listdir(image))[-1]
+    kind = os.listdir(os.path.join(image, level))[0]
+    subprocess.run([os.path.join(tools, 'avdmanager'), 'create', 'avd', '-n', 'skald', '-k', f'system-images;{level};{kind};x86_64', '-d', 'pixel_7', '--force'], input=b'no\n', env=env, check=True, stdout=subprocess.DEVNULL)
+    proc = subprocess.Popen([os.path.join(sdk, 'emulator', 'emulator'), '-avd', 'skald', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-memory', '2048', '-gpu', 'swiftshader_indirect'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    until = time.monotonic() + 300
+    while time.monotonic() < until and proc.poll() is None:
+        if adb('shell', 'getprop', 'sys.boot_completed', check=False) == '1':
+            time.sleep(5)
+            return proc
+        time.sleep(2)
+    raise SystemExit('android_smoke: the emulator did not start')
+
+
+def main():
+    names = sys.argv[1:] or ['counter', 'todo', 'widgets', 'music', 'cube']
+    failed = 0
+    with tempfile.TemporaryDirectory() as work:
+        proc = None
+        if 'device' not in adb('devices').split('\n', 1)[-1]:
+            sdk = os.environ.get('SKALD_AVD_SDK')
+            if not sdk:
+                raise SystemExit('android_smoke: no device (adb devices), and no emulator to start (nix develop .#android-ci)')
+            proc = emulator(sdk, work)
+        try:
+            for name in names:
+                app = None
+                try:
+                    app = App(name, work)
+                    globals()[name](app)
+                    crashes = adb('logcat', '-d', '-s', 'DEBUG', 'AndroidRuntime:E')
+                    assert 'signal' not in crashes and 'FATAL' not in crashes, f'it crashed:\n{crashes}'
+                    print(f'{name:<8} ok', flush=True)
+                except (AssertionError, RuntimeError, KeyError) as e:
+                    failed += 1
+                    print(f'{name:<8} FAILED: {type(e).__name__} {e}\n{adb("logcat", "-d", "-s", "skald", "DEBUG", check=False)[-3000:]}', flush=True)
+                finally:
+                    if app:
+                        app.stop()
+        finally:
+            if proc:
+                adb('emu', 'kill', check=False)
+                proc.wait(timeout=60)
+    if failed:
+        raise SystemExit(f'android_smoke: {failed} of {len(names)} examples failed')
+
+
+if __name__ == '__main__':
+    main()

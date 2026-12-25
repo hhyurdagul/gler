@@ -619,6 +619,10 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None, mods: Mods = {}) {
 		return
 	}
 	if ui.nodes[i].kind == .Menu_Item do menu_chosen(ui, i)
+	if a.type == Edit_Action {
+		edit_menu_do(ui, Edit_Action(a.value))
+		return
+	}
 	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key, mods = mods})
 }
 

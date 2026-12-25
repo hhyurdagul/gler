@@ -292,6 +292,14 @@
               libxscrnsaver
               libxtst
             ] else [ pkgs.sdl3 ];
+          androidSdk = more: (import nixpkgs {
+            inherit (pkgs.stdenv.hostPlatform) system;
+            config = { allowUnfree = true; android_sdk.accept_license = true; };
+          }).androidenv.composeAndroidPackages ({
+            platformVersions = [ "36" ];
+            buildToolsVersions = [ "36.0.0" ];
+            includeNDK = true;
+          } // more);
           default = pkgs.mkShell {
             packages = with pkgs; [
               odin
@@ -318,6 +326,52 @@
         in
         {
           inherit default;
+        } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") rec {
+          # The same with Google's emulator and a system image, for `make
+          # android-smoke` on a machine without a phone.
+          android-ci = android.overrideAttrs (old: {
+            shellHook = old.shellHook + ''
+              export SKALD_AVD_SDK=${(androidSdk {
+                includeEmulator = true;
+                includeSystemImages = true;
+                systemImageTypes = [ "google_apis" ];
+                abiVersions = [ "x86_64" ];
+              }).androidsdk}/libexec/android-sdk
+            '';
+          });
+          # `make android` (tools/android.sh): Google's SDK and NDK, whose license
+          # `nix develop .#android` accepts for you
+          # (https://developer.android.com/studio/terms), SDL's own Android
+          # package and wgpu-native's Android libraries.
+          android =
+            let
+              sdk = androidSdk { };
+              sdl = pkgs.fetchzip {
+                url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-android.zip";
+                stripRoot = false;
+                hash = "sha256-RH3iVYSLx5jkOYaRA9TTOdkkMWqx8XIiNUpIBELUqxI=";
+                nativeBuildInputs = [ pkgs.unzip ];
+                postFetch = "unzip -q $out/SDL3-3.4.20.aar -d $TMPDIR/aar && rm -r $out && mv $TMPDIR/aar $out";
+              };
+              wgpu = arch: hash: pkgs.fetchzip {
+                url = "https://github.com/gfx-rs/wgpu-native/releases/download/v${wgpuVersion}/wgpu-android-${arch}-release.zip";
+                stripRoot = false;
+                inherit hash;
+              };
+            in
+            pkgs.mkShell {
+              inputsFrom = [ default ];
+              packages = [ pkgs.jdk17_headless pkgs.zip ];
+              shellHook = default.shellHook + ''
+                export ANDROID_HOME=${sdk.androidsdk}/libexec/android-sdk
+                export SKALD_ANDROID_SDL=${sdl}
+                export SKALD_ANDROID_WGPU=${pkgs.linkFarm "wgpu-android" [
+                  { name = "wgpu-android-aarch64-release"; path = wgpu "aarch64" "sha256-85wSEp/JA/cvwH0l6LuhgvcjljMf2UG20hTIzPY2tYA="; }
+                  { name = "wgpu-android-x86_64-release"; path = wgpu "x86_64" "sha256-IvYYbJbLJwQbXKY56QQVyrfQ6ldRspowoo0w0G+JHCY="; }
+                ]}
+                export PATH=$ANDROID_HOME/platform-tools:$PATH
+              '';
+            };
         } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # CI on a machine without a GPU (`nix develop .#ci`): Mesa's software
           # Vulkan driver (Lavapipe), so the GPU tests run and must pass

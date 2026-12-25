@@ -195,6 +195,10 @@ tab-panel:checked { display: flex; }
 #titlebar #window-close:hover { background-color: #e81123; color: #ffffff; }
 #titlebar #window-close:active { background-color: #c50f1f; color: #ffffff; }
 @media (display-mode: fullscreen) { #titlebar { display: none; } }
+/* What a held finger on text offers (touch_hold.odin): in a row, as large as a
+   finger needs. */
+#window-edit { flex-direction: row; min-width: 0; }
+#window-edit menu-item { padding: 10px 14px; }
 `
 
 Style_Error :: struct {

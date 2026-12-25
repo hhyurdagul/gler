@@ -93,6 +93,9 @@ core, the examples and `tests` for `darwin_arm64`. On macOS,
 the AXUIElement API, as VoiceOver does; the terminal it runs in needs the
 Accessibility permission (System Settings, Privacy & Security), else it is
 skipped with a warning (and fails in CI, whose runners have it).
+Android has its own guide, `docs/ANDROID.md`: `make android` builds the
+examples, `make android-smoke` tries them on a device or an emulator (CI does),
+and `make check` type-checks the core for it.
 `docs/DESIGN.md` ("Platforms") has the
 table; keep it true when a platform gains or loses something.
 
