@@ -78,6 +78,9 @@
           # shaders (indirect draws, timestamps) are cut, so the linker
           # leaves it out of every other app: 0.9 MB. The shell exports
           # SKALD_WGPU_SPIRV=1 for it (gpu_shader, gpu_wgpu.odin).
+          # What the driver made of the pipelines can be taken out and given
+          # back at the next start (nix/wgpu-hal-pipelines.rs; Android's
+          # drivers forget it: pipelines_save, android.odin).
           postPatch = (old.postPatch or "") + ''
             cp -rn ${pkgs.rustPlatform.rustLibSrc}/vendor/* "$cargoDepsCopy"/source-registry-0/
             chmod -R u+w "$cargoDepsCopy"/source-registry-0
@@ -101,8 +104,11 @@
               --replace-fail '|| self.active_general_blocks > 1;' '|| (self.active_general_blocks > 1 && mem_block.size > 2 * 1024 * 1024);'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/vulkan/device.rs \
               --replace-fail 'naga::back::spv::write_vec(' '(crate::shader_compiler().write)(' \
-              --replace-fail 'naga::back::pipeline_constants::process_overrides(' '(crate::shader_compiler().overrides)('
-            cat ${./nix/wgpu-hal-shader-compiler.rs} >> "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/lib.rs
+              --replace-fail 'naga::back::pipeline_constants::process_overrides(' '(crate::shader_compiler().overrides)(' \
+              --replace-fail '.unwrap_or(vk::PipelineCache::null())' '.unwrap_or_else(|| crate::pipelines_of(&self.shared.raw))'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/vulkan/mod.rs \
+              --replace-fail 'if self.drop_guard.is_none() {' 'crate::pipelines_forget(&self.raw); if self.drop_guard.is_none() {'
+            cat ${./nix/wgpu-hal-shader-compiler.rs} ${./nix/wgpu-hal-pipelines.rs} >> "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/lib.rs
             substituteInPlace src/lib.rs \
               --replace-fail $'let desc = wgc::pipeline::ShaderModuleDescriptor {\n' $'hal::use_shader_compiler();\n    let desc = wgc::pipeline::ShaderModuleDescriptor {\n'
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-core-29.0.3/src/device/resource.rs \
@@ -417,7 +423,7 @@
           # is committed.
           ci = pkgs.mkShell {
             inputsFrom = [ default ];
-            packages = [ pkgs.chromium ];
+            packages = [ pkgs.chromium pkgs.elfutils ]; # (eu-stack: tests/fuzz/stuck_test.odin)
             shellHook = default.shellHook + ''
               export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
               export SKALD_REQUIRE_GPU=1

@@ -335,13 +335,13 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 	n := 0
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := gen_css(&r, &c, mode)
-		_ = os.write_entire_file(path, buf[:])
+		take_input(path, buf[:])
 		exercise(string(buf[:]), k % 4 == 3, gpu = n % 16 == 0)
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
-	_ = os.remove(path)
+	drop_input(path)
 	log.infof("%d stylesheets", n)
 }
 
@@ -521,14 +521,14 @@ run_files :: proc(t: ^testing.T, k: int) {
 		}
 		if !fonts && pick(&r, 5) == 0 do inject_at(&buf, 0, ..[]u8{0xff, 0xd8, 0xff, 0xe0}) // a JPEG's start, garbage after
 		for _ in 0 ..< 1 + pick(&r, 6) do mutate_binary(&r, &buf)
-		_ = os.write_entire_file(path, buf[:])
+		take_input(path, buf[:])
 		if fonts do exercise_font(buf[:])
 		else do exercise_image(buf[:])
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
-	_ = os.remove(path)
+	drop_input(path)
 	log.infof("%d %s files", n, "font" if fonts else "image")
 }
 
@@ -584,13 +584,13 @@ run_svg :: proc(t: ^testing.T, k: int) {
 		buf := make([dynamic]u8)
 		append(&buf, ..seeds[pick(&r, len(seeds))])
 		for _ in 0 ..< 1 + pick(&r, 4) do mutate_svg(&r, &buf)
-		_ = os.write_entire_file(path, buf[:])
+		take_input(path, buf[:])
 		if exercise_svg(&r, buf[:]) do drawn += 1
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
-	_ = os.remove(path)
+	drop_input(path)
 	log.infof("%d SVG files, %d well-formed", n, drawn)
 }
 
@@ -646,13 +646,13 @@ run_cmd :: proc(t: ^testing.T, k: int) {
 			strings.write_byte(&b, '\n')
 		}
 		script := strings.to_string(b)
-		_ = os.write_entire_file(path, transmute([]u8)script)
+		take_input(path, transmute([]u8)script)
 		run_commands(script, out_dir)
 		strings.builder_destroy(&b)
 		free_all(context.temp_allocator)
 		n += 1
 	}
-	_ = os.remove(path)
+	drop_input(path)
 	log.infof("%d commands files", n)
 }
 

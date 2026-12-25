@@ -280,7 +280,9 @@ window_suspend :: proc(ui: ^UI) {
 	w := &ui.window
 	if w.suspended do return
 	w.suspended = true
-	if w.backend == .Gpu do gpu_destroy(&w.gpu)
+	if w.backend != .Gpu do return
+	when ODIN_PLATFORM_SUBTARGET == .Android do pipelines_save()
+	gpu_destroy(&w.gpu)
 }
 
 @(private)

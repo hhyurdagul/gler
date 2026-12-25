@@ -2476,11 +2476,17 @@ size. Outlines are border-only rects painted after the node's children.
   after: the window makes the instance first, before SDL starts its threads.
   A GPU started later (after a lost device, `render_gpu` in tests) loads
   every driver. An instance without an adapter (no driver for it) is passed
-  over before a surface is asked of it (wgpu-native aborts on that), and
-  one whose pipelines fail to build fails its start; when none starts, the
-  window draws on the CPU, as does one larger than the GPU's textures may be
+  over before a surface is asked of it (wgpu-native aborts on that); when none
+  starts, the window draws on the CPU, as does one larger than the GPU's textures may be
   (`Gpu.unfit`; mostly 16,384 px a side), one whose GPU was lost four times
-  within a minute of each other, and one whose pipelines fail later. On Wayland
+  within a minute of each other, and one whose pipelines cannot be made (with the
+  display GPU's driver alone it first starts again with every driver). Pipelines are
+  made by threads of their own (`gpu_make`): the two that nearly every frame needs
+  from the device's start on, while the app builds and lays out its tree, and those
+  a frame is the first to need together. A driver without a cache takes 10 ms to a
+  second for each: music's first frame came 30 ms sooner on NVIDIA's; on Mesa, whose
+  cache has them, it makes no difference. Android's drivers keep nothing from one
+  start to the next, so Skald does (`pipelines_save`, `android.odin`). On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the
@@ -2634,8 +2640,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   calls it (`shape_kbts_web.odin` declares the foreign procs), so text
   shapes identically on the desktop and the web.
 - Size: `make web` links with `-o:size`, then `wasm-opt -Oz`
-  (binaryen, its passes repeated until the module stops shrinking) shrinks
-  each module and strips its names, producers and target-features sections
+  (binaryen; repeating its passes until nothing shrinks takes six times as long
+  for 0.2%) shrinks each module and strips its names, producers and target-features sections
   (it reads the features before dropping them). An example is about 3.5 MB
   raw, 1.42 MB gzip, 1.04 MB brotli; the three embedded Inter weights are
   about 0.9 MB of that raw (their TrueType hinting removed, as stb_truetype

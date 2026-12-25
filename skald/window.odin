@@ -112,6 +112,7 @@ window_open :: proc(ui: ^UI) -> string {
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
 	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
+	when ODIN_PLATFORM_SUBTARGET == .Android do pipelines_load()
 	gpu_mark := time.tick_now()
 	first: Gpu_First
 	if ui.config.gpu != .Off do first = gpu_first_instance(ui.config.gpu)

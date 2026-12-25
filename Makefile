@@ -121,7 +121,7 @@ check-android:
 	@for d in wgpu miniaudio; do mkdir -p $(ANDROID_ROOT)vendor/$$d; for f in $(abspath $(ODIN_ROOT))/vendor/$$d/*; do [ $${f##*/} = lib ] || ln -s "$$f" $(ANDROID_ROOT)vendor/$$d/; done; done
 	@mkdir -p $(dir $(ANDROID_WGPU)) && touch $(ANDROID_WGPU) $(ANDROID_ROOT)vendor/miniaudio/lib/android/arm64-v8a/miniaudio.a
 	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android
-	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android -debug
+	$(ANDROID_CHECK) skald -no-entry-point $(VET) -target:linux_arm64 -subtarget:android -debug -define:SKALD_WGPU_SPIRV=true
 	$(ANDROID_CHECK) examples/music $(VET) -target:linux_arm64 -subtarget:android
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug

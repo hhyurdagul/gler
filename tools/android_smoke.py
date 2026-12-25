@@ -26,7 +26,11 @@ ADB = [os.path.join(os.environ['ANDROID_HOME'], 'platform-tools', 'adb')]
 
 def adb(*args, binary=False, check=True):
     try:
-        r = subprocess.run([*ADB, *args], capture_output=True, timeout=120)
+        for _ in range(3):
+            r = subprocess.run([*ADB, *args], capture_output=True, timeout=120)
+            if b'device offline' not in r.stderr:
+                break
+            subprocess.run([*ADB, 'wait-for-device'], timeout=60)  # (a busy emulator's connection comes and goes)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f'adb {" ".join(args)}: no answer in 2 minutes') from None
     if check and r.returncode:

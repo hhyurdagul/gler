@@ -5,6 +5,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+@(require) import "core:hash"
 import "core:os"
 import "core:strings"
 import "core:sys/android"
@@ -169,4 +170,59 @@ android_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
 	}
 	drawn^ = {window, w.surface_size, w.place, margin}
 	return true
+}
+
+// What the driver made of the GPU's pipelines, kept in the app's cache from one
+// start to the next: Android's drivers do not, and compile them anew every time
+// (nix/wgpu-hal-pipelines.rs, in the wgpu-native that flake.nix builds). The file
+// is a hash of the data, which a driver trusts, then the data; the driver itself
+// tells whether it is its own.
+
+when SKALD_WGPU_SPIRV {
+	foreign import pipelines_lib "system:c"
+	foreign pipelines_lib {
+		@(private = "file")
+		skald_pipelines_load :: proc "c" (data: rawptr, len: uint) ---
+		@(private = "file")
+		skald_pipelines_save :: proc "c" (out: rawptr, room: uint) -> uint ---
+	}
+	@(private = "file")
+	pipelines_kept: uint // the length of what the file has
+
+	@(private = "file")
+	pipelines_file :: proc() -> string {
+		return strings.concatenate({os.get_env("TMPDIR", context.temp_allocator), "/skald-pipelines"}, context.temp_allocator)
+	}
+}
+
+// Before the first pipeline is made.
+@(private)
+pipelines_load :: proc() {
+	when SKALD_WGPU_SPIRV {
+		data, _ := os.read_entire_file(pipelines_file(), context.temp_allocator)
+		if len(data) > 8 && (^u64)(raw_data(data))^ == hash.fnv64a(data[8:]) {
+			pipelines_kept = len(data) - 8
+			skald_pipelines_load(&data[8], pipelines_kept)
+		} else {
+			skald_pipelines_load(nil, 0)
+		}
+	}
+}
+
+// When the app leaves the screen: it may never come back.
+@(private)
+pipelines_save :: proc() {
+	when SKALD_WGPU_SPIRV {
+		n := skald_pipelines_save(nil, 0)
+		if n == 0 || n == pipelines_kept do return
+		data := make([]u8, 8 + n, context.temp_allocator)
+		n = skald_pipelines_save(&data[8], n)
+		if n > len(data) - 8 do return // (another was made just now)
+		data = data[:8 + n]
+		(^u64)(raw_data(data))^ = hash.fnv64a(data[8:])
+		// (Under another name first: the app may be ended at any time.)
+		name := pipelines_file()
+		new := strings.concatenate({name, ".new"}, context.temp_allocator)
+		if os.write_entire_file(new, data) == nil && os.rename(new, name) == nil do pipelines_kept = n
+	}
 }

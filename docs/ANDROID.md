@@ -83,4 +83,7 @@ The app is a library, `libmain.so`, that SDL's activity loads; Skald's activity
 (`android/SkaldActivity.java`) is a small subclass that tells what SDL does not:
 which edges the system keeps, and which icons it shows. Everything else is the
 same code (`skald/android.odin` has the rest): SDL's window and input,
-wgpu-native on Vulkan, the system's fonts.
+wgpu-native on Vulkan, the system's fonts. What the graphics driver compiled is
+kept in the app's cache (`skald-pipelines`) from one start to the next, which
+Android's drivers do not do by themselves (a first frame of 285 ms was 28 ms with
+it, on a laptop's driver without a cache of its own).
