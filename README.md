@@ -86,7 +86,7 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 | Web example | 3.7 MB of wasm, 1.1 MB with brotli |
 | Android package | 6 MB for one kind of processor |
 | Start | about 60 ms from `main` to the first frame on screen |
-| Memory | about 30 MB resident with the window open (`counter`: 25 MB) |
+| Memory | about 32 MB resident with the window open (`counter`: 26 MB) |
 | Idle | no wakeups |
 | A frame while the pointer moves over list rows | 0.07 ms |
 | A frame of a running animation | 0.07 ms |
