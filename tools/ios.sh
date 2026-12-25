@@ -81,10 +81,13 @@ if [ "$(cat "$root/stamp" 2>/dev/null)" != "$odin_root" ]; then
 	rm -rf "$root"
 	lib=vendor/wgpu/lib/wgpu-macos-aarch64-release/lib
 	mkdir -p "$root/$lib" "$root/vendor/stb/lib/darwin" "$root/vendor/kb_text_shape/lib/darwin" "$root/vendor/miniaudio/lib/darwin"
-	# (iOS has the library, not the framework of that name.)
-	mkdir -p "$root/core/debug/trace"
-	sed 's/"system:System.framework"/"system:System"/' "$odin_root/core/debug/trace/trace_darwin.odin" >"$root/core/debug/trace/trace_darwin.odin"
-	for d in . core core/debug core/debug/trace vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
+	# iOS has the library System, not the framework of that name three files ask
+	# for, nor the private one stack traces name their symbols with.
+	mkdir -p "$root/core/debug/trace" "$root/core/thread" "$root/core/sys/posix"
+	for f in thread/thread_name_darwin sys/posix/spawn debug/trace/trace_darwin; do
+		sed 's/"system:System.framework"/"system:System"/; s/"system:CoreSymbolication.framework"/"system:System"/; /iframework.*PrivateFrameworks/d' "$odin_root/core/$f.odin" >"$root/core/$f.odin"
+	done
+	for d in . core core/debug core/debug/trace core/thread core/sys core/sys/posix vendor vendor/wgpu vendor/stb vendor/kb_text_shape vendor/miniaudio; do
 		for f in "$odin_root/$d"/*; do [ -e "$root/$d/${f##*/}" ] || ln -s "$f" "$root/$d/"; done
 	done
 	cp "$work/$wgpu/lib/libwgpu_native.a" "$root/$lib/"
