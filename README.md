@@ -4,11 +4,12 @@ Skald is a retained-mode GUI framework for [Odin](https://odin-lang.org). It
 draws every pixel itself (no native widgets, no browser engine): a tree of
 nodes in Odin, styled by a CSS subset, laid out with flexbox and grid, shaped
 with kb_text_shape and rasterized on the GPU (wgpu) or the CPU. The same app
-runs in a window on Linux, macOS and Windows and in a browser (WebGPU, or the CPU without it). Every app binary
-can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
+runs in a window on Linux, macOS and Windows, in a browser (WebGPU, or the CPU
+without it), and on Android and iOS. Every app binary can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 
-Status: before v1. Linux, macOS, Windows and the web are built and tested in CI.
+Status: before v1. Linux, macOS, Windows and the web are built and tested in CI;
+Android and iOS too, in an emulator and a simulator: no real phone has run it yet.
 See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
 
 Skald is licensed under the [Apache License 2.0](LICENSE). Third-party code
@@ -71,7 +72,8 @@ lists the API; [examples/](examples/) uses most of it. `sk.create` returns the
 UI, constructors (`sk.col`, `sk.button`, `sk.input`, ...) describe a tree,
 `sk.mount` builds it, `set_*` procedures change it, and `sk.loop` hands over
 events: an enum value of yours for a click, `.Change` and `.Submit` for fields.
-`sk.open_window` opens another window, with a UI of its own.
+`sk.open_window` opens another window, with a UI of its own. `sk.add_gpu_canvas` gives
+a rectangle of the page to your own WGSL shaders ([examples/cube](examples/cube)).
 
 ## Size and speed
 
@@ -80,8 +82,9 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 
 | | |
 |---|---|
-| App binary | 6.7 MB (the music player 7.3 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
-| Web example | 3.7 MB of wasm, 1.08 MB with brotli |
+| App binary | 6.9 MB (the music player 7.5 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
+| Web example | 3.7 MB of wasm, 1.1 MB with brotli |
+| Android package | 6 MB for one kind of processor |
 | Start | about 60 ms from `main` to the first frame on screen |
 | Memory | about 30 MB resident with the window open (`counter`: 25 MB) |
 | Idle | no wakeups |
@@ -104,7 +107,7 @@ Two build flags leave out what an app may not need (sizes of `counter`):
 | `-define:SKALD_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
 | `-define:SKALD_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
 
-With both, `counter` is 5.6 MB. The image and font formats beyond PNG and
+With both, `counter` is 5.8 MB. The image and font formats beyond PNG and
 TrueType/OpenType cost nothing until imported (`skald/formats/`).
 
 ## Make targets
@@ -115,11 +118,12 @@ TrueType/OpenType cost nothing until imported (`skald/formats/`).
 | `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
 | `make counter`, `todo`, `widgets`, `music`, `cube` | Debug builds of the examples in `build/` |
-| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.7–7.3 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
+| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.9–7.7 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
 | `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
 | `make budget` | The gate: release and web sizes, the three benches' counters and peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |
 | `make web` | The examples for the browser in `build/web/` (needs clang, lld and binaryen; serve with `python3 -m http.server -d build/web`) |
+| `make android`, `make ios` | The examples as phone apps in `build/android/` (`nix develop .#android`) and `build/ios/` (a Mac with Xcode); `make android-smoke`, `make ios-smoke` try them in an emulator, a simulator |
 | `make clean` | Remove `build/` and `screenshots/` |
 
 ## Documentation
@@ -130,5 +134,7 @@ TrueType/OpenType cost nothing until imported (`skald/formats/`).
   units) and what is rejected.
 - [docs/DRIVING.md](docs/DRIVING.md): command line options, the control socket,
   every command, assistive technology.
+- [docs/ANDROID.md](docs/ANDROID.md), [docs/IOS.md](docs/IOS.md): building, signing
+  and driving phone apps, and what is different there.
 - [AGENTS.md](AGENTS.md): working on Skald: environment, conventions, workflow,
   building without Nix.

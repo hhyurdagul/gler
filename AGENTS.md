@@ -68,7 +68,7 @@ on a ligature that has no anchor for it crashed: a Khmer word did); `make web` c
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
-(`make release`) is about 6.7 MB. On macOS the flake takes Odin's and
+(`make release`) is about 6.9 MB. On macOS the flake takes Odin's and
 wgpu-native's prebuilt libraries, without any of these patches;
 `tools/setup_odin.sh` (macOS and Windows without Nix, their CI) takes
 wgpu-native's too, but builds kb_text_shape and stb_truetype with every
