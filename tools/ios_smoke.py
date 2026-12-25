@@ -47,13 +47,25 @@ class App:
         simctl('install', device, f'build/ios/{name}.app')
         self.unanswered = ''
         self.start()
-        self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
+        # (The system ends the first app after the simulator's own start when that
+        # takes long: once more then.)
+        try:
+            self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
+        except AssertionError:
+            if self.running():
+                raise
+            print(f'{name:<8} was ended as it started: once more', flush=True)
+            self.start()
+            self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
 
     def start(self):
         """Starts it, what it writes going to `log`."""
         with open(self.log, 'w') as log:
             self.launched = subprocess.Popen(['xcrun', 'simctl', 'launch', '--console-pty', self.device, self.id, '--control', self.sock], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+
+    def running(self):
+        return subprocess.run(['pgrep', '-f', f'/{self.name}.app/{self.name}'], stdout=subprocess.DEVNULL).returncode == 0
 
     def what_happened(self):
         """What the app wrote, whether it runs, its crash report and what the system says of it."""
@@ -75,7 +87,7 @@ class App:
             out.append(f'crash: {crash.get("exception")} {crash.get("termination")} {crash.get("asi")}')
             out += [f'  {images[f["imageIndex"]].get("name")} {f.get("symbol", hex(f["imageOffset"]))}' for f in stack]
         else:
-            out.append('system: ' + sh(f'xcrun simctl spawn {self.device} log show --last 90s --style compact --predicate \'process == "{self.name}"\' | cut -c1-300 | head -30'))
+            out.append('system: ' + sh(f'xcrun simctl spawn {self.device} log show --last 90s --style compact --predicate \'process == "{self.name}"\' | cut -c1-300 | tail -30'))
         return '\n'.join(out)
 
     def ctl(self, line):
@@ -118,8 +130,14 @@ class App:
         self.wait(lambda: text in self.ctl('tree').get('tree', ''), f'no {text!r}')
 
     def on_screen(self):
-        """The simulated screen shows what the app means to draw."""
-        time.sleep(1)
+        """The simulated screen shows what the app means to draw, soon."""
+        until = time.monotonic() + 20
+        while wrong := self.off_screen():
+            assert time.monotonic() < until, f'the screen shows something else: {wrong}'
+            time.sleep(1)
+
+    def off_screen(self):
+        """What differs between the two, '' for nothing."""
         self.do(f'screenshot {self.sock}.meant')
         path = f'{self.sock}.bmp'
         simctl('io', self.device, 'screenshot', '--type=bmp', path)
@@ -134,8 +152,7 @@ class App:
             return data[at + 2], data[at + 1], data[at]
         window = self.window()
         with open(f'{self.sock}.meant.png', 'rb') as f:
-            wrong = phone_screen.shows(f.read(), px, window['scale'], window['place'])
-        assert not wrong, f'the screen shows something else: {wrong}'
+            return phone_screen.shows(f.read(), px, window['scale'], window['place'])
 
     def shot(self, what=''):
         os.makedirs('screenshots/ios', exist_ok=True)
@@ -159,7 +176,7 @@ def counter(app):
 def todo(app):
     tall = app.window()['size'][1]
     app.do('click #new')
-    app.do('type Buy milk')
+    app.do('type "Buy milk"')
     app.do('key enter')
     app.shows('"Buy milk"')
     time.sleep(2)

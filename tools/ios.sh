@@ -166,6 +166,7 @@ add CFBundleSupportedPlatforms array ''
 add CFBundleSupportedPlatforms:0 string $platform
 add LSRequiresIPhoneOS bool true
 add MinimumOSVersion string $MIN
+add UIApplicationSupportsIndirectInputEvents bool true # (a mouse, on an iPad)
 add UILaunchScreen dict ''
 add UIDeviceFamily array ''
 add UIDeviceFamily:0 integer 1

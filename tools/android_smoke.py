@@ -126,9 +126,15 @@ class App:
         adb('shell', 'input', 'keyevent', code)
 
     def on_screen(self):
-        """The screen shows what the app means to draw."""
-        time.sleep(1)
-        assert self.ctl('screenshot shot').get('ok'), 'no screenshot'  # in the app's own directory
+        """The screen shows what the app means to draw, soon."""
+        until = time.monotonic() + 20
+        while wrong := self.off_screen():
+            assert time.monotonic() < until, f'the screen shows something else: {wrong}'
+            time.sleep(1)
+
+    def off_screen(self):
+        """What differs between the two, '' for nothing."""
+        self.wait(lambda: self.ctl('screenshot shot').get('ok'), 'no screenshot')  # in the app's own directory
         meant = adb('exec-out', 'run-as', self.id, 'cat', 'files/screenshots/shot.png', binary=True)
         data = adb('exec-out', 'screencap', binary=True)  # width, height, format (and color space), RGBA
         w, h = struct.unpack('<II', data[:8])
@@ -138,8 +144,7 @@ class App:
             at = start + (y * w + x) * 4
             return data[at], data[at + 1], data[at + 2]
         window = self.window()
-        wrong = phone_screen.shows(meant, px, window['scale'], window['place'])
-        assert not wrong, f'the screen shows something else: {wrong}'
+        return phone_screen.shows(meant, px, window['scale'], window['place'])
 
     def running(self):
         return bool(adb('shell', 'pidof', self.id, check=False))
