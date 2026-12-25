@@ -2483,9 +2483,10 @@ size. Outlines are border-only rects painted after the node's children.
   display GPU's driver alone it first starts again with every driver). Pipelines are
   made by threads of their own (`gpu_make`): the two that nearly every frame needs
   from the device's start on, while the app builds and lays out its tree, and those
-  a frame is the first to need together. A driver without a cache takes 10 ms to a
-  second for each: music's first frame came 30 ms sooner on NVIDIA's; on Mesa, whose
-  cache has them, it makes no difference. Android's drivers keep nothing from one
+  a frame is the first to need together. Where the
+  driver has them in no cache (an app's first start; a phone) music's first frame
+  took 244 ms instead of 452 (Mesa on Intel, its cache off); with Mesa's cache, 35
+  either way. Android's drivers keep nothing from one
   start to the next, so Skald does (`pipelines_save`, `android.odin`). On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
