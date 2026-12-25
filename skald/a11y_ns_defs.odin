@@ -1,4 +1,4 @@
-#+build darwin
+#+build darwin:default
 package skald
 
 // What NSAccessibility calls things: the roles, attributes, actions and

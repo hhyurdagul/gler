@@ -1,4 +1,4 @@
-#+build !linux
+#+build !linux:default
 package skald
 
 // Only measured on Linux so far, where loading every Vulkan driver wakes a

@@ -38,7 +38,7 @@ else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
-.PHONY: android android-smoke all check check-darwin check-android test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
+.PHONY: android android-smoke ios ios-smoke all check check-darwin check-android test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
 
 APPS := counter todo widgets music cube
 
@@ -95,6 +95,7 @@ check-darwin:
 	$(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) examples/cube $(VET) -target:darwin_arm64
 	$(DARWIN_CHECK) tests -no-entry-point $(VET) -target:darwin_arm64
+	for s in iphone iphonesimulator; do $(DARWIN_CHECK) skald -no-entry-point $(VET) -target:darwin_arm64 -subtarget:$$s && $(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64 -subtarget:$$s || exit 1; done
 
 # The core and an example type-checked for Android, the same way: a check needs
 # none of the NDK, only its directory to be named.
@@ -168,6 +169,15 @@ android-%: FORCE
 android-smoke:
 	$(MAKE) android ANDROID_FLAGS=--debug
 	python3 tools/android_smoke.py
+
+# The examples for Apple's iOS simulator, on a Mac: build/ios/<app>.app
+# (tools/ios.sh, which also builds for a device), and tried there.
+ios: $(APPS:%=ios-%)
+ios-%: FORCE
+	BUILD=$(BUILD) tools/ios.sh examples/$* $(IOS_FLAGS)
+ios-smoke:
+	$(MAKE) ios IOS_FLAGS=--debug
+	python3 tools/ios_smoke.py
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.

@@ -1,4 +1,4 @@
-#+build darwin
+#+build darwin:default
 package skald
 
 // What the macOS backend posts (a11y_ns.odin). macOS has a few

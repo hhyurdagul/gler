@@ -190,7 +190,7 @@ fd_watcher_run :: proc(w: ^Fd_Watcher) {
 watcher_fds :: proc(ui: ^UI) -> []Poll_Fd {
 	fds := make([dynamic]Poll_Fd, 0, 8, context.temp_allocator)
 	when SKALD_TOOLING && SKALD_CONTROL do control_pollfds(ui, &fds)
-	when ODIN_OS == .Linux {
+	when ODIN_OS == .Linux && !MOBILE {
 		if p, ok := a11y_backend_pollfd(ui); ok do append(&fds, p)
 	}
 	return fds[:]

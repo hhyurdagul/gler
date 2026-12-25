@@ -1,6 +1,6 @@
-#+build !linux
+#+build !linux:default
 #+build !windows
-#+build !darwin
+#+build !darwin:default
 #+build !js
 package skald
 

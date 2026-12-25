@@ -48,9 +48,9 @@ Window_Backend :: enum u8 {
 MOBILE :: ODIN_PLATFORM_SUBTARGET == .Android || ODIN_PLATFORM_SUBTARGET == .iPhone || ODIN_PLATFORM_SUBTARGET == .iPhoneSimulator
 
 // Whether a phone's app is driven like the others: a build for trying it, over
-// adb (android_control_open).
+// adb (android_control_open), or in Apple's simulator, whose apps are the Mac's.
 @(private)
-PHONE_CONTROL :: ODIN_PLATFORM_SUBTARGET == .Android && ODIN_DEBUG
+PHONE_CONTROL :: (ODIN_PLATFORM_SUBTARGET == .Android || ODIN_PLATFORM_SUBTARGET == .iPhoneSimulator) && ODIN_DEBUG
 
 // The window as the core sees it. The platform sets `open`, `scale`,
 // `pixel_size` and `backend` and keeps `os`; present.odin does the rest.

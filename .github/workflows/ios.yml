@@ -1,0 +1,30 @@
+name: ios
+
+# iPhones: built and tried in Apple's simulator, on a real Mac.
+on:
+  push:
+  pull_request:
+
+concurrency: # macOS runners are few: a newer push replaces an older run
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15 # arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Odin, wgpu-native
+        run: |
+          tools/ci_step.sh setup tools/setup_odin.sh "$RUNNER_TEMP/odin"
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+          echo "ODIN_ROOT=$RUNNER_TEMP/odin" >> "$GITHUB_ENV"
+      - name: smoke (simulator)
+        run: CI_STEP_LIMIT=900 tools/ci_step.sh smoke make ios-smoke
+      - name: screenshots
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: screenshots/ios
+          if-no-files-found: ignore

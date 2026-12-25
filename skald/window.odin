@@ -174,7 +174,7 @@ window_make :: proc(ui: ^UI) -> string {
 	if !ui.config.fixed_size do flags += {.RESIZABLE}
 	place := ui.config.placement
 	if (ui.config.maximized || place.maximized) && !ui.config.fixed_size do flags += {.MAXIMIZED}
-	if ui.config.titlebar != .System do flags += {.BORDERLESS}
+	if ui.config.titlebar != .System && !MOBILE do flags += {.BORDERLESS} // (an iPhone's without borders has no status bar)
 	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
 	if w.os.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
 	w.open = true
@@ -191,7 +191,7 @@ window_make :: proc(ui: ^UI) -> string {
 	if place.fullscreen do _ = SDL.SetWindowFullscreen(w.os.handle, true)
 	window_min_size(ui, 1) // before it shows (Wayland); window_sync_size sets it again where coordinates are pixels
 	// Borderless: our bar moves the window, our edges resize it.
-	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
+	if ui.config.titlebar != .System && !MOBILE do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
 	return ""
 }
 
@@ -263,6 +263,16 @@ window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 			window := SDL.GetPointerProperty(SDL.GetWindowProperties((^SDL.Window)(data)), SDL.PROP_WINDOW_ANDROID_WINDOW_POINTER, nil)
 			if window == nil do return nil // (in the background)
 			return wgpu.InstanceCreateSurface(instance, &{nextInChain = &wgpu.SurfaceSourceAndroidNativeWindow{chain = {sType = .SurfaceSourceAndroidNativeWindow}, window = window}})
+		} else when ODIN_OS == .Darwin {
+			// One view for the window's life: a GPU that starts again draws in it.
+			VIEW :: "skald.metal_view"
+			props := SDL.GetWindowProperties((^SDL.Window)(data))
+			view := SDL.MetalView(SDL.GetPointerProperty(props, VIEW, nil))
+			if view == nil {
+				view = SDL.Metal_CreateView((^SDL.Window)(data))
+				_ = SDL.SetPointerProperty(props, VIEW, rawptr(view))
+			}
+			return wgpu.InstanceCreateSurface(instance, &{nextInChain = &wgpu.SurfaceSourceMetalLayer{chain = {sType = .SurfaceSourceMetalLayer}, layer = SDL.Metal_GetLayer(view)}})
 		} else {
 			return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 		}
@@ -378,6 +388,7 @@ window_room :: proc(ui: ^UI, surface: [2]u32, density: [2]f32) -> (size, place: 
 		if !SDL.GetWindowSafeArea(ui.window.os.handle, &safe) || safe.w <= 0 || safe.h <= 0 do return surface, {}
 		x, y := i32(math.ceil(f32(safe.x) * density.x)), i32(math.ceil(f32(safe.y) * density.y))
 		edges := [4]i32{x, y, i32(surface.x) - i32(f32(safe.x + safe.w) * density.x), i32(surface.y) - i32(f32(safe.y + safe.h) * density.y)}
+		when ODIN_OS == .Darwin && MOBILE do edges[3] = max(edges[3], window_keyboard(ui.window.os.wake_event, density.y))
 	}
 	w, h := i32(surface.x) - edges[0] - edges[2], i32(surface.y) - edges[1] - edges[3]
 	if w < 1 || h < 1 do return surface, {}

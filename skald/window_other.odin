@@ -1,4 +1,4 @@
-#+build !linux
+#+build !linux:default
 #+build !js
 package skald
 

@@ -1,4 +1,4 @@
-#+build darwin
+#+build darwin:default
 package skald
 
 import "base:intrinsics"
