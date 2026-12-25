@@ -777,6 +777,18 @@ window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 	return ""
 }
 
+// (A browser makes pipelines aside by itself.)
+@(private)
+Gpu_Maker :: struct {}
+
+@(private)
+gpu_make :: proc(g: ^Gpu, shader: Gpu_Shader) {
+	g.pipelines[shader] = gpu_pipeline(g, shader)
+}
+
+@(private)
+gpu_made :: proc(g: ^Gpu, shader: Gpu_Shader) {}
+
 // (The page calls skald_drag_end.)
 @(private)
 window_drag_poll :: proc(ui: ^UI) {}

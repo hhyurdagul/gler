@@ -207,7 +207,8 @@ gpu_canvas_draw :: proc(g: ^Gpu, c: ^Gpu_Canvas, view: wgpu.TextureView) -> (ver
 	}
 	c.device, c.time_ms = g.device_no, d.time_ms
 	// What the app does wrong is the app's: said once, and Skald's own frame
-	// goes on.
+	// goes on. (The scope takes every thread's errors.)
+	for s in Gpu_Shader do gpu_made(g, s)
 	wgpu.DevicePushErrorScope(g.device, .Validation)
 	version = c.image.version // (a redraw asked for meanwhile is another)
 	c.ui.drawing = true

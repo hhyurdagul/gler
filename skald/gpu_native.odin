@@ -6,6 +6,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:thread"
 import "core:slice"
 import raster "raster"
 import "vendor:wgpu"
@@ -40,7 +41,7 @@ Gpu_First :: struct {
 // process has one thread: a window makes it before SDL starts, window_open).
 @(private)
 gpu_first_instance :: proc(prefer: Gpu_Preference) -> Gpu_First {
-	limited := prefer == .Low_Power && gpu_limit_drivers()
+	limited := prefer == .Low_Power && !intrinsics.atomic_load(&gpu_limit_failed) && gpu_limit_drivers()
 	instance := gpu_instance()
 	if limited do gpu_unlimit_drivers() // the loader read it already
 	return {instance, limited}
@@ -56,6 +57,52 @@ gpu_release_instance :: proc(first: Gpu_First) {
 // starting again would only fail there again.
 @(private)
 gpu_broken: bool
+
+// ...of an instance with one driver only: the next has them all.
+@(private)
+gpu_limit_failed: bool
+
+// A pipeline being made by a thread of its own: a driver takes 10 ms to a
+// second for one, and the app has its tree to build and lay out meanwhile.
+@(private)
+Gpu_Maker :: struct {
+	thread:   ^thread.Thread, // nil: none
+	shader:   Gpu_Shader,
+	pipeline: wgpu.RenderPipeline,
+	failed:   bool,
+}
+
+// Where an error on this thread goes (gpu_init's callback, which wgpu-native
+// calls from the call that failed): a maker's, else the device's status.
+@(private = "file", thread_local)
+making: ^bool
+
+// Begins to make `shader`'s pipeline, for the first frame that uses it.
+@(private)
+gpu_make :: proc(g: ^Gpu, shader: Gpu_Shader) {
+	for &m in g.makers do if m.thread == nil && m.pipeline == nil {
+		m.shader = shader
+		context.allocator = g.allocator
+		m.thread = thread.create_and_start_with_poly_data2(g, &m, proc(g: ^Gpu, m: ^Gpu_Maker) {
+			making = &m.failed
+			m.pipeline = gpu_pipeline(g, m.shader)
+		})
+		return
+	}
+}
+
+// Takes `shader`'s pipeline from its maker, waiting for it. One that could not
+// be made is left nil: gpu_use tries again, and says so.
+@(private)
+gpu_made :: proc(g: ^Gpu, shader: Gpu_Shader) {
+	for &m in g.makers do if m.thread != nil && m.shader == shader {
+		thread.destroy(m.thread) // (joins it)
+		m.thread = nil
+		if m.failed && m.pipeline != nil do wgpu.RenderPipelineRelease(m.pipeline)
+		g.pipelines[shader] = m.pipeline if !m.failed else nil
+		m = {}
+	}
+}
 
 // Starts the GPU: on `first` (gpu_first_instance; made here when it has no
 // instance), then, if that had one driver only, with every driver. When
@@ -82,6 +129,7 @@ gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: 
 		}
 		surface := make_surface(instance, data) if make_surface != nil else nil
 		err = gpu_init(g, instance, surface, prefer, allocator)
+		g.limited = first.limited && attempt == 0
 		if err == "" do return ""
 		gpu_destroy(g)
 	}
@@ -120,6 +168,10 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 		uncapturedErrorCallbackInfo = {
 			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
 				s := (^Gpu_Status)(userdata1)
+				if making != nil {
+					making^ = true
+					return // (said when it fails again: gpu_made)
+				}
 				if !s.up || s.making do s.setup_failed = true
 				if s.probing do return
 				context = runtime.default_context()
@@ -160,11 +212,8 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	})
 	if req.device == nil do return "cannot create a GPU device"
 	g.device = req.device
-	// A backend that cannot build the pipelines (its shading language
-	// lacking something the shader uses) would draw nothing at all: it fails
-	// here instead, and gpu_start tries the next one.
 	err := gpu_setup(g)
-	if err == "" && g.status.setup_failed do return "the GPU cannot build Skald's pipelines"
+	if err == "" && g.status.setup_failed do return "the GPU cannot make what Skald needs"
 	g.status.up = true
 	return err
 }
@@ -178,6 +227,7 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 gpu_share :: proc(g, from: ^Gpu, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator) -> bool {
 	surface := make_surface(from.instance, data)
 	if surface == nil do return false
+	for s in Gpu_Shader do gpu_made(from, s)
 	caps, status := wgpu.SurfaceGetCapabilities(surface, from.adapter)
 	fits := status == .Success && caps.formatCount > 0
 	if status == .Success do wgpu.SurfaceCapabilitiesFreeMembers(caps)
@@ -198,6 +248,7 @@ gpu_share :: proc(g, from: ^Gpu, make_surface: proc(instance: wgpu.Instance, dat
 		layer_layout = from.layer_layout,
 		layout = from.layout,
 		pipelines = from.pipelines,
+		limited = from.limited,
 		sampler = from.sampler,
 		max_side = from.max_side,
 		surface = surface,

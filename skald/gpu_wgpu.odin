@@ -24,7 +24,7 @@ UI_SHADER :: #load("shaders/ui.min.wgsl", string) // ui.wgsl without its comment
 // not offer it gets the frame texture drawn onto it by a pipeline of its own
 // (`Gpu_Shader.Present`).
 @(private)
-GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
+GPU_FORMAT :: wgpu.TextureFormat.RGBA8Unorm when ODIN_PLATFORM_SUBTARGET == .Android else wgpu.TextureFormat.BGRA8Unorm
 
 // The format to configure a surface that offers `formats` with: GPU_FORMAT,
 // else RGBA8Unorm, else another one that does not encode (sRGB would
@@ -79,6 +79,8 @@ Gpu :: struct {
 	layer_layout:  wgpu.BindGroupLayout, // group 1: a group's texture, the backdrop copy
 	layout:        wgpu.PipelineLayout,
 	pipelines:     [Gpu_Shader]wgpu.RenderPipeline, // nil until a frame needs one (gpu_use)
+	makers:        [2]Gpu_Maker, // of those nearly every frame needs, from the start on (gpu_make)
+	limited:       bool, // its instance had one driver only (Gpu_First)
 	globals:       wgpu.Buffer, // one GLOBALS_STRIDE slot per pass of a frame
 	globals_cap:   u32, // slots
 	pass_globals:  u32, // the open pass's slot's byte offset
@@ -233,10 +235,9 @@ gpu_setup_device :: proc(g: ^Gpu) {
 	group_layouts := [2]wgpu.BindGroupLayout{g.bind_layout, g.layer_layout}
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = len(group_layouts), bindGroupLayouts = raw_data(group_layouts[:])})
 
-	// Nearly every frame needs these two. Made here, a GPU that cannot build
-	// them is found out while another way to draw can still be taken.
-	g.pipelines[.Simple] = gpu_pipeline(g, .Simple)
-	g.pipelines[.Layer] = gpu_pipeline(g, .Layer)
+	// Nearly every frame needs these two.
+	gpu_make(g, .Simple)
+	gpu_make(g, .Layer)
 	g.sampler = wgpu.DeviceCreateSampler(g.device, &{
 		addressModeU = .ClampToEdge,
 		addressModeV = .ClampToEdge,
@@ -339,6 +340,7 @@ gpu_shader :: proc(g: ^Gpu) -> wgpu.ShaderModule {
 // Sets `shader`'s pipeline in the pass, making it at its first use.
 @(private)
 gpu_use :: proc(g: ^Gpu, pass: wgpu.RenderPassEncoder, shader: Gpu_Shader) {
+	gpu_made(g, shader)
 	if g.pipelines[shader] == nil {
 		when ODIN_OS == .JS {
 			g.pipelines[shader] = gpu_pipeline(g, shader)
@@ -349,11 +351,12 @@ gpu_use :: proc(g: ^Gpu, pass: wgpu.RenderPassEncoder, shader: Gpu_Shader) {
 			// The device was lost, found out by making an encoder (the error
 			// does not say it): it starts again. Else the pipeline cannot be
 			// built: as if lost too, but not started again (gpu_start), and
-			// the window draws on the CPU.
+			// the window draws on the CPU; one of the display GPU's driver alone
+			// starts again with every driver.
 			if g.status.setup_failed {
 				g.status.setup_failed = false
 				if !gpu_lost(g) do wgpu.CommandEncoderRelease(wgpu.DeviceCreateCommandEncoder(g.device, nil))
-				if !gpu_lost(g) do intrinsics.atomic_store(&gpu_broken, true)
+				if !gpu_lost(g) do intrinsics.atomic_store(&gpu_broken if !g.limited else &gpu_limit_failed, true)
 				gpu_device_lost(g)
 			}
 		}
@@ -721,6 +724,7 @@ gpu_sweep_big_textures :: proc(g: ^Gpu) {
 @(private)
 gpu_destroy :: proc(g: ^Gpu) {
 	if g.instance == nil do return
+	for s in Gpu_Shader do gpu_made(g, s)
 	if g.ready {
 		wgpu.BindGroupRelease(g.bind_group)
 		wgpu.BindGroupRelease(g.empty_group)
