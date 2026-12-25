@@ -49,8 +49,27 @@ leave :: proc(code: int) {
 	else do os.exit(code)
 }
 
+// What the hand does and the app hears, and when (ms).
+@(private = "file")
+began: time.Tick
+@(private = "file")
+note :: proc(what: ..any) {
+	fmt.printf("[%d] ", int(time.duration_milliseconds(time.tick_since(began))))
+	fmt.println(..what)
+}
+@(private = "file")
+hear :: proc "c" (data: rawptr, e: ^SDL.Event) -> bool {
+	context = runtime.default_context()
+	#partial switch e.type {
+	case .MOUSE_BUTTON_DOWN: note("SDL: down")
+	case .MOUSE_BUTTON_UP:   note("SDL: up")
+	}
+	return true
+}
+
 @(private = "file")
 drag_app :: proc() {
+	began = time.tick_now()
 	thread.run(proc() {
 		time.sleep(40 * time.Second)
 		fmt.println("stuck", stage)
@@ -66,6 +85,7 @@ drag_app :: proc() {
 	sk.mount(ui, sk.col(id = "a", children = {sk.text("Drag me")}))
 	sk.mount(ui, sk.input(id = "in"))
 	sk.mount(ui, sk.button("OK", Dm.Click, id = "ok"))
+	_ = SDL.AddEventWatch(hear, nil)
 	sk.set_draggable(ui, sk.find(ui, "a"), true)
 	stage = "before it was on screen"
 	sk.after(ui, 500, Dm.Ready) // (a window that opens in peace has nothing to tell)
@@ -79,12 +99,14 @@ drag_app :: proc() {
 		drag :: proc(from, to: [2]f32) {
 			hand(.Move, from)
 			time.sleep(200 * time.Millisecond)
+			note("hand down")
 			hand(.Down, from)
 			for k in 1 ..= 20 {
 				time.sleep(40 * time.Millisecond)
 				hand(.Drag, from + (to - from) * f32(k) / 20)
 			}
 			time.sleep(500 * time.Millisecond)
+			note("hand up")
 			hand(.Up, to)
 			time.sleep(1200 * time.Millisecond)
 		}
@@ -108,11 +130,14 @@ drag_app :: proc() {
 		#partial switch ev.kind {
 		case .Drag_Start:
 			n += 1
+			note("to start")
 			fmt.println("start", sk.start_drag(ui, "héllo") if n == 1 else sk.start_drag(ui, files = {exe}))
 			wx, wy: i32
 			_ = SDL.GetWindowPosition(ui.window.os.handle, &wx, &wy)
 			fmt.println("(at", ev.pos, "of the window at", wx, wy, "and once at", at, ")")
-		case .Drag_End: fmt.println("end", ev.dropped)
+		case .Drag_End:
+			note("over")
+			fmt.println("end", ev.dropped)
 		case .Drop:     fmt.println("drop", len(ev.files) == 1 && strings.equal_fold(ev.files[0].name, exe), ev.pos, ev.text)
 		case .Change:   fmt.println("text", sk.get_text(ui, ev.node))
 		case .Action:
