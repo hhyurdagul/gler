@@ -116,7 +116,7 @@ class App:
 
     def hold(self, node, dx=0.5):
         x, y = self.px(node, dx)
-        adb('shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '900')
+        adb('shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '2500')
 
     def key(self, code):
         adb('shell', 'input', 'keyevent', code)
