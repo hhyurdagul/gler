@@ -135,7 +135,7 @@ mkdir -p "$out/Frameworks"
 flags=(-o:speed -define:SKALD_HOT_RELOAD=false)
 [ -z "$debug" ] || flags=(-debug)
 ODIN_ROOT=$root/ odin build "$app" -target:darwin_arm64 -subtarget:$subtarget -minimum-os-version:$MIN -out:"$out/$base" "${flags[@]}" "${more[@]+"${more[@]}"}" \
-	-extra-linker-flags:"-Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
+	-extra-linker-flags:"-Wl,-dead_strip -Wl,-u,_skald_start -Wl,-rpath,@executable_path/Frameworks -framework UIKit -framework AVFoundation -framework AudioToolbox"
 rm -rf "$out/$base.dSYM"
 # It begins at skald_start, which starts UIKit (skald/ios.odin), not at `main`
 # as the compiler links it: LC_MAIN's entryoff, from the start of __TEXT.
