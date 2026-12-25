@@ -39,8 +39,6 @@ source_ended :: proc "c" (self: Ns_Id, cmd: NS.SEL, session: Ns_Id, at: NS.Point
 @(private)
 window_drag_start :: proc(ui: ^UI, out: ^Drag_Out) -> string {
 	NS.scoped_autoreleasepool()
-	// (Let go already, though SDL has not said so: a session would wait for another release.)
-	if objc_send(NS.UInteger, ns_class("NSEvent"), "pressedMouseButtons") & 1 == 0 do return DRAG_RELEASED
 	d := &ui.window.os.drag
 	window := Ns_Id(SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
 	if window == nil do return "the window is not one of macOS'"
@@ -129,19 +127,6 @@ window_drag_poll :: proc(ui: ^UI) {
 	app := objc_send(Ns_Id, ns_class("NSApplication"), "sharedApplication")
 	objc_send(nil, app, "postEvent:atStart:", mouse_event(window, 2, {}), b8(false)) // NSEventTypeLeftMouseUp
 	drag_out_ended(ui, d.dropped)
-}
-
-// SDL heard of the release: the session had not begun to look for it, and would go on
-// until another.
-@(private)
-window_drag_released :: proc(ui: ^UI, at: [2]f32) {
-	if ui.drag_out.phase != .Going || ui.window.os.drag.over do return
-	NS.scoped_autoreleasepool()
-	window := Ns_Id(SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
-	if window == nil do return
-	height := objc_send(NS.Rect, objc_send(Ns_Id, window, "contentView"), "bounds").size.height
-	app := objc_send(Ns_Id, ns_class("NSApplication"), "sharedApplication")
-	objc_send(nil, app, "postEvent:atStart:", mouse_event(window, 2, {NS.Float(at.x), height - NS.Float(at.y)}), b8(false)) // NSEventTypeLeftMouseUp
 }
 
 @(private)

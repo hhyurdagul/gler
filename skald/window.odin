@@ -878,7 +878,6 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			break
 		}
 		w.os.pressed = false
-		when ODIN_OS == .Darwin && !MOBILE do window_drag_released(ui, window_point(ui, e.button.x, e.button.y))
 		pointer_up(ui, window_point(ui, e.button.x, e.button.y), .Left, sdl_mods(SDL.GetModState()))
 		if w.os.left {
 			w.os.left = false

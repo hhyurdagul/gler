@@ -110,6 +110,12 @@ drag_app :: proc() {
 			hand(.Up, to)
 			time.sleep(1200 * time.Millisecond)
 		}
+		// (The first click into a window that is not the active one only makes it so, on macOS.)
+		hand(.Move, at + {150, 190})
+		hand(.Down, at + {150, 190})
+		time.sleep(100 * time.Millisecond)
+		hand(.Up, at + {150, 190})
+		time.sleep(time.Second)
 		drag(at + {50, 30}, at + {120, 90}) // text into the field
 		drag(at + {50, 30}, at + {120, 30}) // a file onto itself
 		hand(.Move, at + {100, 150})
