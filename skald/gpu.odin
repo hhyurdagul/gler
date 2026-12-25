@@ -758,14 +758,16 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 		taken := scratch_taken(cur)
 		switch op.kind {
 		case .Blur:
-			plan := raster.blur_plan(op.amount, int(box[2] - box[0]), int(box[3] - box[1]))
+			w, h := int(box[2] - box[0]), int(box[3] - box[1])
+			sigma := raster.mirrored_sigma(op.amount, w, h) if mirror_edges else op.amount
+			plan := raster.blur_plan(sigma, w, h)
 			if plan.levels > 0 {
 				cur, _ = blur_pyramid(fr, box, region, mirror_edges, plan, cur, {}, &taken)
 				break
 			}
 			tmp, dst := pick_scratch(&taken, region), pick_scratch(&taken, region)
-			filter_pass(fr, box, mirror_edges, .Blur_X, cur, cur, tmp, {stroke = {op.amount, 0, 0, 0}})
-			filter_pass(fr, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {op.amount, 0, 0, 0}})
+			filter_pass(fr, box, mirror_edges, .Blur_X, cur, cur, tmp, {stroke = {sigma, 0, 0, 0}})
+			filter_pass(fr, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {sigma, 0, 0, 0}})
 			cur = dst
 		case .Drop_Shadow:
 			// The shadow of the image's alpha moved and blurred, with

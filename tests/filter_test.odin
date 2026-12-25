@@ -306,10 +306,8 @@ gaussian_reference :: proc(src: [][4]f32, w, h: int, sigma: f32, mirror: bool) -
 	for &v in k do v /= sum
 	source :: proc(x, n: int, mirror: bool) -> int {
 		if !mirror do return x if x >= 0 && x < n else -1
-		m := x
-		if m < 0 do m = -m - 1
-		if m > n - 1 do m = 2 * n - 1 - m
-		return clamp(m, 0, n - 1)
+		m := x %% (2 * n)
+		return m if m < n else 2 * n - 1 - m
 	}
 	mid := make([][4]f64, w * h, context.temp_allocator)
 	for y in 0 ..< h do for x in 0 ..< w {

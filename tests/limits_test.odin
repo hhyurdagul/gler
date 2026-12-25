@@ -280,14 +280,9 @@ limits_blur_matches_a_plain_convolution :: proc(t: ^testing.T) {
 		}
 		for &v in k do v /= sum
 		at :: proc(i, n: int, mirror_edges: bool) -> (int, bool) {
-			m := i
-			if i < 0 || i >= n {
-				if !mirror_edges do return 0, false
-				if m < 0 do m = -m - 1
-				if m >= n do m = 2 * n - m - 1
-				m = clamp(m, 0, n - 1)
-			}
-			return m, true
+			if !mirror_edges do return i, i >= 0 && i < n
+			m := i %% (2 * n)
+			return m if m < n else 2 * n - 1 - m, true
 		}
 		tmp := make([][4]f32, w * h, context.temp_allocator)
 		for y in 0 ..< h do for x in 0 ..< w {
@@ -404,5 +399,23 @@ limits_tiny_tiles_are_skipped :: proc(t: ^testing.T) {
 		)
 		raster.destroy_canvas(&c)
 		testing.expectf(t, took < BUDGET, "%s: render took %v", repeat, took)
+	}
+}
+
+// Glass much smaller than its blur shows its backdrop's average, as in Chromium: a
+// third red is a third red, wherever in the glass the red is.
+@(test)
+backdrop_of_a_small_box_is_its_average :: proc(t: ^testing.T) {
+	build :: proc(ui: ^sk.UI) {
+		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "red"), sk.col(id = "glass")}))
+	}
+	for left in ([]string{"20px", "60px"}) {
+		c, _ := render_css(fmt.tprintf(`#root {{ background: #00f; width: 320px; height: 240px; }} #root > * {{ position: absolute; top: 100px; height: 60px; }}
+#red {{ left: %s; width: 20px; background: #f00; }} #glass {{ left: 20px; width: 60px; backdrop-filter: blur(60px); }}`, left), build)
+		defer raster.destroy_canvas(&c)
+		for p in ([][2]int{{22, 102}, {78, 102}, {50, 130}, {22, 158}, {78, 158}}) {
+			got := raster.pixel(&c, p.x, p.y)
+			testing.expectf(t, abs(int(got.r) - 85) <= 1 && abs(int(got.b) - 170) <= 1, "red at %s: %v is %v", left, p, got)
+		}
 	}
 }

@@ -560,21 +560,15 @@ return vec4f(0.0);
 return textureLoad(backdrop, q, 0);
 }
 fn mirror(x: i32, lo: i32, hi: i32) -> i32 {
-var m = x;
-if (m < lo) {
-m = 2 * lo - m - 1;
-}
-if (m > hi) {
-m = 2 * hi - m + 1;
-}
-return m;
+let n = hi - lo + 1;
+let m = ((x - lo) % (2 * n) + 2 * n) % (2 * n);
+return lo + select(m, 2 * n - 1 - m, m >= n);
 }
 fn filter_src(q: vec2i, o: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 let lo = vec2i(box.xy);
 let hi = vec2i(box.zw) - vec2i(1);
 if (mirror_edges) {
-let m = vec2i(mirror(q.x, lo.x, hi.x), mirror(q.y, lo.y, hi.y));
-return load_layer(clamp(m, lo, hi), o);
+return load_layer(vec2i(mirror(q.x, lo.x, hi.x), mirror(q.y, lo.y, hi.y)), o);
 }
 if (any(q < lo) || any(q > hi)) {
 return vec4f(0.0);

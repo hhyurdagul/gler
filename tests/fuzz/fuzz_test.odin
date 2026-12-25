@@ -672,13 +672,13 @@ fuzz_repro :: proc(t: ^testing.T) {
 	if !testing.expectf(t, err == nil, "cannot read %s: %v", path, err) do return
 	defer delete(data)
 	if !enter_work_dir(t) do return // after reading FILE, which may be relative
-	if strings.has_suffix(path, ".css") {
+	if strings.contains(path, ".css") { // (or FILE.css-seedN: stuck_test.odin)
 		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "", gpu = true)
-	} else if strings.has_suffix(path, ".ttf") {
+	} else if strings.contains(path, ".ttf") {
 		exercise_font(data)
-	} else if strings.has_suffix(path, ".png") {
+	} else if strings.contains(path, ".png") {
 		exercise_image(data)
-	} else if strings.has_suffix(path, ".svg") {
+	} else if strings.contains(path, ".svg") {
 		r := seeded(0, 55)
 		_ = exercise_svg(&r, data)
 	} else {

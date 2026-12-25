@@ -123,6 +123,13 @@ blur_sigma :: #force_inline proc(sigma: f32) -> f32 {
 	return clamp(sigma, 0, MAX_BLUR_SIGMA)
 }
 
+// The sigma that blurs a mirrored w x h px image as `sigma` does. The image
+// repeats every 2w (2h) px: past 1.2 times its longer side, all that is left of
+// it is its average, to within 1/255, and a wider blur would only cost more.
+mirrored_sigma :: proc(sigma: f32, w, h: int) -> f32 {
+	return min(blur_sigma(sigma), 1.2 * f32(max(w, h)))
+}
+
 @(private)
 gaussian_kernel :: proc(sigma: f32, allocator := context.temp_allocator) -> []f32 {
 	r := int(math.ceil(3 * sigma))
@@ -139,17 +146,15 @@ gaussian_kernel :: proc(sigma: f32, allocator := context.temp_allocator) -> []f3
 
 // One blur pass along lines of `n` pixels (`step` apart, `lines` of them,
 // `line_step` apart; premultiplied colors, or alphas alone) with kernel `k`
-// (2r+1 taps, `prefix` its running sums).
-// Outside the line it is transparent, or (`mirror_edges`) its reflection.
-// With `shift` the image is taken moved along the line by as many pixels:
-// what that moves past the line's ends is still read from there.
+// (2r+1 taps). Outside the line it is transparent, or (`mirror_edges`) its
+// reflection. With `shift` the image is taken moved along the line by as many
+// pixels: what that moves past the line's ends is still read from there.
 // Only taps that land on the line are visited, so a kernel wider than the
 // line costs no more than the line; with mirrored edges the taps are first
-// folded into one weight per pixel of the line (the taps that all reflect to
-// the same pixel, the far ones, are summed in one go), shared by every line,
-// and only the pixels they reach are read.
+// folded into one weight per pixel of the line, shared by every line, and only
+// the pixels they reach are read.
 @(private)
-blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k, prefix: []f32, mirror_edges: bool, shift := 0) {
+blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k: []f32, mirror_edges: bool, shift := 0) {
 	r := len(k) / 2
 	folded: []f32
 	if mirror_edges do folded = make([]f32, n, context.temp_allocator)
@@ -159,34 +164,12 @@ blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k, prefix: []f
 		j0, j1 := max(r - x, 0), min(n - 1 - x + r, 2 * r)
 		w := k[j0:j1 + 1] if j1 >= j0 else nil
 		first := x + j0 - r // the pixel of w[0]
-		if mirror_edges {
-			// Taps left of the line reflect (-n..-1 to n-1..0, -2n..-n-1 back
-			// to 0..n-1), those further out all land on pixel 0; taps right of
-			// it reflect (n..2n-1 to n-1..0), the rest land on 0. `folded`
-			// is all zeros but for lo ..= hi.
-			slice_sum :: proc(prefix: []f32, a, b: int) -> f32 {
-				return prefix[b + 1] - prefix[a] if b >= a else 0
-			}
-			lo, hi := first, first + len(w) - 1
-			for v, j in w do folded[first + j] = v
-			add :: #force_inline proc(folded: []f32, at: int, v: f32, lo, hi: ^int) {
-				folded[at] += v
-				lo^, hi^ = min(lo^, at), max(hi^, at)
-			}
-			last := 2 * r
-			if x - r < 0 {
-				left_end := min(r - x - 1, last) // sx <= -1
-				beyond := min(r - x - 2 * n - 1, last) // sx <= -2n-1
-				second := min(r - x - n - 1, last) // sx <= -n-1
-				if beyond >= 0 do add(folded, 0, slice_sum(prefix, 0, beyond), &lo, &hi)
-				for j in max(beyond + 1, 0) ..= second do add(folded, 2 * n + (x + j - r), k[j], &lo, &hi)
-				for j in max(second + 1, 0) ..= left_end do add(folded, -(x + j - r) - 1, k[j], &lo, &hi)
-			}
-			if x + r > n - 1 {
-				right_start := max(n - x + r, 0) // first sx >= n
-				near_end := min(2 * n - 1 - x + r, last) // sx <= 2n-1
-				for j in right_start ..= near_end do add(folded, 2 * n - (x + j - r) - 1, k[j], &lo, &hi)
-				if near_end + 1 <= last do add(folded, 0, slice_sum(prefix, max(near_end + 1, 0), last), &lo, &hi)
+		if mirror_edges && (x - r < 0 || x + r > n - 1) {
+			lo, hi := n, -1 // `folded` is all zeros but for these and between
+			for v, j in k {
+				m := blur_source(x + j - r, n, true)
+				folded[m] += v
+				lo, hi = min(lo, m), max(hi, m)
 			}
 			w, first = folded[lo:hi + 1], lo
 		}
@@ -196,7 +179,7 @@ blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k, prefix: []f
 			for v, j in w do acc += src[from + j * step] * v
 			dst[l * line_step + at * step] = acc
 		}
-		if mirror_edges do for &f in w do f = 0
+		if mirror_edges do for &f in folded do f = 0
 	}
 }
 
@@ -207,7 +190,7 @@ blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k, prefix: []f
 // as many px first: what that moves out of the buffer still blurs into it.
 @(private)
 blur_buffer :: proc(buf: []$T, w, h: int, sigma_px: f32, mirror_edges: bool, shift := [2]int{}) {
-	sigma := blur_sigma(sigma_px)
+	sigma := mirrored_sigma(sigma_px, w, h) if mirror_edges else blur_sigma(sigma_px)
 	if sigma < 0.01 {
 		if shift == {} do return
 		src := make([]T, w * h, context.temp_allocator)
@@ -223,11 +206,9 @@ blur_buffer :: proc(buf: []$T, w, h: int, sigma_px: f32, mirror_edges: bool, shi
 		return
 	}
 	k := gaussian_kernel(sigma)
-	prefix := make([]f32, len(k) + 1, context.temp_allocator)
-	for v, j in k do prefix[j + 1] = prefix[j] + v
 	tmp := make([]T, w * h, context.temp_allocator)
-	blur_pass(buf, tmp, w, h, 1, w, k, prefix, mirror_edges, shift.x)
-	blur_pass(tmp, buf, h, w, w, 1, k, prefix, mirror_edges, shift.y)
+	blur_pass(buf, tmp, w, h, 1, w, k, mirror_edges, shift.x)
+	blur_pass(tmp, buf, h, w, w, 1, k, mirror_edges, shift.y)
 }
 
 // Large blurs (both renderers, the same steps): the image is halved
@@ -283,15 +264,13 @@ blur_plan :: proc(sigma: f32, w, h: int) -> (p: Blur_Plan) {
 }
 
 // Where a blur reads px x of a line of n: x itself, its reflection
-// (`mirror_edges`, as the GPU's filter_src: once off each edge, then
-// clamped), or -1 (transparent) past the line.
+// (`mirror_edges`, as the GPU's filter_src: off each edge, as often as it
+// takes), or -1 (transparent) past the line.
 @(private)
 blur_source :: proc(x, n: int, mirror_edges: bool) -> int {
 	if !mirror_edges do return x if x >= 0 && x < n else -1
-	m := x
-	if m < 0 do m = -m - 1
-	if m > n - 1 do m = 2 * n - 1 - m
-	return clamp(m, 0, n - 1)
+	m := x %% (2 * n)
+	return m if m < n else 2 * n - 1 - m
 }
 
 // Values (0..1) rounded to 8 bits, as the GPU stores each step of a
@@ -358,12 +337,10 @@ blur_pyramid :: proc(buf: []$T, w, h: int, p: Blur_Plan, mirror_edges: bool, shi
 	// The Gaussian at the top, transparent past it.
 	top := p.size[p.levels]
 	k := gaussian_kernel(p.sigma)
-	prefix := make([]f32, len(k) + 1, context.temp_allocator)
-	for v, j in k do prefix[j + 1] = prefix[j] + v
 	tmp := make([]T, top.x * top.y, context.temp_allocator)
-	blur_pass(level, tmp, top.x, top.y, 1, top.x, k, prefix, false)
+	blur_pass(level, tmp, top.x, top.y, 1, top.x, k, false)
 	as_texels(tmp)
-	blur_pass(tmp, level, top.y, top.x, top.x, 1, k, prefix, false)
+	blur_pass(tmp, level, top.y, top.x, top.x, 1, k, false)
 	as_texels(level)
 	// Back to the px, bilinearly (as the GPU's FILTER_UP).
 	step := f32(int(1) << uint(p.levels))
