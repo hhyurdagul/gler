@@ -37,7 +37,7 @@ start :: proc "contextless" () {
 }
 
 @(private = "file")
-Dm :: enum {Click, Give_Up}
+Dm :: enum {Ready, Click, Give_Up}
 
 @(private = "file")
 stage: string = "before its window"
@@ -68,7 +68,8 @@ drag_app :: proc() {
 	sk.mount(ui, sk.button("OK", Dm.Click, id = "ok"))
 	sk.set_draggable(ui, sk.find(ui, "a"), true)
 	stage = "before it was on screen"
-	_ = sk.wait(ui)
+	sk.after(ui, 500, Dm.Ready) // (a window that opens in peace has nothing to tell)
+	ready: for sk.wait(ui) do for ev in sk.poll(ui) do if msg, ok := sk.action(ev, Dm); ok && msg == .Ready do break ready
 	stage = "in a drag"
 	x, y: i32
 	_ = SDL.GetWindowPosition(ui.window.os.handle, &x, &y)
