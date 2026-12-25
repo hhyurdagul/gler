@@ -15,7 +15,8 @@ make ios-smoke      # and tries them there
 `tools/ios.sh --help` lists its options. For a device, `--device` with a signing
 identity (`--sign`) and its provisioning profile (`--profile`), both from an Apple
 developer account; `xcrun devicectl device install app` then installs it. This
-part has not been tried yet: what is tested, on every change, is the simulator.
+part has not been tried yet: what is tested, on every change, is the simulator (where
+iOS may show no on-screen keyboard; the room it takes is then not tested).
 
 ## What is different there
 

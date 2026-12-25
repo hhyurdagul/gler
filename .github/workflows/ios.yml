@@ -19,6 +19,8 @@ jobs:
           tools/ci_step.sh setup tools/setup_odin.sh "$RUNNER_TEMP/odin"
           echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
           echo "ODIN_ROOT=$RUNNER_TEMP/odin" >> "$GITHUB_ENV"
+      - name: the on-screen keyboard, not the Mac's
+        run: defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
       - name: smoke (simulator)
         run: CI_STEP_LIMIT=900 tools/ci_step.sh smoke make ios-smoke
       # (A notice can be read without signing in, as an error can: ci_step.sh.)
