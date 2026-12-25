@@ -45,13 +45,38 @@ class App:
         self.device, self.name, self.id = device, name, f'org.skald.{name}'
         self.sock, self.log = os.path.join(work, f'{name}.sock'), os.path.join(work, f'{name}.log')
         simctl('install', device, f'build/ios/{name}.app')
+        self.unanswered = self.launched = ''
         self.start()
-        self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 60)
+        self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
 
     def start(self):
         """Starts it, or brings it to the front."""
-        simctl('launch', f'--stdout={self.log}', f'--stderr={self.log}', self.device, self.id, '--control', self.sock)
+        self.launched = simctl('launch', f'--stdout={self.log}', f'--stderr={self.log}', self.device, self.id, '--control', self.sock)
+
+    def what_happened(self):
+        """What the app wrote, whether it runs, its crash report and what the system says of it."""
+        def sh(command):
+            return subprocess.run(['sh', '-c', command], capture_output=True, text=True, errors='replace').stdout
+        out = [f'control: {self.unanswered}', f'started: {self.launched}']
+        if os.path.exists(self.log):
+            with open(self.log, errors='replace') as f:
+                out.append('wrote: ' + f.read()[-1500:])
+        out.append('processes: ' + sh(f'ps -axo pid,stat,time,command | grep "[/]{self.name}.app/"')[-500:])
+        time.sleep(3)  # (a report takes a moment)
+        report = sh(f'ls -t ~/Library/Logs/DiagnosticReports/{self.name}*.ips 2>/dev/null | head -1').strip()
+        if report:
+            with open(report, errors='replace') as f:
+                f.readline()
+                crash = json.loads(f.read())
+            images = crash.get('usedImages', [])
+            stack = next((t for t in crash.get('threads', []) if t.get('triggered')), {}).get('frames', [])[:15]
+            out.append(f'crash: {crash.get("exception")} {crash.get("termination")} {crash.get("asi")}')
+            out += [f'  {images[f["imageIndex"]].get("name")} {f.get("symbol", hex(f["imageOffset"]))}' for f in stack]
+        else:
+            pid = self.launched.rsplit(' ', 1)[-1]
+            out.append('system: ' + sh(f'xcrun simctl spawn {self.device} log show --last 90s --style compact --predicate \'process == "{self.name}" OR eventMessage CONTAINS "{self.id}"\' | cut -c1-260 | grep -v "CoreAnalytics" | tail -20; sample {pid} 1 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -40 | cut -c1-160'))
+        return '\n'.join(out)
 
     def ctl(self, line):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -66,7 +91,8 @@ class App:
                         return {}
                     data += more
                 return json.loads(data)
-            except OSError:
+            except OSError as e:
+                self.unanswered = f'{self.sock}: {e}'
                 return {}
 
     def do(self, line):
@@ -188,9 +214,7 @@ def main():
                 print(f'{name:<8} ok', flush=True)
             except (AssertionError, RuntimeError, KeyError) as e:
                 failed += 1
-                log = open(app.log, errors='replace').read()[-3000:] if os.path.exists(getattr(app, 'log', '')) else ''
-                crash = subprocess.run(['sh', '-c', f'cat "$(ls -t ~/Library/Logs/DiagnosticReports/{name}*.ips 2>/dev/null | head -1)" 2>/dev/null | grep -oE \'"symbol":"[^"]*"\' | head -30'], capture_output=True, text=True).stdout
-                print(f'{name:<8} FAILED: {type(e).__name__} {e}\n{log}\n{crash}', flush=True)
+                print(f'{name:<8} FAILED: {type(e).__name__} {e}\n{app.what_happened()}', flush=True)
                 try:
                     app.shot('-failed')
                 except RuntimeError:
