@@ -7,6 +7,7 @@ simulator: leaving for the home screen and coming back, light and dark, and what
 is on its screen (screenshots/ios/).
 """
 
+import glob
 import json
 import os
 import socket
@@ -41,28 +42,39 @@ def phone():
 
 
 class App:
+    started = False  # one did, since the simulator began
+
     def __init__(self, device, name, work):
         self.device, self.name, self.id = device, name, f'org.skald.{name}'
         self.sock, self.log = os.path.join(work, f'{name}.sock'), os.path.join(work, f'{name}.log')
+        self.began = time.time()
         simctl('install', device, f'build/ios/{name}.app')
         self.unanswered = ''
         self.start()
         # (The system ends the first app after the simulator's own start when that
-        # takes long: once more then.)
+        # takes long: once more then, unless it crashed.)
         try:
             self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
         except AssertionError:
-            if self.running():
+            if App.started or self.running() or self.crash_report():
                 raise
             print(f'{name:<8} was ended as it started: once more', flush=True)
             self.start()
             self.wait(lambda: self.ctl('tree').get('ok'), 'the app does not answer', 40)
+        App.started = True
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
+        assert self.window()['gpu'], 'the GPU did not start: drawn by the CPU'
 
     def start(self):
         """Starts it, what it writes going to `log`."""
         with open(self.log, 'w') as log:
             self.launched = subprocess.Popen(['xcrun', 'simctl', 'launch', '--console-pty', self.device, self.id, '--control', self.sock], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+
+    def crash_report(self):
+        """The path of the one the system wrote since the app was installed, '' for none."""
+        time.sleep(3)  # (it takes a moment)
+        found = glob.glob(os.path.expanduser(f'~/Library/Logs/DiagnosticReports/{self.name}*.ips'))
+        return max((f for f in found if os.path.getmtime(f) > self.began), key=os.path.getmtime, default='')
 
     def running(self):
         return subprocess.run(['pgrep', '-f', f'/{self.name}.app/{self.name}'], stdout=subprocess.DEVNULL).returncode == 0
@@ -76,8 +88,7 @@ class App:
             with open(self.log, errors='replace') as f:
                 out.append('wrote: ' + f.read()[-1500:])
         out.append('processes: ' + sh(f'ps -axo pid,stat,time,command | grep "[/]{self.name}.app/"')[-500:])
-        time.sleep(3)  # (a report takes a moment)
-        report = sh(f'ls -t ~/Library/Logs/DiagnosticReports/{self.name}*.ips 2>/dev/null | head -1').strip()
+        report = self.crash_report()
         if report:
             with open(report, errors='replace') as f:
                 f.readline()
@@ -197,7 +208,7 @@ def widgets(app):
     app.do('fill #name "Ada Lovelace"')
     app.shows('"Ada Lovelace"')
     simctl('ui', app.device, 'appearance', 'dark')
-    time.sleep(1)
+    app.wait(lambda: app.do('tree') and app.on_screen() is None, 'dark does not show')
     app.shot('-dark')
     simctl('ui', app.device, 'appearance', 'light')
     app.do('choose #tabs About')
@@ -228,6 +239,8 @@ def main():
                 app = App.__new__(App)
                 app.__init__(device, name, work)
                 globals()[name](app)
+                app.do('tree')  # (still there)
+                assert not app.crash_report(), 'it crashed'
                 print(f'{name:<8} ok', flush=True)
             except (AssertionError, RuntimeError, KeyError) as e:
                 failed += 1

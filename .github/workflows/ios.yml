@@ -23,6 +23,7 @@ jobs:
         run: CI_STEP_LIMIT=900 tools/ci_step.sh smoke make ios-smoke
       # (A notice can be read without signing in, as an error can: ci_step.sh.)
       - name: sizes of a release app
+        if: success() || failure()
         run: |
           tools/ios.sh examples/counter --out build/release-ios/counter.app
           cd build/release-ios/counter.app

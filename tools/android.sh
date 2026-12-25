@@ -21,7 +21,7 @@
 # SKALD_ANDROID_WGPU (a directory with wgpu-android-<arch>-release/ in it).
 set -euo pipefail
 
-usage() { sed -n '2,/^set /{s/^# \{0,1\}//;/^set /d;p}' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,/^set /{s/^# \{0,1\}//;/^set /d;p;}' "$0"; exit "${1:-0}"; }
 die() { echo "android.sh: $*" >&2; exit 1; }
 
 [ $# -gt 0 ] || usage 2
@@ -170,7 +170,7 @@ if [ -n "$icon" ]; then
 	"$tools/aapt2" compile --dir "$dir/res" -o "$dir/res.zip"
 	resources=("$dir/res.zip")
 fi
-"$tools/aapt2" link --manifest "$manifest" -I "$platform" -o "$dir/app.apk" "${resources[@]}"
+"$tools/aapt2" link --manifest "$manifest" -I "$platform" -o "$dir/app.apk" "${resources[@]+"${resources[@]}"}"
 
 javac -Xlint:-options --release 11 -cp "$platform:$SKALD_ANDROID_SDL/classes.jar" -d "$dir/classes" "$skald"/android/*.java
 find "$dir/classes" -name '*.class' -print0 | xargs -0 "$tools/d8" --release --min-api $MIN --lib "$platform" --output "$dir/dex" "$SKALD_ANDROID_SDL/classes.jar"
@@ -182,12 +182,16 @@ find "$dir/classes" -name '*.class' -print0 | xargs -0 "$tools/d8" --release --m
 pass=${ANDROID_KEYSTORE_PASS:-android}
 if [ -z "$keystore" ]; then
 	keystore=$work/debug.keystore
-	[ -f "$keystore" ] || keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias debug -keyalg RSA -validity 10000 -dname CN=Debug 2>/dev/null
+	# (Made aside, the first of several scripts' is it.)
+	[ -f "$keystore" ] || {
+		keytool -genkeypair -keystore "$dir/new.keystore" -storepass android -keypass android -alias debug -keyalg RSA -validity 10000 -dname CN=Debug 2>/dev/null
+		ln "$dir/new.keystore" "$keystore" 2>/dev/null || [ -f "$keystore" ]
+	}
 	pass=android
 fi
 mkdir -p "$(dirname "$out")"
 PASS=$pass "$tools/apksigner" sign --ks "$keystore" --ks-pass env:PASS --v4-signing-enabled false --out "$out" "$dir/aligned.apk"
-echo "$out ($(($(stat -c %s "$out") / 1024)) KiB)"
+echo "$out ($(($(wc -c <"$out") / 1024)) KiB)"
 
 if [ -n "$install" ]; then
 	adb=$ANDROID_HOME/platform-tools/adb

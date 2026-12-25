@@ -170,7 +170,8 @@ def counter(app):
     app.wait(lambda: not app.running(), 'the back button did not end the app')
     app.start('--gpu', 'off')
     app.shows('#count "0"')
-    app.on_screen()  # drawn by the CPU
+    app.on_screen()
+    assert not app.window()['gpu'], 'the GPU drew it, not the CPU'
 
 
 def todo(app):
@@ -232,7 +233,7 @@ def music(app):
 
 
 def cube(app):
-    if not app.window()['gpu']:  # (an old Android's emulator has none for it)
+    if not app.window()['gpu']:  # (--no-gpu)
         print('cube     has no GPU to turn on')
         return
     app.wait(lambda: app.frames() > 5, 'the cube does not turn')
@@ -278,7 +279,8 @@ def emulator(sdk, work):
 
 
 def main():
-    names = sys.argv[1:] or ['counter', 'todo', 'widgets', 'music', 'cube']
+    # --no-gpu: for a device without Vulkan (the emulator's for Android 10).
+    names = [a for a in sys.argv[1:] if a != '--no-gpu'] or ['counter', 'todo', 'widgets', 'music', 'cube']
     failed = 0
     with tempfile.TemporaryDirectory() as work:
         proc = None
@@ -292,6 +294,7 @@ def main():
                 app = None
                 try:
                     app = App(name, work)
+                    assert app.window()['gpu'] or '--no-gpu' in sys.argv, 'the GPU did not start: drawn by the CPU'
                     globals()[name](app)
                     crashes = adb('logcat', '-d', '-s', 'DEBUG', 'AndroidRuntime:E')
                     assert 'signal' not in crashes and 'FATAL' not in crashes, f'it crashed:\n{crashes}'

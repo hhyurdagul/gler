@@ -37,21 +37,39 @@ def decode_png(data):
 
 def shows(png, screen, scale, place):
     """'' when the screen shows the picture `png`, else what is wrong. `screen(x, y)`
-    is the (r, g, b) of a px. Only where the picture is one color around a point is
-    looked at: text and edges fall on other px at another scale."""
+    is the (r, g, b) of a px. Edges fall on other px at another scale, so two things
+    are looked at around points of the picture: where it is of one color, that the
+    screen has it, for each color by itself (a small button counts as much as the
+    background); where it is not (text, icons), that the screen is not either."""
     w, h, rows = decode_png(png)
-    colors, points, off, first = set(), 0, 0, ''
+
+    def around(x, y):
+        return [bytes(rows[y + dy][(x + dx) * 4:(x + dx) * 4 + 3]) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
+
+    def there(x, y):
+        return screen(int((x + 0.5) * scale) + place[0], int((y + 0.5) * scale) + place[1])
+
+    def spread(colors):
+        return max(max(c[k] for c in colors) - min(c[k] for c in colors) for k in range(3))
+    colors, detail, lost = {}, 0, 0  # color: [points, those the screen has otherwise, the first of them]
     for y in range(3, h - 3, 5):
         for x in range(3, w - 3, 5):
-            c = bytes(rows[y][x * 4:x * 4 + 3])
-            if any(bytes(rows[y + dy][(x + dx) * 4:(x + dx) * 4 + 3]) != c for dx in (-2, 0, 2) for dy in (-2, 0, 2)):
-                continue
-            got = screen(int((x + 0.5) * scale) + place[0], int((y + 0.5) * scale) + place[1])
-            colors.add(c)
-            points += 1
-            if max(abs(a - b) for a, b in zip(got, c)) > 8:
-                off += 1
-                first = first or f'({x},{y}) is {got}, not {tuple(c)}'
-    if len(colors) < 3:
-        return f'the picture has {len(colors)} plain colors: nothing to tell it by'
-    return f'{off} of {points} points differ, the first: {first}' if off > points * 0.01 else ''
+            near = around(x, y)
+            if len(set(near)) == 1:
+                c, got = colors.setdefault(near[0], [0, 0, '']), there(x, y)
+                c[0] += 1
+                if max(abs(a - b) for a, b in zip(got, near[0])) > 8:
+                    c[1] += 1
+                    c[2] = c[2] or f'({x},{y}) is {got}, not {tuple(near[0])}'
+            elif spread(near) > 60:
+                detail += 1
+                lost += spread([there(x + dx, y + dy) for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)]) < 30
+    if len(colors) < 3 or detail < 5:
+        return f'the picture has {len(colors)} plain colors and {detail} points of detail: too little to tell it by'
+    points, off = sum(c[0] for c in colors.values()), sum(c[1] for c in colors.values())
+    if off > points * 0.01:
+        return f'{off} of {points} points differ, the first: {next(c[2] for c in colors.values() if c[2])}'
+    for n, wrong, first in colors.values():
+        if n >= 4 and wrong > n * 0.5:
+            return f'{wrong} of the {n} points of one color differ, the first: {first}'
+    return f'{lost} of {detail} points of text and edges are plain' if lost > detail * 0.2 else ''

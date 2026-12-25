@@ -45,10 +45,14 @@ APPS := counter todo widgets music cube
 # What an app is built from: all of Skald, the app's own directory (of `call`'s
 # second argument) and the flags, whose file changes when they do. (Odin builds
 # whole programs, so there is nothing finer to say.)
-SKALD_FILES := $(shell find skald assets -type f)
+# (With the directories, whose time changes when a file is added, removed or
+# renamed; and the sums of what Odin's root has patched, which can stay in place.)
+.DEFAULT_GOAL := all
+SKALD_FILES := $(shell find skald assets) Makefile tools/release.ld tools/windows.rc
 FLAGS_FILE := $(BUILD)/flags
-app_files = $(SKALD_FILES) $(shell find $(1) -type f) $(FLAGS_FILE)
-ALL_FLAGS = $(ODIN_ROOT) $(VET) $(RPATH) $(OPT) $(RELEASE_LINK) $(WASM_FLAGS)
+app_files = $(SKALD_FILES) $(shell find $(1)) $(FLAGS_FILE)
+PATCHED := $(shell cksum "$(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h" "$(ODIN_ROOT)vendor/stb/src/stb_truetype.h" 2>/dev/null | cut -d' ' -f1,2)
+ALL_FLAGS = $(ODIN_ROOT) $(PATCHED) $(VET) $(RPATH) $(OPT) $(RELEASE_LINK) $(WASM_FLAGS)
 $(FLAGS_FILE): FORCE
 	@mkdir -p $(BUILD)
 	@printf '%s\n' '$(subst ','\'',$(ALL_FLAGS))' | cmp -s - $@ || printf '%s\n' '$(subst ','\'',$(ALL_FLAGS))' >$@
@@ -180,6 +184,7 @@ android-%: FORCE
 # Installs the debug packages on the device adb finds, or on an emulator it starts
 # (`nix develop .#android-ci`), and tries them (tools/android_smoke.py).
 android-smoke:
+	python3 tools/phone_screen_test.py
 	$(MAKE) android ANDROID_FLAGS=--debug
 	python3 tools/android_smoke.py
 
@@ -282,7 +287,7 @@ $(WEB)/%.wasm: $(KBTS_WASM) $$(call app_files,examples/$$*)
 	mv $@.tmp $@
 	rm -f $@.big
 
-$(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h
+$(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h $(FLAGS_FILE) # (a Nix store's file is always as old as any)
 	@mkdir -p $(dir $@)
 	clang --target=wasm32 -Oz -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
 

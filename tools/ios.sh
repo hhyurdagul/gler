@@ -61,7 +61,14 @@ else
 	sdk=iphonesimulator subtarget=iphonesimulator triple=arm64-apple-ios$MIN-simulator slice=ios-arm64_x86_64-simulator wgpu=wgpu-ios-aarch64-simulator-release platform=iPhoneSimulator
 fi
 
-# (Each is there whole, by the name of its version, or not at all.)
+# What several of these scripts need is made by one at a time, and is there whole
+# or not at all: SDL and wgpu-native by the names of their versions, the root by its stamp.
+lock=$work/lock
+until mkdir "$lock" 2>/dev/null; do
+	[ -z "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null)" ] || die "$lock is left from a script that was stopped: remove it"
+	sleep 1
+done
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 fetch() { curl -fsSL -o "$work/$1" "$2"; }
 frameworks=$work/SDL3-$SDL.xcframework
 if [ ! -d "$frameworks" ]; then
@@ -89,7 +96,7 @@ fi
 # An Odin root for iOS: links into the real one, with the C libraries its vendor
 # packages link built for iOS, and wgpu-native's own build in the Mac's place.
 root=$work/odin-root-$sdk
-stamp="$(odin version) $odin_root $WGPU $(xcrun --sdk $sdk --show-sdk-version)"
+stamp="$(odin version) $odin_root $WGPU $(xcrun --sdk $sdk --show-sdk-version) $(cksum "$odin_root/vendor/kb_text_shape/src/kb_text_shape.h" "$odin_root/vendor/stb/src/stb_truetype.h" | cut -d' ' -f1,2 | tr '\n' ' ')"
 if [ "$(cat "$root/stamp" 2>/dev/null)" != "$stamp" ]; then
 	rm -rf "$root"
 	lib=vendor/wgpu/lib/wgpu-macos-aarch64-release/lib
@@ -119,6 +126,8 @@ fi
 # (vendor:sdl3 links a library "SDL3": the framework's own.)
 mkdir -p "$work/$sdk"
 ln -sf "$framework/SDL3" "$work/$sdk/libSDL3.dylib"
+trap - EXIT # (from here on the lock is another script's)
+rmdir "$lock"
 
 rm -rf "$out"
 mkdir -p "$out/Frameworks"

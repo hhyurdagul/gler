@@ -31,6 +31,8 @@ sdl_main :: proc "c" (argc: i32, argv: [^]cstring) -> i32 {
 		if was, ok := runtime.args__.([]cstring); ok && len(was) > 0 do args[0] = was[0]
 		for k in 1 ..< int(argc) do args[k] = strings.clone_to_cstring(string(argv[k]))
 		runtime.args__ = args
+		os.args = make([]string, argc) // (made when the library was loaded, from the runtime's)
+		for a, k in args do os.args[k] = string(a)
 	}
 	// A home for the app's files, its own directory, as every other system has
 	// one; what programs find their data and caches by starts from it.
