@@ -14,6 +14,11 @@ import raster "raster"
 @(private)
 present_frame :: proc(ui: ^UI) {
 	w := &ui.window
+	// The schedule moves on with every frame, and with every turn something moves
+	// in (its next is due then, whether this one could be shown or not).
+	start, shown, drawn := time.tick_now(), w.presented_frame, w.presented_at
+	due := frame_left_ms(ui) == 0
+	defer if due && (w.presented_frame != shown || w.presented_at != drawn || anim_next_ms(ui) >= 0) do frame_next(ui, start)
 	if w.suspended || w.hidden do return
 	if w.backend == .Gpu && (gpu_lost(&w.gpu) || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
 		window_gpu_recover(ui)
@@ -230,6 +235,33 @@ Window_Sight :: enum u8 {
 @(private)
 DOUBTFUL_FRAME_MS :: 1000
 
+// How long the window's display shows a frame.
+@(private = "file")
+frame_length :: proc(ui: ^UI) -> time.Duration {
+	return ui.frame_len if ui.frame_len > 0 else FRAME_MS * time.Millisecond
+}
+
+// Real ms until the window's next frame is due, 0 for now (and within the ms that
+// waits are counted in). Frames keep a schedule, one display interval after the
+// other: an interval after the last one was drawn would add the time drawing took,
+// and leave some of the display's frames without a new one.
+@(private)
+frame_left_ms :: proc(ui: ^UI) -> i64 {
+	left := time.tick_diff(time.tick_now(), ui.window.frame_due)
+	return max(i64(left / time.Millisecond), 0)
+}
+
+// The frame drawn in the turn that began at `start` had its place in the schedule:
+// the next is an interval later. It begins anew after a pause, or a frame that took
+// longer than its own.
+@(private = "file")
+frame_next :: proc(ui: ^UI, start: time.Tick) {
+	w := &ui.window
+	next := time.tick_add(w.frame_due, frame_length(ui))
+	if time.tick_diff(start, next) <= 0 do next = time.tick_add(start, frame_length(ui))
+	w.frame_due = next
+}
+
 // Real ms until the window may draw a new frame, 0 for now, -1 while nobody can
 // see it. No more often than the display shows one, however often a mouse or a
 // touchpad changes something; what comes meanwhile goes into the next. (A
@@ -241,13 +273,12 @@ present_due_ms :: proc(ui: ^UI) -> i64 {
 	} else {
 		w := &ui.window
 		if !w.open || w.presented_at == {} do return 0
-		apart := frame_interval(ui) - 1 // (its ms are rounded: a frame the clock asks for is not put off)
 		switch window_sight(ui) {
 		case .Shown:
-		case .Doubtful: apart = DOUBTFUL_FRAME_MS
+		case .Doubtful: return max(DOUBTFUL_FRAME_MS - i64(time.duration_milliseconds(time.tick_since(w.presented_at))), 0)
 		case .Hidden:   return -1
 		}
-		return max(apart - i64(time.duration_milliseconds(time.tick_since(w.presented_at))), 0)
+		return frame_left_ms(ui)
 	}
 }
 

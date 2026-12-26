@@ -200,6 +200,11 @@ click #nav-search
 expect "#search-input:not(:focus)"
 click #nav-search
 expect "#search-input:focus"
+# With the keyboard up the tabs make room.
+size 411 500
+screenshot phone-typing
+check
+size 411 840
 click #nav-library
 clock settle
 screenshot phone-library

@@ -1340,7 +1340,8 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 		return ms if sooner < 0 || ms < sooner else sooner
 	}
 	now := clock_ms(ui)
-	frame := frame_interval(ui)
+	// (A window's frames keep to a schedule; a browser asks for its own.)
+	frame := frame_left_ms(ui) if ui.window.open && !WINDOW_LOOP_HOSTED else frame_interval(ui)
 	next: i64 = frame if len(ui.smooth) > 0 else -1
 	if s := scroll_next_ms(ui, frame); s >= 0 do next = soonest(next, s)
 	for c in ui.gpu_canvases do if gpu_canvas_runs(c) do next = soonest(next, frame)

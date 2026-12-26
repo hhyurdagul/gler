@@ -197,6 +197,7 @@ UI :: struct {
 	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
 	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS
+	frame_len:      time.Duration,          // ...exactly; 0 = unknown
 	highlights:     map[u32]^Highlights, // styled ranges of texts by node (highlight.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
 	units:          Unit_Base, // what rem and vw/vh resolve against (compute_style.odin)

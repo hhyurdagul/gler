@@ -399,6 +399,7 @@ window_sync_size :: proc(ui: ^UI) {
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
 	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.os.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
+		ui.frame_len = clamp(time.Duration(f64(time.Second) / f64(mode.refresh_rate)), 4 * time.Millisecond, time.Second / 24)
 	}
 	// One change can come as several events (resized, pixel size, display
 	// scale): only the first has anything to draw again.

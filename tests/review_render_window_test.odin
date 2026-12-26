@@ -228,3 +228,20 @@ frames_come_no_faster_than_the_display :: proc(t: ^testing.T) {
 	gler.wait(ui)
 	testing.expect_value(t, window_differs(ui), 0)
 }
+
+// Frames keep the display's pace: the time that drawing one takes is not added to
+// the wait for the next.
+@(test)
+animations_keep_the_pace_of_the_display :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `:root { background: #fff } #a { width: 300px; height: 200px; background: #f00; filter: blur(9px); animation: go 9s linear infinite } @keyframes go { to { opacity: 0.1; } }`)
+	if ui == nil do return
+	defer close_window(ui)
+	gler.mount(ui, gler.col(id = "a"))
+	turns(ui)
+	ui.frame_len, ui.frame_ms = 40 * time.Millisecond, 40
+	drawn, start := ui.perf.presented, time.tick_now()
+	gler.after(ui, 1200, Turn.Go)
+	gler.wait(ui)
+	n, ms := int(ui.perf.presented - drawn), time.duration_milliseconds(time.tick_since(start))
+	testing.expectf(t, n >= int(ms / 40) - 1 && n <= int(ms / 40) + 2, "%d frames in %.0f ms, one due every 40", n, ms)
+}

@@ -80,6 +80,7 @@ Window :: struct {
 	composing:        bool,      // the input method holds a composition
 	blurred:          bool,      // another window has the keyboard (its caret does not show)
 	presented_at:     time.Tick, // the last frame reached the screen
+	frame_due:        time.Tick, // when the next one may (frame_left_ms)
 	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
 	gpu_losses:       u32,    // GPU devices (or surfaces) lost since the window opened
 	gpu_recent:       u32,       // ...in a row, each within a minute of the last (GPU_LOSSES_MAX)
