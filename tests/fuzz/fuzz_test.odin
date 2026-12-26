@@ -597,7 +597,7 @@ run_svg :: proc(t: ^testing.T, k: int) {
 @(test) fuzz_svg_0 :: proc(t: ^testing.T) {run_svg(t, 0)}
 @(test) fuzz_svg_1 :: proc(t: ^testing.T) {run_svg(t, 1)}
 
-CMDS := [?]string{"help", "tree", "files", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "popover", "quit", "bogus", ""}
+CMDS := [?]string{"help", "tree", "files", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "popover", "clipboard", "diff", "drag", "drop", "select", "selection", "wait", "window", "windows", "zoom", "quit", "bogus", ""}
 
 ARGS := [?]string{":text(two)", "button:contains(o", ":role(button)", "\"#list :role(x):text(\"", "*:text(()):contains())", ",:text(a)", "--controls", "--depth", "--cancel", "--not", "#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
 

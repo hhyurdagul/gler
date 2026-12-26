@@ -8,6 +8,9 @@ BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
 RPATH_LD := $(if $(GLER_RPATH),-Wl$(comma)-rpath$(comma)$(GLER_RPATH))
+# Without Nix, on Linux: the static SDL3 tools/setup_odin.sh built.
+RPATH_LD += $(if $(wildcard $(ODIN_ROOT)lib/libSDL3.a),-L$(ODIN_ROOT)lib)
+RPATH_LD := $(strip $(RPATH_LD))
 # And: its wgpu-native takes SPIR-V as it is, so apps leave the shader's text out.
 SPIRV := $(if $(GLER_WGPU_SPIRV),-define:GLER_WGPU_SPIRV=true)
 RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)") $(SPIRV)

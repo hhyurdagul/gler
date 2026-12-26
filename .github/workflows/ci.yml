@@ -52,3 +52,15 @@ jobs:
           name: fuzz-inputs
           path: build/fuzz/
           if-no-files-found: ignore
+
+  # The way without Nix, as docs and README tell it, on a plain Ubuntu.
+  linux-without-nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: packages
+        run: sudo apt-get update && sudo apt-get install -y build-essential clang cmake curl unzip patch libwayland-dev libxkbcommon-dev libdecor-0-dev libdbus-1-dev libegl-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+      - name: odin
+        run: tools/ci_step.sh setup-odin tools/setup_odin.sh "$HOME/odin-gler"
+      - name: test, smoke
+        run: ODIN_ROOT=$HOME/odin-gler PATH=$HOME/odin-gler:$PATH tools/ci_step.sh test-smoke make test smoke

@@ -700,6 +700,8 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	#partial switch ui.nodes[i].kind {
 	case .Dropdown, .Radio_Group, .Tabs, .Option, .Radio, .Tab, .Slider:
 		fmt.panicf("gler: set_text: a %s's text comes from its options or value (set_options, set_selected_index, set_slider_value)", KIND_NAMES[ui.nodes[i].kind], loc = loc)
+	case .Root, .Col, .Row, .List, .Tab_List, .Tab_Panel, .Dialog, .Popover, .Menu, .Separator:
+		fmt.panicf("gler: set_text: a %s shows no text of its own: put a gler.text in it", KIND_NAMES[ui.nodes[i].kind], loc = loc)
 	}
 	if ui.nodes[i].kind == .Text && ui.nodes[i].first_child != 0 && !is_rich(ui, i) do clear_children(ui, node, loc)
 	set_node_text(ui, i, text)
@@ -1181,9 +1183,9 @@ reserved_id :: proc(id: string) -> bool {
 
 // Gives node `i`, which has none, the id `id`.
 @(private)
-set_node_id :: proc(ui: ^UI, i: u32, id: string) {
-	if _, exists := ui.ids[id]; exists do fmt.panicf("gler: duplicate node id %q", id)
-	if !valid_id(id) do fmt.panicf("gler: node id %q: use letters, digits, '-' and '_' (an id is matched as #id by CSS selectors and starts node keys such as #id/button[0])", id)
+set_node_id :: proc(ui: ^UI, i: u32, id: string, loc := #caller_location) {
+	if _, exists := ui.ids[id]; exists do fmt.panicf("gler: duplicate node id %q", id, loc = loc)
+	if !valid_id(id) do fmt.panicf("gler: node id %q: use letters, digits, '-' and '_' (an id is matched as #id by CSS selectors and starts node keys such as #id/button[0])", id, loc = loc)
 	ui.nodes[i].id = clone(id, ui.allocator)
 	ui.ids[ui.nodes[i].id] = i
 }
@@ -1194,10 +1196,10 @@ set_node_id :: proc(ui: ^UI, i: u32, id: string) {
 @(private)
 build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
 	mounting := len(ui.mounting) // more than 0 in a widget's on_mount
-	i := build(ui, parent, desc, before)
+	i := build(ui, parent, desc, before, loc)
 	for k := 0; k < len(ui.unbuilt); k += 1 {
 		u := ui.unbuilt[k]
-		for child in u.children do build(ui, u.parent, child)
+		for child in u.children do build(ui, u.parent, child, loc = loc)
 	}
 	clear(&ui.unbuilt)
 	for r in ui.label_refs {
@@ -1283,21 +1285,21 @@ Unbuilt :: struct {
 }
 
 @(private)
-build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
+build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0, loc := #caller_location) -> u32 {
 	parent, before, too_deep := parent, before, false
 	if !is_span(desc.kind) && desc.kind != .Option {
 		if parent, too_deep = nest_in(ui, parent); too_deep do before = 0
 	}
 	if is_span(desc.kind) {
-		assert(ui.nodes[parent].kind == .Text, "gler: a span or link goes in a text node (para)")
+		if ui.nodes[parent].kind != .Text do fmt.panicf("gler: the %s %q goes in a paragraph, not in %s: gler.para(children = {...})", KIND_NAMES[desc.kind], desc.text, node_key(ui, parent), loc = loc)
 		selection_text_changed(ui, parent) // the offsets of both are in the paragraph's text
 		highlights_free(ui, parent)
 	}
 	i := alloc_node(ui, desc.kind)
 	if too_deep do ui.too_deep = handle(ui, i)
 	if desc.id != "" {
-		if reserved_id(desc.id) do fmt.panicf("gler: node id %q is the window's (its title bar is #titlebar and its parts #window-*): pick another", desc.id)
-		set_node_id(ui, i, desc.id)
+		if reserved_id(desc.id) do fmt.panicf("gler: node id %q is the window's (its title bar is #titlebar and its parts #window-*): pick another", desc.id, loc = loc)
+		set_node_id(ui, i, desc.id, loc)
 	}
 	if desc.class != "" {
 		fields := strings.fields(desc.class, context.temp_allocator)
@@ -1361,7 +1363,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 			break
 		}
 		ui.building += 1
-		for child in desc.children do build(ui, i, child)
+		for child in desc.children do build(ui, i, child, loc = loc)
 		ui.building -= 1
 	}
 	if desc.editable {

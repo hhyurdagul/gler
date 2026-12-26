@@ -8,6 +8,8 @@ runs in a window on Linux, macOS and Windows, in a browser (WebGPU, or the CPU
 without it), and on Android and iOS. Every app binary can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 
+![The music example: a sidebar of playlists, a grid of albums and a player](docs/images/music.webp)
+
 Status: before v1. Linux, macOS, Windows and the web are built and tested in CI;
 Android and iOS too, in an emulator and a simulator: no real phone has run it yet.
 See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
@@ -17,12 +19,25 @@ and fonts keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Quick start
 
-Everything builds inside the Nix dev shell (Odin, wgpu-native, SDL3, the
-Vulkan loader, make). Without Nix, see "Building without Nix" in
-[AGENTS.md](AGENTS.md).
+With [Nix](https://nixos.org), everything comes with the dev shell (Odin,
+wgpu-native, SDL3, the Vulkan loader, make):
 
 ```sh
 nix develop                # or `direnv allow` once; then every command below
+```
+
+Without it, on Linux, macOS (Apple silicon) and Windows (in Git Bash), a script
+puts the Odin that Gler builds with into a directory of its own (what it needs
+from the system: "Building without Nix" in [AGENTS.md](AGENTS.md)):
+
+```sh
+tools/setup_odin.sh ~/odin-gler
+export ODIN_ROOT=~/odin-gler PATH=~/odin-gler:$PATH
+```
+
+Then:
+
+```sh
 make counter               # builds build/counter
 ./build/counter            # opens its window
 ```
@@ -68,11 +83,13 @@ nix develop ../Gler -c sh -c 'odin build app -collection:gler=../Gler -extra-lin
 
 It takes the same command line as the examples: `./app.bin` opens the window,
 `./app.bin run FILE` and `./app.bin ctl` drive it. `odin doc ../Gler/gler`
-lists the API; [examples/](examples/) uses most of it. `gler.create` returns the
+lists the API (what `Config`, `Event` and `Event_Kind` hold is said in
+[gler/ui.odin](gler/ui.odin) and [gler/input.odin](gler/input.odin)); [examples/](examples/) uses most of it. `gler.create` returns the
 UI, constructors (`gler.col`, `gler.button`, `gler.input`, ...) describe a tree,
 `gler.mount` builds it, `set_*` procedures change it, and `gler.loop` hands over
 events: an enum value of yours for a click, `.Change` and `.Submit` for fields.
-`gler.open_window` opens another window, with a UI of its own. `gler.add_gpu_canvas` gives
+`:root { color-scheme: light dark }` in its stylesheet gives an app the built-in
+light and dark looks. `gler.open_window` opens another window, with a UI of its own. `gler.add_gpu_canvas` gives
 a rectangle of the page to your own WGSL shaders ([examples/cube](examples/cube)).
 
 ## Size and speed

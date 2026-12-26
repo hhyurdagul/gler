@@ -113,7 +113,7 @@ text_selection_survives_random_use :: proc(t: ^testing.T) {
 		for step in 0 ..< 120 {
 			gler.update(ui)
 			for ev in gler.poll(ui) do if ev.kind == .Fill && gler.is_valid(ui, ev.node) {
-				if c, ok := gler.first_child(ui, ev.node); ok do gler.set_text(ui, c, fmt.tprintf("row %d", ev.index))
+				if c, ok := gler.first_child(ui, ev.node); ok && gler.node_kind(ui, c) == .Text do gler.set_text(ui, c, fmt.tprintf("row %d", ev.index))
 				else do gler.add(ui, ev.node, gler.text(fmt.tprintf("row %d", ev.index)))
 			}
 			gler.update(ui)

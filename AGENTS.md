@@ -70,7 +70,7 @@ just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
 (`make release`) is about 6.9 MB. On macOS the flake takes Odin's and
 wgpu-native's prebuilt libraries, without any of these patches;
-`tools/setup_odin.sh` (macOS and Windows without Nix, their CI) takes
+`tools/setup_odin.sh` (without Nix; CI of macOS, Windows and an Ubuntu) takes
 wgpu-native's too, but builds kb_text_shape and stb_truetype with every
 patch of theirs in `nix/`.
 
@@ -102,32 +102,35 @@ table; keep it true when a platform gains or loses something.
 
 ### Building without Nix
 
-The flake only provides these; any machine with them works:
+`tools/setup_odin.sh DIR` (Linux on x86_64 and arm64, macOS on arm64, Windows on
+x86_64 in Git Bash; CI runs it on all three) puts into DIR the Odin release the
+flake pins, wgpu-native's release where `vendor:wgpu` looks for it, and
+kb_text_shape and stb_truetype built with the patches in `nix/`: with Odin's own
+kb_text_shape ordinary Khmer text crashes, with its own stb_truetype a damaged font
+can. On Linux it also builds the other vendored C libraries and SDL3, static, into
+`DIR/lib`, which the Makefile links by itself (your own `odin build` with
+`-extra-linker-flags:"-LDIR/lib"`). Then:
 
-- **Odin** `dev-2026-12` (the nightly the flake pins; `odin version`). The
-  Makefile finds its root with `odin root` unless `ODIN_ROOT` is set.
-- **wgpu-native v29.0.1.1** (the release `vendor:wgpu` is written for): download
-  `wgpu-<os>-<arch>-release.zip` from
-  <https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1> and unpack it
-  to `$(odin root)/vendor/wgpu/lib/wgpu-<os>-<arch>-release/` so that
-  `lib/libwgpu_native.a` is inside (`vendor/wgpu/doc.odin` has the names). The
-  build fails with a "Could not find the compiled WGPU Native library" panic
-  when it is missing. This prebuilt library has every backend and shader
-  language, no cross-crate optimization and the 128 MiB memory blocks: apps
-  link the same but come out about 4.5 MB larger.
-- Odin's other vendored C libraries (`stb`, `kb_text_shape`, `miniaudio`) built
-  for your platform: on Linux run `vendor/stb/src/build_stb.sh`,
-  `vendor/kb_text_shape/src/build_unix.sh` and
-  `vendor/miniaudio/src/build_miniaudio.sh` once (a C compiler and `ar`),
-  after applying `nix/stb-truetype-steep-edge.patch` in `vendor/stb/src`
-  (`patch -p1`; without it a damaged font can abort the app).
-- **SDL3** (`libSDL3`, development files, and at run time unless it is the static
-  library) and the **Vulkan loader**
-  (`libvulkan.so.1`, with a driver) on Linux. When they are not on the default
-  library path, set `GLER_RPATH=/dir1:/dir2` so the Makefile bakes it into
-  the apps' runpath, or use `LD_LIBRARY_PATH`.
-- For `make web` only: **clang** (with the `wasm32` target), **lld**
-  (`wasm-ld`), **binaryen** (`wasm-opt`) and `python3` to serve `build/web/`.
+```sh
+export ODIN_ROOT=DIR PATH=DIR:$PATH
+```
+
+What the system must have:
+
+- Linux: a C compiler, clang (Odin links with it), cmake, curl, unzip, patch,
+  make, and the display's headers. On Debian or Ubuntu: `apt install build-essential
+  clang cmake curl unzip patch libwayland-dev libxkbcommon-dev libdecor-0-dev
+  libdbus-1-dev libegl-dev libx11-dev libxext-dev libxcursor-dev libxi-dev
+  libxfixes-dev libxrandr-dev libxss-dev libxtst-dev`; to run, a Vulkan driver
+  (`mesa-vulkan-drivers`), else apps draw on the CPU.
+- macOS: Xcode's command line tools and `brew install sdl3`.
+- Windows: Visual Studio's build tools and LLVM (`clang`, `llvm-lib`).
+- For `make web`: clang with the `wasm32` target, lld (`wasm-ld`), binaryen
+  (`wasm-opt`), and `python3` to serve `build/web/`.
+
+wgpu-native's release has every backend and shader language, no cross-crate
+optimization and 128 MiB memory blocks: apps come out about 4.5 MB larger than the
+flake's on Linux.
 
 Then `make check test` as usual, `make release` for optimized apps without
 stylesheet hot reload (`build/release/`).

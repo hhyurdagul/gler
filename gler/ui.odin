@@ -306,6 +306,7 @@ Timer_State :: struct {
 	clock:      Clock,
 	timers:     [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
 	last_timer: Timer, // the id the last timer got
+	scroll_watch: [dynamic]Scroll_Watch, // the nodes that report how they scroll (set_track_scroll)
 }
 
 // The app and its events (loop.odin).
@@ -652,6 +653,7 @@ free_ui :: proc(ui: ^UI) {
 	delete(ui.lists)
 	scroll_input_destroy(ui)
 	delete(ui.timers)
+	delete(ui.scroll_watch)
 	delete(ui.label_refs)
 	delete(ui.app_args)
 	delete(ui.config.title)
@@ -709,6 +711,7 @@ update :: proc(ui: ^UI) -> bool {
 	// Likewise a tooltip whose owner the new styles hide (or a dialog now
 	// covers) stops waiting, or goes when it shows.
 	if tooltip_fixup(ui) do update_stages(ui)
+	scroll_watch_sync(ui)
 	ui.frame += 1
 	pools_collect(ui)
 	perf_updated(ui, start)

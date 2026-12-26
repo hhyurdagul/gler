@@ -13,7 +13,7 @@ import "core:unicode/utf8"
 // Config.ignore_args is set.
 
 @(private)
-OPTIONS_HELP :: `Gler options (every Gler app accepts these):
+OPTIONS_HELP :: "Gler " + VERSION + ` options (every Gler app accepts these):
   APP --headless [--size WxH] [--out DIR] [--control PATH]
                          no window; driven through its control socket (APP ctl)
                          until 'quit'. Cannot be combined with --no-control.

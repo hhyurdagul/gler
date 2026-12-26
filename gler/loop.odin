@@ -28,6 +28,10 @@ App_Quit :: proc(ui: ^UI, app: rawptr)
 // back from the browser's back/forward cache, and the app then goes on
 // (and `on_quit` may run again later).
 //
+// The app is copied: the loop's copy is the one the handlers get. What a thread
+// or a GPU canvas is given a pointer to lives elsewhere (`new`), with the app
+// holding that pointer; giving `loop` a pointer makes `handle` take a `^^App`.
+//
 //	gler.loop(ui, App{count = gler.find(ui, "count")}, proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 //		for ev in events { ... }
 //	}, proc(ui: ^gler.UI, app: ^App) {

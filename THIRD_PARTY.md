@@ -11,6 +11,7 @@ links keeps its own license:
 | US English hyphenation patterns (`hyph-en-us`) from the [hyph-utf8](https://www.hyphenation.org/tex) package, embedded for `hyphens: auto` | `assets/hyphen/` | Gerard D.C. Kuiken's permissive notice (copying and distribution permitted in any medium without royalty, provided the notice is preserved), [`assets/hyphen/LICENSE-hyph-en-us.txt`](assets/hyphen/LICENSE-hyph-en-us.txt) |
 | German (reformed spelling, `hyph-de-1996`), French (`hyph-fr`) and Spanish (`hyph-es`) hyphenation patterns from hyph-utf8, unmodified, embedded only into apps that call `gler/hyphen`'s `german`, `french` or `spanish` | `assets/hyphen/` | MIT, [`LICENSE-hyph-de-1996.txt`](assets/hyphen/LICENSE-hyph-de-1996.txt), [`LICENSE-hyph-fr.txt`](assets/hyphen/LICENSE-hyph-fr.txt), [`LICENSE-hyph-es.txt`](assets/hyphen/LICENSE-hyph-es.txt) |
 | Turkish hyphenation patterns (`hyph-tr`) from hyph-utf8, unmodified, embedded only into apps that call `gler/hyphen`'s `turkish` | `assets/hyphen/` | LaTeX Project Public License 1.0 or later (an unmodified copy; a modified one must be renamed), [`LICENSE-hyph-tr.txt`](assets/hyphen/LICENSE-hyph-tr.txt) |
+| ICU's word lists of Thai, Lao, Khmer and Myanmar, embedded only into apps that call `gler/words`'s `thai`, `lao`, `khmer` or `myanmar` | `assets/words/` | Each its own notice: [`LICENSE-thai.txt`](assets/words/LICENSE-thai.txt), [`LICENSE-lao.txt`](assets/words/LICENSE-lao.txt), [`LICENSE-khmer.txt`](assets/words/LICENSE-khmer.txt), [`LICENSE-myanmar.txt`](assets/words/LICENSE-myanmar.txt) |
 | The WebP lossy decoder of `gler/formats/webp` (`vp8.odin`, `vp8_tables.odin`): a port of libwebp's (1.6) VP8 decoding (its boolean decoder, coefficient parsing, prediction, transforms, loop filter, fancy upsampling and YUV to RGB conversion, so it decodes to libwebp's pixels) and VP8's probability tables (RFC 6386) as libwebp has them; only in apps that import `gler/formats/webp` | `gler/formats/webp/` | BSD-3-Clause, Copyright (c) 2010 Google Inc., [`gler/formats/webp/LICENSE-libwebp.txt`](gler/formats/webp/LICENSE-libwebp.txt) |
 | Brotli's static dictionary (RFC 7932, appendix A; taken from google/brotli 1.2's `c/common/dictionary_inc.h`, CRC-32 0x5136cb04) and its word transforms (appendix B), embedded only into apps that import `gler/formats/woff2` | `assets/brotli/`, `gler/formats/woff2/brotli_tables.odin` | MIT, Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors, [`assets/brotli/LICENSE-brotli.txt`](assets/brotli/LICENSE-brotli.txt) |
 | Excerpts of the Unicode Character Database's `BidiTest.txt` and `BidiCharacterTest.txt` (Unicode 16), test data only; the bidi class and bracket tables in `gler/bidi_tables.odin` are generated from its `DerivedBidiClass.txt` and `BidiBrackets.txt` | `tests/data/`, `gler/bidi_tables.odin` | Unicode License v3 ([terms of use](https://www.unicode.org/terms_of_use.html)) |
@@ -26,8 +27,8 @@ a call, script of cached shapers, paragraph direction, emoji sequences, speed
 twice, a crash on some marks), `stb_truetype` (one: no abort
 on a steep glyph edge) and, on Linux, `wgpu-native` with its crates
 `wgpu-hal` and `gpu-allocator` (smaller GPU memory blocks, a lost device
-reported instead of aborting, SPIR-V taken as it is). Without Nix they are
-what Odin and the wgpu-native release ship.
+reported instead of aborting, SPIR-V taken as it is). `tools/setup_odin.sh` (without
+Nix) patches the first two the same way and takes wgpu-native's release as it is.
 
 | What | Used for | License |
 |---|---|---|

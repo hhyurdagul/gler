@@ -916,7 +916,8 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
 		return true
 	}
-	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false
+	if ui.nodes[p].kind == .List do return .List_Row in ui.nodes[i].flags && .Variable not_in ui.lists[p].options
+	if !is_container(ui.nodes[p].kind) do return false
 	return stretches(ui, i, b, 1)
 }
 

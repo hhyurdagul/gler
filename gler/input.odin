@@ -32,6 +32,7 @@ Event_Kind :: enum u8 {
 	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
 	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `is_valid`), `pos` the last point reported
+	Scroll, // `node` (set_track_scroll) shows another part of its content: `scroll_offset`
 	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed

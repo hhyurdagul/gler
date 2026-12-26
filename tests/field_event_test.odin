@@ -7,7 +7,7 @@ import "../gler"
 // events, so a page of like controls needs no table of nodes.
 @(test)
 field_events_carry_their_data :: proc(t: ^testing.T) {
-	ui := new_ui()
+	ui := new_ui(size = {400, 400})
 	defer gler.destroy(ui)
 	gler.mount(ui, gler.col(children = {
 		gler.checkbox("Task", id = "box", data = 7),

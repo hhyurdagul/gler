@@ -811,8 +811,13 @@ been run.
   as all its rows; the scroll range covers them all. `clickable(list(...), msg)`
   makes every row a clickable box: its Action event has the row as `ev.node`
   and its index as `ev.action.data` (the list node itself carries no action).
-  `set_list_count`,
-  `refresh_list` (rebuild the rows in view), `list_row`, `scroll_to_row`.
+  `set_list_count`, `refresh_list` (rebuild the rows in view, which stay where
+  they are), `list_row`, `scroll_to_row`. `insert_rows` and `remove_rows` say
+  that rows came or went at an index: the built ones move to their new index with
+  their content, and the first row in view stays in its place (`list_place`,
+  `list_hold`), so older messages can come in above what is read. `.Follow_End`
+  keeps a list that is scrolled to its end there (`list_follows`, from the offset
+  and the limit alone), through new rows, taller ones and a smaller view.
   `wait` hands events `update` made to the app before it answers commands,
   so a reply (and the next screenshot) shows filled rows; a row removed
   before the app filled it takes its Fill event along, unless the app is
@@ -1023,7 +1028,8 @@ been run.
   `drop_text`) and `Transition_End` (`prop`: a transition of the node
   ran to its end; see `docs/CSS.md`, "Transitions"), `Animation_Iteration`
   and `Animation_End` (`text`: the animation's name; "Animations"),
-  `Window_Focus` and `Window_Blur` (the window took or lost the keyboard's
+  `Scroll` (a container `set_track_scroll` watches shows another part of its
+  content), `Window_Focus` and `Window_Blur` (the window took or lost the keyboard's
   focus) and `Close_Request` (the user asked to close it). Pointer events name the node under the pointer, or
   the control or clickable box it is in (`event_target`), and carry `pos`
   and `mods`. A `Drop` event's files and text belong to the UI until the
@@ -3231,12 +3237,13 @@ separate CLI. Reference: `docs/DRIVING.md`.
 From v1 on, code written against these keeps compiling and working: the
 constructors, the node and event procedures, `Config`, the commands and their
 replies, and the CSS in `docs/CSS.md`. New procedures, parameters with a default
-at the end, and enum values (events, keys, roles, kinds) may come with any
-release: switch over them with `#partial switch`.
+at the end, enum values (events, keys, roles, kinds) and commands may come with
+any release: switch over the values with `#partial switch`; a command an app added
+keeps its place when Gler gets one of the same name.
 
 Outside that promise, though public: every procedure whose comment ends in
 "Internal: may change in any release.", with the types it uses. Only a host or
-a test needs those: sockets, `ctl`'s client, `render_gpu`, snapshots
+a test needs those: sockets, `ctl`'s client, `render_gpu`, tables (`PROP_INFO`, `COMMAND_NAMES`), snapshots
 (`take_snapshot`), the statistics (`style_records`), `computed_style`. So are the
 fields of `UI` and `Style`, and those of `perf`'s reply.
 

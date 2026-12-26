@@ -53,6 +53,8 @@ input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outlin
 input:invalid, textarea:invalid, dropdown:invalid { border-color: light-dark(#d22f27, #ff7a70); }
 input::placeholder, textarea::placeholder { color: light-dark(#6b7079, #9298a3); }
 input:disabled, textarea:disabled { opacity: 0.5; }
+/* At least a 24px target, as a radio. */
+checkbox, toggle { min-height: 24px; }
 checkbox:disabled, toggle:disabled { opacity: 0.5; }
 checkbox:focus-visible, toggle:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; border-radius: 4px; }
 dropdown {

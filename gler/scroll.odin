@@ -304,7 +304,9 @@ scroll_limit :: proc(ui: ^UI, i: u32, shown: bool) {
 	sign := scroll_sign(ui, i)
 	extent := ui.extents[i] if shown else {near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
 	near, far := extent.near, extent.far
+	follows := false
 	if ui.nodes[i].kind == .List {
+		follows = list_follows(ui, i, &ui.lists[i])
 		list_seek(ui, i)
 		// Exactly its rows' length along its block axis: rows past a
 		// lowered count still exist until realized away and must not
@@ -328,6 +330,7 @@ scroll_limit :: proc(ui: ^UI, i: u32, shown: bool) {
 	if sign.x < 0 do limit.x = overflow(pb.x, near.x)
 	if sign.y < 0 do limit.y = overflow(pb.y, near.y)
 	ui.nodes[i].scroll_max = limit
+	if follows do ui.nodes[i].scroll[list_axis(ui, i)] = limit[list_axis(ui, i)]
 	for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
 }
 
@@ -1104,10 +1107,52 @@ scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) 
 	return scroll_programmatic(ui, i, offset)
 }
 
+// Makes `node`, a scroll container or a textarea, report a Scroll event when an
+// update left it at another offset (`scroll_offset`), whoever scrolled it: one
+// event however far it went, until the app handled it.
+set_track_scroll :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	for &w, k in ui.scroll_watch do if w.node == node {
+		if !on do unordered_remove(&ui.scroll_watch, k)
+		return
+	}
+	if !on do return
+	if ui.scroll_watch == nil do ui.scroll_watch = make([dynamic]Scroll_Watch, ui.allocator)
+	append(&ui.scroll_watch, Scroll_Watch{node, scrolled_by(ui, i)})
+}
+
+@(private)
+Scroll_Watch :: struct {
+	node: Node,
+	at:   [2]f32, // as last reported
+}
+
+// The Scroll events of an update.
+@(private)
+scroll_watch_sync :: proc(ui: ^UI) {
+	for k := len(ui.scroll_watch) - 1; k >= 0; k -= 1 {
+		w := &ui.scroll_watch[k]
+		if !is_valid(ui, w.node) {
+			unordered_remove(&ui.scroll_watch, k)
+			continue
+		}
+		at := scrolled_by(ui, w.node.index)
+		if at == w.at do continue
+		w.at = at
+		waiting := false
+		for ev in ui.events do waiting ||= ev.kind == .Scroll && ev.node == w.node
+		if !waiting do append(&ui.events, Event{kind = .Scroll, node = w.node})
+	}
+}
+
 // How far the scroll container `node`, or a textarea's text, is scrolled:
 // px from the start of its content on each axis.
 scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (offset: [2]f32) {
-	i := index_of(ui, node, loc)
+	return scrolled_by(ui, index_of(ui, node, loc))
+}
+
+@(private)
+scrolled_by :: proc(ui: ^UI, i: u32) -> (offset: [2]f32) {
 	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll
 	offset[textarea_axis(ui, i)] = node_ext(ui, i).text_scroll.y
 	return
@@ -1212,7 +1257,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 		}
 		if t >= 1 {
 			if m.row > 0 && is_list && .Variable in st.options { // (its options may have changed on the way)
-				st.goto_row, st.goto_edge, st.goto_at = m.row, m.edge, f64(n.scroll[list_axis(ui, m.node.index)])
+				st.goto_row, st.goto_edge, st.goto_into, st.goto_at = m.row, m.edge, 0, f64(n.scroll[list_axis(ui, m.node.index)])
 				mark_layout(ui, m.node.index) // the rows around it settle it
 			}
 			unordered_remove(&ui.smooth, k)
