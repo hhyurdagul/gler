@@ -131,9 +131,9 @@ a11y_set_text_edits_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, caret, 4)
 
 	testing.expect(t, gler.a11y_set_text(ui, query, "a\nb\tc"), "line breaks and tabs")
-	testing.expect_value(t, gler.get_text(ui, query), "abc")
+	testing.expect_value(t, gler.get_text(ui, query), "a b\tc")
 	testing.expect(t, gler.a11y_set_text(ui, notes, "a\r\nb\tc"), "a textarea keeps line breaks")
-	testing.expect_value(t, gler.get_text(ui, notes), "a\nbc")
+	testing.expect_value(t, gler.get_text(ui, notes), "a\nb\tc")
 }
 
 // Bounds are where the node paints and hits: through CSS transforms and

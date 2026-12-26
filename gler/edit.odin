@@ -266,6 +266,11 @@ UNDO_MAX_BYTES :: 8 << 20
 // or it is read-only.
 text_input :: proc(ui: ^UI, text: string) -> bool {
 	update(ui)
+	if late := ui.late_commit; late != "" {
+		same := late == text
+		late_commit_clear(ui)
+		if same do return false
+	}
 	i := focused_input(ui)
 	if i == 0 || !is_editable(ui, i) do return false
 	take_back_altgr(ui)
@@ -273,20 +278,20 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	end_preedit(ui)
 	clean := field_value(ui, i, text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
-	if is_rich(ui, i) do bring_into_view(ui, i, caret = true) // a paragraph scrolls in its container
+	bring_into_view(ui, i, caret = true) // it may have been scrolled away
 	return true
 }
 
-// The caret of editable paragraph `i` (window logical px: 1px across its
-// line box; vertical text's mapped from its frame to the window), its rect
-// else.
+// What typing brings into view of field `i`: the caret of a textarea or an
+// editable paragraph (window logical px: 1px across its line box; vertical
+// text's mapped from its frame to the window), all of an input.
 @(private)
 caret_rect :: proc(ui: ^UI, i: u32) -> Rect {
-	if !is_rich(ui, i) do return ui.nodes[i].rect
+	if ui.nodes[i].kind == .Input do return ui.nodes[i].rect
 	_, caret := display_text(ui, i)
 	at := caret + gen_shift(ui, i)
 	lines, line_h := text_lines(ui, i)
-	l := lines[line_of(lines, at)]
+	l := lines[caret_line(ui, lines, at)]
 	r := Rect{shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, line_h}
 	if f, vertical := frame_of(ui, i, 1); vertical do r = vmap_rect(&f, r)
 	return r
@@ -327,10 +332,16 @@ drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
 }
 
 // Shows `text` as the IME composition at the caret of the focused input,
-// without changing its value; "" ends the composition. `cursor` is a byte
-// offset into `text` (-1 = its end).
-set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
+// without changing its value, but that it takes the selection's place; ""
+// ends the composition. `cursor` is a byte offset into `text` (-1 = its end),
+// `clause` the part of it the IME converts now (bytes from and to, underlined
+// thicker; none when equal).
+set_preedit :: proc(ui: ^UI, text: string, cursor := -1, clause := [2]int{}) {
 	if text_input_mode(ui) != .Text do return // a password's and a read-only field's IME is off
+	if ui.composing && ui.compose_field == {} do return // the rest of one that commit_preedit ended
+	if text != "" do late_commit_clear(ui)
+	if text != "" && ui.preedit == "" do preedit_begin(ui, focused_input(ui))
+	ui.preedit_clause = {i32(rune_start(text, clamp(clause[0], 0, len(text)))), i32(rune_start(text, clamp(clause[1], 0, len(text))))}
 	if text != ui.preedit {
 		// Cloned before the old one goes: `text` may be a slice of it.
 		next := clone(text, ui.allocator)
@@ -344,12 +355,48 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 	ui.dirty += {.Paint}
 }
 
+// A composition begins in field `i`: over a selection it takes its place, in
+// an editable paragraph in the style of what was there, as typing would.
+@(private = "file")
+preedit_begin :: proc(ui: ^UI, i: u32) {
+	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
+	if caret == anchor do return
+	lo := min(caret, anchor)
+	class: string
+	if ui.nodes[i].kind == .Text do class = strings.clone(rich_style_at(rich_segs(ui, i)[:], lo).class, context.temp_allocator)
+	replace_selection(ui, i, "", .Typing)
+	if ui.nodes[i].kind == .Text do ui.typing = {handle(ui, i), i32(lo), clone(class, ui.allocator)}
+	update(ui)
+}
+
+// Ends the composition with its text typed where it shows, before the user
+// moves the caret or the focus away: a click elsewhere loses nothing (what is
+// composed last in Korean is a syllable of the text). The IME does not know and
+// may still commit it (late): that types nothing.
+@(private)
+commit_preedit :: proc(ui: ^UI) {
+	i := focused_input(ui)
+	if ui.preedit == "" || i == 0 do return
+	text := strings.clone(ui.preedit, context.temp_allocator)
+	record_text(ui, text)
+	end_preedit(ui)
+	replace_selection(ui, i, text, .Typing)
+	ui.compose_field = {}
+	late_commit_clear(ui)
+	if !ui.composing do ui.late_commit = clone(text, ui.allocator)
+}
+
+@(private)
+late_commit_clear :: proc(ui: ^UI) {
+	delete(ui.late_commit, ui.allocator)
+	ui.late_commit = ""
+}
+
 // A host whose IME reports a composition's start and end (the browser's
 // composition events) calls this when one starts in the focused field, and
-// `commit_composition` with its text when it ends: the text goes into that
-// field only if it kept focus all along. A commit that comes after focus
-// moved (an app's timer focusing another field without the IME knowing,
-// focus going away and back, the field removed) types nothing.
+// `commit_composition` with its text when it ends. When focus or the caret
+// moves meanwhile, what is composed by then is typed where it was; the commit
+// that comes after types nothing.
 begin_composition :: proc(ui: ^UI) {
 	ui.composing = true
 	f := focused_input(ui)
@@ -381,6 +428,7 @@ selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (anchor, care
 // rune boundaries). Equal offsets place the caret.
 set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	if i == live(ui, ui.focused) do commit_preedit(ui)
 	text := edit_value(ui, i)
 	typing_spend(ui, i)
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
@@ -414,17 +462,17 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	x: f32
 	if ui.nodes[i].kind == .Textarea {
 		lines, line_h := text_lines(ui, i)
-		l := lines[line_of(lines, caret)]
+		l := lines[caret_line(ui, lines, caret)]
 		line.y, line.h = l.y, line_h
-		x = line_x(ui, i, text, l, caret)
+		x = caret_shown_at(ui, i, text, l, caret, line_x(ui, i, text, l, caret))
 	} else if ui.nodes[i].kind == .Text {
 		// An editable paragraph: its caret's line.
 		shown := field_text(ui, i)
 		at := caret + gen_shift(ui, i)
 		lines, line_h := text_lines(ui, i)
-		l := lines[line_of(lines, at)]
+		l := lines[caret_line(ui, lines, at)]
 		line.y, line.h = l.y, line_h
-		x = shown_caret_x(ui, i, shown, l, at)
+		x = caret_shown_at(ui, i, shown, l, at, shown_caret_x(ui, i, shown, l, at))
 	} else {
 		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - node_ext(ui, i).text_scroll.x
 	}
@@ -584,96 +632,135 @@ free_undo_step :: proc(ui: ^UI, s: Undo_Step) {
 	if s.spans != nil do rich_snapshot_free(ui, s.spans)
 }
 
-// Editing keys of the focused input. Returns true when the key was used, so
-// it does not reach the app. Left and Right move as they point on screen in
-// bidi text too (arrow_target), and in vertical text (logical_arrow).
+// Editing keys of the focused input (edit_command). Returns true when the key
+// was used, so it does not reach the app. In vertical text the arrows are the
+// ones of its lines (logical_arrow).
 @(private)
 edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
+	key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
+	command := edit_command(ui.edit_system, key, mods)
+	if ui.preedit != "" && (command != .None || key == .Enter) {
+		commit_preedit(ui)
+		update(ui) // its lines hold the text now
+	}
 	text := edit_value(ui, i)
-	rich := ui.nodes[i].kind == .Text // an editable paragraph
+	kind := ui.nodes[i].kind
+	rich := kind == .Text // an editable paragraph
 	caret := int(ui.nodes[i].caret)
 	anchor := int(ui.nodes[i].anchor)
 	lo, hi := min(caret, anchor), max(caret, anchor)
 	shift := .Shift in mods
-	word := WORD_MOD in mods
-	others := mods - {.Shift, WORD_MOD}
-	key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
-
 	opts := field_opts(ui, i)
-	#partial switch key {
+	// Left and Right go through the text, forward to the side its paragraph
+	// goes on to, through text of the other direction as well: browsers do.
+	forward := (command == .Right || command == .Word_Right) != (ui.nodes[i].style.text_dir == .Rtl)
+
+	switch command {
+	case .None: // Enter, typing: below
+
 	case .Left, .Right:
-		if others != {} do return false
-		dir := -1 if key == .Left else 1
 		target: int
 		switch {
-		case word && opts.password: target = 0 if dir < 0 else len(text) // no words to show
-		case word:               target = word_target(ui, i, caret, dir)
-		case lo != hi && !shift: target = selection_side(ui, i, lo, hi, dir)
-		case:                    target = arrow_target(ui, i, caret, dir)
+		case lo != hi && !shift: target = hi if forward else lo
+		case forward:            target = next_grapheme(ui, text, caret)
+		case:                    target = prev_grapheme(ui, text, caret)
 		}
 		move_caret(ui, i, target, shift)
+		return true
+
+	case .Word_Left, .Word_Right:
+		move_caret(ui, i, word_step(ui, i, text, caret, forward), shift)
 		return true
 
 	case .Up, .Down:
 		// A textarea moves between lines, keeping the caret's x; an input
 		// leaves them to the app, and an editable paragraph past its first
 		// and last line.
-		if rich do return mods - {.Shift} == {} && rich_vertical(ui, i, -1 if key == .Up else 1, shift)
-		if ui.nodes[i].kind != .Textarea || mods - {.Shift} != {} do return false
-		move_caret_vertical(ui, i, -1 if key == .Up else 1, shift)
+		if rich do return rich_vertical(ui, i, -1 if command == .Up else 1, shift)
+		if kind != .Textarea do return false
+		move_caret_vertical(ui, i, -1 if command == .Up else 1, shift)
 		return true
 
-	case .Home, .End:
-		if ui.nodes[i].kind == .Textarea && mods - {.Shift} == {} {
-			// The visual line's ends. The lines are of what shows (an IME
-			// composition in it), so the line is found and its end taken in
-			// that, then mapped back into the value.
-			shown, shown_caret := display_text(ui, i)
-			lines, _ := text_lines(ui, i)
-			k := line_of(lines, shown_caret)
-			move_caret(ui, i, value_offset(ui, i, lines[k].start if key == .Home else line_end_offset(shown, lines, k)), shift)
-			return true
-		}
-		if rich && mods - {.Shift} == {} {
-			// As in a textarea, in what the paragraph shows (its ::before
-			// text before its content).
-			_, shown_caret := display_text(ui, i)
-			shown := field_text(ui, i)
-			gen := gen_shift(ui, i)
-			lines, _ := text_lines(ui, i)
-			k := line_of(lines, shown_caret + gen)
-			at := lines[k].start if key == .Home else line_end_offset(shown, lines, k)
-			move_caret(ui, i, value_offset(ui, i, max(at - gen, 0)), shift)
-			return true
-		}
-		if (ui.nodes[i].kind == .Textarea || rich) && mods - {.Shift} == {PRIMARY_MOD} {
-			move_caret(ui, i, 0 if key == .Home else len(text), shift)
-			return true
-		}
-		if others != {} || word do return false
-		move_caret(ui, i, 0 if key == .Home else len(text), shift)
+	case .Page_Up, .Page_Down:
+		// The other fields leave them to the container around (key_scroll).
+		if kind != .Textarea do return false
+		line_h := node_line_height(ui, i)
+		by := max(int(input_content(ui, i).h * 0.9 / line_h), 1) * (-1 if command == .Page_Up else 1)
+		before := node_ext(ui, i).text_scroll.y
+		set_scroll_offset(ui, i, textarea_axis(ui, i), before + f32(by) * line_h)
+		if ui.edit_system == .Mac && !shift do return node_ext(ui, i).text_scroll.y != before // the caret stays
+		move_caret_vertical(ui, i, by, shift)
 		return true
 
-	case .Backspace, .Delete:
-		if others != {} do return false
+	case .Line_Start, .Line_End:
+		start, end, wrapped := caret_line_ends(ui, i, text)
+		if command == .Line_Start do move_caret(ui, i, start, shift)
+		else do move_caret(ui, i, end, shift, wrapped)
+		return true
+
+	case .Text_Start, .Text_End:
+		move_caret(ui, i, 0 if command == .Text_Start else len(text), shift)
+		return true
+
+	case .Delete_Left, .Delete_Right, .Delete_Word_Left, .Delete_Word_Right, .Delete_To_Line_Start, .Delete_To_Line_End:
 		if opts.read_only do return true
 		if lo == hi {
-			dir := -1 if key == .Backspace else 1
+			left := command == .Delete_Left || command == .Delete_Word_Left || command == .Delete_To_Line_Start
 			// At an editable paragraph's ends: the app's (joining paragraphs).
-			if rich && (caret == 0 if dir < 0 else caret == len(text)) do return false
-			to: int
-			switch {
-			case word && opts.password: to = 0 if dir < 0 else len(text)
-			case word:     to = word_boundary(ui, text, caret, dir)
-			case dir < 0:  to = prev_grapheme(ui, text, caret)
-			case:          to = next_grapheme(ui, text, caret)
+			if rich && (caret == 0 if left else caret == len(text)) do return false
+			to := caret
+			#partial switch command {
+			case .Delete_Word_Left, .Delete_Word_Right:
+				to = word_step(ui, i, text, caret, !left)
+			case .Delete_To_Line_Start, .Delete_To_Line_End:
+				start, end, _ := caret_line_ends(ui, i, text)
+				to = start if left else end
 			}
+			// (At a line's end already: the line break.)
+			if to == caret do to = next_grapheme(ui, text, caret) if !left else prev_grapheme(ui, text, caret) if opts.password else backspace_start(ui, text, caret)
 			lo, hi = min(caret, to), max(caret, to)
 		}
 		if lo != hi do replace_range(ui, i, lo, hi, "", .Deleting)
 		return true
 
-	case .Enter:
+	case .Select_All:
+		typing_clear(ui)
+		ui.nodes[i].anchor = 0
+		place_caret(ui, i, len(text))
+		ui.last_edit = .None
+		ui.caret_goal = -1 // the caret moved: Up and Down start from where it is
+		ui.dirty += {.Paint}
+		return true
+
+	case .Copy, .Cut:
+		// A password's text stays where it is; a read-only one copies
+		// but does not cut.
+		if lo != hi && !opts.password && (command == .Copy || !opts.read_only) {
+			if rich {
+				copy_range(ui, i, lo, hi) // with its styles, for a paste here
+			} else {
+				set_clipboard(ui, text[lo:hi])
+			}
+			if command == .Cut do replace_range(ui, i, lo, hi, "", .Other)
+		}
+		return true
+
+	case .Paste:
+		if opts.read_only do return true
+		if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
+		if rich {
+			rich_paste(ui, i)
+		} else if pasted := field_value(ui, i, clipboard(ui)); pasted != "" {
+			replace_selection(ui, i, pasted, .Other)
+		}
+		return true
+
+	case .Undo, .Redo:
+		if !opts.read_only do undo_redo(ui, i, redo = command == .Redo)
+		return true
+	}
+
+	if key == .Enter {
 		// An editable paragraph takes Shift+Enter as a line break, Enter as
 		// Submit (the app splits it).
 		if rich {
@@ -688,7 +775,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			return false
 		}
 		// A textarea takes Enter as a line break and Primary+Enter as Submit.
-		if ui.nodes[i].kind == .Textarea {
+		if kind == .Textarea {
 			switch mods {
 			case {}:
 				if !opts.read_only do replace_selection(ui, i, "\n", .Typing)
@@ -704,51 +791,6 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 	}
 
-	if mods == {PRIMARY_MOD} || mods == {PRIMARY_MOD, .Shift} {
-		#partial switch key {
-		case .A:
-			if shift do break
-			typing_clear(ui)
-			ui.nodes[i].anchor = 0
-			place_caret(ui, i, len(text))
-			ui.last_edit = .None
-			ui.caret_goal = -1 // the caret moved: Up and Down start from where it is
-			ui.dirty += {.Paint}
-			return true
-		case .C, .X:
-			if shift do break
-			// A password's text stays where it is; a read-only one copies
-			// but does not cut.
-			if lo != hi && !opts.password && (key == .C || !opts.read_only) {
-				if rich {
-					copy_range(ui, i, lo, hi) // with its styles, for a paste here
-				} else {
-					set_clipboard(ui, text[lo:hi])
-				}
-				if key == .X do replace_range(ui, i, lo, hi, "", .Other)
-			}
-			return true
-		case .V:
-			if shift do break
-			if opts.read_only do return true
-			if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
-			if rich {
-				rich_paste(ui, i)
-			} else if pasted := field_value(ui, i, clipboard(ui)); pasted != "" {
-				replace_selection(ui, i, pasted, .Other)
-			}
-			return true
-		case .Z:
-			if opts.read_only do return true
-			undo_redo(ui, i, redo = shift)
-			return true
-		case .Y:
-			if shift || ODIN_OS == .Darwin do break
-			if !opts.read_only do undo_redo(ui, i, redo = true)
-			return true
-		}
-	}
-
 	// Printable keys type text, which arrives through `text_input`; they never
 	// reach the app as Key events while an input is focused (a read-only one
 	// types nothing: they do).
@@ -759,44 +801,67 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 @(private)
 TYPING_BLOCKERS :: Mods{.Ctrl, .Super} when ODIN_OS == .Darwin else Mods{.Ctrl, .Alt, .Super}
 
-// Sets the caret of node `i` to `to`. An IME composition shows at the caret:
-// moving it moves the composition, so the field's lines change.
+// Sets the caret of node `i` to `to`; `line_end`: at the end of the line that
+// wrapped there (Edit_State.caret_line_end).
 @(private)
-place_caret :: proc(ui: ^UI, i: u32, to: int) {
-	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
+place_caret :: proc(ui: ^UI, i: u32, to: int, line_end := false) {
 	ui.nodes[i].caret = i32(to)
+	ui.caret_line_end = line_end
 }
 
 @(private)
-move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
+move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool, line_end := false) {
 	typing_clear(ui)
-	place_caret(ui, i, to)
+	place_caret(ui, i, to, line_end)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
 	ui.caret_goal = -1
 	ui.dirty += {.Paint}
 }
 
-// Up or down one laid-out line in a textarea, at the x the caret had when
-// vertical moves began (so passing a short line does not lose it). The
-// lines are of what shows (an IME composition in it, display_text): the
-// target is found there and mapped back into the value.
+// `by` laid-out lines down (up: negative) in a textarea, at the x the caret
+// had when vertical moves began (so passing a short line does not lose it): to
+// the first or last line at most, from there to the text's end on that side.
 @(private)
-move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
-	text, caret := display_text(ui, i)
+move_caret_vertical :: proc(ui: ^UI, i: u32, by: int, extend: bool) {
+	text := ui.nodes[i].text
+	caret := int(ui.nodes[i].caret)
 	lines, _ := text_lines(ui, i)
-	k := line_of(lines, caret)
+	k := caret_line(ui, lines, caret)
 	x := ui.caret_goal if ui.caret_goal >= 0 else line_x(ui, i, text, lines[k], caret)
-	target: int
-	switch {
-	case k + dir < 0:           target = 0
-	case k + dir >= len(lines): target = len(text)
-	case:
-		l := lines[k + dir]
-		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k + dir))
+	to := clamp(k + by, 0, len(lines) - 1)
+	target := 0 if by < 0 else len(text)
+	if to != k {
+		l := lines[to]
+		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, to))
 	}
-	move_caret(ui, i, value_offset(ui, i, target), extend)
+	move_caret(ui, i, target, extend, to != k && wrapped_at(lines, to, target))
 	ui.caret_goal = x
+}
+
+// The line the caret, at offset `at`, shows on: the one starting there, but
+// the one before when it went to that one's end (End, a press past it).
+@(private)
+caret_line :: proc(ui: ^UI, lines: []Text_Line, at: int) -> int {
+	k := line_of(lines, at)
+	return k - 1 if ui.caret_line_end && k > 0 && wrapped_at(lines, k - 1, at) else k
+}
+
+// Whether line `k` wrapped at offset `at` with no space there (CJK, a long
+// word): it is the line's end and the start of the next one.
+@(private)
+wrapped_at :: proc(lines: []Text_Line, k, at: int) -> bool {
+	return k + 1 < len(lines) && at == lines[k].end && at == lines[k + 1].start && at > lines[k].start
+}
+
+// Where Home and End take the caret of field `i` (its value `text`): the ends
+// of the line it shows on; `wrapped`: the end is the next line's start.
+@(private)
+caret_line_ends :: proc(ui: ^UI, i: u32, text: string) -> (start, end: int, wrapped: bool) {
+	lines := value_lines(ui, i)
+	k := caret_line(ui, lines, int(ui.nodes[i].caret))
+	end = line_end_offset(text, lines, k)
+	return lines[k].start, end, wrapped_at(lines, k, end)
 }
 
 // Where End puts the caret on line `k`: its end, or before the space it
@@ -945,7 +1010,7 @@ value_changed :: proc(ui: ^UI, i: u32, was_empty: bool) {
 // window point `pos`. Text nodes with `user-select: all` select everything.
 @(private)
 select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
-	at := offset_at(ui, i, pos, clicks >= 2)
+	at, line_end := offset_at(ui, i, pos, clicks >= 2)
 	ui.caret_goal = -1
 	typing_clear(ui)
 	text := content_text(ui, i) // a paragraph's: its spans' too
@@ -958,28 +1023,36 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 		ui.press_unit = i32(at)
 	}
 	ui.nodes[i].anchor = ui.press_unit[0]
-	place_caret(ui, i, int(ui.press_unit[1]))
+	place_caret(ui, i, int(ui.press_unit[1]), line_end && ui.press_unit == i32(at))
 	ui.last_edit = .None
 	ui.dirty += {.Paint}
 }
 
 // What a press of `clicks` in a row selects at byte `at` of node `i`'s `text`,
-// and a drag after it goes on by: a word (2), all of the text (3).
+// and a drag after it goes on by: a word (2), all of the text, or in a
+// textarea or an editable paragraph the lines up to the next line break (3).
 @(private)
 select_unit :: proc(ui: ^UI, i: u32, text: string, at, clicks: int) -> [2]i32 {
 	if clicks < 2 do return i32(at)
-	if clicks >= 3 || field_opts(ui, i).password do return {0, i32(len(text))}
-	edges := word_list_line(ui, text)
-	bounds := grapheme_bounds(ui, text)
-	lo, hi := at, at
-	for lo > 0 {
-		p := grapheme_before(bounds, lo)
-		if !word_grapheme(text, p) || word_list_edge(edges, text, lo) do break
-		lo = p
+	if field_opts(ui, i).password do return {0, i32(len(text))}
+	start, end := line_around(text, at)
+	if clicks >= 3 {
+		if ui.nodes[i].kind != .Textarea && !is_rich(ui, i) do return {0, i32(len(text))}
+		return {i32(start), i32(min(end + 1, len(text)))} // with its line break
 	}
-	for hi < len(text) && word_grapheme(text, hi) && (hi == at || !word_list_edge(edges, text, hi)) do hi = grapheme_after(bounds, hi)
-	if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
-	return {i32(lo), i32(hi)}
+	line := text[start:end]
+	w := words_of(ui, line)
+	lo := at - start
+	hi := lo
+	for lo > 0 && word_runs_over(w, lo) do lo = grapheme_before(w.bounds, lo)
+	if hi < len(line) {
+		hi = grapheme_after(w.bounds, hi)
+		for hi < len(line) && word_runs_over(w, hi) do hi = grapheme_after(w.bounds, hi)
+	} else if lo > 0 && in_word(w, grapheme_before(w.bounds, lo)) { // past the last word
+		lo = grapheme_before(w.bounds, lo)
+		for lo > 0 && word_runs_over(w, lo) do lo = grapheme_before(w.bounds, lo)
+	}
+	return {i32(start + lo), i32(start + hi)}
 }
 
 // Where a drag begun with the last press runs from and to in node `i`, the one
@@ -1002,11 +1075,12 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		drag_text_selection(ui, i, pos)
 		return
 	}
-	anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos, ui.press_clicks >= 2))
+	at, line_end := offset_at(ui, i, pos, ui.press_clicks >= 2)
+	anchor, caret := drag_range(ui, i, content_text(ui, i), at)
 	if anchor == ui.nodes[i].anchor && caret == ui.nodes[i].caret do return
 	typing_clear(ui)
 	ui.nodes[i].anchor = anchor
-	place_caret(ui, i, int(caret))
+	place_caret(ui, i, int(caret), line_end && int(caret) == at)
 	ui.dirty += {.Paint}
 }
 
@@ -1066,13 +1140,13 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 
 // that text[from:to] of one line covers as it shows (with its hyphen when
 // `hyphen`): one span for left-to-right text, more where bidi reorders it.
 @(private)
-text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> [][2]f32 {
+text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false, opts: ^Shape_Opts = nil) -> [][2]f32 {
 	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	a, b := clamp(from, 0, len(text)), clamp(to, 0, len(text))
 	line := shown_line(ui, i, text, hyphen)
-	sh := shape(ui, face, line, at_line_offset(line_opts(ui, face, s, justify), face, s, line, tab_from))
+	sh := shape(ui, face, line, opts^ if opts != nil else line_opts(ui, face, s, justify))
 	out := make([dynamic][2]f32, context.temp_allocator)
 	if a >= b do return out[:]
 	if sh.rtl == nil {
@@ -1104,12 +1178,12 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 // start). `under`: the start of the grapheme that lies under `x` instead, when
 // that caret is at its end.
 @(private)
-nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0, under := false) -> int {
+nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, opts: ^Shape_Opts = nil, under := false) -> int {
 	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	line := shown_line(ui, i, text, hyphen)
-	carets := shape(ui, face, line, at_line_offset(line_opts(ui, face, s, justify), face, s, line, tab_from)).carets
+	carets := shape(ui, face, line, opts^ if opts != nil else line_opts(ui, face, s, justify)).carets
 	bounds := grapheme_bounds(ui, line)
 	best, best_d := 0, max(f32)
 	for p in 0 ..= len(line) {
@@ -1121,10 +1195,11 @@ nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, 
 }
 
 // Byte offset in the node's text nearest to window point `window_pos`. Past
-// the end of a wrapped line it stays on that line. `under`: as nearest_offset's,
-// what a double click is about.
+// the end of a wrapped line it stays on that line (`line_end`: where that
+// wrapped with no space, wrapped_at). `under`: as nearest_offset's, what a
+// double click is about.
 @(private)
-offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> int {
+offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> (offset: int, line_end: bool) #optional_ok {
 	pos := to_local(ui, i, window_pos)
 	if f, vertical := frame_of(ui, i, 1); vertical do pos = vunmap(&f, pos)
 	text := field_text(ui, i)
@@ -1143,10 +1218,15 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> int {
 		k := 0
 		if line_h > 0 do k = clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
-		if runs := node_runs(ui, i); runs != nil do return value_offset(ui, i, max(runs_offset_at_x(ui, i, text, lines, k, runs, pos.x, under) - gen_shift(ui, i), 0))
-		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen, under = under), line_end_offset(text, lines, k))
+		if runs := node_runs(ui, i); runs != nil {
+			at = runs_offset_at_x(ui, i, text, lines, k, runs, pos.x, under)
+		} else {
+			at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen, under = under), line_end_offset(text, lines, k))
+		}
+		line_end = wrapped_at(lines, k, at)
+		at = max(at - gen_shift(ui, i), 0)
 	}
-	return value_offset(ui, i, at)
+	return value_offset(ui, i, at), line_end
 }
 
 // The offset of node `i`'s displayed `text` (field_text, with `runs`)
@@ -1160,7 +1240,17 @@ runs_offset_at_x :: proc(ui: ^UI, i: u32, text: string, lines: []Text_Line, k: i
 	pieces, _ := run_pieces(ui, i, text, l, runs)
 	content := content_pieces(pieces, runs)
 	at := l.start
-	if p := piece_at(ui, i, l, content, runs, x); p != nil do at = p.lo + min(nearest_offset(ui, runs[p.run].node, p.str, x - p.x, l.justify, tab_from = p.tab, under = under), p.hi - p.lo)
+	turned := false
+	for p in content do turned ||= p.opts.rtl
+	if turned && !under && len(content) > 0 {
+		// Where bidi turns, one place is two offsets and one offset two
+		// places: the nearest of the carets as they are drawn.
+		bounds := grapheme_bounds(ui, text[l.start:l.end])
+		best := max(f32)
+		for p in content[0].lo ..= content[len(content) - 1].hi do if bounds[p - l.start] {
+			if d := abs(caret_x_in(ui, content, runs, p) - x); d <= best do best, at = d, p
+		}
+	} else if p := piece_at(ui, i, l, content, runs, x); p != nil do at = p.lo + min(nearest_offset(ui, runs[p.run].node, p.str, x - p.x, opts = &p.opts, under = under), p.hi - p.lo)
 	return min(at, line_end_offset(text, lines, k))
 }
 
@@ -1174,9 +1264,17 @@ shown_caret_x :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, at: int) -> f
 	if runs == nil do return line_x(ui, i, text, l, at)
 	pieces, _ := run_pieces(ui, i, text, l, runs)
 	content := content_pieces(pieces, runs)
-	if len(content) == 0 do return l.x
+	return caret_x_in(ui, content, runs, at) if len(content) > 0 else l.x
+}
+
+// shown_caret_x among the content's pieces of a line, one at least.
+@(private = "file")
+caret_x_in :: proc(ui: ^UI, content: []Run_Piece, runs: []Text_Run, at: int) -> f32 {
 	pick := -1
-	for p, k in content do if p.hi == at && at > p.lo && ui.nodes[runs[p.run].node].kind != .Link do pick = k
+	for p, k in content do if p.hi == at && at > p.lo && ui.nodes[runs[p.run].node].kind != .Link {
+		// (Where a run turns direction, the caret is its next character's: Shaped.carets.)
+		if k + 1 == len(content) || content[k + 1].run != p.run do pick = k
+	}
 	if pick < 0 do for p, k in content do if p.lo <= at && at < p.hi {
 		pick = k
 		break
@@ -1190,16 +1288,27 @@ shown_caret_x :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, at: int) -> f
 	return p.x + shape(ui, face, p.str, p.opts).carets[clamp(at - p.lo, 0, len(p.str))] * face.em_scale * s.font_size
 }
 
+// Where the caret at offset `at` of line `l` of field `i` (displaying `text`)
+// is drawn, its x being `x`: spaces that hang past the line's end do not take
+// it out of the box.
+@(private)
+caret_shown_at :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, at: int, x: f32) -> f32 {
+	if ui.nodes[i].style.white_space == .Pre || at <= l.start || text[at - 1] != ' ' || strings.trim_left(text[at:l.end], " ") != "" do return x
+	c := input_content(ui, i)
+	if ui.nodes[i].style.text_dir == .Rtl do return max(x, c.x + min(c.w - l.width, 0))
+	return min(x, max(c.x + c.w - 1, l.x + l.width))
+}
+
 // Up or down one laid-out line in editable paragraph `i`, at the x the caret
 // had when vertical moves began (as move_caret_vertical); false past its
 // first or last line, where the key is the app's.
 @(private)
 rich_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) -> bool {
-	_, caret := display_text(ui, i)
+	caret := int(ui.nodes[i].caret)
 	text := field_text(ui, i)
 	gen := gen_shift(ui, i)
 	lines, _ := text_lines(ui, i)
-	k := line_of(lines, caret + gen)
+	k := caret_line(ui, lines, caret + gen)
 	if k + dir < 0 || k + dir >= len(lines) do return false
 	x := ui.caret_goal if ui.caret_goal >= 0 else shown_caret_x(ui, i, text, lines[k], caret + gen)
 	l := lines[k + dir]
@@ -1209,7 +1318,7 @@ rich_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) -> bool {
 	} else {
 		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k + dir))
 	}
-	move_caret(ui, i, value_offset(ui, i, max(target - gen, 0)), extend)
+	move_caret(ui, i, value_offset(ui, i, max(target - gen, 0)), extend, wrapped_at(lines, k + dir, target))
 	ui.caret_goal = x
 	return true
 }
@@ -1281,7 +1390,10 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
 			if cx - s < 0 do s = cx
 		}
-		set_text_scroll(ui, i, 0, clamp(s, 0, max(0, total - content.w + 1)))
+		limit := max(0, total - content.w + 1)
+		// Not edited, right-to-left text shows its start, at the right.
+		if i != live(ui, ui.focused) && fs.text_dir == .Rtl do s = limit
+		set_text_scroll(ui, i, 0, clamp(s, 0, limit))
 		return
 	}
 	// Textarea: vertical. Follow the caret only when it moved or the text
@@ -1293,6 +1405,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		lines := node_lines(ui, i)
 		k := 0
 		for l, n in lines do if int(l.start) <= caret do k = n
+		if ui.caret_line_end && k > 0 && int(lines[k].start) == caret && int(lines[k - 1].end) == caret do k -= 1
 		// The line counts: replacing the text with as many bytes, or the
 		// lines wrapping anew, can move the caret to another line.
 		key := Caret_Key{handle(ui, i), ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
@@ -1312,16 +1425,6 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 set_text_scroll :: proc(ui: ^UI, i: u32, axis: int, v: f32) {
 	if node_ext(ui, i).text_scroll[axis] == v do return
 	make_ext(ui, i).text_scroll[axis] = v
-}
-
-// --- visual caret moves ---------------------------------------------------------
-
-// A grapheme boundary of a line where the caret can stop, and its x there
-// as the line shows (font units).
-@(private)
-Caret_Stop :: struct {
-	at: int,
-	x:  f32,
 }
 
 // The lines of field `i` in offsets into its value: an input's one line, a
@@ -1353,147 +1456,75 @@ value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 	return lines
 }
 
-// Line `k` of field `i` (`lines` from value_lines) as it shows: the caret's
-// x at each byte offset from the line's start, and whether it holds
-// right-to-left text (or is of a right-to-left paragraph); else its carets
-// are in the text's order.
-@(private)
-line_carets :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> (carets: []f32, bidi: bool) {
-	if field_opts(ui, i).password do return nil, false // its mask runs left to right
-	if ui.nodes[i].kind == .Text {
-		// An editable paragraph: each offset's caret as its runs show it.
-		l := lines[k]
-		value := content_text(ui, i)
-		shown := field_text(ui, i)
-		gen := gen_shift(ui, i)
-		shown_lines, _ := text_lines(ui, i)
-		carets = make([]f32, l.end - l.start + 1, context.temp_allocator)
-		pre := len(ui.preedit) if i == live(ui, ui.focused) else 0 // shown after the caret
-		caret := int(ui.nodes[i].caret)
-		for b in l.start ..= l.end do carets[b - l.start] = shown_caret_x(ui, i, shown, shown_lines[k], b + gen + (pre if b > caret else 0))
-		return carets, ui.nodes[i].style.text_dir == .Rtl || bidi_levels(value[l.start:l.end], false) != nil
-	}
-	s := ui.nodes[i].style
-	face := ui.fonts.faces[style_face(ui, s)]
-	sh := shape(ui, face, ui.nodes[i].text[lines[k].start:lines[k].end], shape_opts(ui, face, s))
-	return sh.carets, sh.rtl != nil
-}
-
-// The grapheme boundaries of line `k` (value_lines) where the caret can
-// stop, with their x: up to where End puts it (line_end_offset; where a line
-// wrapped inside a word, that offset is the next line's start).
-@(private)
-line_stops :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> []Caret_Stop {
-	text := edit_value(ui, i)
-	l := lines[k]
-	carets, _ := line_carets(ui, i, lines, k)
-	bounds := grapheme_bounds(ui, text[l.start:l.end])
-	end := line_end_offset(text, lines, k)
-	if k + 1 < len(lines) && lines[k + 1].start == end do end -= 1
-	out := make([dynamic]Caret_Stop, 0, end - l.start + 1, context.temp_allocator)
-	for p in l.start ..= end do if bounds[p - l.start] do append(&out, Caret_Stop{p, carets[p - l.start]})
-	return out[:]
-}
-
-// Where Left (`dir` -1) or Right (1) takes the caret from `at` in field
-// `i`: to the nearest stop on that side on its line as the line shows (in
-// right-to-left text Right goes back in the text; of stops at one place the
-// one nearest in the text), as browsers move on Linux and Windows. Past the
-// line's end on that side it goes on to the line before or after (the next
-// one where the paragraph's direction goes that way), at its end on the
-// side it comes in from. A line of left-to-right text alone moves in the
-// text's order (stops of no width included).
-@(private)
-arrow_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
-	text := edit_value(ui, i)
-	lines := value_lines(ui, i)
-	k := line_of(lines, at)
-	carets, bidi := line_carets(ui, i, lines, k)
-	if !bidi {
-		to := prev_grapheme(ui, text, at) if dir < 0 else next_grapheme(ui, text, at)
-		if to == at || line_of(lines, to) == k do return to
-	} else {
-		x := carets[clamp(at - lines[k].start, 0, len(carets) - 1)]
-		best, best_d := -1, f32(0)
-		for s in line_stops(ui, i, lines, k) {
-			d := (s.x - x) * f32(dir)
-			if s.at == at || d <= 0.001 do continue
-			if best < 0 || d < best_d - 0.001 || (d <= best_d + 0.001 && abs(s.at - at) < abs(best - at)) do best, best_d = s.at, d
-		}
-		if best >= 0 do return best
-	}
-	forward := (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl)
-	// (A line of a composition alone has no stops: past it.)
-	next := k
-	stops: []Caret_Stop
-	for len(stops) == 0 {
-		next += 1 if forward else -1
-		if next < 0 || next >= len(lines) do return at
-		stops = line_stops(ui, i, lines, next)
-	}
-	// Coming in moving right: the line's left end; of stops there the
-	// first in the text coming from the line before, the last from the one
-	// after.
-	to, to_x := -1, f32(0)
-	for s in stops {
-		d := (s.x - to_x) * f32(dir)
-		if to < 0 || d < -0.001 || (d <= 0.001 && !forward) do to, to_x = s.at, s.x
-	}
-	return to
-}
-
-// Where Left (`dir` -1) or Right (1) with WORD_MOD takes the caret from
-// `at` in field `i`: past the graphemes that are no word on that side as
-// the text shows, then over the next word to its end on that side (in text
-// of one direction, the next word's end going forward and the previous
-// one's start going back). Lines of left-to-right text alone move in the
-// text's order (word_boundary).
-@(private)
-word_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
-	text := edit_value(ui, i)
-	lines := value_lines(ui, i)
-	if _, bidi := line_carets(ui, i, lines, line_of(lines, at)); !bidi do return word_boundary(ui, text, at, dir)
-	bounds := grapheme_bounds(ui, text)
-	p := at
-	seen := false
-	for {
-		q := arrow_target(ui, i, p, dir)
-		if q == p do return p
-		// The grapheme passed; a step that jumps (where a run ends) passes
-		// none of a word.
-		lo, hi := min(p, q), max(p, q)
-		word := grapheme_after(bounds, lo) == hi && word_grapheme(text, lo)
-		if seen && !word do return p
-		seen ||= word
-		p = q
-	}
-}
-
-// Where Left (`dir` -1) or Right (1) collapses selection lo..hi: its end on
-// that side as it shows; across lines, the end the paragraph's direction
-// puts there.
-@(private)
-selection_side :: proc(ui: ^UI, i: u32, lo, hi: int, dir: int) -> int {
-	lines := value_lines(ui, i)
-	if k := line_of(lines, lo); line_of(lines, hi) == k {
-		if carets, bidi := line_carets(ui, i, lines, k); bidi {
-			xl, xh := carets[lo - lines[k].start], carets[hi - lines[k].start]
-			if xl != xh do return lo if (xl < xh) == (dir < 0) else hi
-		}
-	}
-	return hi if (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl) else lo
-}
-
 // --- text helpers ---------------------------------------------------------------
+
+// The line of `text` that byte `at` is on, between its line breaks. The
+// movements work on it alone: what a key costs is that line's, not the
+// whole text's.
+@(private)
+line_around :: proc(text: string, at: int) -> (start, end: int) {
+	start = strings.last_index_byte(text[:at], '\n') + 1
+	end = strings.index_byte(text[at:], '\n')
+	return start, len(text) if end < 0 else at + end
+}
+
+// A line of text for the word movements (word_runs_over).
+@(private)
+Words :: struct {
+	text:   string,
+	bounds: []bool, // grapheme_bounds
+	edges:  []bool, // word_list_line
+}
+
+@(private)
+words_of :: proc(ui: ^UI, line: string) -> Words {
+	return {line, grapheme_bounds(ui, line), word_list_line(ui, line)}
+}
 
 // Whether the grapheme cluster starting at byte `at` is part of a word: it
 // starts with a letter, digit or '_' (its combining marks, joiners and
 // variation selectors go with it; an emoji, a flag or punctuation is no
-// word, whatever follows it in its cluster).
+// word, whatever follows it in its cluster), or is an apostrophe or a point
+// between letters ("don't", "gler.odin") or in a number ("1,234.50"), as UAX
+// #29 has words (WB6, 7, 11 and 12).
 @(private)
-word_grapheme :: proc(text: string, at: int) -> bool {
-	r, _ := utf8.decode_rune_in_string(text[at:])
-	return unicode.is_letter(r) || unicode.is_digit(r) || r == '_'
+in_word :: proc(w: Words, at: int) -> bool {
+	letter :: proc(text: string, at: int) -> (letter, digit: bool, r: rune) {
+		r, _ = utf8.decode_rune_in_string(text[at:])
+		return unicode.is_letter(r), unicode.is_digit(r), r
+	}
+	l, d, r := letter(w.text, at)
+	if l || d || r == '_' do return true
+	next := grapheme_after(w.bounds, at)
+	if at == 0 || next >= len(w.text) do return false
+	l0, d0, _ := letter(w.text, grapheme_before(w.bounds, at))
+	l1, d1, _ := letter(w.text, next)
+	switch r {
+	case '\'', '’', '.': return l0 && l1 || d0 && d1
+	case '·':            return l0 && l1
+	case ',', ';':       return d0 && d1
+	}
+	return false
+}
+
+// Whether a word goes on over grapheme boundary `p` (not the line's ends):
+// not from one of the CJK scripts into another, nor where a word list ends one.
+@(private)
+word_runs_over :: proc(w: Words, p: int) -> bool {
+	script :: proc(text: string, at: int) -> int {
+		r, _ := utf8.decode_rune_in_string(text[at:])
+		switch r {
+		case 'ー', 'ｰ':                                                                  return -1 // lengthens what is before it
+		case 0x3041 ..= 0x309f:                                                        return 1
+		case 0x30a0 ..= 0x30ff, 0x31f0 ..= 0x31ff, 0xff66 ..= 0xff9f:                    return 2
+		case 0x2e80 ..= 0x2fdf, 0x3005 ..= 0x3007, 0x3400 ..= 0x4dbf, 0x4e00 ..= 0x9fff, 0xf900 ..= 0xfaff, 0x20000 ..= 0x3ffff: return 3
+		}
+		return 0
+	}
+	before := grapheme_before(w.bounds, p)
+	if !in_word(w, before) || !in_word(w, p) || word_list_edge(w.edges, w.text, p) do return false
+	a, b := script(w.text, before), script(w.text, p)
+	return a == b || a < 0 || b < 0
 }
 
 // The grapheme boundary before (after) byte `at` in `bounds`
@@ -1525,28 +1556,51 @@ rune_start :: proc(text: string, at: int) -> int {
 	return at
 }
 
-// Next word edge in direction `dir`: back goes to the start of the previous
-// word, forward to the end of the next one. Words are of whole grapheme
-// clusters (word_grapheme), so a move never ends inside a character.
+// Where a move or a deletion by word goes from `at` in field `i`'s value
+// `text`: back to the start of the word before, `forward` to the end of the
+// next one (on Windows to the start of it). A line break is a step of its own:
+// from a line's end to the next one's start. Words are of whole grapheme
+// clusters, so a move never ends inside a character.
 @(private)
-word_boundary :: proc(ui: ^UI, text: string, at: int, dir: int) -> int {
-	edges := word_list_line(ui, text)
-	bounds := grapheme_bounds(ui, text)
-	p := clamp(at, 0, len(text))
-	if dir < 0 {
-		for p > 0 && !word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
-		from := p
-		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) && (p == from || !word_list_edge(edges, text, p)) do p = grapheme_before(bounds, p)
-		return p
+word_step :: proc(ui: ^UI, i: u32, text: string, at: int, forward: bool) -> int {
+	if field_opts(ui, i).password do return len(text) if forward else 0 // no words to show
+	start, end := line_around(text, at)
+	if at == (end if forward else start) do return next_grapheme(ui, text, at) if forward else prev_grapheme(ui, text, at)
+	line := text[start:end]
+	w := words_of(ui, line)
+	p := at - start
+	if !forward {
+		p = grapheme_before(w.bounds, p)
+		for p > 0 && !in_word(w, p) do p = grapheme_before(w.bounds, p)
+		for p > 0 && word_runs_over(w, p) do p = grapheme_before(w.bounds, p)
+		return start + p
 	}
-	for p < len(text) && !word_grapheme(text, p) do p = grapheme_after(bounds, p)
-	from := p
-	for p < len(text) && word_grapheme(text, p) && (p == from || !word_list_edge(edges, text, p)) do p = grapheme_after(bounds, p)
-	return p
+	to_start := ui.edit_system == .Windows
+	for !to_start && p < len(line) && !in_word(w, p) do p = grapheme_after(w.bounds, p)
+	if p < len(line) && in_word(w, p) {
+		p = grapheme_after(w.bounds, p)
+		for p < len(line) && word_runs_over(w, p) do p = grapheme_after(w.bounds, p)
+	}
+	for to_start && p < len(line) && !in_word(w, p) do p = grapheme_after(w.bounds, p)
+	return start + p
 }
 
-// `s` as a value for field `i`: control characters dropped, line breaks too
-// except in a textarea or an editable paragraph (CRLF and CR become LF).
+// Where Backspace at `at` in `text` deletes from: the last character alone (a
+// Thai vowel, an accent typed after its letter), not all of the grapheme
+// cluster as Delete does, but of an emoji, a flag or a keycap everything.
+@(private)
+backspace_start :: proc(ui: ^UI, text: string, at: int) -> int {
+	start := prev_grapheme(ui, text, at)
+	for r in text[start:at] do switch r {
+	case '\r', 0x20e3, 0xfe00 ..= 0xfe0f, 0x1f000 ..= 0x1faff, 0xe0100 ..= 0xe01ef: return start
+	}
+	_, size := utf8.decode_last_rune_in_string(text[start:at])
+	return at - size
+}
+
+// `s` as a value for field `i`: control characters but tabs dropped; line
+// breaks (CRLF, CR and LF) are LF in a textarea or an editable paragraph, a
+// space in an input (none for those at its end), as browsers paste them.
 @(private)
 field_value :: proc(ui: ^UI, i: u32, s: string) -> string {
 	return clean_text(s, ui.nodes[i].kind == .Textarea || ui.nodes[i].kind == .Text)
@@ -1555,15 +1609,14 @@ field_value :: proc(ui: ^UI, i: u32, s: string) -> string {
 @(private)
 clean_text :: proc(s: string, keep_newlines: bool) -> string {
 	b := strings.builder_make(context.temp_allocator)
+	s := s if keep_newlines else strings.trim_right(s, "\r\n")
 	for k := 0; k < len(s); k += 1 {
 		ch := s[k]
 		switch {
-		case ch == '\r' && keep_newlines:
-			strings.write_byte(&b, '\n')
-			if k + 1 < len(s) && s[k + 1] == '\n' do k += 1
-		case ch == '\n' && keep_newlines:
-			strings.write_byte(&b, '\n')
-		case ch < 0x20 || ch == 0x7f:
+		case ch == '\r' || ch == '\n':
+			strings.write_byte(&b, '\n' if keep_newlines else ' ')
+			if ch == '\r' && k + 1 < len(s) && s[k + 1] == '\n' do k += 1
+		case ch < 0x20 && ch != '\t' || ch == 0x7f:
 		case:
 			strings.write_byte(&b, ch)
 		}

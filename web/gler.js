@@ -334,7 +334,8 @@ async function runGler(wasm, options = {}) {
 	// `buttons` bit of each. A Mac's Ctrl+click is its right click.
 	const mods = (e) => (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
 	const BUTTON_BITS = [1, 4, 2, 8, 16];
-	const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? "");
+	const platform = navigator.userAgentData?.platform ?? navigator.platform ?? "";
+	const mac = /Mac|iPhone|iPad|iPod/i.test(platform);
 	let macRight = false; // the left button went down with Ctrl on a Mac: a right click, up to its release
 	function pointerDown(e) {
 		if (e.pointerType === "touch") {
@@ -1070,7 +1071,7 @@ async function runGler(wasm, options = {}) {
 				return name.length;
 			},
 			gler_key_ours: () => keyOurs,
-			gler_is_mac: () => mac,
+			gler_system: () => mac ? 2 : /Win/i.test(platform) ? 1 : 0,
 			gler_wake: wake,
 			// Never added to the page: a picker needs no element in it.
 			gler_pick_files: (id, many, ptr, len) => {

@@ -12,9 +12,9 @@ import raster "raster"
 // box starts and ends (the inline sides follow the writing mode and
 // direction); its background and borders paint around its text (block-side
 // padding and borders do not move lines). Lines are as tall as the tallest
-// run's line box, aligned on one baseline. In a right-to-left paragraph the
-// boxes show right to left, each whole (bidi reorders text within a run, not
-// across runs). The node's caret and selection stay in its content
+// run's line box, aligned on one baseline. Bidi reorders the line whole, across
+// runs: one with text of both directions shows as a piece for each stretch of
+// one direction (run_pieces). The node's caret and selection stay in its content
 // (offsets shift by the ::before text).
 //
 // A text node's spans (`span`, `link`: nodes of their own, its children)
@@ -344,7 +344,6 @@ Run_Piece :: struct {
 	x, w:         f32,
 	starts, ends: bool,
 	opts:         Shape_Opts,
-	tab:          f32, // px from the line's start to where its text starts (tab stops count from there)
 }
 
 // `o` for `text` starting `from` px after its line's start, where tab stops
@@ -359,8 +358,9 @@ at_line_offset :: proc(o: Shape_Opts, face: ^Font_Face, s: ^Style, text: string,
 }
 
 // Line `l` of node `i` (displayed `text`) run by run, in reading order,
-// laid out from l.x in visual order: left to right, or right to left in a
-// right-to-left paragraph. A hyphenated line ends in a hyphen in its last
+// laid out from l.x in visual order (UAX #9 over the whole line: a run is a
+// piece for each stretch of it at one level, shaped in that direction; a box's
+// start and end sides are its outermost pieces'). A hyphenated line ends in a hyphen in its last
 // run's style; with `room` >= 0 the line ends in "…" within `room` px, in
 // the style of the run it cuts (the runs after it dropped). `width` is the
 // line's, box edges included.
@@ -405,6 +405,8 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		last.hi = last.lo + min(cut_p, last.hi - last.lo)
 		last.ends = false
 	}
+	rtl := ui.nodes[i].style.text_dir == .Rtl
+	levels := split_levels(&out, rtl)
 	// In reading order: a tab stop counts from the line's start, through the
 	// pieces before it and their boxes.
 	pen: f32
@@ -413,21 +415,79 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		face := ui.fonts.faces[r.face]
 		s := run_style(ui, r)
 		if p.starts do pen += r.lead
-		p.tab = pen
 		p.opts = at_line_offset(p.opts, face, s, p.str, pen)
 		p.w = line_width(ui, face, face.em_scale * s.font_size, p.str, p.opts)
 		pen += p.w + (r.trail if p.ends else 0)
 	}
-	rtl := ui.nodes[i].style.text_dir == .Rtl
+	order := visual_order(levels)
+	if len(levels) > 0 do box_sides(out[:], order, rtl)
 	x := l.x
 	for k in 0 ..< len(out) {
-		p := &out[len(out) - 1 - k if rtl else k]
+		p := &out[order[k] if len(levels) > 0 else k]
 		r := runs[p.run]
 		lead, trail := r.lead if p.starts else 0, r.trail if p.ends else 0
 		p.x = x + (trail if rtl else lead) // the box's left side: its end in rtl
 		x += lead + p.w + trail
 	}
 	return out[:], x - l.x
+}
+
+// Cuts a line's pieces where bidi changes level, each to be shaped in its
+// direction, and gives each one's level; nil for a line that shows in reading
+// order (then nothing is cut). (A direction override, RLO or LRO, turns the
+// order of the pieces it is over, not the letters in them.)
+@(private = "file")
+split_levels :: proc(out: ^[dynamic]Run_Piece, rtl: bool) -> []u8 {
+	b := strings.builder_make(context.temp_allocator)
+	for p in out do strings.write_string(&b, p.str)
+	levels := bidi_levels(strings.to_string(b), rtl)
+	if levels == nil do return nil
+	whole := clone_slice(out[:], context.temp_allocator)
+	clear(out)
+	of := make([dynamic]u8, context.temp_allocator)
+	at := 0
+	for p in whole {
+		n := len(p.str)
+		lv := levels[at:at + n]
+		for a := 0; a < n || a == 0; {
+			e := a
+			for e < n && lv[e] == lv[a] do e += 1
+			q := p
+			q.str = p.str[a:e]
+			q.lo, q.hi = min(p.lo + a, p.hi), min(p.lo + e, p.hi)
+			q.starts, q.ends = p.starts && a == 0, p.ends && e == n
+			level := lv[a] if n > 0 else u8(1 if rtl else 0)
+			q.opts.rtl = level & 1 == 1
+			append(out, q)
+			append(&of, level)
+			if e == n do break
+			a = e
+		}
+		at += n
+	}
+	return of[:]
+}
+
+// A box in several pieces has its start side on the first of them as they show
+// in the paragraph's direction, its end side on the last.
+@(private = "file")
+box_sides :: proc(pieces: []Run_Piece, order: []int, rtl: bool) {
+	for k := 0; k < len(pieces); {
+		e := k + 1
+		for e < len(pieces) && pieces[e].run == pieces[k].run do e += 1
+		starts, ends := pieces[k].starts, pieces[e - 1].ends
+		if e - k > 1 && (starts || ends) {
+			for &p in pieces[k:e] do p.starts, p.ends = false, false
+			left, right := -1, -1
+			for o in order do if o >= k && o < e {
+				if left < 0 do left = o
+				right = o
+			}
+			pieces[right if rtl else left].starts = starts
+			pieces[left if rtl else right].ends = ends
+		}
+		k = e
+	}
 }
 
 // What paint_runs_line paints of a line.
@@ -453,7 +513,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run
 	rtl := ui.nodes[i].style.text_dir == .Rtl
 	for part in Runs_Part {
 		if part not_in parts || (part == .Shadows && own_only) do continue
-		for p in pieces {
+		for &p in pieces {
 			r := runs[p.run]
 			s := run_style(ui, r)
 			own := r.kind == .Own
@@ -500,10 +560,10 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run
 				grun.colors = own_marks
 			}
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
-			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, false, out, l.justify, tab_from = p.tab)
+			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, false, out, opts = &p.opts)
 			paint_line(ui, r.face, size, p.str, x0 * scale, baseline, color.? or_else s.color, op, out, grun)
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, true, out)
-			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, true, out, l.justify, tab_from = p.tab)
+			paint_highlight_decorations(ui, r.node, face, s, own_marks, p.str, x0 * scale, baseline, scale, op, true, out, opts = &p.opts)
 		}
 	}
 }

@@ -27,8 +27,8 @@ shape_carets_step_by_grapheme :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Backspace)
 	testing.expect_value(t, gler.get_text(ui, f), "e\u0301x!")
 	gler.key_down(ui, .Backspace)
-	gler.key_down(ui, .Backspace)
-	testing.expect_value(t, gler.get_text(ui, f), "!")
+	gler.key_down(ui, .Backspace) // the accent alone
+	testing.expect_value(t, gler.get_text(ui, f), "e!")
 
 	// A click never lands inside a cluster.
 	gler.set_text(ui, f, CLUSTERS)

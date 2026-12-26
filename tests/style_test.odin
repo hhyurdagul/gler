@@ -18,6 +18,7 @@ Msg :: enum {
 @(private)
 new_ui :: proc(css: string = "", size := [2]f32{400, 300}) -> ^gler.UI {
 	ui := gler.create({size = size, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	when ODIN_OS == .Windows do ui.edit_system = .Linux // (Windows' own word moves: editing_keys_of_each_system)
 	if css != "" do gler.add_stylesheet(ui, "test.css", css)
 	return ui
 }

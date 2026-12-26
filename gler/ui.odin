@@ -262,10 +262,12 @@ Edit_State :: struct {
 	focused:        Node,      // node with keyboard focus, {} = none
 	focus_place:    Focus_Place, // where Tab, and the keys that scroll, go on from while nothing has it
 	preedit:        string,    // IME composition shown in the focused input, not yet in its value
-	preedit_laid:   struct {field: Node, caret: i32}, // where it was when its field was last laid out
 	preedit_cursor: i32,       // byte offset of the IME cursor in `preedit`
+	preedit_clause: [2]i32,    // ...and of the part being converted, from and to
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
-	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
+	compose_field:  Node,      // ...in this field; none once it ended before its commit (commit_preedit: that types nothing)
+	late_commit:    string,    // what commit_preedit typed: the IME's own commit of it, if it comes next, is not typed again
+	edit_system:    Edit_System, // whose editing keys fields have (edit_command)
 	clipboard:      string,    // used when no window is open (deterministic runs)
 	clip_png:       []byte,    // ...an image on it instead (clipboard_image.odin)
 	histories:      [dynamic]Undo_History, // the fields' undo and redo steps, the last edited one's last (history_push)
@@ -275,6 +277,7 @@ Edit_State :: struct {
 	caret_since:    i64,       // clock ms when it restarted
 	caret_on:       bool,      // the caret is in its visible phase
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
+	caret_line_end: bool,      // the caret is at the end of the line that wrapped at its offset, not at the start of the next (wrapped_at)
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, editable paragraphs, by node (edit.odin); nil until one is
 	typing:         Typing_Style, // the style typing at an editable paragraph's caret takes next (rich_set_class)
@@ -423,6 +426,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 	ui := new(UI)
 	ui.allocator = allocator
 	ui.main, ui.opener = ui, opener
+	ui.edit_system = EDIT_SYSTEM
 	if opener != nil {
 		ui.main = opener.main
 		ui.gen_base = ((ui.main.windows_made - 1) % 255 + 1) << 24 // (window_config counted it)
@@ -590,6 +594,7 @@ free_ui :: proc(ui: ^UI) {
 	}
 	delete(ui.histories) // empty: each went with its field
 	delete(ui.preedit)
+	delete(ui.late_commit)
 	for a in ui.a11y_announcements do delete(a.text)
 	delete(ui.a11y_announcements)
 	delete(ui.clipboard)
@@ -734,13 +739,6 @@ update_stages :: proc(ui: ^UI) {
 		restyled = false
 	}
 	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
-	if ui.preedit != "" {
-		// Its lines hold the composition at the caret, which may have moved.
-		if f := live(ui, ui.focused); f != 0 && (ui.preedit_laid != {handle(ui, f), ui.nodes[f].caret}) {
-			ui.preedit_laid = {handle(ui, f), ui.nodes[f].caret}
-			mark_layout(ui, f)
-		}
-	}
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()

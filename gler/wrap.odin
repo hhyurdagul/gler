@@ -550,6 +550,19 @@ text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> (lin
 		right := align == .Right || (align == .Start && rtl) || (align == .End && !rtl)
 		place: f32 = 0.5 if align == .Center else (1 if right else 0)
 		x += (avail - width) * place
+		// The spaces that hang past a right-to-left line's end show at its
+		// left: out of the room, not taking the text out at the right. (A
+		// line cut with "…" keeps them inside.)
+		if rtl && int(l.end) > int(l.start) && text[l.end - 1] == ' ' && !(clamped && k == len(src) - 1) {
+			line := Text_Line{start = int(l.start), end = int(l.end), justify = justify}
+			if runs := node_runs(ui, i); runs != nil {
+				_, all := run_pieces(ui, i, text, line, runs)
+				x -= all - width
+			} else {
+				face := ui.fonts.faces[style_face(ui, s)]
+				x -= line_width(ui, face, face.em_scale * s.font_size, text[l.start:l.end], line_opts(ui, face, s, justify)) - width
+			}
+		}
 		// line-clamp's last line ends in "…" instead of a hyphen.
 		out[k] = {int(l.start), int(l.end), x, y, width, justify, place, l.hyphen && !(clamped && k == len(src) - 1)}
 	}

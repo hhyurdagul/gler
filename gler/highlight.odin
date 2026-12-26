@@ -356,13 +356,13 @@ paint_highlight_backgrounds :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^
 
 // The decorations of the highlights `segs` (in offsets of `str`, a line or a
 // piece of one that starts at physical `x`), those under the glyphs or over
-// them (`through`); `node` styles the text.
+// them (`through`); `node` styles the text, `opts` a piece's shaping.
 @(private)
-paint_highlight_decorations :: proc(ui: ^UI, node: u32, face: ^Font_Face, s: ^Style, segs: []Highlight_Seg, str: string, x, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd, justify: f32 = 0, tab_from: f32 = 0) {
+paint_highlight_decorations :: proc(ui: ^UI, node: u32, face: ^Font_Face, s: ^Style, segs: []Highlight_Seg, str: string, x, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd, justify: f32 = 0, opts: ^Shape_Opts = nil) {
 	for g in segs {
 		if g.decoration.lines == {} do continue
 		d := g.decoration
-		for sp in text_spans(ui, node, str, int(g.from), int(g.to), justify, tab_from = tab_from) {
+		for sp in text_spans(ui, node, str, int(g.from), int(g.to), justify, opts = opts) {
 			paint_decorations(ui, face, s, slice_one(&d), x + sp[0] * scale, x + sp[1] * scale, baseline, scale, opacity, through, out)
 		}
 	}

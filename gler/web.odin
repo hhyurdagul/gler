@@ -77,8 +77,9 @@ foreign gler_js {
 	// id of the canvas in use into `out` and returns its length (see
 	// window_open).
 	gler_canvas :: proc(id: string, out: []byte) -> i32 ---
-	// Whether the page runs on a Mac (Option and Command are its modifiers).
-	gler_is_mac :: proc() -> bool ---
+	// The system the page runs on (Edit_System): Option and Command are a
+	// Mac's modifiers.
+	gler_system :: proc() -> i32 ---
 	// Something changed that the screen must show, or that needs the app's
 	// next frame: gler.js asks for an animation frame (once; during a frame,
 	// gler_frame's answer says when the next one is due).
@@ -125,7 +126,6 @@ Platform_Window :: struct {
 	last_press:    f64,  // ms, for counting clicks
 	last_press_at: [2]f32,
 	clicks:        int,
-	mac:           bool, // the page runs on a Mac
 	drop_files:    [dynamic]User_File, // a drop's files so far (gler_drop_file; owned, on the UI's allocator)
 	file_pick:     u32, // the file picker request the page answers (gler_files_end); an older one's answer is for nobody
 }
@@ -188,7 +188,7 @@ window_open :: proc(ui: ^UI) -> string {
 	w.os.canvas = ui.config.canvas if ui.config.canvas != "" else "gler"
 	w.open = true
 	w.scale = 1
-	w.os.mac = gler_is_mac()
+	ui.edit_system = Edit_System(gler_system())
 	ui.config.titlebar = .None // the browser frames the page
 	w.os.canvas = strings.clone(string(name[:gler_canvas(w.os.canvas, name[:])]), ui.allocator) // the page's choice
 
@@ -995,31 +995,24 @@ web_key_down :: proc(e: js.Event) {
 	// A composition's keys are the IME's (KeyboardEvent.key "Process"); a
 	// dead key waits for the character it makes.
 	if k.key == "Process" || k.key == "Dead" do return
-	mac := ui.window.os.mac
+	mac := ui.edit_system == .Mac
 	// AltGr (which reports Ctrl+Alt on Windows) and, on a Mac, Option make
 	// characters: that is typed text, which the IME textarea types
 	// (gler_text), not a shortcut for the app.
 	if k.alt && !k.meta && (k.ctrl || mac) && web_makes_text(k.key) do return
 	key := web_key(k.code, k.key, k.shift)
+	// Cmd is the primary modifier on a Mac (Ctrl, for apps built for the web),
+	// Ctrl the other one there (Super: MAC_CTRL).
 	mods: Mods
-	if k.ctrl || k.meta do mods += {.Ctrl} // Cmd works as the primary modifier on a Mac
+	if k.meta || k.ctrl && !mac do mods += {.Ctrl}
+	if k.ctrl && mac do mods += {.Super}
 	if k.shift do mods += {.Shift}
 	if k.alt do mods += {.Alt}
-	if mac {
-		// Where a Mac's editing keys differ: Option moves and deletes by word
-		// (Ctrl, here: WORD_MOD), Cmd+Left and Right go to the line's ends.
-		switch {
-		case k.alt && !k.ctrl && !k.meta && key in bit_set[Key]{.Left, .Right, .Backspace, .Delete}:
-			mods = mods - {.Alt} + {.Ctrl}
-		case k.meta && !k.ctrl && !k.alt && (key == .Left || key == .Right):
-			key = .Home if key == .Left else .End
-			mods -= {.Ctrl}
-		}
-	}
+	command := edit_command(ui.edit_system, key, mods)
 	// Paste, copy and cut come from the page's events (gler.js calls
 	// gler_paste and gler_copy), so the keys are left alone: the browser
 	// turns them into those events, as its Edit menu does.
-	if (key == .V || key == .C || key == .X) && mods == {.Ctrl} do return
+	if command == .Copy || command == .Cut || command == .Paste do return
 	char := web_char(e)
 	if key != .None || char_only(ui, char, mods) {
 		// Browser shortcuts (reload, new tab, ...) stay the browser's, and a
@@ -1027,10 +1020,10 @@ web_key_down :: proc(e: js.Event) {
 		// it (gler_text): composed and picked text comes the same way.
 		// Without Ctrl, the browser's own keys: reload, full screen and its
 		// tools (F5, F11, F12), and Alt+Left/Right for back and forward
-		// (outside a Mac, where Option+arrows move by word: WORD_MOD).
+		// (outside a Mac, where Option+arrows move by word).
 		browser_key := (mods == {} && key in bit_set[Key]{.F5, .F11, .F12}) || (!mac && k.alt && !k.ctrl && !k.meta && !k.shift && (key == .Left || key == .Right))
-		shortcut := browser_key || .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
-		typed := (ui.window.text_input == .Text || ui.window.text_input == .Password) && (.Ctrl not_in mods || k.alt) && char != 0
+		shortcut := browser_key || .Ctrl in mods && command == .None && key not_in bit_set[Key]{.C, .X, .Y, .Up, .Down, .Enter}
+		typed := (ui.window.text_input == .Text || ui.window.text_input == .Password) && (mods & {.Ctrl, .Super} == {} || k.alt) && char != 0
 		if !shortcut && !typed do js.event_prevent_default()
 		key_down(ui, key, mods, k.repeat, char)
 	}

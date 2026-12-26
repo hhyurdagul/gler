@@ -98,18 +98,30 @@ spans_share_a_baseline :: proc(t: ^testing.T) {
 	testing.expectf(t, large.h > small.h, "the large span's box is taller: %v vs %v", large, small)
 }
 
-// In a right-to-left paragraph the spans show right to left, each whole.
+// Bidi goes over a line whole, whatever spans it is in: right-to-left words
+// show right to left in a paragraph of either direction, left-to-right ones
+// left to right.
 @(test)
-spans_right_to_left_order :: proc(t: ^testing.T) {
-	ui := new_ui(CSS + "#r { direction: rtl; width: 300px }", {400, 200})
+spans_show_in_bidi_order :: proc(t: ^testing.T) {
+	ui := new_ui(CSS + "#r, #l, #e { width: 300px } #r, #e { direction: rtl }", {400, 200})
 	defer gler.destroy(ui)
+	hebrew :: proc(id: string, a, b, c: string) -> gler.Desc {
+		return gler.para(id = id, children = {gler.span("\u05D0\u05D1 ", id = a), gler.span("\u05D2\u05D3 ", id = b, class = "b"), gler.span("\u05D4\u05D5", id = c)})
+	}
 	gler.mount(ui, gler.col(id = "root", children = {
-		gler.para(id = "r", children = {gler.span("one ", id = "a"), gler.span("two ", id = "b", class = "b"), gler.span("three", id = "c")}),
+		hebrew("r", "ra", "rb", "rc"),
+		hebrew("l", "la", "lb", "lc"),
+		gler.para(id = "e", children = {gler.span("one ", id = "ea"), gler.span("two ", id = "eb", class = "b"), gler.span("three", id = "ec")}),
 	}))
 	gler.update(ui)
-	a, b, c, r := r_of(ui, "a"), r_of(ui, "b"), r_of(ui, "c"), r_of(ui, "r")
-	testing.expectf(t, a.x > b.x && b.x > c.x, "reading order right to left: %v %v %v", a.x, b.x, c.x)
-	testing.expectf(t, abs(a.x + a.w - (r.x + r.w)) < 1, "the first span at the right edge: %v in %v", a, r)
+	for p in ([][3]string{{"ra", "rb", "rc"}, {"la", "lb", "lc"}, {"ec", "eb", "ea"}}) {
+		a, b, c := r_of(ui, p[0]), r_of(ui, p[1]), r_of(ui, p[2])
+		testing.expectf(t, a.x > b.x && b.x > c.x, "%v: right to left: %v %v %v", p, a.x, b.x, c.x)
+	}
+	r := gler.Rect{0, 0, 300, 0}
+	a, l := r_of(ui, "ra"), r_of(ui, "lc")
+	testing.expectf(t, abs(a.x + a.w - r.w) < 1, "the first span at the right edge: %v", a)
+	testing.expectf(t, abs(l.x) < 1, "the last one at the left edge of a left-to-right paragraph: %v", l)
 }
 
 // Hit testing finds the span under a point (a point past the line's text

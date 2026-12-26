@@ -99,6 +99,34 @@ bidi_resolve :: proc(text: string, paragraph := -1, allocator := context.allocat
 	return levels, int(para)
 }
 
+// The order a line's pieces show in, left to right, from their levels in
+// reading order: each run of pieces at a level or above reversed, from the
+// highest level down to the lowest odd one (UAX #9 L2).
+@(private)
+visual_order :: proc(levels: []u8) -> []int {
+	order := make([]int, len(levels), context.temp_allocator)
+	top, low_odd := u8(0), u8(255)
+	for lv, k in levels {
+		order[k] = k
+		top = max(top, lv)
+		if lv & 1 == 1 do low_odd = min(low_odd, lv)
+	}
+	for lv := top; lv >= low_odd && lv > 0; lv -= 1 {
+		k := 0
+		for k < len(order) {
+			if levels[order[k]] < lv {
+				k += 1
+				continue
+			}
+			j := k
+			for j < len(order) && levels[order[j]] >= lv do j += 1
+			slice.reverse(order[k:j])
+			k = j
+		}
+	}
+	return order
+}
+
 // Bidi embedding levels of `text` (one line) per byte, in a paragraph right
 // to left when `rtl` (temp-allocated), as `bidi_resolve` finds them; a
 // character X9 removes takes the level of the one before it (the

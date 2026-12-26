@@ -2,7 +2,6 @@ package gler
 
 import "base:runtime"
 import "core:math"
-import "core:slice"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -558,32 +557,10 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		pen += extra
 	}
 
-	// Visual order: reverse each run of pieces at a level or above, from
-	// the highest level down to the lowest odd one (UAX #9 L2).
-	order := make([]int, len(pieces), context.temp_allocator)
-	for &o, k in order do o = k
-	if levels != nil {
-		top, low_odd := u8(0), u8(255)
-		for pc in pieces {
-			top = max(top, pc.level)
-			if pc.level & 1 == 1 do low_odd = min(low_odd, pc.level)
-		}
-		for lv := top; lv >= low_odd && lv > 0; lv -= 1 {
-			k := 0
-			for k < len(order) {
-				if pieces[order[k]].level < lv {
-					k += 1
-					continue
-				}
-				j := k
-				for j < len(order) && pieces[order[j]].level >= lv do j += 1
-				slice.reverse(order[k:j])
-				k = j
-			}
-		}
-	}
+	piece_levels := make([]u8, len(pieces), context.temp_allocator)
+	for pc, k in pieces do piece_levels[k] = pc.level
 	x: f32
-	for o in order {
+	for o in visual_order(piece_levels) {
 		pieces[o].x = x
 		x += pieces[o].width
 	}
@@ -959,17 +936,16 @@ alnum :: proc(r: rune) -> bool {
 @(private)
 prev_grapheme :: proc(ui: ^UI, text: string, at: int) -> int {
 	if at <= 0 do return 0
-	bounds := grapheme_bounds(ui, text)
-	p := min(at, len(text)) - 1
-	for p > 0 && !bounds[p] do p -= 1
-	return p
+	if text[at - 1] == '\n' do return at - 2 if at > 1 && text[at - 2] == '\r' else at - 1
+	start, end := line_around(text, at)
+	return start + grapheme_before(grapheme_bounds(ui, text[start:end]), at - start)
 }
 
 @(private)
 next_grapheme :: proc(ui: ^UI, text: string, at: int) -> int {
 	if at >= len(text) do return len(text)
-	bounds := grapheme_bounds(ui, text)
-	p := max(at, 0) + 1
-	for p < len(text) && !bounds[p] do p += 1
-	return p
+	if text[at] == '\n' do return at + 1
+	if text[at] == '\r' && at + 1 < len(text) && text[at + 1] == '\n' do return at + 2
+	start, end := line_around(text, at)
+	return start + grapheme_after(grapheme_bounds(ui, text[start:end]), at - start)
 }

@@ -1057,8 +1057,11 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		ime_typed(ui)
 	case .TEXT_EDITING:
 		if ime_is_late(ui) do break
+		// (The selection in it is the clause the IME converts.)
 		text := string(e.edit.text)
-		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
+		from, n := int(e.edit.start), int(e.edit.length)
+		at := rune_offset(text, from)
+		set_preedit(ui, text, at, {at, rune_offset(text, from + n)} if from >= 0 && n > 0 else {})
 		w.composing = text != ""
 		ime_typed(ui)
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED, .WINDOW_SAFE_AREA_CHANGED:

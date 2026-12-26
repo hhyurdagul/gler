@@ -654,8 +654,10 @@ item that cannot grow and the least of one that cannot shrink.
 An `input` is one line tall and its value never widens it: the UA sheet gives
 it `width: 200px`; use `width` or `flex` to size it. Its text is clipped to
 the content box and scrolls to keep the caret in view. A `textarea` (UA:
-`width: 200px; height: 80px`) wraps its text to its width and scrolls it
-vertically, clipped to its padding box as in browsers.
+`width: 200px; height: 80px; overflow-wrap: break-word`) wraps its text to its
+width, a word longer than it too, and scrolls it
+vertically, clipped to its padding box as in browsers. An editable paragraph
+breaks long words the same way.
 
 A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
 layout it shrinks to the space left and its content scrolls, instead of
@@ -822,7 +824,8 @@ shows `pointer` (a field inside keeps `text`).
 
 A paragraph (`gler.para`) shows its own text and
 then its `span` and `link` children's (`gler.span`, `gler.link`) as one inline
-text: lines break across span boundaries, every span sits on one baseline
+text: lines break across span boundaries, bidi orders a line whole (a span
+that holds text of both directions can show in several places on it), every span sits on one baseline
 and a line is as tall as its tallest span's line box. A paragraph paints a
 line at a time, as browsers paint line boxes: the line's span boxes, then
 their text shadows, then their text. A span's shadow is under its line's

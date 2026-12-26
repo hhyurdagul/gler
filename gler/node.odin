@@ -706,8 +706,9 @@ mark_above :: proc(ui: ^UI, i: u32) {
 // Gler keeps from its options or value: a dropdown, a radio group, tabs,
 // their options, radios and tabs (`set_options`, `set_selected_index`), a slider
 // (`set_slider_value`). A paragraph's spans go: the text takes their place. A
-// field's undo history starts over; `replace_text`
-// edits a part of it as a step the user can undo.
+// field's undo history starts over, also when `text` is what it holds (it may
+// be another record's): set it when the app's value is a new one;
+// `replace_text` edits a part of it as a step the user can undo.
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	#partial switch ui.nodes[i].kind {
@@ -718,6 +719,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	}
 	if ui.nodes[i].kind == .Text && ui.nodes[i].first_child != 0 && !is_rich(ui, i) do clear_children(ui, node, loc)
 	set_node_text(ui, i, text)
+	if is_field(ui.nodes[i].kind) do history_clear(ui, i)
 }
 
 @(private)

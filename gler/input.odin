@@ -245,6 +245,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // nothing clicks (no Action, Double_Click, not the clickable box it is in).
 // A disabled one takes the press and reports nothing.
 pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods = {}, clicks := 1) {
+	commit_preedit(ui) // a press anywhere ends a composition, as in browsers
 	if button != .Left {
 		aux_down(ui, pos, button, mods)
 		return
@@ -371,13 +372,13 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	// a selection the press is on stays, for the menu to copy.
 	if focusable(ui, target) {
 		in_selection := false
-		if is_field(ui.nodes[target].kind) && target == live(ui, ui.focused) {
+		if is_editor(ui, target) && target == live(ui, ui.focused) {
 			c, a := ui.nodes[target].caret, ui.nodes[target].anchor
 			at := i32(offset_at(ui, target, pos))
 			in_selection = c != a && at >= min(c, a) && at <= max(c, a)
 		}
 		set_focus(ui, target, false)
-		if is_field(ui.nodes[target].kind) && !in_selection do select_at(ui, target, pos, 1)
+		if is_editor(ui, target) && !in_selection do select_at(ui, target, pos, 1)
 	} else {
 		blur(ui)
 	}
@@ -543,20 +544,25 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	update(ui)
 	ui.altgr = false
 	ui.by_pointer = false
+	late_commit_clear(ui)
 	record_key(ui, key, mods)
 	shown := live(ui, ui.tooltip) != 0
 	dismiss_tooltip(ui)
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
-	if key == .V && mods == {PRIMARY_MOD} && pastes_image(ui) {
+	command := edit_command(ui.edit_system, key, mods)
+	if command == .Paste && pastes_image(ui) {
 		append(&ui.events, Event{kind = .Paste_Image, node = handle(ui, f if f != 0 else ui.root), mods = mods})
 		return
 	}
-	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) {
-		if is_rich(ui, f) do bring_into_view(ui, f, caret = true) // a paragraph scrolls in its container
-		return
+	if focused_input(ui) == f && f != 0 {
+		node := handle(ui, f)
+		if edit_key(ui, f, key, mods) {
+			if command != .None && is_valid(ui, node) do bring_into_view(ui, f, caret = true) // it may have been scrolled away
+			return
+		}
 	}
-	if key == .C && mods == {PRIMARY_MOD} && selection_shown(ui) != "" {
+	if command == .Copy && selection_shown(ui) != "" {
 		copy_selection(ui)
 		return
 	}

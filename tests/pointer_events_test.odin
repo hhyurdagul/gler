@@ -296,13 +296,13 @@ pointer_drop_text_into_a_field :: proc(t: ^testing.T) {
 	gler.blur(ui)
 	clear(&ui.events)
 
-	gler.pointer_drop(ui, at, nil, "big\n ")
+	gler.pointer_drop(ui, at, nil, "big\n")
 	kinds := take_kinds(ui)
 	testing.expect_value(t, len(kinds), 2)
 	if len(kinds) == 2 do testing.expect(t, kinds[0] == .Focus && kinds[1] == .Change, "focus, then a change")
-	testing.expect_value(t, gler.get_text(ui, in_), "hello big world") // an input drops the line break
+	testing.expect_value(t, gler.get_text(ui, in_), "hello bigworld") // an input drops the line break at the end
 	anchor, caret := gler.selection(ui, in_)
-	testing.expect_value(t, [2]int{anchor, caret}, [2]int{6, 10})
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{6, 9})
 	f, _ := gler.focused(ui)
 	testing.expect_value(t, f, in_)
 	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})

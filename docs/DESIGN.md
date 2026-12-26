@@ -1160,8 +1160,12 @@ been run.
   (`take_back_altgr`) and a recording keeps the text alone; one that types
   nothing stays a key.
 - **Inputs**: the value is the node's text; caret and anchor are byte
-  offsets at rune boundaries (`selection`, `set_selection`). Editing: word
-  moves, select all, double/triple click, drag selection, undo/redo
+  offsets at rune boundaries (`selection`, `set_selection`). What a key does
+  in a field is `edit_command`'s table, one per system (Linux, Windows, Mac:
+  `Edit_State.edit_system`, in a browser the one it runs on): `docs/DRIVING.md`
+  lists them. Editing: word
+  moves, select all, double click (a word) and triple click (the line up to its
+  line break; all of an input), drag selection, undo/redo
   (consecutive typing or deleting is one step; each field has its own
   history, `UI.histories`, kept while others have the focus and freed with
   it; a step holds the part of the text its edit replaced; `set_text` empties it, so undo never brings back the text of another
@@ -1172,11 +1176,14 @@ been run.
   the app's own through `clipboard` and `set_clipboard`; an image there and
   no text makes `primary+v` a Paste_Image event instead, wherever the focus is, and
   `clipboard_image` gives it as PNG: `clipboard_image.odin`),
-  IME composition (`set_preedit`) is drawn underlined at the caret and is
-  not part of the value until committed (it ends when the value changes
-  under it: an edit, an undo, `set_text`; a click while composing maps to
-  the value); SDL gets the caret rect for the
-  candidate window. The caret blinks on the UI clock (`clock.odin`).
+  IME composition (`set_preedit`) is drawn underlined at the caret (the clause
+  the IME converts thicker) and is not part of the value until committed; it
+  takes the place of a selection from its start. It ends when the value changes
+  under it (an edit, `set_text`), and before the user moves the caret or the
+  focus away, or presses the mouse anywhere, with what is composed typed where
+  it was (`commit_preedit`: in Korean the last syllable is always composed; an
+  IME that still commits it types nothing, `late_commit`); SDL gets the caret
+  rect for the candidate window. The caret blinks on the UI clock (`clock.odin`).
   Fields can be password fields, read-only or limited in length
   (`input(password, read_only, max_length)`, `set_password`,
   `set_read_only`, `set_max_length`; `UI.fields` holds them, so other
@@ -1854,14 +1861,21 @@ per face (cached; `shape.odin`): GSUB ligatures and contextual alternates,
 GPOS kerning and mark positioning. Widths, wrapping, caret x and hit testing
 read the shaped line's per-byte `edges` (a ligature's advance is split
 evenly over the graphemes it covers); carets, arrow keys, Backspace and
-Delete move by grapheme cluster (kb_text_shape's segmentation). Left and
-Right move as the line shows, as browsers do on Linux and Windows: through
-a right-to-left run backwards, at a line's end on that side on to the
-line the paragraph's direction puts there (`arrow_target`); a selection
-collapses to its end on that side. Words (word moves, double click) are
-of whole clusters starting with a letter, digit or `_`, so an emoji's
-joiner sequence or a flag stays whole; on a line with right-to-left text a
-word move goes the way the arrow points (`word_target`).
+Delete move by grapheme cluster (kb_text_shape's segmentation), but
+Backspace takes a cluster's last character alone (a Thai vowel, an accent)
+unless it is an emoji, a flag or a keycap (`backspace_start`), as browsers
+do. Left and Right move through the text, forward to the side the paragraph
+goes on to, also through runs of the other direction: so does Chromium on
+Linux (earlier versions, and Firefox, move as the line shows, where one
+press can pass several letters and Shift+Right can shrink a selection); a
+selection collapses to its end on that side. Words (word moves, double
+click: `word_runs_over`) are UAX #29's: whole clusters starting with a
+letter, digit or `_`, an apostrophe or point between letters or digits
+("don't", "1,234.50") in them, an emoji's joiner sequence or a flag none; a
+run of CJK ends where its script changes, and a line break is a step of its
+own. Where a line wraps with no space (CJK, a long word) one offset is the
+end of it and the start of the next: `Edit_State.caret_line_end` says that
+the caret is at the end (End, a press past it).
 `stb_truetype`'s rasterizer draws the glyphs (outlines Gler reads itself,
 below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
 allocates through Odin's heap. It computes the key of its shape-config cache
@@ -2718,8 +2732,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   SDL's IME area): its `input` events type text (`gler_text`), its
   composition events show the composition as the preedit and commit it
   (`gler_preedit`; `gler_compose_start` and `gler_commit`, through
-  `begin_composition` and `commit_composition`, type a commit only into the
-  field the composition began in, if it kept focus all along), so input
+  `begin_composition` and `commit_composition`, type nothing once a press or
+  a move of the focus ended the composition with what it was by then), so input
   methods, dead keys and emoji pickers work; a
   composition's keys (`key` "Process") and, while a field has focus, keys
   that type a character are left to it. The app handles the events of each
@@ -2730,9 +2744,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   with any key but the editing ones, F5, F11, F12 and, outside a Mac,
   Alt+Left/Right. A key that types a character other than a letter
   or digit while Alt is held (AltGr, which reports Ctrl+Alt on Windows; a
-  Mac's Option) is text for the textarea, not a key for the app. On a Mac
-  Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
-  line's ends. Pointer events come from `gler.js` (`gler_pointer_down`
+  Mac's Option) is text for the textarea, not a key for the app. Fields have
+  the editing keys of the system the browser runs on (`gler_system`); on a
+  Mac Cmd comes as Ctrl, the primary modifier of an app built for the web,
+  and Ctrl as Super. Pointer events come from `gler.js` (`gler_pointer_down`
   and the rest, with the DOM's button and modifiers; a Mac's Ctrl+click is
   the right button), which captures the pointer while the left button is
   pressed (moves and the release keep coming off the canvas); the canvas's

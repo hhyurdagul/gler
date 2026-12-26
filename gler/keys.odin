@@ -53,9 +53,77 @@ MOD_NAMES := [Mod]string {
 // macOS, Ctrl elsewhere. The `key` command calls it "primary".
 PRIMARY_MOD :: Mod.Super when ODIN_OS == .Darwin else Mod.Ctrl
 
-// Moves by word with arrow keys: Option on macOS, Ctrl elsewhere.
+// The systems whose fields have editing keys of their own (edit_command). A
+// browser has those of the system it runs on, so this is known at run time.
 @(private)
-WORD_MOD :: Mod.Alt when ODIN_OS == .Darwin else Mod.Ctrl
+Edit_System :: enum u8 {
+	Linux, // and the BSDs, Android
+	Windows,
+	Mac,   // and iPhones and iPads
+}
+
+@(private)
+EDIT_SYSTEM :: Edit_System.Mac when ODIN_OS == .Darwin else Edit_System.Windows when ODIN_OS == .Windows else Edit_System.Linux
+
+// What a key does in a field. The moves select with Shift held.
+@(private)
+Edit_Command :: enum u8 {
+	None,
+	Left, Right, Up, Down,
+	Word_Left, Word_Right,
+	Line_Start, Line_End,
+	Page_Up, Page_Down,
+	Text_Start, Text_End,
+	Delete_Left, Delete_Right,
+	Delete_Word_Left, Delete_Word_Right,
+	Delete_To_Line_Start, Delete_To_Line_End,
+	Select_All, Copy, Cut, Paste, Undo, Redo,
+}
+
+// The other of Ctrl and Cmd on a Mac: Ctrl, whose letters edit there as in
+// Emacs. (Super in a browser, where Cmd is Ctrl: web_key_down.)
+@(private = "file")
+MAC_CTRL :: Mod.Ctrl when ODIN_OS == .Darwin else Mod.Super
+
+// The editing command of `key` with `mods`, as the fields of `system` have it.
+@(private)
+edit_command :: proc(system: Edit_System, key: Key, mods: Mods) -> Edit_Command {
+	Row :: struct {
+		key:     Key,
+		mods:    Mods,
+		command: Edit_Command,
+	}
+	P :: PRIMARY_MOD
+	C :: MAC_CTRL
+	@(static, rodata) everywhere := [?]Row {
+		{.Left, {}, .Left}, {.Right, {}, .Right}, {.Up, {}, .Up}, {.Down, {}, .Down},
+		{.Home, {}, .Line_Start}, {.End, {}, .Line_End}, {.Home, {P}, .Text_Start}, {.End, {P}, .Text_End},
+		{.Page_Up, {}, .Page_Up}, {.Page_Down, {}, .Page_Down},
+		{.Backspace, {}, .Delete_Left}, {.Backspace, {.Shift}, .Delete_Left}, {.Delete, {}, .Delete_Right},
+		{.A, {P}, .Select_All}, {.C, {P}, .Copy}, {.X, {P}, .Cut}, {.V, {P}, .Paste}, {.Z, {P}, .Undo}, {.Z, {P, .Shift}, .Redo},
+	}
+	@(static, rodata) elsewhere := [?]Row {
+		{.Left, {.Ctrl}, .Word_Left}, {.Right, {.Ctrl}, .Word_Right},
+		{.Backspace, {.Ctrl}, .Delete_Word_Left}, {.Delete, {.Ctrl}, .Delete_Word_Right},
+		{.Backspace, {.Ctrl, .Shift}, .Delete_To_Line_Start}, {.Delete, {.Ctrl, .Shift}, .Delete_To_Line_End},
+		{.Insert, {.Ctrl}, .Copy}, {.Delete, {.Shift}, .Cut}, {.Insert, {.Shift}, .Paste}, {.Y, {P}, .Redo},
+	}
+	@(static, rodata) mac := [?]Row {
+		{.Left, {.Alt}, .Word_Left}, {.Right, {.Alt}, .Word_Right},
+		{.Left, {P}, .Line_Start}, {.Right, {P}, .Line_End}, {.Up, {P}, .Text_Start}, {.Down, {P}, .Text_End},
+		{.Backspace, {.Alt}, .Delete_Word_Left}, {.Delete, {.Alt}, .Delete_Word_Right}, {.Delete, {.Shift}, .Delete_Right},
+		{.Backspace, {P}, .Delete_To_Line_Start}, {.Delete, {P}, .Delete_To_Line_End},
+		{.A, {C}, .Line_Start}, {.E, {C}, .Line_End}, {.B, {C}, .Left}, {.F, {C}, .Right}, {.P, {C}, .Up}, {.N, {C}, .Down},
+		{.H, {C}, .Delete_Left}, {.D, {C}, .Delete_Right}, {.K, {C}, .Delete_To_Line_End},
+	}
+	own := mac[:] if system == .Mac else elsewhere[:]
+	for shifted in ([]Mods{mods, mods - {.Shift}}) {
+		for table in ([][]Row{own, everywhere[:]}) do for r in table {
+			if r.key == key && r.mods == shifted && (shifted == mods || r.command <= .Text_End) do return r.command
+		}
+	}
+	return .None
+}
 
 // True when `ev` is a key event for exactly `key` with exactly `mods`:
 //

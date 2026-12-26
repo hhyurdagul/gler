@@ -74,6 +74,7 @@ focus_fixup :: proc(ui: ^UI) -> bool {
 	i := live(ui, ui.focused)
 	if i == 0 do return false
 	if .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i) do return false
+	end_preedit(ui) // it goes with the field
 	focus_lost(ui)
 	return true
 }
@@ -108,6 +109,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == live(ui, ui.focused) do return
+	commit_preedit(ui)
 	ui.menu_aim = {} // whatever moved it is newer than the pointer resting there
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
@@ -116,7 +118,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 		list_blurred(ui, old)
 	}
-	end_preedit(ui)
+	end_preedit(ui) // (a disabled field's)
+	ui.caret_line_end = false
 	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
 	ui.last_edit = .None
@@ -161,6 +164,7 @@ restyle_moved :: proc(ui: ^UI, old, new: u32) {
 // put the popover in the tree: forwards after it, backwards to it.
 @(private)
 focus_step :: proc(ui: ^UI, backwards: bool) {
+	commit_preedit(ui) // (also when Tab comes back to its field)
 	update(ui)
 	f := live(ui, ui.focused)
 	n := tab_target(ui, f, ui.focus_place, backwards)

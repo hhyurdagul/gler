@@ -330,6 +330,18 @@ rich_caret_style :: proc(ui: ^UI, i: u32, segs: []Rich_Seg, at: int) -> Rich_Seg
 	return {kind = .Span}
 }
 
+// The style of the character at content offset `at`.
+@(private)
+rich_style_at :: proc(segs: []Rich_Seg, at: int) -> Rich_Seg {
+	start := 0
+	for s in segs {
+		if !s.shown do continue
+		if start <= at && at < start + len(s.text) do return style_of(s)
+		start += len(s.text)
+	}
+	return {}
+}
+
 // Seg `s`'s style alone.
 @(private = "file")
 style_of :: proc(s: Rich_Seg) -> Rich_Seg {
@@ -468,15 +480,7 @@ rich_edit :: proc(ui: ^UI, i: u32, from, to: int, insert: string, spans: []Rich_
 	if from == to {
 		style = rich_caret_style(ui, i, segs[:], from)
 	} else {
-		start := 0
-		for s in segs {
-			if !s.shown do continue
-			if start <= from && from < start + len(s.text) {
-				style = style_of(s)
-				break
-			}
-			start += len(s.text)
-		}
+		style = rich_style_at(segs[:], from)
 	}
 	seg_delete(&segs, from, to)
 	at := from

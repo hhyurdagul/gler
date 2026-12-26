@@ -141,7 +141,7 @@ textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
 		}
 	}
 
-	// Paste keeps line breaks in a textarea, drops them in an input.
+	// Paste keeps line breaks in a textarea, makes them spaces in an input.
 	gler.add(ui, gler.root(ui), gler.input(id = "line"))
 	gler.focus(ui, notes)
 	gler.set_selection(ui, notes, 0, 3)
@@ -151,7 +151,7 @@ textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	gler.focus(ui, gler.find(ui, "line"))
 	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
-	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "line")), "ab")
+	testing.expect_value(t, gler.get_text(ui, gler.find(ui, "line")), "a b")
 	gler.focus(ui, notes)
 	gler.set_selection(ui, notes, 3, 3)
 	gler.key_down(ui, .V, {gler.PRIMARY_MOD})

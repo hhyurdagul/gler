@@ -341,7 +341,8 @@ events_ending_a_composition_lays_the_field_out :: proc(t: ^testing.T) {
 	gler.set_preedit(ui, "abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz") // wraps
 	c = gler.render(ui)
 	raster.destroy_canvas(&c)
-	gler.blur(ui) // ends the composition
+	gler.set_preedit(ui, "") // ends the composition
+	gler.blur(ui)
 	c = gler.render(ui)
 	raster.destroy_canvas(&c)
 	testing.expect_value(t, gler.get_text(ui, ta), "hello world")

@@ -433,13 +433,23 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   with `ctrl`), `primary+a` select all, `primary+c`/`x`/`v` copy, cut,
   paste, `primary+z` undo, `primary+shift+z` (or `ctrl+y`) redo, `enter`
   submits. Carets move and delete by grapheme cluster: `e` plus a combining
-  accent, or an emoji with its skin tone, is one step. A printable key
+  accent, or an emoji with its skin tone, is one step; `backspace` takes
+  such an accent (a Thai or Hindi vowel sign) alone, an emoji whole. A line
+  break is a step of its own by word. A printable key
   types its character (US layout); prefer `type` for text.
+- Linux and Windows also have `ctrl+insert`, `shift+insert` and
+  `shift+delete` (copy, paste, cut), and `ctrl+shift+backspace`/`delete`
+  (to the line's start and end); on Windows `ctrl+right` goes to the next
+  word's start, elsewhere to a word's end. On macOS `cmd+left`/`right` go to
+  the line's ends, `cmd+up`/`down` to the text's, `cmd+backspace`/`delete`
+  delete to the line's ends, and `ctrl` with `a`, `e`, `b`, `f`, `p`, `n`,
+  `h`, `d` and `k` edits as in Emacs.
 - A focused textarea edits the same way, plus: `up`/`down` move a line
-  (keeping the caret's x), `home`/`end` go to the ends of the visual line,
+  (keeping the caret's x), `pageup`/`pagedown` a view's lines (on macOS they
+  scroll, the caret stays), `home`/`end` go to the ends of the visual line,
   `primary+home`/`primary+end` to the ends of the text, `enter` inserts a
   line break and `primary+enter` submits. `type` and `fill` keep `\n` in a
-  textarea (`fill #notes "one\ntwo"`) and drop it in an input.
+  textarea (`fill #notes "one\ntwo"`) and make it a space in an input.
 - A focused editable paragraph (`para(editable = true)`: rich text in
   spans) edits as a textarea across its spans, except: `enter` submits and
   `shift+enter` breaks the line; `backspace` at its start, `delete` at its
@@ -504,7 +514,8 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   behind it reply `covered`, and `focus` refuses those nodes.
 - `menu` or `shift+f10` asks for the focused node's context menu (the
   window's with nothing focused): a Context_Menu event at its middle.
-- `pageup`/`pagedown` scroll the container around the focused node; with
+- `pageup`/`pagedown` scroll the container around the focused node (a
+  textarea takes them itself); with
   nothing focused (or when it is in none that scrolls) the one around where the
   focus was or the last press, else the largest one that shows. With nothing focused `up`,
   `down`, `home` and `end` scroll it too.

@@ -157,7 +157,7 @@ a11y_text_rects :: proc(ui: ^UI, a: ^Accessible, from, to: int) -> []Rect {
 			if start >= end do continue
 			if runs != nil {
 				pieces, _ := run_pieces(ui, i, text, l, runs)
-				for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, start - p.lo, end - p.lo, l.justify, tab_from = p.tab) {
+				for &p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, start - p.lo, end - p.lo, opts = &p.opts) {
 					append(&out, Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h})
 				}
 			} else {

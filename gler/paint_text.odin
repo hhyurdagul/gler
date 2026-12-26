@@ -81,6 +81,11 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		b := x_at(ui, i, text, start + len(ui.preedit), x0, scale)
 		// In right-to-left text the composition's start is its right end.
 		append(out, Draw_Rect{rect = snap(Rect{min(a, b), baseline + thin, abs(b - a), thin}), fill = s.color, opacity = opacity})
+		if clause := ui.preedit_clause; clause[0] < clause[1] {
+			a = x_at(ui, i, text, start + int(clause[0]), x0, scale)
+			b = x_at(ui, i, text, start + int(clause[1]), x0, scale)
+			append(out, Draw_Rect{rect = snap(Rect{min(a, b), baseline + thin, abs(b - a), 2 * thin}), fill = s.color, opacity = opacity})
+		}
 	}
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
@@ -115,21 +120,29 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	lines, line_h := text_lines(ui, i)
 	thin := max(1, math.floor(scale))
 	if ui.preedit != "" {
-		// The composition underline, line by line.
-		from, to := int(ui.nodes[i].caret), int(ui.nodes[i].caret) + len(ui.preedit)
-		_, face, _, _ := text_face(ui, s)
-		for l in lines {
-			a, b := max(from, l.start), min(to, l.end)
-			if a >= b do continue
-			x0, x1 := line_x(ui, i, text, l, a), line_x(ui, i, text, l, b)
-			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
-			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
-		}
+		paint_preedit_lines(ui, i, s, text, int(ui.nodes[i].caret), lines, line_h, opacity, scale, out)
 	}
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
-		l := lines[line_of(lines, caret)]
-		cx := math.round(line_x(ui, i, text, l, caret) * scale)
+		l := lines[caret_line(ui, lines, caret)]
+		cx := math.round(caret_shown_at(ui, i, text, l, caret, line_x(ui, i, text, l, caret)) * scale)
 		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
+	}
+}
+
+// The underline of the IME composition at offset `at` of field `i`'s displayed
+// `text`, line by line: twice as thick under the clause being converted.
+@(private = "file")
+paint_preedit_lines :: proc(ui: ^UI, i: u32, s: ^Style, text: string, at: int, lines: []Text_Line, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	thin := max(1, math.floor(scale))
+	_, face, _, _ := text_face(ui, s)
+	for part, k in ([2][2]int{{0, len(ui.preedit)}, {int(ui.preedit_clause[0]), int(ui.preedit_clause[1])}}) {
+		for l in lines {
+			a, b := max(at + part[0], l.start), min(at + part[1], l.end)
+			if a >= b do continue
+			x0, x1 := shown_caret_x(ui, i, text, l, a), shown_caret_x(ui, i, text, l, b)
+			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
+			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin * f32(k + 1)}), fill = s.color, opacity = opacity})
+		}
 	}
 }
 
@@ -203,7 +216,7 @@ paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, l: Text_Line, pieces: [
 	from, to := max(min(a, b), l.start), min(max(a, b), l.end)
 	bg, _, _ := selection_colors(ui, i, s)
 	if from >= to || bg[3] == 0 do return
-	for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, cut_offset(from - p.lo, p.hi - p.lo, len(p.str)), cut_offset(to - p.lo, p.hi - p.lo, len(p.str)), l.justify, tab_from = p.tab) {
+	for &p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, cut_offset(from - p.lo, p.hi - p.lo, len(p.str)), cut_offset(to - p.lo, p.hi - p.lo, len(p.str)), opts = &p.opts) {
 		append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 	}
 }
@@ -248,7 +261,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 			// pieces on a line.
 			pieces, _ := run_pieces(ui, i, text, l, runs)
 			spans := make([dynamic][2]f32, context.temp_allocator)
-			for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
+			for &p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, opts = &p.opts) {
 				append(&spans, [2]f32{p.x + sp[0], p.x + sp[1]})
 			}
 			sort_by(spans[:], proc(a, b: [2]f32) -> bool {return a[0] < b[0]})
@@ -357,7 +370,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			marks := highlight_segs(ui, i, l.start, l.end)
 			if selected := text_selection_shown(ui, i); selected || marks != nil {
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Boxes})
-				if marks != nil do for p in content_pieces(pieces, runs) do for m in highlight_line(clone_slice(marks, context.temp_allocator), p.lo, p.hi - p.lo, len(p.str)) do if m.background[3] > 0 do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from), int(m.to), l.justify, tab_from = p.tab) {
+				if marks != nil do for &p in content_pieces(pieces, runs) do for m in highlight_line(clone_slice(marks, context.temp_allocator), p.lo, p.hi - p.lo, len(p.str)) do if m.background[3] > 0 do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from), int(m.to), opts = &p.opts) {
 					append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = m.background, opacity = opacity})
 				}
 				if selected do paint_runs_selection(ui, i, s, l, pieces, runs, line_h, opacity, scale, out)
@@ -788,21 +801,11 @@ paint_rich_caret :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^
 	caret := int(ui.nodes[i].caret) + gen
 	anchor := int(ui.nodes[i].anchor) + gen
 	thin := max(1, math.floor(scale))
-	if ui.preedit != "" {
-		_, face, _, _ := text_face(ui, s)
-		from, to := caret, caret + len(ui.preedit)
-		for l in lines {
-			a, b := max(from, l.start), min(to, l.end)
-			if a >= b do continue
-			x0, x1 := shown_caret_x(ui, i, text, l, a), shown_caret_x(ui, i, text, l, b)
-			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
-			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
-		}
-	}
+	if ui.preedit != "" do paint_preedit_lines(ui, i, s, text, caret, lines, line_h, opacity, scale, out)
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
 		at := caret + int(ui.preedit_cursor)
-		l := lines[line_of(lines, at)]
-		cx := math.round(shown_caret_x(ui, i, text, l, at) * scale)
+		l := lines[caret_line(ui, lines, at)]
+		cx := math.round(caret_shown_at(ui, i, text, l, at, shown_caret_x(ui, i, text, l, at)) * scale)
 		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
 	}
 }

@@ -138,7 +138,7 @@ typing_and_editing_keys :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Backspace)
 	testing.expect_value(t, gler.get_text(ui, field), "ab")
 	gler.text_input(ui, "x\ny")
-	testing.expect_value(t, gler.get_text(ui, field), "axyb") // single line
+	testing.expect_value(t, gler.get_text(ui, field), "ax yb") // single line
 }
 
 @(test)
@@ -590,7 +590,7 @@ preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 	gler.set_preedit(ui, "añ", 99)
 	testing.expect_value(t, ui.preedit_cursor, 3)
 
-	// Wherever the click lands, the caret is on a boundary of the value.
+	// Wherever a click lands, what was composed stays where it was.
 	gler.set_preedit(ui, "a")
 	gler.update(ui)
 	r := gler.rect(ui, field)
@@ -598,8 +598,9 @@ preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 		gler.pointer_down(ui, {x, r.y + r.h / 2})
 		gler.pointer_up(ui, {x, r.y + r.h / 2})
 		_, caret := gler.selection(ui, field)
-		testing.expectf(t, caret == 0 || caret == 2 || caret == 4, "caret %d at x=%v", caret, x)
+		testing.expectf(t, caret == 0 || caret == 1 || caret == 3 || caret == 5, "caret %d at x=%v", caret, x)
 	}
+	testing.expect_value(t, gler.get_text(ui, field), "aéé")
 
 	// The app replacing the value, an undo or an edit ends it.
 	gler.set_preedit(ui, "ab")
@@ -612,7 +613,7 @@ preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 	gler.set_preedit(ui, "ab")
 	gler.key_down(ui, .Backspace)
 	testing.expect_value(t, ui.preedit, "")
-	testing.expect_value(t, gler.get_text(ui, field), "ne")
+	testing.expect_value(t, gler.get_text(ui, field), "newa")
 }
 
 // End on a textarea line that wrapped inside a word (no space to stop
@@ -695,18 +696,18 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 	}
 	cases := []Case {
 		{"hello", 5, "abc", .Up, {}, 0, 0},
-		{"hello", 5, "abc", .Down, {}, 5, 5},
+		{"hello", 5, "abc", .Down, {}, 8, 8},
 		{"hello", 5, "abc", .Home, {}, 0, 0},
-		{"hello", 5, "abc", .End, {}, 5, 5},
-		{"hello", 5, "éé", .End, {}, 5, 5},
-		{"hello", 2, "ñññ", .End, {}, 5, 5},
-		{"ab\ncd", 1, "xyz", .Down, {}, 3, 5},
+		{"hello", 5, "abc", .End, {}, 8, 8},
+		{"hello", 5, "éé", .End, {}, 9, 9},
+		{"hello", 2, "ñññ", .End, {}, 11, 11},
+		{"ab\ncd", 1, "xyz", .Down, {}, 6, 8},
 		{"ab\ncd", 4, "éxé", .Up, {}, 0, 2},
-		{"ab\ncd", 4, "éxé", .End, {}, 5, 5},
+		{"ab\ncd", 4, "éxé", .End, {}, 10, 10},
 		{"ab\ncd", 4, "éxé", .Home, {.Shift}, 3, 3},
-		{"aaaa bbbb cccc dddd", 7, "éééé", .Down, {}, 8, 19},
+		{"aaaa bbbb cccc dddd", 7, "éééé", .Down, {}, 16, 27},
 		{"aaaa bbbb cccc dddd", 17, "éééé", .Up, {}, 0, 15},
-		{"aaaa bbbb cccc dddd", 2, "éééé", .End, {}, 2, 9},
+		{"aaaa bbbb cccc dddd", 2, "éééé", .End, {}, 2, 17},
 	}
 	for c in cases {
 		ui := new_ui(`#area { width: 80px }`)
@@ -720,7 +721,7 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 		raster.destroy_canvas(&canvas)
 		anchor, caret := gler.selection(ui, area)
 		value := gler.get_text(ui, area)
-		testing.expectf(t, value == c.value, "%v: value %q", c, value)
+		testing.expectf(t, value == strings.concatenate({c.value[:c.caret], c.preedit, c.value[c.caret:]}, context.temp_allocator), "%v: value %q", c, value)
 		testing.expectf(t, caret >= 0 && caret <= len(value) && (caret == len(value) || utf8.rune_start(value[caret])), "%v: caret %d", c, caret)
 		testing.expectf(t, anchor >= 0 && anchor <= len(value), "%v: anchor %d", c, anchor)
 		testing.expectf(t, caret >= c.lo && caret <= c.hi, "%v: caret %d", c, caret)
@@ -728,9 +729,9 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 	}
 }
 
-// A composition commits into the field it began in, only while that field
-// kept focus all along: a commit that comes after focus moved to another
-// field (or away and back, or the field went) types nothing.
+// A composition ends in the field it began in: when focus moves (or the caret:
+// a click), what is composed by then is typed there, and the IME's own commit,
+// which comes after, types nothing.
 @(test)
 composition_commits_only_into_its_field :: proc(t: ^testing.T) {
 	setup :: proc() -> (^gler.UI, gler.Node, gler.Node) {
@@ -760,10 +761,12 @@ composition_commits_only_into_its_field :: proc(t: ^testing.T) {
 	{
 		ui, a, b := setup()
 		gler.focus(ui, b) // a timer, say, moves focus without the IME knowing
+		gler.set_preedit(ui, "kak") // the IME goes on, not knowing
+		testing.expect_value(t, ui.preedit, "")
 		gler.commit_composition(ui, "か")
-		testing.expect_value(t, gler.get_text(ui, a), "")
+		testing.expect_value(t, gler.get_text(ui, a), "ka")
 		testing.expect_value(t, gler.get_text(ui, b), "")
-		testing.expect_value(t, changes(ui), 0)
+		testing.expect_value(t, changes(ui), 1)
 		gler.destroy(ui)
 	}
 	{
@@ -771,8 +774,24 @@ composition_commits_only_into_its_field :: proc(t: ^testing.T) {
 		gler.focus(ui, b)
 		gler.focus(ui, a) // back: a new focus, not the composition's
 		gler.commit_composition(ui, "か")
-		testing.expect_value(t, gler.get_text(ui, a), "")
-		testing.expect_value(t, changes(ui), 0)
+		testing.expect_value(t, gler.get_text(ui, a), "ka")
+		testing.expect_value(t, changes(ui), 1)
+		gler.destroy(ui)
+	}
+	{
+		// An IME that does not say when a composition begins (SDL's): its
+		// commit of the same text is known by that, and only right after.
+		ui := new_ui()
+		gler.mount(ui, gler.col(children = {gler.input("안", id = "a"), gler.button("Send", Msg.Inc, id = "send")}))
+		a := gler.find(ui, "a")
+		gler.focus(ui, a)
+		gler.set_preedit(ui, "녕")
+		gler.click(ui, gler.find(ui, "send"))
+		testing.expect_value(t, gler.get_text(ui, a), "안녕")
+		gler.focus(ui, a)
+		testing.expect(t, !gler.text_input(ui, "녕"))
+		testing.expect(t, gler.text_input(ui, "녕"))
+		testing.expect_value(t, gler.get_text(ui, a), "안녕녕")
 		gler.destroy(ui)
 	}
 	{
@@ -1021,4 +1040,297 @@ word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
 	anchor, caret = gler.selection(ui, field)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0F"), len(heart)})
+}
+
+// What the editing keys do on each system, in a textarea ('|' the caret, '['
+// the selection's other end), as its own fields and Chromium's have it.
+@(test)
+editing_keys_of_each_system :: proc(t: ^testing.T) {
+	P :: gler.PRIMARY_MOD
+	C :: gler.Mod.Ctrl when ODIN_OS == .Darwin else gler.Mod.Super // a Mac's Ctrl
+	Case :: struct {
+		mac:          bool,
+		before:       string,
+		key:          gler.Key,
+		mods:         gler.Mods,
+		after:        string,
+	}
+	cases := []Case {
+		// A line break is a step of its own, for moves and deletions by word.
+		{false, "foo bar\n|baz", .Backspace, {.Ctrl}, "foo bar|baz"},
+		{false, "foo |\nbar baz", .Delete, {.Ctrl}, "foo |bar baz"},
+		{false, "foo\n  |bar", .Backspace, {.Ctrl}, "foo\n|bar"},
+		{false, "foo|\nbar", .Right, {.Ctrl}, "foo\n|bar"},
+		// Words as UAX #29 has them.
+		{false, "|don't go", .Right, {.Ctrl}, "don't| go"},
+		{false, "costs 1,234.50|", .Left, {.Ctrl}, "costs |1,234.50"},
+		{false, "see gler.odin|", .Left, {.Ctrl}, "see |gler.odin"},
+		{false, "'a, b'|", .Left, {.Ctrl}, "'a, |b'"},
+		{false, "漢字かなカナ|", .Left, {.Ctrl}, "漢字かな|カナ"},
+		// Backspace takes the last character of a cluster, or an emoji whole.
+		{false, "นิ|", .Backspace, {}, "น|"},
+		{false, "xe\u0301|", .Backspace, {}, "xe|"},
+		{false, "x👨‍👩‍👧|", .Backspace, {}, "x|"},
+		{false, "x1\uFE0F\u20E3|", .Backspace, {}, "x|"},
+		{false, "🇹🇷🇩🇪|", .Backspace, {}, "🇹🇷|"},
+		{false, "|e\u0301x", .Delete, {}, "|x"},
+		{false, "ab cd|\nx", .Backspace, {.Ctrl, .Shift}, "|\nx"},
+		{false, "|ab cd\nx", .Delete, {.Ctrl, .Shift}, "|\nx"},
+		{true, "one\ntwo thr|ee", .Left, {P}, "one\n|two three"},
+		{true, "one\ntwo thr|ee", .Right, {P, .Shift}, "one\ntwo thr[ee|"},
+		{true, "one\ntwo thr|ee", .Up, {P}, "|one\ntwo three"},
+		{true, "o|ne\ntwo", .Down, {P}, "one\ntwo|"},
+		{true, "one\ntwo thr|ee", .Backspace, {P}, "one\n|ee"},
+		{true, "one two|", .Backspace, {.Alt}, "one |"},
+		{true, "one two|", .Left, {.Alt}, "one |two"},
+		{true, "one\ntwo| three", .A, {C}, "one\n|two three"},
+		{true, "one\ntwo| three", .E, {C}, "one\ntwo three|"},
+		{true, "one\ntwo| three", .K, {C}, "one\ntwo|"},
+		{true, "one|\ntwo", .K, {C}, "one|two"},
+	}
+	for c in cases {
+		ui := new_ui()
+		ui.edit_system = .Mac if c.mac else .Linux
+		at := strings.index_byte(c.before, '|')
+		text, _ := strings.remove_all(c.before, "|", context.temp_allocator)
+		area := gler.mount(ui, gler.textarea(text))
+		gler.focus(ui, area)
+		gler.set_selection(ui, area, at, at)
+		gler.key_down(ui, c.key, c.mods)
+		anchor, caret := gler.selection(ui, area)
+		value := gler.get_text(ui, area)
+		got := strings.concatenate({value[:caret], "|", value[caret:]}, context.temp_allocator)
+		if anchor < caret do got = strings.concatenate({value[:anchor], "[", value[anchor:caret], "|", value[caret:]}, context.temp_allocator)
+		testing.expectf(t, got == c.after, "%v: got %q", c, got)
+		gler.destroy(ui)
+	}
+
+	// On Windows Ctrl+Right goes to the start of the next word.
+	ui := new_ui()
+	defer gler.destroy(ui)
+	ui.edit_system = .Windows
+	area := gler.mount(ui, gler.textarea("one two, three\nx"))
+	gler.focus(ui, area)
+	gler.set_selection(ui, area, 1, 1)
+	for want in ([]int{4, 9, 14, 15}) {
+		gler.key_down(ui, .Right, {.Ctrl})
+		_, caret := gler.selection(ui, area)
+		testing.expect_value(t, caret, want)
+	}
+
+	// Shift+Delete cuts, Ctrl+Insert copies, Shift+Insert pastes.
+	gler.set_selection(ui, area, 0, 4)
+	gler.key_down(ui, .Delete, {.Shift})
+	gler.key_down(ui, .Insert, {.Shift})
+	gler.key_down(ui, .Insert, {.Shift})
+	testing.expect_value(t, gler.get_text(ui, area), "one one two, three\nx")
+	gler.set_selection(ui, area, 8, 11)
+	gler.key_down(ui, .Insert, {.Ctrl})
+	testing.expect_value(t, gler.clipboard(ui), "two")
+}
+
+// Tabs are text: cut and pasted they stay (a Makefile's lines).
+@(test)
+tabs_survive_cut_and_paste :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	SOURCE :: "all:\n\tcc a.c\n"
+	area, field: gler.Node
+	gler.mount(ui, gler.col(children = {gler.textarea(SOURCE, ref = &area), gler.input(ref = &field)}))
+	gler.focus(ui, area)
+	for key in ([]gler.Key{.A, .X, .V}) do gler.key_down(ui, key, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, area), SOURCE)
+	gler.focus(ui, field)
+	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "all: \tcc a.c")
+}
+
+// PageDown and PageUp move a textarea's caret by a view's lines, keeping its
+// column, and scroll with it; Shift selects.
+@(test)
+page_keys_move_through_a_textarea :: proc(t: ^testing.T) {
+	ui := new_ui("textarea { height: 100px; padding: 0; border: none; line-height: 20px }")
+	defer gler.destroy(ui)
+	b := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 40 do strings.write_string(&b, "line\n")
+	area := gler.mount(ui, gler.textarea(strings.to_string(b)))
+	gler.focus(ui, area)
+	gler.set_selection(ui, area, 2, 2)
+	line :: proc(ui: ^gler.UI, area: gler.Node) -> (anchor, caret: int) {
+		a, c := gler.selection(ui, area)
+		return a / 5, c / 5
+	}
+	gler.key_down(ui, .Page_Down)
+	_, caret := gler.selection(ui, area)
+	testing.expect_value(t, caret, 4 * 5 + 2)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, area).y, 80)
+	gler.key_down(ui, .Page_Down, {.Shift})
+	a, c := line(ui, area)
+	testing.expect_value(t, [2]int{a, c}, [2]int{4, 8})
+	for _ in 0 ..< 3 do gler.key_down(ui, .Page_Up)
+	_, caret = gler.selection(ui, area)
+	testing.expect_value(t, caret, 0) // past the first line: its start
+	for _ in 0 ..< 20 do gler.key_down(ui, .Page_Down)
+	_, caret = gler.selection(ui, area)
+	testing.expect_value(t, caret, 200)
+
+	// On a Mac they scroll, the caret stays.
+	ui.edit_system = .Mac
+	gler.key_down(ui, .Page_Up)
+	_, caret = gler.selection(ui, area)
+	testing.expect_value(t, caret, 200)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, area).y, 41 * 20 - 100 - 80)
+}
+
+// Three clicks select the line up to its line break in a textarea, dragged on
+// by whole ones.
+@(test)
+triple_click_selects_a_line_of_a_textarea :: proc(t: ^testing.T) {
+	ui := new_ui("textarea { padding: 0; border: none; line-height: 20px }")
+	defer gler.destroy(ui)
+	area := gler.mount(ui, gler.textarea("one\ntwo two\nthree"))
+	gler.update(ui)
+	r := gler.rect(ui, area)
+	gler.pointer_down(ui, {r.x + 10, r.y + 30}, clicks = 3)
+	anchor, caret := gler.selection(ui, area)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{4, 12})
+	gler.pointer_move(ui, {r.x + 10, r.y + 5})
+	gler.pointer_up(ui, {r.x + 10, r.y + 5})
+	anchor, caret = gler.selection(ui, area)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{12, 0})
+}
+
+// At a wrap without a space (CJK, a long word) End stays on its line, however
+// often it is pressed, and Home comes back to its start; a press past the
+// line's end stays there too.
+@(test)
+end_stays_on_a_line_wrapped_without_a_space :: proc(t: ^testing.T) {
+	ui := new_ui("textarea { width: 100px; padding: 0; border: none; line-height: 20px }")
+	defer gler.destroy(ui)
+	area := gler.mount(ui, gler.textarea("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) // (breaks by itself, as browsers' do)
+	gler.focus(ui, area)
+	gler.set_selection(ui, area, 1, 1)
+	line_y :: proc(ui: ^gler.UI) -> i32 {
+		gler.update(ui)
+		at, _ := gler.ime_area(ui)
+		return at[1]
+	}
+	top := line_y(ui)
+	gler.key_down(ui, .End)
+	_, end := gler.selection(ui, area)
+	testing.expect(t, end > 5 && end < 40)
+	testing.expect_value(t, line_y(ui), top)
+	gler.key_down(ui, .End)
+	_, caret := gler.selection(ui, area)
+	testing.expect_value(t, caret, end)
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, line_y(ui), top + 20)
+	gler.key_down(ui, .Up)
+	testing.expect_value(t, line_y(ui), top)
+	gler.key_down(ui, .Home)
+	_, caret = gler.selection(ui, area)
+	testing.expect_value(t, caret, 0)
+	r := gler.rect(ui, area)
+	gler.pointer_down(ui, {r.x + r.w - 1, r.y + 10})
+	gler.pointer_up(ui, {r.x + r.w - 1, r.y + 10})
+	_, caret = gler.selection(ui, area)
+	testing.expect_value(t, caret, end)
+	testing.expect_value(t, line_y(ui), top)
+}
+
+// A composition over a selection takes its place from its start; ended with
+// nothing typed, the selected text is gone, and undo has it back.
+@(test)
+composition_replaces_the_selection :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	field, para: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.input("hello world again", ref = &field),
+		gler.para(editable = true, children = {gler.span("a "), gler.span("bold", class = "b"), gler.span(" word")}, ref = &para),
+	}))
+	gler.focus(ui, field)
+	gler.set_selection(ui, field, 6, 11)
+	gler.set_preedit(ui, "x")
+	testing.expect_value(t, gler.get_text(ui, field), "hello  again")
+	gler.set_preedit(ui, "xy")
+	gler.commit_composition(ui, "xyz")
+	testing.expect_value(t, gler.get_text(ui, field), "hello xyz again")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	testing.expect_value(t, gler.get_text(ui, field), "hello world again")
+
+	// In a paragraph, in the style of what it replaces.
+	gler.focus(ui, para)
+	gler.set_selection(ui, para, 2, 6)
+	gler.set_preedit(ui, "x")
+	gler.update(ui)
+	gler.commit_composition(ui, "xyz")
+	spans := gler.rich_spans(ui, para)
+	testing.expect_value(t, len(spans), 3)
+	if len(spans) == 3 do testing.expect(t, spans[1].text == "xyz" && spans[1].class == "b", spans[1].text)
+}
+
+// The history starts over also when the app sets the text the field holds
+// already: another record's that is as empty.
+@(test)
+set_text_of_an_equal_record_leaves_nothing_to_undo :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	field := gler.mount(ui, gler.textarea())
+	gler.focus(ui, field)
+	gler.text_input(ui, "my diary")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
+	gler.set_text(ui, field, "")
+	gler.key_down(ui, .Z, {gler.PRIMARY_MOD, .Shift})
+	testing.expect_value(t, gler.get_text(ui, field), "")
+}
+
+// Right-to-left text too wide for a field shows its start while it is not
+// edited; the spaces typed past a textarea's edge leave the caret in it; a
+// right press puts an editable paragraph's caret where it is.
+@(test)
+carets_and_text_stay_in_their_boxes :: proc(t: ^testing.T) {
+	ui := new_ui("input, textarea, #p { width: 100px; padding: 0; border: none } input { direction: rtl }")
+	defer gler.destroy(ui)
+	HEBREW :: "\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8"
+	field, area, para: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.input(HEBREW, ref = &field),
+		gler.textarea(ref = &area),
+		gler.para(id = "p", editable = true, children = {gler.span("some words")}, ref = &para),
+	}))
+	gler.update(ui)
+	r := gler.rect(ui, field)
+	testing.expect_value(t, gler.text_offset_at(ui, field, {r.x + r.w - 2, r.y + r.h / 2}), 0)
+
+	gler.focus(ui, area)
+	gler.text_input(ui, strings.repeat(" ", 60, context.temp_allocator))
+	gler.update(ui)
+	at, _ := gler.ime_area(ui)
+	testing.expectf(t, at[4] < 100, "the caret at %d", at[4])
+
+	p := gler.rect(ui, para)
+	gler.pointer_down(ui, {p.x + 50, p.y + 5}, .Right)
+	_, caret := gler.selection(ui, para)
+	testing.expect(t, caret > 3)
+}
+
+// Typing in a focused field that was scrolled out of view brings it back.
+@(test)
+typing_brings_the_field_into_view :: proc(t: ^testing.T) {
+	ui := new_ui("#page { height: 200px; overflow: auto } .tall { height: 1000px; flex-shrink: 0 }")
+	defer gler.destroy(ui)
+	field: gler.Node
+	gler.mount(ui, gler.col(id = "page", children = {gler.input(ref = &field), gler.col(class = "tall")}))
+	page := gler.find(ui, "page")
+	gler.focus(ui, field)
+	for key in 0 ..< 2 {
+		gler.scroll_to(ui, page, {0, 600})
+		testing.expect_value(t, gler.scroll_offset(ui, page).y, 600)
+		if key == 0 do gler.text_input(ui, "a")
+		else do gler.key_down(ui, .Left)
+		testing.expect_value(t, gler.scroll_offset(ui, page).y, 0)
+	}
 }

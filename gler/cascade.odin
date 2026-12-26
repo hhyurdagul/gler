@@ -50,7 +50,8 @@ input, textarea {
   background-color: light-dark(#ffffff, #141519);
   color: light-dark(#1b1d22, #e6e8ec);
 }
-textarea { height: 80px; resize: both; }
+textarea { height: 80px; resize: both; overflow-wrap: break-word; }
+text:read-write { overflow-wrap: break-word; }
 input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outline: 1px solid light-dark(#2f6fed, #6f9fff); }
 /* After :focus: the ring is around the red border. */
 input:invalid, textarea:invalid, dropdown:invalid { border-color: light-dark(#d22f27, #ff7a70); }

@@ -814,11 +814,10 @@ popover_at_a_link_of_a_scrolled_paragraph :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.rect(ui, pop).y, before.y + before.h + 4)
 }
 
-// The caret moves while a composition shows in a field: the field is laid
-// out with it at its new place (debug builds stopped at the difference to a
-// whole layout).
+// The caret moves while a composition shows in a field: what is composed stays
+// where it was, as typed text, and the field is laid out with it.
 @(test)
-composition_follows_the_caret :: proc(t: ^testing.T) {
+composition_stays_where_the_caret_leaves_it :: proc(t: ^testing.T) {
 	ui := new_ui("textarea { width: 90px }", {300, 200})
 	defer gler.destroy(ui)
 	area: gler.Node
@@ -833,7 +832,8 @@ composition_follows_the_caret :: proc(t: ^testing.T) {
 	gler.update(ui)
 	gler.set_text(ui, gler.find(ui, "x"), "longer")
 	gler.update(ui)
-	testing.expect_value(t, ui.preedit, "composing")
+	testing.expect_value(t, ui.preedit, "")
+	testing.expect_value(t, gler.get_text(ui, area), "composinga wide word then a b c d e f")
 }
 
 // Nodes nested far deeper than any UI: past MAX_DEPTH they go beside their
