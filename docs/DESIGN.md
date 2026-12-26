@@ -102,7 +102,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `gler_files_end` brings it |
 | `window_drag_start(ui, out) -> string` | `start_drag` while a window is open | the system's drag with `out`'s data, begun by the press that still holds the button; `window_drag_poll(ui)` (each `update` while it goes on) says how it ended (`drag_out_ended`), `window_drag_watch(ui)` keeps what Wayland needs to begin one, `window_drag_close(ui)` ends it with the window. Web: the page calls `gler_drag_start` and `gler_drag_end` |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
-| `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
+| `window_clipboard_get() -> string`, `window_clipboard_set(text)`; where there is one (`PRIMARY_SELECTION`) `window_primary_get()`, `window_primary_set(text)` | `clipboard_get/set`, a selection made, a middle press while a window is open | the system clipboard and the primary selection (temp-allocated text) |
 | `window_clipboard_has_image() -> bool`, `window_clipboard_image(allocator) -> (png, err)`, `window_clipboard_set_image(png, img) -> err` | pasting, `clipboard_image`, `set_clipboard_image` while a window is open | the image on it, as PNG; on Windows, whose clipboard has bitmaps, made from one and into one (`decode_bmp`, `encode_bmp`) |
 | `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI and UI Automation backends (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
@@ -1061,7 +1061,8 @@ been run.
   (keyboard focus moved: the node that lost it first), `Double_Click` (the
   second click of a run, after its own Action), `Context_Menu` (the right
   button, the Menu key or Shift+F10: `pos` is where to show a menu),
-  `Aux_Click` (`button`: middle, back, forward), `Drag_Start` and `Drag_End`
+  `Aux_Click` (`button`: middle, back, forward; not a middle press that pasted
+  the primary selection into a field), `Drag_Start` and `Drag_End`
   (something dragged out of the app), `Drop` (`files`, `text`
   dropped at `pos`; text dropped on an editable input or textarea goes in
   where it fell instead, focused and selected, with a Change event:
@@ -1233,8 +1234,20 @@ been run.
   leave paragraphs). Links in it are its text (no tab stop, a press edits).
   The caret paints on its line (`paint_rich_caret`), and keys and typing
   scroll its clipping ancestors to keep it in view (`bring_into_view`
-  with `caret`; `caret_rect`, vertical text's mapped from its frame to the
+  with `caret`, as in every field; `caret_rect`, vertical text's mapped from its frame to the
   window, which the IME is told too).
+- **A field's menu**: a right press on a field, the Menu key and Shift+F10 raise
+  `Context_Menu` as anywhere. When the app opened no popover, menu or dialog by
+  the time it handled the event, Gler opens its own (Cut, Copy, Paste, Select
+  all: `edit_menu_due`, before the next batch); an app that shows something
+  else, or nothing, says `refuse_edit_menu`. The field keeps the focus, so its
+  selection shows, but when a key opened the menu: then that is where the focus
+  is. Not in a browser, where a page cannot read the clipboard to paste it.
+- **Primary selection** (`PRIMARY_SELECTION`: Linux and the BSDs): what the user
+  selected last, in a field or a text (never a password), is the system's
+  primary selection, and the middle button pastes that where it presses a field;
+  without a window Gler keeps its own. A recording holds the press, not what
+  another app had selected.
 - **Text selection** (`text_select.odin`): pressing a text node (unless
   `user-select: none`) selects within it (drag, double click word, triple
   click all) and removes focus; dragging on goes over the texts between, in
@@ -1959,7 +1972,8 @@ reorders the pieces for display (L2). `Shaped.edges` stay logical advances (widt
 min-content are unchanged by bidi); `Shaped.carets` are the visual caret
 positions (`edges` itself for left-to-right text), which carets, hit
 testing and selections (`text_spans`, possibly several spans) read. Each
-line is reordered on its own (it is shaped alone). `direction: rtl` makes
+line is reordered on its own (it is shaped alone), whole: a paragraph's spans
+are cut where the line's levels change (`run_pieces`). `direction: rtl` makes
 the paragraph right to left, resolves `text-align: start`/`end`, mirrors
 a flex or grid container's children (`mirror_children`) and right-aligns
 an input's text when it fits.

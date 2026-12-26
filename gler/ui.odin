@@ -270,6 +270,7 @@ Edit_State :: struct {
 	edit_system:    Edit_System, // whose editing keys fields have (edit_command)
 	clipboard:      string,    // used when no window is open (deterministic runs)
 	clip_png:       []byte,    // ...an image on it instead (clipboard_image.odin)
+	primary:        string,    // ...the primary selection (PRIMARY_SELECTION)
 	histories:      [dynamic]Undo_History, // the fields' undo and redo steps, the last edited one's last (history_push)
 	last_edit:      Edit_Kind,
 	altgr:          bool,      // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
@@ -599,6 +600,7 @@ free_ui :: proc(ui: ^UI) {
 	delete(ui.a11y_announcements)
 	delete(ui.clipboard)
 	delete(ui.clip_png)
+	delete(ui.primary)
 	ui.preedit_span = {} // its nodes are gone
 	typing_clear(ui)
 	rich_clip_clear(ui)

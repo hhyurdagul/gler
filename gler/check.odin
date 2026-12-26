@@ -229,7 +229,7 @@ check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach:
 		ts := s
 		extra_opacity: f32 = 1
 		has_text := paints_text(kind) && (ui.nodes[i].text != "" || dropdown_hint(ui, i) != "")
-		if !has_text && is_field(kind) && node_ext(ui, i).placeholder != "" {
+		if node_ext(ui, i).placeholder != "" && is_blank(ui, i) {
 			has_text = true
 			if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, extra_opacity = ph, ph.opacity
 		}

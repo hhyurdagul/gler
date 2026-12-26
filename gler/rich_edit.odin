@@ -88,6 +88,15 @@ is_editor :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 	return is_field(ui.nodes[i].kind) || is_rich(ui, i)
 }
 
+// Whether input, textarea or editable paragraph `i` holds nothing: its
+// placeholder shows (while no composition does).
+@(private)
+is_blank :: proc(ui: ^UI, i: u32) -> bool {
+	if ui.nodes[i].text != "" || !is_editor(ui, i) do return false
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if span_shown(ui, c) && ui.nodes[c].text != "" do return false
+	return true
+}
+
 // Makes text node (para) `node` editable, or static again; see the top of
 // rich_edit.odin. Its own text moves into a first span without classes.
 // CSS matches an editable one as :read-write. A paragraph made static
@@ -109,6 +118,7 @@ set_editable :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	set_field_opts(ui, i, o)
 	if !on && i == live(ui, ui.focused) do blur(ui)
 	restyle_state(ui, i, {.Read_Only, .Read_Write})
+	if node_ext(ui, i).placeholder != "" do restyle(ui, i) // its ::placeholder
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
 }
@@ -548,6 +558,8 @@ rich_snapshot_free :: proc(ui: ^UI, segs: []Rich_Seg) {
 // the spans kept stay valid.
 @(private)
 rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
+	was_blank := is_blank(ui, i)
+	defer if was_blank != is_blank(ui, i) do restyle_state(ui, i, {.Placeholder_Shown})
 	selection_text_changed(ui, i)
 	if h, has := ui.highlights[i]; has { // (what follows sets the spans' texts one by one)
 		delete_key(&ui.highlights, i)

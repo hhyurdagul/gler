@@ -59,7 +59,9 @@ focused :: proc(ui: ^UI) -> (Node, bool) {
 focusable :: proc(ui: ^UI, i: u32) -> bool {
 	if !is_operable(ui, i) do return false
 	if .Disabled in ui.nodes[i].flags do return false
-	if in_chrome(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
+	if in_titlebar(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
+	// So is Gler's menu for a field, which keeps the focus, but when a key opened it.
+	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && is_ancestor_or_self(ui, m, i) && !is_ancestor_or_self(ui, m, live(ui, ui.focused)) do return false
 	if !reachable(ui, i) do return false // behind an open dialog
 	r := ui.nodes[i].rect
 	return r.w > 0 && r.h > 0 && !hidden(ui, i)

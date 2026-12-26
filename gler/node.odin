@@ -1027,13 +1027,12 @@ node_var_tokens :: proc(value: string) -> ([]css.Token, string) {
 	return toks, ""
 }
 
-// Sets a text field's or a dropdown's placeholder ("" for none): the hint shown
-// while it is empty, or none of its options is chosen; its accessible name when
-// it has no label.
+// Sets the placeholder of an input, a textarea, an editable paragraph or a
+// dropdown ("" for none): the hint shown while it is empty, or none of its
+// options is chosen; its accessible name when it has no label.
 set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	dropdown := ui.nodes[i].kind == .Dropdown
-	assert(is_field(ui.nodes[i].kind) || dropdown, "gler: set_placeholder takes an input, a textarea or a dropdown", loc)
+	assert(is_editor(ui, i) || ui.nodes[i].kind == .Dropdown, "gler: set_placeholder takes an input, a textarea, an editable para or a dropdown", loc)
 	if node_ext(ui, i).placeholder == text do return
 	had := node_ext(ui, i).placeholder != ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
@@ -1041,7 +1040,7 @@ set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_locati
 	delete(x.placeholder, ui.allocator)
 	x.placeholder = next
 	if had != (next != "") do restyle_state(ui, i, {.Placeholder_Shown})
-	if dropdown do mark_layout(ui, i) // it is laid out as its text
+	mark_layout(ui, i) // a dropdown is laid out as its text, a field may be (field-sizing: content)
 	ui.dirty += {.Paint}
 	if ui.has_generated do ui.dirty += {.Nodes} // content: attr(placeholder) reads it
 }

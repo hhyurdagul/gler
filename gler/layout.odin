@@ -3,6 +3,7 @@ package gler
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 
 // Flexbox and grid, one axis at a time: widths first (bottom-up preferred
 // and minimum content widths, then top-down flex in rows and alignment in
@@ -997,7 +998,19 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	if kind == .Separator do return 0, 0 // a line: its edges and min sizes
 	offset := label_offset(ui, i)
 	if axis == 0 {
-		if is_field(kind) || kind == .Slider do return 0, 0 // the value scrolls inside (a slider's track spans the box): no widening
+		if is_field(kind) || kind == .Slider {
+			if s.field_sizing == .Fixed || kind == .Slider do return 0, 0 // the value scrolls inside (a slider's track spans the box): no widening
+			// As wide as its text, or its placeholder, with room for the caret;
+			// it scrolls where there is no room.
+			text := field_text(ui, i)
+			ts := s
+			if text == "" {
+				text = node_ext(ui, i).placeholder
+				if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts = ph
+			}
+			w, _ := text_widths(ui, text, ts)
+			return math.ceil(w) + 1, 0
+		}
 		if kind == .Image {
 			w := measure_image(ui, i, 0)
 			return w, w
@@ -1034,7 +1047,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	if is_field(kind) {
 		// One line tall at least; a textarea's text scrolls inside it.
 		line_h := node_line_height(ui, i)
-		return line_h, line_h
+		return max(h, line_h) if s.field_sizing == .Content else line_h, line_h
 	}
 	if has_indicator(kind) do h = max(h if ui.nodes[i].text != "" else 0, indicator_size(ui, i).y)
 	return h, h

@@ -1245,6 +1245,21 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
+when PRIMARY_SELECTION {
+	@(private)
+	window_primary_get :: proc() -> string {
+		p := SDL.GetPrimarySelectionText()
+		if p == nil do return ""
+		defer SDL.free(p)
+		return strings.clone(string(cstring(p)), context.temp_allocator)
+	}
+
+	@(private)
+	window_primary_set :: proc(text: string) {
+		_ = SDL.SetPrimarySelectionText(strings.clone_to_cstring(text, context.temp_allocator))
+	}
+}
+
 @(private)
 window_clipboard_has_image :: proc() -> bool {
 	return SDL.HasClipboardData("image/png") || SDL.HasClipboardData("image/bmp")

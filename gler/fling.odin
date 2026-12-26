@@ -104,8 +104,9 @@ Scroll_Input :: struct {
 	scrolling:       bool,   // it moved past the slop: it scrolls, it is no tap
 	held:            Hold,   // it stayed where it went down (touch_hold.odin)
 	down_ms:         i64,
-	edit_menu:       Node,   // the menu a held finger on text opens, while it is open
+	edit_menu:       Node,   // the menu a held finger on text or a right press on a field opens, while it is open
 	edit_target:     Edit_Target, // what it is about
+	edit_ask:        Edit_Ask, // the Context_Menu event that opens it unless the app answers it
 	pressing:        bool,   // it went down on a node that tracks the pointer: it presses it (no scroll, no tap)
 	start:           [2]f32, // where it went down
 	at:              [2]f32, // where it is

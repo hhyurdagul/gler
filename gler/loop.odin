@@ -95,6 +95,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	when WINDOW_LOOP_HOSTED do panic("gler: gler.wait blocks, which this platform cannot do; use gler.loop")
 	ui.batched = false
 	close_settle(ui)
+	for w in ui.windows do edit_menu_due(w)
 	for w in ui.windows do clear_events(w, &w.batch) // the app handled it; what is raised since waits in w.events
 	windows_reap(ui)
 	for next_events(ui) {
@@ -105,6 +106,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		}
 		if ui.batched do return true
 		close_settle(ui) // (one that was asked may be among those:)
+		for w in ui.windows do edit_menu_due(w)
 		windows_reap(ui) // closed by a widget
 	}
 	when GLER_TOOLING {

@@ -332,6 +332,13 @@ Resize :: enum u8 {
 	Inline,
 }
 
+// Whether an input's or a textarea's size without a width or height goes by
+// what it holds (CSS `field-sizing`).
+Field_Sizing :: enum u8 {
+	Fixed, // the built-in stylesheet's
+	Content,
+}
+
 // How programmatic scrolls move (CSS `scroll-behavior`).
 Scroll_Behavior :: enum u8 {
 	Auto,
@@ -574,6 +581,7 @@ Style :: struct {
 	blend:            raster.Blend_Mode, // mix-blend-mode
 	will_change:      u8,                // WILL_CHANGE_* bits
 	resize:           Resize,
+	field_sizing:     Field_Sizing,
 	scroll_behavior:  Scroll_Behavior,
 	border_image_repeat: [2]Image_Repeat,
 	visibility:       Visibility,

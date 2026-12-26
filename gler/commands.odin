@@ -667,6 +667,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			begin_pending(ui, origin, "selected")
 			blur(ui)
 			select_texts(ui, ends[0], offsets[0], ends[1], offsets[1])
+			set_primary_selection(ui)
 			return {}, true
 		}
 		text := edit_value(ui, i)
@@ -686,6 +687,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			blur(ui)
 			select_texts(ui, i, byte_of_rune(text, from), i, byte_of_rune(text, to))
 		}
+		set_primary_selection(ui)
 		return {}, true
 
 	case "selection":

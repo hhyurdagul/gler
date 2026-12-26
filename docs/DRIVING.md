@@ -513,7 +513,9 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   `tab` cycles through the dialog's controls only. Clicks on anything
   behind it reply `covered`, and `focus` refuses those nodes.
 - `menu` or `shift+f10` asks for the focused node's context menu (the
-  window's with nothing focused): a Context_Menu event at its middle.
+  window's with nothing focused): a Context_Menu event at its middle. When the
+  app opens no menu for a field's (as for a right click on it), Gler's shows,
+  `menu #window-edit`: `click "#window-edit menu-item:text(Paste)"`.
 - `pageup`/`pagedown` scroll the container around the focused node (a
   textarea takes them itself); with
   nothing focused (or when it is in none that scrolls) the one around where the

@@ -559,6 +559,7 @@ PROP_SAMPLES := [gler.Prop][2]string {
 	.Object_Position            = {"left top", "right bottom"},
 	.Pointer_Events             = {"auto", "none"},
 	.Resize                     = {"none", "both"},
+	.Field_Sizing               = {"fixed", "content"},
 	.Scroll_Behavior            = {"auto", "smooth"},
 	.Border_Image_Source        = {"linear-gradient(red, blue)", "linear-gradient(blue, red)"},
 	.Border_Image_Slice         = {"10", "20"},

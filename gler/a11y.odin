@@ -578,7 +578,7 @@ a11y_name :: proc(ui: ^UI, i: u32) -> string {
 	case n.label != "":            return n.label
 	case is_valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             return ui.config.title if ui.config.title != "" || !is_window_open(ui) else "Gler" // as the window shows it
-	case is_field(n.kind), n.kind == .Dropdown: return node_ext(ui, i).placeholder // the hint, without a label
+	case is_editor(ui, i), n.kind == .Dropdown: return node_ext(ui, i).placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  return a11y_shown_text(ui, i) // as a button's: its content's text
 	// The tab list is what assistive technology moves through: the tabs'
 	// label (`tabs(label = ...)`, set_label on the tabs) names it.

@@ -3,7 +3,8 @@ package gler
 // A finger held still on a touch screen. On text it selects the word there, more
 // words while it moves on, and when it lifts a small menu offers what to do
 // with them (a phone has no Ctrl+C); on anything else it is the right button (a
-// Context_Menu event).
+// Context_Menu event). On the desktop a right press on a field opens the same
+// menu, unless the app has one of its own (edit_menu_due).
 
 @(private)
 HOLD_MS :: 500
@@ -90,6 +91,7 @@ Edit_Target :: struct {
 @(private)
 edit_target :: proc(ui: ^UI) -> Edit_Target {
 	n := live(ui, ui.focused)
+	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && is_ancestor_or_self(ui, m, n) do n = live(ui, ui.left_field) // (opened with a key: the focus is in it)
 	if n == 0 || !is_editor(ui, n) do n = live(ui, ui.selected)
 	if n == 0 do return {}
 	return {handle(ui, n), ui.nodes[n].anchor, ui.nodes[n].caret, ui.nodes[n].rect, ui.nodes[n].scroll}
@@ -100,12 +102,64 @@ edit_menu_close :: proc(ui: ^UI) {
 	m := live(ui, ui.scroll_input.edit_menu)
 	ui.scroll_input.edit_menu = {}
 	if m == 0 do return
-	if k := popover_index(ui, m); k >= 0 do close_popovers(ui, k, false, false)
+	if k := popover_index(ui, m); k >= 0 do close_popovers(ui, k, true, false)
 	drop_subtree(ui, m)
 }
 
+// A Context_Menu event of a field the app has not answered yet.
 @(private)
-edit_menu_open :: proc(ui: ^UI, pos: [2]f32) {
+Edit_Ask :: struct {
+	field:   Node, // {}: none
+	pos:     [2]f32,
+	key:     bool, // the keyboard asked: the focus goes into the menu
+	popover: Node, // the last popover then open, and the dialogs: the app that opened another answered
+	dialogs: int,
+}
+
+// In a browser a page cannot read the clipboard to paste it, and a phone's
+// finger opens the menu itself.
+@(private = "file")
+EDIT_MENU_ON_PRESS :: ODIN_OS != .JS && !MOBILE
+
+// The user asks for a menu on node `i` (the Context_Menu event just raised).
+@(private)
+edit_menu_ask :: proc(ui: ^UI, i: u32, pos: [2]f32, key := false) {
+	if !EDIT_MENU_ON_PRESS || !is_editor(ui, i) || i != live(ui, ui.focused) do return
+	ui.scroll_input.edit_ask = {handle(ui, i), pos, key, ui.popovers[len(ui.popovers) - 1].node if len(ui.popovers) > 0 else {}, len(ui.modals)}
+}
+
+// The app handled a field's Context_Menu event: when it opened no popover,
+// menu or dialog for it, and did not say that it needs none
+// (refuse_edit_menu), Gler's menu opens (Cut, Copy, Paste, Select all).
+@(private)
+edit_menu_due :: proc(ui: ^UI) {
+	ask := ui.scroll_input.edit_ask
+	if ask.field == {} do return
+	for ev in ui.events do if ev.kind == .Context_Menu do return // not handled yet
+	ui.scroll_input.edit_ask = {}
+	top := ui.popovers[len(ui.popovers) - 1].node if len(ui.popovers) > 0 else Node{}
+	if live(ui, ask.field) == 0 || ask.field != ui.focused || top != ask.popover || len(ui.modals) != ask.dialogs do return
+	edit_menu_open(ui, ask.pos, .Key if ask.key else .Mouse)
+}
+
+// Keeps Gler's own menu (Cut, Copy, Paste, Select all) from opening for a field's
+// Context_Menu event: the app's answer to it, given while it handles the batch
+// the event is in, when it shows something else than a popover, menu or dialog
+// of its own (those say it by opening), or nothing.
+refuse_edit_menu :: proc(ui: ^UI) {
+	ui.scroll_input.edit_ask = {}
+}
+
+// What opened the menu.
+@(private)
+Edit_Menu_By :: enum u8 {
+	Finger,
+	Mouse,
+	Key,
+}
+
+@(private)
+edit_menu_open :: proc(ui: ^UI, pos: [2]f32, by := Edit_Menu_By.Finger) {
 	update(ui)
 	edit_menu_close(ui)
 	about := edit_target(ui)
@@ -121,20 +175,23 @@ edit_menu_open :: proc(ui: ^UI, pos: [2]f32) {
 		append(&items, menu_item("Copy", Edit_Action.Copy))
 	}
 	if len(items) == 0 do return
-	m := build(ui, ui.root, menu(items[:], label = "Edit"))
+	m := build(ui, ui.root, menu(items[:], class = "touch" if by == .Finger else "", label = "Edit"))
 	set_node_id(ui, m, "window-edit")
 	ui.scroll_input.edit_menu, ui.scroll_input.edit_target = handle(ui, m), about
 	ABOVE :: 60 // px: over the line, where the finger does not hide it
+	at := Rect{clamp(pos.x - 40, 1, max(ui.size.x, 1)), max(pos.y - ABOVE, 0), 0, 0} if by == .Finger else Rect{max(pos.x, 1), pos.y, 0, 0}
 	// (Anchored to the field: a popover that holds it stays open.)
-	show_popover(ui, m, about.node, Rect{clamp(pos.x - 40, 1, max(ui.size.x, 1)), max(pos.y - ABOVE, 0), 0, 0}, .Below, false)
+	show_popover(ui, m, about.node, at, .Below, by == .Key)
 }
 
 @(private)
 edit_menu_do :: proc(ui: ^UI, a: Edit_Action) {
 	KEYS := [Edit_Action]Key{.Cut = .X, .Copy = .C, .Paste = .V, .Select_All = .A}
+	m := live(ui, ui.scroll_input.edit_menu)
+	again := a == .Select_All && m != 0 && len(ui.nodes[m].classes) > 0 // a finger's: what to do with all of it
 	edit_menu_close(ui)
 	key_down(ui, KEYS[a], {PRIMARY_MOD})
-	if f := live(ui, ui.focused); a == .Select_All && f != 0 {
+	if f := live(ui, ui.focused); again && f != 0 {
 		r := ui.nodes[f].rect
 		edit_menu_open(ui, {r.x + r.w / 2, r.y})
 	}

@@ -294,6 +294,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Mask_Clip:                  s.mask_clip = v.(Bg_Ref)
 	case .Mask_Composite:             s.mask_composite = v.(Bg_Ref)
 	case .Resize:                     s.resize = Resize(v.(Keyword))
+	case .Field_Sizing:               s.field_sizing = Field_Sizing(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Border_Image_Source:        s.border_image = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
@@ -577,6 +578,7 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Mask_Clip:                  dst.mask_clip = src.mask_clip
 	case .Mask_Composite:             dst.mask_composite = src.mask_composite
 	case .Resize:                     dst.resize = src.resize
+	case .Field_Sizing:               dst.field_sizing = src.field_sizing
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Border_Image_Source:        dst.border_image = src.border_image
 	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:

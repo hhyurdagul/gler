@@ -55,7 +55,7 @@ text:read-write { overflow-wrap: break-word; }
 input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outline: 1px solid light-dark(#2f6fed, #6f9fff); }
 /* After :focus: the ring is around the red border. */
 input:invalid, textarea:invalid, dropdown:invalid { border-color: light-dark(#d22f27, #ff7a70); }
-input::placeholder, textarea::placeholder, dropdown:placeholder-shown { color: light-dark(#6b7079, #9298a3); }
+input::placeholder, textarea::placeholder, text::placeholder, dropdown:placeholder-shown { color: light-dark(#6b7079, #9298a3); }
 input:disabled, textarea:disabled { opacity: 0.5; }
 /* At least a 24px target, as a radio. */
 checkbox, toggle { min-height: 24px; }
@@ -214,9 +214,9 @@ tab-panel:checked { display: flex; }
 #titlebar #window-close:active { background-color: #c50f1f; color: #ffffff; }
 @media (display-mode: fullscreen) { #titlebar { display: none; } }
 /* What a held finger on text offers (touch_hold.odin): in a row, as large as a
-   finger needs. */
-#window-edit { flex-direction: row; min-width: 0; }
-#window-edit menu-item { padding: 10px 14px; }
+   finger needs. (A right press on a field: a menu as others are.) */
+#window-edit.touch { flex-direction: row; min-width: 0; }
+#window-edit.touch menu-item { padding: 10px 14px; }
 `
 
 Style_Error :: struct {
@@ -555,7 +555,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 			ok = f != 0 && is_ancestor_or_self(ui, i, f)
 		case .Disabled:          ok = shows_disabled(ui, i)
 		case .Enabled:           ok = is_operable(ui, i) && .Disabled not_in flags
-		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != "" || dropdown_hint(ui, i) != ""
+		case .Placeholder_Shown: ok = node_ext(ui, i).placeholder != "" && is_blank(ui, i) || dropdown_hint(ui, i) != ""
 		case .Checked:           ok = .Checked in flags
 		case .Indeterminate:     ok = .Indeterminate in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
@@ -1107,7 +1107,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, e
 pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	n := &ui.nodes[i]
 	can: css.Pseudo_Elements
-	if is_field(n.kind) do can += {.Placeholder}
+	if is_editor(ui, i) do can += {.Placeholder}
 	if is_field(n.kind) || paints_text(n.kind) do can += {.Selection}
 	if n.kind == .Dialog do can += {.Backdrop}
 	if generates_boxes(n.kind) || generates_runs(n.kind) do can += {.Before, .After}
@@ -1335,6 +1335,7 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	props: Prop_Set // the ones that have one
 	order: [Prop]u32 = --- // when each was declared: read where specified (logical properties)
 	seq: u32
+	built_in: [2]bool // the width and the height are the built-in stylesheet's
 	dark := matches_dark(ui, matches, parent_style, env)
 	for &m in matches {
 		if m.decl.custom do continue
@@ -1365,8 +1366,16 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 			prop_incl(&props, pv.prop)
 			order[pv.prop] = seq
 			seq += 1
+			if pv.prop == .Width || pv.prop == .Height do built_in[0 if pv.prop == .Width else 1] = m.sheet.name == UA_SHEET_NAME
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && .Inherited not_in PROP_INFO[pv.prop].flags do inherits^ = true
+		}
+	}
+	// `field-sizing: content` takes the place of a field's built-in size.
+	if prop_has(props, .Field_Sizing) do if kw, is_kw := specified[.Field_Sizing].(Keyword); is_kw && Field_Sizing(kw) == .Content {
+		for p, k in ([2]Prop{.Width, .Height}) do if built_in[k] {
+			specified[p] = nil
+			prop_excl(&props, p)
 		}
 	}
 	if set != nil do set^ = props
@@ -1729,8 +1738,8 @@ same_inherited :: proc(a, b: ^Style) -> bool {
 // (tests/style_test.odin: style_prop_table).
 @(private)
 same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
-	return a.display == b.display && a.direction == b.direction &&
-		a.width == b.width && a.height == b.height &&
+	return 		a.display == b.display && a.direction == b.direction &&
+		a.width == b.width && a.height == b.height && a.field_sizing == b.field_sizing &&
 		a.min_width == b.min_width && a.min_height == b.min_height &&
 		a.max_width == b.max_width && a.max_height == b.max_height &&
 		a.flex_basis == b.flex_basis && a.flex_grow == b.flex_grow && a.flex_shrink == b.flex_shrink &&

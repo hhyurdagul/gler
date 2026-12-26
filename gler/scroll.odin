@@ -957,28 +957,27 @@ wheel_turns_add :: proc(a, b: [2]f32) -> bool {
 	return a.x * b.x >= 0 && a.y * b.y >= 0
 }
 
-// Scrolls a textarea's text by the wheel's `delta` (window px) along its
-// block axis (across in vertical writing), within its lines; returns the
-// part of `delta` it took (none at the end).
+// Scrolls a textarea's text by the wheel's `delta` (window px), within its
+// lines; returns the part of `delta` it took (none at the end).
 @(private)
 scroll_textarea_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
-	axis := textarea_axis(ui, i)
-	sign := scroll_sign(ui, i)[axis]
-	d := delta[axis] * sign
-	line_h := node_line_height(ui, i)
-	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
-	old := node_ext(ui, i).text_scroll.y
-	set_text_scroll(ui, i, 1, clamp(old + d, 0, limit))
-	if node_ext(ui, i).text_scroll.y == old do return
-	ui.dirty += {.Paint}
-	taken[axis] = (node_ext(ui, i).text_scroll.y - old) * sign
+	sign := scroll_sign(ui, i)
+	for axis in 0 ..< 2 {
+		k := text_axis(ui, i, axis)
+		old := node_ext(ui, i).text_scroll[k]
+		set_text_scroll(ui, i, k, clamp(old + delta[axis] * sign[axis], 0, text_scroll_limit(ui, i, k)))
+		if node_ext(ui, i).text_scroll[k] == old do continue
+		ui.dirty += {.Paint}
+		taken[axis] = (node_ext(ui, i).text_scroll[k] - old) * sign[axis]
+	}
 	return
 }
 
-// The physical axis a textarea's text scrolls along: its block axis.
+// The axis of textarea `i`'s text that physical axis `axis` is (the index in
+// its text_scroll): 0 along its lines, 1 across them.
 @(private)
-textarea_axis :: proc(ui: ^UI, i: u32) -> int {
-	return 0 if vertical_text(ui, i) else 1
+text_axis :: proc(ui: ^UI, i: u32, axis: int) -> int {
+	return 1 - axis if vertical_text(ui, i) else axis
 }
 
 // Scrolls the clipping ancestors of `node` (innermost first) the least
@@ -1122,10 +1121,9 @@ scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) 
 	update(ui) // the content's extent
 	if !is_valid(ui, node) do return false // the update removed it
 	if ui.nodes[i].kind == .Textarea {
-		axis := textarea_axis(ui, i)
-		before := node_ext(ui, i).text_scroll.y
-		set_scroll_offset(ui, i, axis, offset[axis])
-		return node_ext(ui, i).text_scroll.y != before
+		before := node_ext(ui, i).text_scroll
+		for axis in 0 ..< 2 do set_scroll_offset(ui, i, axis, offset[axis])
+		return node_ext(ui, i).text_scroll != before
 	}
 	return scroll_programmatic(ui, i, offset)
 }
@@ -1177,7 +1175,7 @@ scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (offset: 
 @(private)
 scrolled_by :: proc(ui: ^UI, i: u32) -> (offset: [2]f32) {
 	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll
-	offset[textarea_axis(ui, i)] = node_ext(ui, i).text_scroll.y
+	for axis in 0 ..< 2 do offset[axis] = node_ext(ui, i).text_scroll[text_axis(ui, i, axis)]
 	return
 }
 
@@ -1188,8 +1186,7 @@ scroll_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (limit: [2
 	update(ui) // the content's extent
 	if !is_valid(ui, node) do return {} // the update removed it
 	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll_max
-	axis := textarea_axis(ui, i)
-	_, limit[axis], _, _, _ = scroll_state(ui, i, axis)
+	for axis in 0 ..< 2 do _, limit[axis], _, _, _ = scroll_state(ui, i, axis)
 	return
 }
 

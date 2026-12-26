@@ -175,7 +175,7 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, n, d) do close_dropdown(ui)
 		set_flag(ui, n, .Open, false)
 		if is_submenu(ui, n) do restyle_state(ui, ui.nodes[n].parent, {.Open})
-		if user && !is_submenu(ui, n) do append(&ui.events, Event{kind = .Close, node = p.node})
+		if user && !is_submenu(ui, n) && p.node != ui.scroll_input.edit_menu do append(&ui.events, Event{kind = .Close, node = p.node})
 	}
 	ui.dirty += {.Layout, .Paint}
 	if !inside do return

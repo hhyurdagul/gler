@@ -33,17 +33,17 @@ Scroll_Drag :: struct {
 // Where node `i` scrolls along `axis`: offset, limit, viewport length and the
 // box its bar lives in. `has` is false when it does not scroll there (or
 // never shows a bar: overflow hidden, an input). A textarea's text scrolls
-// along its block axis (x in vertical writing); its offset and limit count
-// from the start of its content (see scroll_sign).
+// along its block axis (x in vertical writing), and along its lines where they
+// do not wrap; its offset and limit count from the start of its content (see
+// scroll_sign).
 @(private)
 scroll_state :: proc(ui: ^UI, i: u32, axis: int) -> (offset, limit, view: f32, box: Rect, has: bool) {
 	n := &ui.nodes[i]
 	if n.kind == .Textarea {
-		if axis != textarea_axis(ui, i) do return
-		line_h := node_line_height(ui, i)
 		c := input_content(ui, i) // logical: c.h runs along the block axis
-		limit = max(0, f32(max(n.line_count, 1)) * line_h - c.h)
-		return node_ext(ui, i).text_scroll.y, limit, c.h, padding_box(ui, i), limit > 0
+		k := text_axis(ui, i, axis)
+		limit = text_scroll_limit(ui, i, k)
+		return node_ext(ui, i).text_scroll[k], limit, c.w if k == 0 else c.h, padding_box(ui, i), limit > 0
 	}
 	o := n.style.overflow[axis]
 	if o != .Auto && o != .Scroll do return
@@ -58,8 +58,9 @@ set_scroll_offset :: proc(ui: ^UI, i: u32, axis: int, offset: f32) {
 	_, limit, _, _, _ := scroll_state(ui, i, axis)
 	v := clamp(offset, 0, limit)
 	if ui.nodes[i].kind == .Textarea {
-		if v == node_ext(ui, i).text_scroll.y do return
-		set_text_scroll(ui, i, 1, v)
+		k := text_axis(ui, i, axis)
+		if v == node_ext(ui, i).text_scroll[k] do return
+		set_text_scroll(ui, i, k, v)
 		ui.dirty += {.Paint}
 		return
 	}
@@ -207,7 +208,7 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32, ticked := false) {
 		}
 	}
 	if scroller == 0 do return
-	axis := textarea_axis(ui, i) if scroller == i else 1
+	axis := 0 if scroller == i && vertical_text(ui, i) else 1
 	box := padding_box(ui, scroller)
 	lp := to_local(ui, scroller, pos)
 	start, size := axis_span(box, axis)

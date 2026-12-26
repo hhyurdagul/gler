@@ -14,7 +14,7 @@ Event_Kind :: enum u8 {
 	Focus,  // `node` took keyboard focus (a press, Tab, `focus`, assistive technology)
 	Blur,   // `node` lost keyboard focus (before the Focus event of the node that took it, if any)
 	Double_Click, // the left button pressed twice in a row at one place and released on `node` (after the second click's own events); `pos`, `mods`
-	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
+	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`. On a field Gler's own opens when the app opens none (`refuse_edit_menu`)
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drag_Start, // the user began to drag `node` (set_draggable) from `pos`: answer with `start_drag`
 	Drag_End,   // what `start_drag` began is over: `dropped` says whether something took it
@@ -362,6 +362,11 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, hit) do close_dropdown(ui)
 	if len(ui.popovers) > 0 do close_popovers_outside(ui, hit, true)
 	target := event_target(ui, hit)
+	when PRIMARY_SELECTION do if button == .Middle && drop_text(ui, hit, pos, primary_selection(ui)) {
+		n := live(ui, ui.focused)
+		ui.nodes[n].anchor = ui.nodes[n].caret
+		return
+	}
 	if button != .Right {
 		ui.aux_pressed, ui.aux_button = handle(ui, target), button
 		return
@@ -383,6 +388,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 		blur(ui)
 	}
 	append(&ui.events, Event{kind = .Context_Menu, node = handle(ui, target), button = .Right, pos = pos, mods = mods})
+	edit_menu_ask(ui, target, pos)
 }
 
 // The release of a button other than the left one: an Aux_Click when it
@@ -422,6 +428,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 		pointer_move(ui, pos)
 		return
 	}
+	if live(ui, ui.selecting) != 0 do set_primary_selection(ui)
 	ui.selecting = {} // the release itself does not move the caret (keeps double-click selections)
 	ui.sliding = {}
 	pointer_move(ui, pos)
@@ -559,6 +566,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		node := handle(ui, f)
 		if edit_key(ui, f, key, mods) {
 			if command != .None && is_valid(ui, node) do bring_into_view(ui, f, caret = true) // it may have been scrolled away
+			if command == .Select_All || command <= .Text_End && .Shift in mods do set_primary_selection(ui)
 			return
 		}
 	}
@@ -600,6 +608,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		pos, visible := aim_point(ui, n)
 		if !visible do pos = {}
 		append(&ui.events, Event{kind = .Context_Menu, node = handle(ui, n), button = .Right, pos = pos})
+		edit_menu_ask(ui, n, pos, key = true)
 		return
 	}
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods, char = char if mods & TYPING_BLOCKERS == {} else 0, repeat = repeat})

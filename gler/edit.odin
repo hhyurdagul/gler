@@ -687,7 +687,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		line_h := node_line_height(ui, i)
 		by := max(int(input_content(ui, i).h * 0.9 / line_h), 1) * (-1 if command == .Page_Up else 1)
 		before := node_ext(ui, i).text_scroll.y
-		set_scroll_offset(ui, i, textarea_axis(ui, i), before + f32(by) * line_h)
+		set_scroll_offset(ui, i, 0 if vertical_text(ui, i) else 1, before + f32(by) * line_h)
 		if ui.edit_system == .Mac && !shift do return node_ext(ui, i).text_scroll.y != before // the caret stays
 		move_caret_vertical(ui, i, by, shift)
 		return true
@@ -1396,11 +1396,10 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		set_text_scroll(ui, i, 0, clamp(s, 0, limit))
 		return
 	}
-	// Textarea: vertical. Follow the caret only when it moved or the text
-	// changed, so the wheel can scroll it away.
+	// Textarea: along its lines too when they do not wrap. Follow the caret
+	// only when it moved or the text changed, so the wheel can scroll it away.
 	line_h := node_line_height(ui, i)
-	total := f32(max(ui.nodes[i].line_count, 1)) * line_h
-	s := node_ext(ui, i).text_scroll.y
+	s, across := node_ext(ui, i).text_scroll.y, node_ext(ui, i).text_scroll.x
 	if i == live(ui, ui.focused) {
 		lines := node_lines(ui, i)
 		k := 0
@@ -1414,9 +1413,29 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 			top := f32(k) * line_h
 			if top < s do s = top
 			if top + line_h > s + content.h do s = top + line_h - content.h
+			if ui.nodes[i].style.white_space == .Pre && len(lines) > 0 {
+				line := text[lines[k].start:lines[k].end]
+				cx := input_text_x(ui, i, line, caret - int(lines[k].start))
+				if ui.nodes[i].style.text_dir == .Rtl do cx = lines[k].width - cx
+				if cx - across > content.w - 1 do across = cx - content.w + 1 // room for the 1px caret
+				if cx - across < 0 do across = cx
+			}
 		}
 	}
-	set_text_scroll(ui, i, 1, clamp(s, 0, max(0, total - content.h)))
+	set_text_scroll(ui, i, 1, clamp(s, 0, text_scroll_limit(ui, i, 1)))
+	set_text_scroll(ui, i, 0, clamp(across, 0, text_scroll_limit(ui, i, 0)))
+}
+
+// How far textarea `i`'s text can scroll along its lines (`axis` 0: only
+// where they do not wrap) or across them (1), logical px.
+@(private)
+text_scroll_limit :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
+	content := input_content(ui, i)
+	if axis == 1 do return max(0, f32(max(ui.nodes[i].line_count, 1)) * node_line_height(ui, i) - content.h)
+	if ui.nodes[i].style.white_space != .Pre do return 0
+	widest: f32
+	for l in node_lines(ui, i) do widest = max(widest, l.width)
+	return max(0, widest + 1 - content.w) // the caret after the longest
 }
 
 // Scrolls field `i`'s text to `v` along `axis` (Node_Ext.text_scroll): a
@@ -1635,6 +1654,36 @@ clean_text :: proc(s: string, keep_newlines: bool) -> string {
 clipboard :: proc(ui: ^UI) -> string {
 	if is_window_open(ui) do return window_clipboard_get()
 	return ui.main.clipboard
+}
+
+// Whether the system has a primary selection: what was selected last, in any
+// app, which the middle button pastes (X11 and Wayland).
+@(private)
+PRIMARY_SELECTION :: (ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .OpenBSD || ODIN_OS == .NetBSD) && !MOBILE
+
+// The user selected text (selection_shown's: no password): it is the primary
+// selection until something else is.
+@(private)
+set_primary_selection :: proc(ui: ^UI) {
+	when PRIMARY_SELECTION {
+		text := selection_shown(ui)
+		if text == "" do return
+		if is_window_open(ui) {
+			window_primary_set(text)
+			return
+		}
+		next := clone(text, ui.main.allocator)
+		delete(ui.main.primary, ui.main.allocator)
+		ui.main.primary = next
+	}
+}
+
+when PRIMARY_SELECTION {
+	// (Without a window its own, as the clipboard.)
+	@(private)
+	primary_selection :: proc(ui: ^UI) -> string {
+		return window_primary_get() if is_window_open(ui) else ui.main.primary
+	}
 }
 
 // Puts `text` on the clipboard (`clipboard` says which), as a copy does:

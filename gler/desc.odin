@@ -103,12 +103,13 @@ heading :: proc(text: string, level := 1, id := "", class := "", tooltip := "", 
 // A paragraph of spans: a text node whose text is its spans' (`span`,
 // `link`) in order, laid out and wrapped as one inline text (lines break
 // across them, on one baseline), each span in its own style. `editable`
-// makes it a rich text field (set_editable, rich_edit.odin); `role = .Heading`
-// and `level` a heading.
+// makes it a rich text field (set_editable, rich_edit.odin), which shows
+// `placeholder` while it is empty and is `label` to assistive technology;
+// `role = .Heading` and `level` a heading.
 //
 //	gler.para(children = {gler.span("Some "), gler.span("bold", class = "b"), gler.span(" and "), gler.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, role := Role.None, level := 0, live := Live.Off, ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, editable = editable, role = role, level = level, live = live, ref = ref}
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", editable := false, placeholder := "", role := Role.None, level := 0, live := Live.Off, ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, label = label, children = desc_slice(children), lang = lang, editable = editable, placeholder = placeholder, role = role, level = level, live = live, ref = ref}
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own

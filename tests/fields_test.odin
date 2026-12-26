@@ -3,6 +3,7 @@ package gler_tests
 import "core:strings"
 import "core:testing"
 import "../gler"
+import raster "../gler/raster"
 
 // Moves and deletes by word (Option on a Mac).
 @(private = "file")
@@ -220,4 +221,208 @@ input_purpose_is_the_focused_fields :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Text)
 	gler.set_input_purpose(ui, name, .Phone)
 	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Phone)
+}
+
+// `field-sizing: content`: a composer as tall as its text up to its
+// max-height, then it scrolls; a field as wide as its text or placeholder. The
+// app's own width and height still rule.
+@(test)
+field_sizing_goes_by_the_content :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+input, textarea { field-sizing: content; padding: 0; border: none; line-height: 20px }
+#composer { width: 100px; max-height: 60px }
+#fixed { width: 90px; height: 30px }
+`)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.textarea(id = "composer"),
+		gler.input(id = "name", placeholder = "Your name"),
+		gler.textarea("long enough to be wider than ninety px", id = "fixed"),
+		gler.input("mm", id = "limited", class = "l"),
+	}))
+	size :: proc(ui: ^gler.UI, id: string) -> [2]f32 {
+		gler.update(ui)
+		r := gler.rect(ui, gler.find(ui, id))
+		return {r.w, r.h}
+	}
+	composer, name := gler.find(ui, "composer"), gler.find(ui, "name")
+	testing.expect_value(t, size(ui, "composer"), [2]f32{100, 20})
+	gler.focus(ui, composer)
+	gler.text_input(ui, "one\ntwo")
+	testing.expect_value(t, size(ui, "composer"), [2]f32{100, 40})
+	gler.text_input(ui, "\nthree\nfour\nfive")
+	testing.expect_value(t, size(ui, "composer"), [2]f32{100, 60})
+	testing.expect_value(t, gler.scroll_offset(ui, composer), [2]f32{0, 40}) // at the caret
+	hint := size(ui, "name").x
+	testing.expect(t, hint > 40 && hint < 100)
+	gler.set_placeholder(ui, name, "Your name and your surname")
+	testing.expect(t, size(ui, "name").x > hint + 40)
+	gler.focus(ui, name)
+	gler.text_input(ui, "i")
+	testing.expect(t, size(ui, "name").x < 10)
+	testing.expect_value(t, size(ui, "fixed"), [2]f32{90, 30})
+}
+
+// An editable paragraph has a placeholder, which shows (and matches
+// :placeholder-shown) while it is empty, and a label.
+@(test)
+editable_paragraph_shows_its_placeholder :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { background-color: white } #p { width: 200px } #p::placeholder { color: #ff0000 } #p:placeholder-shown { padding-left: 10px }`)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.para(id = "p", editable = true, placeholder = "Say something")}))
+	p := gler.find(ui, "p")
+	red :: proc(ui: ^gler.UI) -> bool {
+		c := gler.render(ui)
+		defer raster.destroy_canvas(&c)
+		for y in 0 ..< 30 do for x in 0 ..< 200 do if px := raster.pixel(&c, x, y); px.r > 200 && px.g < 100 do return true
+		return false
+	}
+	testing.expect(t, red(ui))
+	testing.expect_value(t, gler.computed_style(ui, p).padding[3], 10)
+	testing.expect(t, strings.contains(tree_line(ui, "#p"), `placeholder="Say something"`))
+	for a in gler.a11y_tree(ui, context.temp_allocator) do if a.node == p do testing.expect_value(t, a.name, "Say something")
+	gler.focus(ui, p)
+	gler.text_input(ui, "a")
+	testing.expect(t, !red(ui))
+	testing.expect_value(t, gler.computed_style(ui, p).padding[3], 0)
+	gler.key_down(ui, .Backspace)
+	testing.expect(t, red(ui))
+	gler.set_preedit(ui, "x")
+	testing.expect(t, !red(ui))
+}
+
+// Lines that do not wrap scroll sideways in a textarea: with the caret, the
+// wheel and `scroll_to`.
+@(test)
+unwrapped_lines_scroll_sideways :: proc(t: ^testing.T) {
+	ui := new_ui("textarea { white-space: pre; width: 100px; height: 60px; padding: 0; border: none; line-height: 20px } #rtl { direction: rtl }")
+	defer gler.destroy(ui)
+	LONG :: "short\nmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\nshort"
+	HEBREW :: "short\n\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8"
+	gler.mount(ui, gler.col(children = {gler.textarea(LONG, id = "code"), gler.textarea(HEBREW, id = "rtl")}))
+	for id in ([]string{"code", "rtl"}) {
+		code := gler.find(ui, id)
+		gler.focus(ui, code)
+		gler.set_selection(ui, code, 6, 6)
+		gler.key_down(ui, .End)
+		gler.update(ui)
+		at, _ := gler.ime_area(ui)
+		x := at[0] + at[4]
+		testing.expectf(t, x >= 0 && x < 100, "%s: the caret at %d", id, x)
+		end := gler.scroll_offset(ui, code).x
+		testing.expect(t, end > 100)
+		testing.expect_value(t, end, gler.scroll_range(ui, code).x)
+		gler.key_down(ui, .Home)
+		gler.update(ui)
+		testing.expect_value(t, gler.scroll_offset(ui, code).x, 0)
+	}
+	code := gler.find(ui, "code")
+	r := gler.rect(ui, code)
+	gler.pointer_wheel(ui, {r.x + 5, r.y + 5}, {30, 0})
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, code).x, 30)
+	gler.scroll_to(ui, code, {50, 0})
+	testing.expect_value(t, gler.scroll_offset(ui, code).x, 50)
+	testing.expect(t, gler.text_offset_at(ui, code, {r.x + 1, r.y + 30}) > 7)
+}
+
+// Text selected last is pasted with the middle button where it is pressed (the
+// primary selection of X11 and Wayland); a password is never selected so.
+@(test)
+middle_button_pastes_the_selection :: proc(t: ^testing.T) {
+	when ODIN_OS != .Linux do return
+	ui := new_ui("input, #text { width: 200px }")
+	defer gler.destroy(ui)
+	text, field, secret: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.text("some words", id = "text", ref = &text),
+		gler.input("ab", ref = &field),
+		gler.input("hidden", password = true, ref = &secret),
+	}))
+	middle :: proc(ui: ^gler.UI, node: gler.Node) {
+		gler.update(ui)
+		r := gler.rect(ui, node)
+		p := [2]f32{r.x + r.w - 2, r.y + r.h / 2}
+		gler.pointer_down(ui, p, .Middle)
+		gler.pointer_up(ui, p, .Middle)
+	}
+	r: gler.Rect
+	gler.update(ui)
+	r = gler.rect(ui, text)
+	gler.pointer_down(ui, {r.x + 2, r.y + r.h / 2}, clicks = 2)
+	gler.pointer_up(ui, {r.x + 2, r.y + r.h / 2})
+	gler.set_clipboard(ui, "copied")
+	middle(ui, field)
+	testing.expect_value(t, gler.get_text(ui, field), "absome")
+	_, caret := gler.selection(ui, field)
+	testing.expect_value(t, caret, 6)
+	gler.focus(ui, secret)
+	gler.key_down(ui, .A, {gler.PRIMARY_MOD})
+	middle(ui, field)
+	testing.expect_value(t, gler.get_text(ui, field), "absomesome")
+	gler.key_down(ui, .A, {gler.PRIMARY_MOD})
+	middle(ui, field)
+	testing.expect_value(t, gler.get_text(ui, field), "absomesomeabsomesome")
+	for ev in gler.poll(ui) do testing.expect(t, ev.kind != .Aux_Click)
+}
+
+// A right press on a field opens Gler's menu for it once the app handled the
+// event, unless it opened one of its own or refused it. Its choices are the
+// editing keys.
+@(test)
+right_press_opens_the_fields_menu :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	field, own: gler.Node
+	gler.mount(ui, gler.col(children = {gler.input("some words", ref = &field), gler.menu({gler.menu_item("Own", Msg.Inc)}, ref = &own)}))
+	gler.set_clipboard(ui, "x")
+	menu :: proc(ui: ^gler.UI) -> string {
+		found, _ := gler.find_all(ui, "#window-edit menu-item")
+		out := make([dynamic]string, context.temp_allocator)
+		for n in found do append(&out, gler.get_text(ui, n))
+		return strings.join(out[:], ",", context.temp_allocator)
+	}
+	turn :: proc(ui: ^gler.UI) { // what the app does between two waits
+		gler.post(ui, Msg.Inc)
+		gler.wait(ui)
+	}
+	press :: proc(ui: ^gler.UI, field: gler.Node) {
+		gler.click(ui, field, .Right)
+		turn(ui)
+	}
+	press(ui, field)
+	testing.expect_value(t, menu(ui), "") // the app has the event now
+	turn(ui)
+	testing.expect_value(t, menu(ui), "Paste,Select all")
+	f, _ := gler.focused(ui)
+	testing.expect_value(t, f, field) // the selection stays in sight
+	found, _ := gler.find_all(ui, "#window-edit menu-item:last-child")
+	gler.click(ui, found[0])
+	anchor, caret := gler.selection(ui, field)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{0, 10})
+	testing.expect_value(t, menu(ui), "")
+
+	press(ui, field)
+	gler.refuse_edit_menu(ui)
+	turn(ui)
+	testing.expect_value(t, menu(ui), "")
+	press(ui, field)
+	gler.open_popover_at(ui, own, {5, 5})
+	turn(ui)
+	testing.expect_value(t, menu(ui), "")
+	gler.close_popover(ui, own)
+
+	// With the keyboard: the focus goes into it and back.
+	gler.focus(ui, field)
+	gler.set_selection(ui, field, 0, 4)
+	gler.key_down(ui, .F10, {.Shift})
+	turn(ui)
+	turn(ui)
+	testing.expect_value(t, menu(ui), "Cut,Copy,Paste,Select all")
+	gler.key_down(ui, .Down)
+	gler.key_down(ui, .Enter)
+	testing.expect_value(t, gler.get_text(ui, field), " words")
+	f, _ = gler.focused(ui)
+	testing.expect_value(t, f, field)
 }
