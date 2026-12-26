@@ -220,8 +220,10 @@ to 128 levels too.
   `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`,
   `prefers-reduced-transparency`, `prefers-contrast`, `forced-colors`,
   `hover`/`any-hover`, `pointer`/`any-pointer` (the system's on the web,
-  where the browser tells; natively the theme comes from the system, the
-  others are `no-preference`/`none`, `hover`, `fine`),
+  where the browser tells; natively the theme, reduced motion, more contrast
+  and, on Apple's systems, reduced transparency are the system's, with a window
+  open; `forced-colors` is `none`, and the pointer `fine` and `hover`, or
+  `coarse` and `none` on a phone),
   `prefers-reduced-data` (no-preference), `inverted-colors` (none),
   `color-gamut` (srgb), `dynamic-range` (standard), `update` (fast),
   `overflow-block`/`-inline` (scroll), `scripting` (enabled), `scan`

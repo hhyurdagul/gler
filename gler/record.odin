@@ -520,7 +520,7 @@ record_zoom :: proc(ui: ^UI, pos: [2]f32, factor: f32, moved: [2]f32) {
 record_key :: proc(ui: ^UI, key: Key, mods: Mods) {
 	when GLER_TOOLING {
 		r := live_recording(ui)
-		if r == nil do return
+		if r == nil || key == .None do return // (the `key` command names keys: a character without one is left out)
 		r.altgr = 0
 		if is_printable_key(key) && mods & TYPING_BLOCKERS == {} && focused_input(ui) != 0 do return
 		record_merge(ui, .Keys)

@@ -45,7 +45,9 @@ reach only their own, and destroying one leaves the other working, and a
 new app starts in the canvas it left); and the music example's Web Audio output (`audio`: no audio context before
 the page's first gesture; after a real press, a running context whose
 callbacks render the synthesized track, not silence; a pause stops it and
-a play starts it again).
+a play starts it again); keys told by name (`keys`: a number pad's arrow, a
+phone's Enter), an app's timers in a hidden tab (`hidden`), and a page whose
+Content-Security-Policy takes no inline styles (`csp`).
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -265,7 +267,7 @@ def main():
                 failed += bool(problem)
         finally:
             os.remove(os.path.join(web, probe))
-        for name, test, query in (('lifecycle', run_lifecycle, ''), ('pair', run_pair, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('drag', run_drag, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
+        for name, test, query in (('lifecycle', run_lifecycle, ''), ('pair', run_pair, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('drag', run_drag, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off'), ('keys', run_keys, '?app=todo&gpu=off'), ('hidden', run_hidden, '?app=music&gpu=off'), ('csp', run_csp, '?app=todo&gpu=off')):
             probe = f'probe-{name}.html'
             with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
                 f.write(manual_page(index, TWO_CANVASES if name == 'pair' else '') if name in ('lifecycle', 'pair') else index.replace('</body>', READY))
@@ -277,7 +279,7 @@ def main():
             failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 8} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 11} runs failed')
 
 
 # What the mirror DOM says of the structure an app gave its tree: the
@@ -727,6 +729,71 @@ def run_drag(chromium, profile, url):
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_keys(chromium, profile, url):
+    """Keys that say what they are but not, or elsewhere, where they are: a
+    number pad's without NumLock, and a phone's Enter, which has no `code`.
+    Returns what went wrong, "" when nothing did."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+
+        def key(name, code):
+            for kind in ('rawKeyDown', 'keyUp'):
+                page.send('Input.dispatchKeyEvent', {'type': kind, 'key': name, 'code': code})
+            time.sleep(0.2)
+
+        page.type_keys('ab')
+        key('ArrowLeft', 'Numpad4')
+        page.type_keys('c')
+        time.sleep(0.2)
+        if 'input' not in page.tree() or '"acb"' not in page.tree():
+            return f'the number pad\'s arrow did not move the caret: {page.tree()}'
+        key('Enter', '')
+        if 'text' not in page.tree() or not re.search(r'text .*"acb"', page.tree()):
+            return f'Enter without a code did not submit: {page.tree()}'
+        return ''
+    finally:
+        page.close()
+
+
+def run_hidden(chromium, profile, url):
+    """An app's timers go on while another tab is in front (the music example's
+    clock, playing). Returns what went wrong, "" when nothing did."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        page.evaluate('window.gler.run("click #play")')
+        other = page.browser.send('Target.createTarget', {'url': 'about:blank'})['targetId']
+        page.browser.send('Target.activateTarget', {'targetId': other})
+        time.sleep(0.5)
+        if page.evaluate('document.visibilityState') != 'hidden':
+            return 'the page was not hidden'
+        before = page.evaluate('window.gler.frames')
+        time.sleep(4)
+        frames = page.evaluate('window.gler.frames') - before
+        return '' if 2 <= frames <= 40 else f'{frames} turns in 4 s while hidden'
+    finally:
+        page.close()
+
+
+def run_csp(chromium, profile, url):
+    """A page that takes no inline styles (QuietHandler sends the policy): the
+    accessibility mirror stays out of sight. Returns what went wrong."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        style = page.evaluate('(() => { const s = getComputedStyle(document.querySelector("[data-gler-a11y]")); return s.position + " " + s.opacity; })()')
+        return '' if style == 'fixed 0' else f'the mirror is {style}'
     finally:
         page.close()
 
@@ -1275,6 +1342,11 @@ def check(app, variant, replies):
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def end_headers(self):
+        if self.path.startswith('/probe-csp.html'):
+            self.send_header('Content-Security-Policy', "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self'")
+        super().end_headers()
 
 
 if __name__ == '__main__':

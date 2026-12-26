@@ -38,6 +38,9 @@ Platform_Window :: struct {
 	handle:        ^SDL.Window,
 	gone:          bool, // the compositor went away (window_server_gone): the app ends, whatever it answers
 	shown:         bool,
+	turn:          runtime.Context, // the app's, for what runs while SDL takes them (window_live)
+	live:          bool, // ...it does
+	points:        bool, // the last wheel event was a trackpad's, on macOS (window_live)
 	pumping:       bool, // SDL takes the system's messages: what they call runs between the app's turns (window_next)
 	wake_event:    u32,
 	text_input:    Text_Input, // what SDL's text input was started for (Off: stopped)
@@ -57,12 +60,15 @@ Platform_Window :: struct {
 	drawn:         struct {window: rawptr, size, place: [2]u32, margin: [4]u8}, // what the CPU backend's last frame filled, on Android (android_blit)
 	drag:          Drag_Window, // what is dragged out of it (drag_out.odin)
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
+	frame:         Frame_Watch, // whether the compositor asks for more frames, on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
 	asked_fullscreen, asked_maximized: Asked_State,
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none)
 	second:        SDL.FingerID, // ...the one beside it, which may pinch with it (0: none; others are ignored)
 	pinched:       bool,         // ...and did
 	pinch:         f32,          // the scale of the touchpad pinch going on, as SDL told last
+	wheel:         Wheel_Stream, // whether a touchpad scrolls
+	purpose:       Input_Purpose, // what SDL's text input was started for, beside `text_input`
 }
 
 @(private)
@@ -101,6 +107,10 @@ window_open :: proc(ui: ^UI) -> string {
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
 	// SDL is for games: it would keep the screen from turning off.
 	SDL.SetHint(SDL.HINT_VIDEO_ALLOW_SCREENSAVER, "1")
+	// The number pad's keys are what they do: digits with NumLock, else arrows,
+	// Home and the like. (The other two are SDL's defaults.)
+	SDL.SetHint(SDL.HINT_KEYCODE_OPTIONS, "hide_numpad,french_numbers,latin_letters")
+	SDL.SetHint(SDL.HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "1") // (as in every Mac app)
 	when ODIN_PLATFORM_SUBTARGET == .Android do SDL.SetHint(SDL.HINT_ANDROID_TRAP_BACK_BUTTON, "1") // (back_pressed)
 	// Else SDL follows a close request with a QUIT of its own: the app would
 	// be asked twice, the second time after it refused.
@@ -132,6 +142,7 @@ window_open :: proc(ui: ^UI) -> string {
 	}
 	w.os.wake_event = SDL.RegisterEvents(1)
 	when MOBILE do _ = SDL.AddEventWatch(window_background, ui)
+	else when ODIN_OS != .Linux do _ = SDL.AddEventWatch(window_live, ui)
 	window_handshake(ui)
 
 	gpu_mark = time.tick_now()
@@ -144,7 +155,7 @@ window_open :: proc(ui: ^UI) -> string {
 	ui.perf.startup.gpu = instance_time + time.tick_since(gpu_mark)
 	window_sync_size(ui)
 	window_sync_state(ui)
-	window_sync_theme(ui)
+	window_sync_prefs(ui)
 	w.needs_redraw = true
 	return ""
 }
@@ -169,7 +180,7 @@ window_open_another :: proc(ui: ^UI) -> string {
 	ui.perf.startup.gpu = time.tick_since(mark)
 	window_sync_size(ui)
 	window_sync_state(ui)
-	window_sync_theme(ui)
+	window_sync_prefs(ui)
 	w.needs_redraw = true
 	return ""
 }
@@ -321,6 +332,7 @@ window_close :: proc(ui: ^UI) {
 	window_backend_destroy(ui)
 	window_drag_close(ui)
 	shm_close(ui)
+	frame_watch_close(ui)
 	for c in w.os.cursors do if c != nil do SDL.DestroyCursor(c)
 	for _, c in w.os.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
 	delete(w.os.image_cursors)
@@ -331,6 +343,7 @@ window_close :: proc(ui: ^UI) {
 	SDL.DestroyWindow(w.os.handle)
 	if ui.main == ui {
 		when MOBILE do SDL.RemoveEventWatch(window_background, ui)
+		else when ODIN_OS != .Linux do SDL.RemoveEventWatch(window_live, ui)
 		SDL.Quit() // the last one
 	} else {
 		SDL.FilterEvents(window_event_stays, rawptr(uintptr(id)))
@@ -409,7 +422,7 @@ window_room :: proc(ui: ^UI, surface: [2]u32, density: [2]f32) -> (size, place: 
 		if !SDL.GetWindowSafeArea(ui.window.os.handle, &safe) || safe.w <= 0 || safe.h <= 0 do return surface, {}
 		x, y := i32(math.ceil(f32(safe.x) * density.x)), i32(math.ceil(f32(safe.y) * density.y))
 		edges := [4]i32{x, y, i32(surface.x) - i32(f32(safe.x + safe.w) * density.x), i32(surface.y) - i32(f32(safe.y + safe.h) * density.y)}
-		when ODIN_OS == .Darwin && MOBILE do edges[3] = max(edges[3], window_keyboard(ui.window.os.wake_event, density.y))
+		when ODIN_OS == .Darwin && MOBILE do edges[3] = max(edges[3], window_keyboard(ui, ui.window.os.wake_event, density.y))
 	}
 	w, h := i32(surface.x) - edges[0] - edges[2], i32(surface.y) - edges[1] - edges[3]
 	if w < 1 || h < 1 do return surface, {}
@@ -461,10 +474,25 @@ window_point :: proc(ui: ^UI, x, y: f32) -> [2]f32 {
 	return {x, y} / ui.window.os.units - {f32(ui.window.place.x), f32(ui.window.place.y)} / ui.window.scale
 }
 
-// Reads the system's light or dark theme (prefers-color-scheme).
+// Whether anybody can see the window.
 @(private)
-window_sync_theme :: proc(ui: ^UI) {
+window_sight :: proc(ui: ^UI) -> Window_Sight {
+	if SDL.GetWindowFlags(ui.window.os.handle) & {.MINIMIZED, .OCCLUDED} != {} do return .Hidden
+	return .Doubtful if frame_watch_late(ui) else .Shown
+}
+
+// A frame is about to be drawn and shown.
+@(private)
+window_frame_begins :: proc(ui: ^UI) {
+	frame_watch(ui)
+}
+
+// Reads what the user prefers of the system: light or dark, less motion, more
+// contrast.
+@(private)
+window_sync_prefs :: proc(ui: ^UI) {
 	ui.media_system.color_scheme = .Dark if SDL.GetSystemTheme() == .DARK else .Light
+	system_prefs(ui, &ui.media_system)
 	media_sync(ui)
 }
 
@@ -595,26 +623,36 @@ window_shown :: proc(ui: ^UI) {
 // Text input (and the IME) is on while an editable input has focus; the IME
 // places its candidate window at the caret (text_input_sync calls this on a
 // change). A password field's tells the system so (no IME, no suggestions:
-// SDL's hidden-password input type); a read-only field's is off.
+// SDL's hidden-password input type); a read-only field's is off. `again`: what
+// was typed so far is not the input method's any more (text_input_sync).
 @(private)
-window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
+window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32, again: bool) {
 	w := &ui.window
 	want := mode if mode != .Read_Only else .Off
-	if want != w.os.text_input {
+	purpose := input_purpose(ui) if want == .Text else .Text
+	restart := again && want != .Off
+	when ODIN_PLATFORM_SUBTARGET == .Android do if restart && want == w.os.text_input && purpose == w.os.purpose {
+		restart = false
+		activity_call("restartInput", "()V") // (stopping would take the keyboard off the screen for a moment)
+	}
+	if want != w.os.text_input || purpose != w.os.purpose || restart {
 		if w.os.text_input != .Off do _ = SDL.StopTextInput(w.os.handle)
-		w.os.text_input = want
-		switch want {
-		case .Off, .Read_Only:
-			return
-		case .Text:
+		w.os.text_input, w.os.purpose = want, purpose
+		if want == .Off do return
+		if want == .Text && purpose == .Text {
 			_ = SDL.StartTextInput(w.os.handle)
-		case .Password:
+		} else {
 			props := SDL.CreateProperties()
-			_ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_TYPE_NUMBER, SDL.Sint64(SDL.TextInputType.TEXT_PASSWORD_HIDDEN))
-			_ = SDL.SetBooleanProperty(props, SDL.PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false)
+			if want == .Password {
+				_ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_TYPE_NUMBER, SDL.Sint64(SDL.TextInputType.TEXT_PASSWORD_HIDDEN))
+				_ = SDL.SetBooleanProperty(props, SDL.PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false)
+			} else {
+				purpose_properties(props, purpose)
+			}
 			_ = SDL.StartTextInputWithProperties(w.os.handle, props)
 			SDL.DestroyProperties(props)
 		}
+		when ODIN_OS == .Darwin && MOBILE do window_keyboard_kind(ui, purpose)
 		// Turned on with no area yet: none is sent until the field has one.
 		if area == {} do return
 	}
@@ -624,6 +662,31 @@ window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
 	at := [2]f32{f32(w.place.x), f32(w.place.y)} / w.scale
 	rect := SDL.Rect{i32((f32(area[0]) + at.x) * u), i32((f32(area[1]) + at.y) * u), i32(f32(area[2]) * u), i32(f32(area[3]) * u)}
 	_ = SDL.SetTextInputArea(w.os.handle, &rect, i32(f32(area[4]) * u))
+}
+
+// What the keyboard on the screen is to offer for `purpose`.
+@(private = "file")
+purpose_properties :: proc(props: SDL.PropertiesID, purpose: Input_Purpose) {
+	#partial switch purpose {
+	case .Number, .Decimal: _ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_TYPE_NUMBER, SDL.Sint64(SDL.TextInputType.NUMBER))
+	case .Email:            _ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_TYPE_NUMBER, SDL.Sint64(SDL.TextInputType.TEXT_EMAIL))
+	}
+	if purpose == .Email || purpose == .Url {
+		_ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL.Sint64(SDL.Capitalization.NONE))
+		_ = SDL.SetBooleanProperty(props, SDL.PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false)
+	}
+	when ODIN_PLATFORM_SUBTARGET == .Android {
+		// (android.text.InputType: SDL has no name for these, nor gives a number its sign.)
+		CLASS_NUMBER, SIGNED, DECIMAL, CLASS_PHONE, VARIATION_URI :: 2, 0x1000, 0x2000, 3, 0x11
+		kind: SDL.Sint64
+		#partial switch purpose {
+		case .Number:  kind = CLASS_NUMBER | SIGNED
+		case .Decimal: kind = CLASS_NUMBER | SIGNED | DECIMAL
+		case .Phone:   kind = CLASS_PHONE
+		case .Url:     kind = VARIATION_URI
+		}
+		if kind != 0 do _ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER, kind)
+	}
 }
 
 // A field was tapped: its keyboard comes back when the user had sent it away,
@@ -636,6 +699,45 @@ window_keyboard_again :: proc(ui: ^UI) {
 	_ = SDL.StopTextInput(w.os.handle)
 	w.os.text_input, w.text_input = .Off, .Off
 	text_input_sync(ui)
+}
+
+// The parts of a notch a wheel turns by at least: Linux tells a
+// high-resolution wheel's in 120ths; on Windows, which adds a touchpad's
+// momentum itself, what is no whole notch is taken for one's. (macOS says it.)
+@(private = "file")
+WHEEL_PARTS :: 120 when ODIN_OS == .Linux else 1
+
+// Whether the wheel input SDL tells is a touchpad's, and when that last was.
+// Public only so tests can drive it without SDL.
+Wheel_Stream :: struct {
+	fine: bool,
+	at:   i64, // ms
+}
+
+// Whether wheel input by `step` notches at `ms` is a touchpad's. SDL does not
+// say; a wheel turns by whole `parts` of a notch, which a touchpad's step is
+// only by chance: not when the one just before was none.
+// Internal: may change in any release.
+wheel_is_fine :: proc(s: ^Wheel_Stream, step: [2]f32, ms: i64, parts: f32) -> bool {
+	whole :: proc(v: f32) -> bool {
+		return abs(v - math.round(v)) < 0.01
+	}
+	s.fine = !whole(step.x * parts) || !whole(step.y * parts) || (s.fine && ms - s.at <= PAD_STREAM_MS)
+	s.at = ms
+	return s.fine
+}
+
+// Logical px for `step` notches as SDL tells them.
+@(private = "file")
+wheel_px :: proc(step: [2]f32, fine: bool) -> [2]f32 {
+	when ODIN_OS == .Darwin {
+		if fine do return step * 10 // (SDL divides AppKit's points by ten)
+	} else when ODIN_OS == .Windows {
+		return step * {WHEEL_NOTCH, WHEEL_NOTCH * window_wheel_lines() / 3} // (three lines a notch unless the user set another number)
+	} else {
+		if fine do return step * WHEEL_STEP
+	}
+	return step * WHEEL_NOTCH
 }
 
 // The pointer motion or wheel input `window_wait` holds back to merge with
@@ -675,7 +777,7 @@ pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods
 	delta := delta
 	if mods == {PRIMARY_MOD} && delta.y != 0 && zoomable_at(ui, pos) != 0 {
 		// (A Windows touchpad's pinch comes as this, in small steps.)
-		pointer_batch_zoom(ui, b, pos, math.pow(f32(ZOOM_NOTCH), -delta.y / WHEEL_STEP))
+		pointer_batch_zoom(ui, b, pos, math.pow(f32(ZOOM_NOTCH), -delta.y / WHEEL_NOTCH))
 		return
 	}
 	if mods == {.Shift} && delta.x == 0 do delta = {delta.y, 0}
@@ -754,9 +856,9 @@ window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
 		case .MOUSE_WHEEL:
 			// y > 0 is away from the user: scroll up. Natural scrolling is
 			// already applied by the system (`direction` only reports it).
-			// A wheel's notches are whole numbers; a touchpad's steps are not.
-			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
-			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()) + window_wheel_mods(), !whole)
+			step := [2]f32{e.wheel.x, -e.wheel.y}
+			fine := main.window.os.points if ODIN_OS == .Darwin else wheel_is_fine(&ui.window.os.wheel, step, i64(e.wheel.timestamp / 1_000_000), WHEEL_PARTS)
+			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), wheel_px(step, fine), sdl_mods(SDL.GetModState()) + window_wheel_mods(), fine)
 		case .PINCH_BEGIN:
 			ui.window.os.pinch = 1
 		case .PINCH_UPDATE:
@@ -801,6 +903,7 @@ events_count :: proc(ui: ^UI) -> (n: int) {
 // Windows: a11y_uia.odin).
 @(private)
 window_next :: proc(ui: ^UI, e: ^SDL.Event, timeout_ms: i64) -> bool {
+	ui.window.os.turn = context
 	for w in ui.windows do w.window.os.pumping = true
 	defer for w in ui.windows do w.window.os.pumping = false
 	switch {
@@ -818,6 +921,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			watcher_woken(o)
 			when ODIN_OS == .Linux && !MOBILE do if o.drag_out.phase == .Going do window_drag_woken(o)
 		}
+		when ODIN_OS == .Linux && !MOBILE do system_prefs_take(ui.main)
 		when MOBILE { // (the on-screen keyboard)
 			tall := ui.size.y
 			window_sync_size(ui)
@@ -908,6 +1012,8 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		// drop of its own.
 		if !w.os.dropping do window_drop_end(ui)
 	case .DROP_COMPLETE:
+		// (Also how SDL tells that a drag left the window.)
+		if w.os.dropping && len(w.os.drop_files) == 0 && strings.builder_len(w.os.drop_text) == 0 do pointer_move(ui, {-1, -1})
 		window_drop_end(ui)
 	case .WINDOW_MOUSE_ENTER:
 		w.os.left = false
@@ -930,6 +1036,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		window_focus_moved(ui, false)
 	case .WINDOW_FOCUS_GAINED:
 		window_focus_moved(ui, true)
+		when ODIN_OS != .Linux || MOBILE do window_sync_prefs(ui) // (they change in a program of the system's, which tells nobody)
 	case .KEY_DOWN:
 		if e.key.key == SDL.K_AC_BACK {
 			back_pressed(ui)
@@ -941,12 +1048,20 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		// has that alphabet's letter as its keycode; the key's place on the
 		// keyboard still names the shortcut (Ctrl+C is where C is on a US one).
 		if key == .None && mods & {.Ctrl, .Super} != {} do key = scancode_key(e.key.scancode)
-		if key != .None do key_down(ui, key, mods)
+		char := sdl_char(e)
+		if key != .None || char_only(ui, char, mods) do key_down(ui, key, mods, e.key.repeat, char)
+		when MOBILE do if key == .Backspace do ime_typed(ui) // (its keyboard corrects a word so)
 	case .TEXT_INPUT:
+		if ime_is_late(ui) do break
 		text_input(ui, string(e.text.text))
+		w.composing = false
+		ime_typed(ui)
 	case .TEXT_EDITING:
+		if ime_is_late(ui) do break
 		text := string(e.edit.text)
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
+		w.composing = text != ""
+		ime_typed(ui)
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED, .WINDOW_SAFE_AREA_CHANGED:
 		// SDL emptied the surface CPU frames go to, also when the window has
 		// its old size again by now.
@@ -957,10 +1072,36 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .WINDOW_MOVED, .WINDOW_MAXIMIZED, .WINDOW_RESTORED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
 		window_sync_state(ui)
 	case .SYSTEM_THEME_CHANGED:
-		for o in ui.main.windows do window_sync_theme(o)
+		for o in ui.main.windows do window_sync_prefs(o)
 	case .WINDOW_EXPOSED:
+		frame_watch_anew(ui)
 		window_exposed(ui)
 	}
+}
+
+// While the user resizes a window, or on Windows moves it, macOS and Windows do
+// not come back from SDL's wait: SDL asks for a frame now and then, from in there.
+// The app has a turn then, or its windows would show the old size stretched and
+// its timers would stand still until the button is let go.
+@(private)
+window_live :: proc "c" (data: rawptr, e: ^SDL.Event) -> bool {
+	main := (^UI)(data)
+	os := &main.window.os
+	// (It is told of every event as it comes: AppKit's own is at hand then.)
+	when ODIN_OS == .Darwin && !MOBILE do if e.type == .MOUSE_WHEEL do os.points = scrolls_by_points()
+	if e.type != .WINDOW_EXPOSED || e.window.data1 != 1 || !os.pumping || os.live do return true
+	context = os.turn
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	os.live = true
+	defer os.live = false
+	for k := 0; k < len(main.windows); k += 1 { // (a handler may open one)
+		w := main.windows[k]
+		window_sync_size(w)
+		update(w)
+		if main.app_handle != nil do app_events(w) // (an app with a loop of its own gets them after)
+		window_present(w)
+	}
+	return true
 }
 
 // A phone's or tablet's app goes to the home screen, or comes back. (Told as it
@@ -1051,7 +1192,7 @@ sdl_key :: proc(k: SDL.Keycode) -> Key {
 	case SDL.K_UP:           return .Up
 	case SDL.K_DOWN:         return .Down
 	case SDL.K_MINUS:        return .Minus
-	case SDL.K_EQUALS:       return .Equals
+	case SDL.K_EQUALS, SDL.K_PLUS: return .Equals // (a layout may have a key of its own for +)
 	case SDL.K_COMMA:        return .Comma
 	case SDL.K_PERIOD:       return .Period
 	case SDL.K_SLASH:        return .Slash
@@ -1064,6 +1205,14 @@ sdl_key :: proc(k: SDL.Keycode) -> Key {
 	case SDL.K_APPLICATION, SDL.K_MENU: return .Menu
 	}
 	return .None
+}
+
+// The character key press `e` types, 0 for none.
+@(private)
+sdl_char :: proc(e: ^SDL.Event) -> rune {
+	k := SDL.GetKeyFromScancode(e.key.scancode, e.key.mod, false) // the layout's, Shift and AltGr applied
+	if k & SDL.K_SCANCODE_MASK != 0 do k = e.key.key // (the number pad's digits)
+	return rune(k) if k >= ' ' && k != SDL.K_DELETE && k <= 0x10FFFF else 0
 }
 
 // The letter or digit key at a physical place, named for a US keyboard.
@@ -1253,6 +1402,7 @@ window_set_hidden :: proc(ui: ^UI, hidden: bool) {
 	} else {
 		if _, at, known := window_normal(ui); known && !ui.window.fullscreen && !ui.window.maximized do _ = SDL.SetWindowPosition(h, i32(at.x), i32(at.y)) // (X11 would place it anew)
 		SDL.ShowWindow(h)
+		frame_watch_anew(ui)
 	}
 	ui.window.os.shown = true // (not by its next frame: window_shown)
 }

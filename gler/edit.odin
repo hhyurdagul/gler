@@ -40,6 +40,20 @@ Field_Opts :: struct {
 	read_only:  bool, // focusable, selectable and copyable, not editable
 	max_length: i32,  // graphemes the user can make the value hold; 0 = any
 	rich:       bool, // a text node (para) edited as rich text (set_editable)
+	purpose:    Input_Purpose,
+}
+
+// What an input is for: the keyboard a phone shows for it, and whether that
+// corrects and capitalizes what is typed. It checks nothing: the app reads any
+// text.
+Input_Purpose :: enum u8 {
+	Text,
+	Number,  // whole, maybe negative
+	Decimal,
+	Email,
+	Url,
+	Search,
+	Phone,
 }
 
 // What a password input shows for each grapheme of its value.
@@ -95,6 +109,23 @@ set_max_length :: proc(ui: ^UI, node: Node, graphemes: int, loc := #caller_locat
 	set_field_opts(ui, i, o)
 }
 
+// Says what input `node` is for (Input_Purpose).
+set_input_purpose :: proc(ui: ^UI, node: Node, purpose: Input_Purpose, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Input, "gler: only an input has a purpose", loc)
+	o := field_opts(ui, i)
+	o.purpose = purpose
+	set_field_opts(ui, i, o)
+}
+
+// The purpose of the field that has the focus, for hosts with a loop of their
+// own, beside `text_input_mode`.
+// Internal: may change in any release.
+input_purpose :: proc(ui: ^UI) -> Input_Purpose {
+	i := focused_input(ui)
+	return field_opts(ui, i).purpose if i != 0 else .Text
+}
+
 // Field `i`'s options (none for most).
 @(private)
 field_opts :: #force_inline proc(ui: ^UI, i: u32) -> Field_Opts {
@@ -115,9 +146,9 @@ set_field_opts :: proc(ui: ^UI, i: u32, o: Field_Opts) {
 // A new field's options, from its Desc.
 @(private)
 field_opts_init :: proc(ui: ^UI, i: u32, desc: Desc) {
-	if !is_field(desc.kind) || (!desc.password && !desc.read_only && desc.max_length <= 0) do return
+	if !is_field(desc.kind) || (!desc.password && !desc.read_only && desc.max_length <= 0 && desc.purpose == .Text) do return
 	assert(!desc.password || desc.kind == .Input, "gler: only an input can be a password field")
-	set_field_opts(ui, i, {password = desc.password, read_only = desc.read_only, max_length = i32(clamp(desc.max_length, 0, int(max(i32))))})
+	set_field_opts(ui, i, {password = desc.password, read_only = desc.read_only, max_length = i32(clamp(desc.max_length, 0, int(max(i32)))), purpose = desc.purpose})
 }
 
 // Whether the user can change field `i`.

@@ -141,6 +141,16 @@ window_drag_close :: proc(ui: ^UI) {
 	d^ = {}
 }
 
+// Whether the scroll event AppKit is handing out counts points, as a trackpad's
+// does, and no lines of a wheel's.
+@(private)
+scrolls_by_points :: proc "contextless" () -> bool {
+	app := intrinsics.objc_send(Ns_Id, Ns_Id(rawptr(objc.objc_lookUpClass("NSApplication"))), "sharedApplication")
+	event := intrinsics.objc_send(Ns_Id, app, "currentEvent")
+	NSEventTypeScrollWheel :: 22
+	return event != nil && intrinsics.objc_send(NS.UInteger, event, "type") == NSEventTypeScrollWheel && bool(intrinsics.objc_send(b8, event, "hasPreciseScrollingDeltas"))
+}
+
 @(private = "file")
 ns_class :: proc(name: cstring) -> Ns_Id {
 	return Ns_Id(rawptr(objc.objc_lookUpClass(name)))

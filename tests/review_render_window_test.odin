@@ -64,10 +64,11 @@ review_render_done :: proc(ui: ^gler.UI) {
 }
 
 // Turns of the app's loop, each with a post waiting, until the window's
-// events are handled.
+// events are handled. Each may draw, however soon after the last.
 @(private = "file")
 turns :: proc(ui: ^gler.UI, n := 12) {
 	for _ in 0 ..< n {
+		ui.window.presented_at = {}
 		gler.post(ui, Turn.Go)
 		gler.wait(ui)
 	}
@@ -203,5 +204,27 @@ cpu_partial_backdrop_in_a_filtered_group :: proc(t: ^testing.T) {
 	gler.set_class(ui, gler.find(ui, "c"), "on", true)
 	turns(ui)
 	testing.expect(t, ui.perf.partial > 0)
+	testing.expect_value(t, window_differs(ui), 0)
+}
+
+// What input changes many times between two frames of the display is drawn once.
+@(test)
+frames_come_no_faster_than_the_display :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `:root { background: #fff } #a { width: 50px; height: 50px; background: #f00 } #a.on { background: #00f }`)
+	if ui == nil do return
+	defer close_window(ui)
+	a := gler.mount(ui, gler.col(id = "a"))
+	turns(ui)
+	drawn, start := ui.perf.presented, time.tick_now()
+	for k in 0 ..< 200 {
+		gler.set_class(ui, a, "on", k % 2 == 0)
+		gler.post(ui, Turn.Go)
+		gler.wait(ui)
+	}
+	most := u64(time.duration_milliseconds(time.tick_since(start)) / f64(max(ui.frame_ms, 4) - 1)) + 2
+	testing.expectf(t, ui.perf.presented - drawn <= most, "%d frames, not %d at most", ui.perf.presented - drawn, most)
+	// The last change reaches the screen, though nothing more happens.
+	gler.after(ui, 60, Turn.Go)
+	gler.wait(ui)
 	testing.expect_value(t, window_differs(ui), 0)
 }

@@ -817,7 +817,8 @@ recorded, and key paths do not count the bar among their siblings (so
 `window/row[0]` is the app's first row in a window too). Input commands are
 recorded as sent.
 
-Not recorded: hover-only pointer moves, IME compositions in progress (the
+Not recorded: hover-only pointer moves, a key press that types a character
+Gler has no key name for while no field has the focus (`ö` as a shortcut), IME compositions in progress (the
 committed text is), what is typed or pasted into a password field, text
 dropped on the window (a `drop` command is recorded as sent).
 Apps can record too: `gler.start_recording(ui, path)`, `gler.stop_recording(ui)`.

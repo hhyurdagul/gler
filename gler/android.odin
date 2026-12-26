@@ -79,18 +79,39 @@ window_bars :: proc(ui: ^UI, under: [4]u8) {
 	dark := 299 * int(under.r) + 587 * int(under.g) + 114 * int(under.b) > 128_000
 	if w := &ui.window.os; w.bars == (.Dark if dark else .Light) do return
 	else do w.bars = .Dark if dark else .Light
+	activity_call("setDarkIcons", "(Z)V", {z = android.jboolean(1 if dark else 0)})
+}
+
+// Calls a procedure of the app's activity (GlerActivity.java) that returns
+// nothing.
+@(private)
+activity_call :: proc(name, signature: cstring, arg := android.jvalue{}) {
 	env := (^android.JNIEnv)(SDL.GetAndroidJNIEnv())
 	activity := android.jobject(SDL.GetAndroidActivity())
 	if env == nil || activity == nil do return
 	class := env.GetObjectClass(env, activity)
 	defer env.DeleteLocalRef(env, android.jobject(class))
 	defer env.DeleteLocalRef(env, activity)
-	if m := env.GetMethodID(env, class, "setDarkIcons", "(Z)V"); m != nil {
-		arg := android.jvalue{z = android.jboolean(1 if dark else 0)}
+	if m := env.GetMethodID(env, class, name, signature); m != nil {
+		arg := arg
 		env.CallVoidMethodA(env, activity, m, &arg)
 	} else {
 		env.ExceptionClear(env) // (an app's own activity without it)
 	}
+}
+
+// What the user set for every app besides the theme: Settings, Accessibility,
+// "Remove animations".
+@(private)
+system_prefs :: proc(ui: ^UI, p: ^Media_Prefs) {
+	env := (^android.JNIEnv)(SDL.GetAndroidJNIEnv())
+	if env == nil do return
+	animator := env.FindClass(env, "android/animation/ValueAnimator")
+	if animator == nil do return
+	defer env.DeleteLocalRef(env, android.jobject(animator))
+	enabled := env.GetStaticMethodID(env, animator, "areAnimatorsEnabled", "()Z")
+	none: android.jvalue
+	p.reduced_motion = env.CallStaticBooleanMethodA(env, animator, enabled, &none) == 0
 }
 
 // The control socket of an app built to be tried (PHONE_CONTROL). Other programs

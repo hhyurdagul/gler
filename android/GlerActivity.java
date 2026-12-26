@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.InputMethodManager;
 
 import dalvik.system.BaseDexClassLoader;
 
@@ -63,6 +64,13 @@ public class GlerActivity extends SDLActivity {
             } else {
                 decor.setSystemUiVisibility(UNDER_BARS | (dark ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
             }
+        });
+    }
+
+    /** What the keyboard knows of the text before the caret holds no more (called by native code). */
+    public void restartInput() {
+        runOnUiThread(() -> {
+            if (mTextEdit != null) getSystemService(InputMethodManager.class).restartInput(mTextEdit);
         });
     }
 

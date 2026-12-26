@@ -233,6 +233,23 @@ next_events :: proc(ui: ^UI) -> bool {
 	}
 }
 
+// Hands the app window `w`'s events outside `wait`: in a browser, and while the
+// system resizes a window (window_live). What the app's own calls raise while
+// it handles a batch (a list's Fill events come from update) is the next batch:
+// keep going until the app has none left, a few rounds at most, or it quit (as
+// `wait`, which hands out nothing then).
+@(private)
+app_events :: proc(w: ^UI) {
+	ui := w.main
+	for _ in 0 ..< 8 {
+		if ui.quit || w.quit || len(w.events) == 0 do break
+		if take_batch(w) do ui.app_handle(w, ui.app, w.batch[:])
+		close_settle(ui)
+		clear_events(w, &w.batch)
+		update(w)
+	}
+}
+
 // Whether the windows' events are all timers' and posts.
 @(private)
 only_background :: proc(ui: ^UI) -> bool {
@@ -253,7 +270,11 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	next: i64 = -1
 	for w in ui.windows {
 		if r := reload_next_ms(w); r >= 0 && (next < 0 || r < next) do next = r
-		if a := anim_next_ms(w); a >= 0 && (next < 0 || a < next) do next = a
+		if a := anim_next_ms(w); a >= 0 {
+			// (Nobody sees it move; its events still come, a little late.)
+			if w.window.hidden || is_window_open(w) && window_sight(w) != .Shown do a = max(a, OCCLUDED_RETRY_MS)
+			if next < 0 || a < next do next = a
+		}
 		if t := tooltip_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t
 		if t := menu_aim_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t
 		if t := timer_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t

@@ -236,7 +236,7 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 	t.tap_ms, t.tap_at = now, at
 	pointer_down(ui, at, clicks = t.taps)
 	pointer_up(ui, at)
-	when MOBILE do window_keyboard_again(ui)
+	when MOBILE || ODIN_OS == .JS do window_keyboard_again(ui)
 }
 
 // The system took the finger (a call, a gesture): no tap, no flick.

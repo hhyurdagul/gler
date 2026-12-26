@@ -23,6 +23,7 @@ present_frame :: proc(ui: ^UI) {
 	if caret_tick(ui) do w.needs_redraw = true
 	if gpu_sync_atlas(&w.gpu, &ui.fonts) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
+	if present_due_ms(ui) != 0 do return // (present_retry_ms says when)
 	t := time.tick_now()
 	paint_tree(ui, w.scale, &ui.draw)
 	perf_add(&ui.perf, .Paint, t)
@@ -43,6 +44,7 @@ present_frame :: proc(ui: ^UI) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
 		w.present_failures = 0
+		w.presented_at = time.tick_now()
 		if w.backend == .Gpu do w.gpu_frames += 1
 	} else if !w.gpu.occluded {
 		w.present_failures += 1 // (a hidden window is not failing: OCCLUDED_RETRY_MS)
@@ -55,6 +57,7 @@ present_frame :: proc(ui: ^UI) {
 @(private)
 window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
 	w := &ui.window
+	window_frame_begins(ui)
 	if w.backend == .Cpu {
 		gpu_canvases_read(ui)
 		return cpu_present(ui, damage)
@@ -215,6 +218,39 @@ PRESENT_RETRY_MAX_MS :: 1000
 @(private)
 OCCLUDED_RETRY_MS :: 250
 
+// How the platform sees the window (window_sight).
+@(private)
+Window_Sight :: enum u8 {
+	Shown,
+	Doubtful, // the system has not asked for another frame for a while: it seems out of sight
+	Hidden,   // minimized, or all covered, as the system says; it says when that ends
+}
+
+// How often a window that seems out of sight draws.
+@(private)
+DOUBTFUL_FRAME_MS :: 1000
+
+// Real ms until the window may draw a new frame, 0 for now, -1 while nobody can
+// see it. No more often than the display shows one, however often a mouse or a
+// touchpad changes something; what comes meanwhile goes into the next. (A
+// browser paces its frames itself.)
+@(private)
+present_due_ms :: proc(ui: ^UI) -> i64 {
+	when WINDOW_LOOP_HOSTED {
+		return 0
+	} else {
+		w := &ui.window
+		if !w.open || w.presented_at == {} do return 0
+		apart := frame_interval(ui) - 1 // (its ms are rounded: a frame the clock asks for is not put off)
+		switch window_sight(ui) {
+		case .Shown:
+		case .Doubtful: apart = DOUBTFUL_FRAME_MS
+		case .Hidden:   return -1
+		}
+		return max(apart - i64(time.duration_milliseconds(time.tick_since(w.presented_at))), 0)
+	}
+}
+
 // Real ms until the window should try again to show the current frame,
 // PRESENT_RETRY_MS and more after failures in a row (OCCLUDED_RETRY_MS while
 // the window is not visible) when the screen does not show it yet (a failed
@@ -224,6 +260,7 @@ OCCLUDED_RETRY_MS :: 250
 present_retry_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
 	if w.suspended || w.hidden || (w.presented_frame == ui.frame && !w.needs_redraw) do return -1
+	if due := present_due_ms(ui); due != 0 do return due
 	if w.gpu.occluded do return OCCLUDED_RETRY_MS
 	return min(i64(PRESENT_RETRY_MS) << min(max(w.present_failures, 1) - 1, 6), PRESENT_RETRY_MAX_MS)
 }

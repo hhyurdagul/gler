@@ -8,9 +8,12 @@ import raster "raster"
 // content as if unscrolled; `scroll_pass` then clamps every offset and shifts
 // the content, so node rects stay in window coordinates.
 
-// Logical px one wheel notch scrolls.
+// Logical px of a line: an arrow key scrolls it, and a touchpad's step on Linux.
 @(private)
 WHEEL_STEP :: 40
+// ...and one notch of a mouse's wheel, as browsers have it.
+@(private)
+WHEEL_NOTCH :: 100
 
 @(private)
 clips :: #force_inline proc(ui: ^UI, i: u32) -> bool {

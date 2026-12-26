@@ -59,8 +59,12 @@ foreign gler_js {
 	// its content box and the caret's x in it) and focuses it, or blurs it
 	// (`mode` 0, Text_Input.Off). A password field's is an <input
 	// type=password> (mode 2: no IME, no suggestions), a read-only field's a
-	// read-only textarea (mode 3).
-	gler_ime :: proc(mode: i32, x, y, w, h, caret: f64) ---
+	// read-only textarea (mode 3). `purpose`: Input_Purpose. `again`: a
+	// composition ends (text_input_sync).
+	gler_ime :: proc(mode: i32, x, y, w, h, caret: f64, purpose: i32, again: bool) ---
+	// The focused field was tapped: the on-screen keyboard comes back if the
+	// user sent it away.
+	gler_keyboard_again :: proc() ---
 	// Applies a batch of accessibility changes to the mirror DOM (format:
 	// a11y_web.odin); an empty one takes it down.
 	gler_a11y :: proc(batch: []byte) ---
@@ -375,7 +379,7 @@ window_close :: proc(ui: ^UI) {
 	js.remove_window_event_listener(.Blur, ui, web_blur)
 	web_remove_window_listener("pagehide", ui, web_page_hide, false)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
-	if w.text_input != .Off do gler_ime(0, 0, 0, 0, 0, 0)
+	if w.text_input != .Off do gler_ime(0, 0, 0, 0, 0, 0, 0, false)
 	// The browser's device and the canvas's context go with the window: the
 	// references released below only count, the device lives until it is
 	// destroyed (a lost one is gone already).
@@ -465,9 +469,25 @@ window_set_cursor :: proc(ui: ^UI, c: Cursor, ref: Cursor_Ref, img: ^raster.Imag
 // Keeps the IME element at the focused field's caret (blurred with none);
 // text_input_sync calls it on a change.
 @(private)
-window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
-	gler_ime(i32(mode), f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
+window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32, again: bool) {
+	gler_ime(i32(mode), f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]), i32(input_purpose(ui)), again)
 }
+
+// (The desktop's answer: window.odin. The page's textarea has the focus all
+// along, and only a new one brings the keyboard.)
+@(private)
+window_keyboard_again :: proc(ui: ^UI) {
+	if f := focused_input(ui); f != 0 && f == event_target(ui, hit_test(ui, ui.pointer)) do gler_keyboard_again()
+}
+
+// (The browser runs no frames for a page nobody sees.)
+@(private)
+window_sight :: proc(ui: ^UI) -> Window_Sight {
+	return .Shown
+}
+
+@(private)
+window_frame_begins :: proc(ui: ^UI) {}
 
 // The page shows the canvas from the start.
 @(private)
@@ -980,7 +1000,7 @@ web_key_down :: proc(e: js.Event) {
 	// characters: that is typed text, which the IME textarea types
 	// (gler_text), not a shortcut for the app.
 	if k.alt && !k.meta && (k.ctrl || mac) && web_makes_text(k.key) do return
-	key := web_key(k.code, k.key)
+	key := web_key(k.code, k.key, k.shift)
 	mods: Mods
 	if k.ctrl || k.meta do mods += {.Ctrl} // Cmd works as the primary modifier on a Mac
 	if k.shift do mods += {.Shift}
@@ -1000,7 +1020,8 @@ web_key_down :: proc(e: js.Event) {
 	// gler_paste and gler_copy), so the keys are left alone: the browser
 	// turns them into those events, as its Edit menu does.
 	if (key == .V || key == .C || key == .X) && mods == {.Ctrl} do return
-	if key != .None {
+	char := web_char(e)
+	if key != .None || char_only(ui, char, mods) {
 		// Browser shortcuts (reload, new tab, ...) stay the browser's, and a
 		// character typed into a field stays the IME textarea's, which types
 		// it (gler_text): composed and picked text comes the same way.
@@ -1009,11 +1030,19 @@ web_key_down :: proc(e: js.Event) {
 		// (outside a Mac, where Option+arrows move by word: WORD_MOD).
 		browser_key := (mods == {} && key in bit_set[Key]{.F5, .F11, .F12}) || (!mac && k.alt && !k.ctrl && !k.meta && !k.shift && (key == .Left || key == .Right))
 		shortcut := browser_key || .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
-		typed := (ui.window.text_input == .Text || ui.window.text_input == .Password) && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
+		typed := (ui.window.text_input == .Text || ui.window.text_input == .Password) && (.Ctrl not_in mods || k.alt) && char != 0
 		if !shortcut && !typed do js.event_prevent_default()
-		key_down(ui, key, mods)
+		key_down(ui, key, mods, k.repeat, char)
 	}
 	web_handle_events(ui)
+}
+
+// The character keydown `e` types, 0 for none (its `key` is a name then).
+@(private)
+web_char :: proc(e: js.Event) -> rune {
+	k := e.key
+	char, n := utf8.decode_rune(k._key_buf[:])
+	return char if k._key_len == (2 if n == 4 else 1) else 0 // (odin.js counts UTF-16 units, and cuts `k.key` to as many bytes)
 }
 
 // A key that types a character other than a letter or digit: with Alt held
@@ -1043,21 +1072,59 @@ web_handle_events :: proc(ui: ^UI) {
 	gler_wake()
 }
 
-// The key a KeyboardEvent is. A letter is the one the user's layout types
-// (`key`), so that shortcuts are Ctrl+Z wherever the layout puts Z (it is
-// what SDL's keycodes do on the desktop); every other key goes by its
-// position (`code`), as do letters of another script (a Cyrillic layout's
-// keys have no Latin letter to name).
+// The key a KeyboardEvent is, as SDL's keycodes have it on the desktop. A key
+// that types no character is the one it is to the user (`key`: a remapped Caps
+// Lock, the number pad without NumLock, a phone's keyboard, which has no
+// `code`). A letter or sign is the one the layout types, so that shortcuts are
+// Ctrl+Z wherever the layout puts Z; the digits' row, a sign typed with Shift
+// and letters of another script (a Cyrillic layout's keys have no Latin letter to name)
+// go by their position (`code`). What Gler has no name for (ö) is .None.
 @(private)
-web_key :: proc(code, key: string) -> Key {
-	if len(key) == 1 && !strings.has_prefix(code, "Numpad") {
+web_key :: proc(code, key: string, shift: bool) -> Key {
+	switch key {
+	case "Enter":       return .Enter
+	case "Escape":      return .Escape
+	case "Backspace":   return .Backspace
+	case "Tab":         return .Tab
+	case "Delete":      return .Delete
+	case "Insert":      return .Insert
+	case "Home":        return .Home
+	case "End":         return .End
+	case "PageUp":      return .Page_Up
+	case "PageDown":    return .Page_Down
+	case "ArrowLeft":   return .Left
+	case "ArrowRight":  return .Right
+	case "ArrowUp":     return .Up
+	case "ArrowDown":   return .Down
+	case "ContextMenu": return .Menu
+	case " ":           return .Space
+	}
+	if len(key) == 1 {
 		switch c := key[0]; c {
 		case 'a' ..= 'z': return Key(int(Key.A) + int(c - 'a'))
 		case 'A' ..= 'Z': return Key(int(Key.A) + int(c - 'A'))
 		}
 	}
+	if strings.has_prefix(code, "Numpad") && len(key) == 1 && key[0] >= '0' && key[0] <= '9' do return Key(int(Key.Num_0) + int(key[0] - '0'))
 	if len(code) == 4 && strings.has_prefix(code, "Key") && code[3] >= 'A' && code[3] <= 'Z' do return Key(int(Key.A) + int(code[3] - 'A'))
 	if len(code) == 6 && strings.has_prefix(code, "Digit") do return Key(int(Key.Num_0) + int(code[5] - '0'))
+	// (The first byte of a character: up to 0xC9 it is a Latin letter's.)
+	if len(key) == 1 && (!shift if key[0] < 0x80 else key[0] <= 0xC9) {
+		switch key[0] {
+		case '-':  return .Minus
+		case '=', '+': return .Equals
+		case ',':  return .Comma
+		case '.':  return .Period
+		case '/':  return .Slash
+		case ';':  return .Semicolon
+		case '\'': return .Quote
+		case '`':  return .Backquote
+		case '[':  return .Bracket_Left
+		case ']':  return .Bracket_Right
+		case '\\': return .Backslash
+		}
+		return .None
+	}
 	if len(code) >= 2 && code[0] == 'F' {
 		n := 0
 		for c in code[1:] {
@@ -1067,21 +1134,6 @@ web_key :: proc(code, key: string) -> Key {
 		if n >= 1 && n <= 12 do return Key(int(Key.F1) + n - 1)
 	}
 	switch code {
-	case "Enter", "NumpadEnter": return .Enter
-	case "Escape":       return .Escape
-	case "Backspace":    return .Backspace
-	case "Tab":          return .Tab
-	case "Space":        return .Space
-	case "Delete":       return .Delete
-	case "Insert":       return .Insert
-	case "Home":         return .Home
-	case "End":          return .End
-	case "PageUp":       return .Page_Up
-	case "PageDown":     return .Page_Down
-	case "ArrowLeft":    return .Left
-	case "ArrowRight":   return .Right
-	case "ArrowUp":      return .Up
-	case "ArrowDown":    return .Down
 	case "Minus":        return .Minus
 	case "Equal":        return .Equals
 	case "Comma":        return .Comma
@@ -1093,7 +1145,6 @@ web_key :: proc(code, key: string) -> Key {
 	case "BracketLeft":  return .Bracket_Left
 	case "BracketRight": return .Bracket_Right
 	case "Backslash":    return .Backslash
-	case "ContextMenu":  return .Menu
 	}
 	return .None
 }
@@ -1203,34 +1254,19 @@ web_dispatch :: proc(ui: ^UI) {
 	update(ui)
 	// What update made (a list's Fill events) is the app's before a command
 	// runs, as `wait` does on the desktop: a command reads filled rows.
-	web_app_events(ui)
+	app_events(ui)
 	when GLER_TOOLING do run_step(ui)
 	// A `key` command's keys after one that made events are pressed once
 	// the app handled those (finish_pending): a few keys per frame, the
 	// rest in the next ones (web_next_ms asks for them while a reply waits).
 	for _ in 0 ..< 16 {
-		web_app_events(ui)
+		app_events(ui)
 		when GLER_TOOLING {
 			if finish_pending(ui) do continue
 			finish_waiting(ui) // a commands file's
 			told_drop(ui)
 		}
 		break
-	}
-}
-
-// Hands the app its events. What the app's own calls raise while it handles
-// a batch (a list's Fill events come from update) is the next batch: keep
-// going until the app has none left, a few rounds at most, or it quit (as
-// `wait`, which hands out nothing then).
-@(private)
-web_app_events :: proc(ui: ^UI) {
-	for _ in 0 ..< 8 {
-		if ui.quit || len(ui.events) == 0 do break
-		if take_batch(ui) do ui.app_handle(ui, ui.app, ui.batch[:])
-		close_settle(ui)
-		clear_events(ui, &ui.batch)
-		update(ui)
 	}
 }
 
@@ -1436,6 +1472,7 @@ gler_text :: proc "c" (n: i32) {
 	text, ok := bridge_text(n)
 	if ui == nil || !ok do return
 	text_input(ui, text)
+	ime_typed(ui)
 	web_handle_events(ui)
 }
 
@@ -1447,6 +1484,7 @@ gler_compose_start :: proc "c" () {
 	ui := web_ui
 	if ui == nil do return
 	begin_composition(ui)
+	ui.window.composing = true
 }
 
 // The textarea's compositionend with its text: the composition ends and the
@@ -1458,7 +1496,9 @@ gler_commit :: proc "c" (n: i32) {
 	ui := web_ui
 	text, ok := bridge_text(n)
 	if ui == nil || !ok do return
+	ui.window.composing = false
 	commit_composition(ui, text)
+	ime_typed(ui)
 	web_handle_events(ui)
 }
 

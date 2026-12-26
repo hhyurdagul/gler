@@ -91,8 +91,9 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_wake(data) "contextless"` | `post` from any thread, and the window's watcher thread (it waits on the control socket and the AT-SPI connection), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (the watcher asks again); the only procedure callable off the main thread |
 | `window_host_loop(ui)` | `loop` (hosted platforms) | takes the UI: from now on the host calls back |
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
-| `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
+| `window_set_text_input(ui, mode, area, again)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x), with the keyboard for its `input_purpose` on a phone; called only on a change. `again`: another field has the focus, or the caret went elsewhere other than by typing: the input method starts anew, or a composition (on a phone, the correction of a word) would go on there |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
+| `window_sight(ui) -> Window_Sight` | `present_frame`, `next_tick_ms` | whether anybody sees the window (Occluded, below); `window_frame_begins(ui)` before each frame, for a system that tells by its answers |
 | `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen (all of it where the screen's own buffer is new); false when it cannot now: the frame is shown whole later |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_set_maximized(ui, on)`, `window_set_fullscreen(ui, on)`, `window_set_hidden(ui, on)`, `window_raise(ui)` | the procedures of `window_control.odin`, `focus_window`, title bar buttons | window management (in a browser only fullscreen, through `gler.js`, and hiding the canvas); the platform reports what came of it with `window_state_changed` |
@@ -136,8 +137,17 @@ Submit reads the value before a key typed after Enter changes it:
   and keeps what a drag did, so nothing stays dragged.
 - **Exposed** (`window_exposed`): the compositor lost the window's contents;
   the next frame shows the frame again.
-- **Occluded** (minimized, hidden): seen as a surface that gives no texture;
-  the frame is retried every `OCCLUDED_RETRY_MS` until it shows.
+- **Occluded** (minimized, covered, on another workspace): `window_sight`. SDL
+  tells it for most systems: no frames until it says otherwise. A Wayland
+  compositor that does not say so stops asking for frames
+  (`window_sight_linux.odin`): without an answer for half a second the window
+  draws once a second. Animations go on at `OCCLUDED_RETRY_MS`, for their
+  events; timers and posts as always. (A surface may also give no texture: the
+  frame is retried as often.)
+- **Resized by the user** on macOS and Windows (there also moved): the system does
+  not come back from SDL's wait until the button is let go, but SDL asks for
+  frames from in there: `window_live` gives the app a turn (`app_events`) and
+  draws.
 - **Suspend / resume** (`window_suspend`, `window_resume`: SDL's background
   events, which only phones and tablets send): no frames or retries while
   suspended; the GPU is let go and started again at the first frame after
@@ -1261,7 +1271,8 @@ been run.
   finger's, move at once): each notch moves a glide's target on and the glide
   eases out over `WHEEL_SMOOTH_MS` (140), a `UI.smooth` entry with `wheel`
   set (`scroll_wheel_smooth`); the desktop tells a touchpad by its
-  fractional steps, a page by its `wheelDelta` (not a multiple of 120).
+  steps, which are no whole notches nor, on Linux, 120ths of one as a
+  high-resolution wheel's (`wheel_is_fine`; macOS says it), a page by its `wheelDelta` (not a multiple of 120).
   A resizer (`resize.odin`, CSS `resize`) takes presses like
   a scrollbar; the size it is dragged to lives in `Node_Data.resized` and
   the cascade writes it over width and height. Snapshots compare unscrolled rects, so a
@@ -1293,7 +1304,7 @@ been run.
   applies what the curve covered since the last frame, so frame timing does
   not change where it ends), asks for frames while it runs (`scroll_next_ms`
   in `anim_next_ms`) and is stopped by any press, wheel turn or finger. On
-  Linux a touchpad's scroll (wheel steps with fractions) also flicks on
+  Linux a touchpad's scroll also flicks on
   when it stops while still faster than 0.4 px/ms (no step for 45 ms:
   SDL reports no finger lifts; macOS and Windows send their own momentum as
   wheel events and the web page's browser does, so it is off there:
@@ -2348,7 +2359,9 @@ size. Outlines are border-only rects painted after the node's children.
   changed, and only where (partial redraws, below). On the desktop one frame is in flight: `gpu_present` waits for
   the previous submission first, so a burst of input (a touchpad, a
   free-spinning wheel) cannot queue frames faster than the GPU draws them;
-  the input that arrives meanwhile goes into the next frame. A present that
+  the input that arrives meanwhile goes into the next frame. Nor does a window
+  draw more often than its display shows frames (`present_due_ms`), whatever a
+  mouse that reports 8000 times a second changes. A present that
   fails (the surface outdated or timed out: it is configured again; lost:
   the GPU starts again, "Platform contract") leaves the frame unpresented,
   and `window_wait` then sleeps at most `PRESENT_RETRY_MS` instead of until
@@ -2638,7 +2651,9 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   transition or animation runs, else after the next timer, tooltip or caret
   blink, else never), and `gler.js` asks for that frame (a timeout first
   when it is more than a frame away). `window.gler.frames` counts the
-  frames run; an idle page runs none. The media queries Gler reads
+  frames run; an idle page runs none. A page nobody sees (another tab is in
+  front) gets no animation frames: its turns come by timeouts then, as often
+  as the browser allows (about one a second), so timers and posts go on. The media queries Gler reads
   (`prefers-color-scheme` and the rest) are read when the window opens and
   when one fires its `change` event (`gler_media_changed`), not per frame.
 
@@ -2659,8 +2674,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   what the user last engaged (`gler_key_ours`; a page's own inputs keep
   their keys: Backspace, Tab, paste, ...; Cmd works as Ctrl). A letter key
   is the letter the user's layout types (`KeyboardEvent.key`, as SDL's
-  keycodes are on the desktop: Ctrl+Z is wherever the layout has Z), any
-  other key goes by position (`KeyboardEvent.code`). Text comes through a transparent textarea
+  keycodes are on the desktop: Ctrl+Z is wherever the layout has Z), and so
+  are signs and the keys with a name (Enter, the arrows, also of a number pad
+  without NumLock); the rest goes by position (`KeyboardEvent.code`): digits,
+  signs typed with Shift, letters of other scripts (`web_key`). Text comes through a transparent textarea
   `gler.js` keeps at the focused field's caret (`gler_ime`, synced from
   `ime_area` after each frame and each input event, as the desktop places
   SDL's IME area): its `input` events type text (`gler_text`), its
@@ -2718,7 +2735,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   cleans what `gler.js` added: the pending frame and timer, every listener
   on the window, document and canvas (all added with one `AbortSignal`), the
   `ResizeObserver`, the matchMedia listeners, the IME textarea and password
-  input, the mirror container and its `<style>`, the audio graph, and the canvas's
+  input, the mirror container and its style sheet, the audio graph, and the canvas's
   styles (touch-action, cursor, min-width and height); the canvas is
   replaced by a copy of itself (a canvas keeps for good the context, WebGPU
   or 2D, it was first asked for), and `window.gler` is removed. The
@@ -3266,5 +3283,8 @@ command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notch
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
 nothing visible changed. Only the left
-mouse button is used. A second finger pinches (`set_zoomable`); there is no
+mouse button is used. A double click on Gler's title bar does not maximize the
+window on Linux, nor does the right button open the system's menu there: a press
+on the bar is the window manager's from the start (it moves the window), and SDL
+does not tell of it. A second finger pinches (`set_zoomable`); there is no
 two-finger scroll.

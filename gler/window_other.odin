@@ -5,7 +5,7 @@ package gler
 import raster "raster"
 
 // What only Linux's Wayland session needs (window_linux.odin,
-// window_shm_linux.odin).
+// window_shm_linux.odin, window_sight_linux.odin).
 
 @(private)
 Decor_Setup :: struct {}
@@ -33,3 +33,20 @@ shm_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> (shown, handled
 
 @(private)
 shm_close :: proc(ui: ^UI) {}
+
+@(private)
+Frame_Watch :: struct {}
+
+@(private)
+frame_watch :: proc(ui: ^UI) {}
+
+@(private)
+frame_watch_late :: proc(ui: ^UI) -> bool {
+	return false
+}
+
+@(private)
+frame_watch_anew :: proc(ui: ^UI) {}
+
+@(private)
+frame_watch_close :: proc(ui: ^UI) {}

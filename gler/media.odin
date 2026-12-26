@@ -45,8 +45,8 @@ Media_Prefs :: struct {
 
 @(private)
 DEFAULT_MEDIA_PREFS :: Media_Prefs {
-	hover   = true,
-	pointer = .Fine,
+	hover   = !MOBILE,
+	pointer = .Coarse when MOBILE else .Fine,
 }
 
 @(private)

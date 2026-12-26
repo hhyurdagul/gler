@@ -122,10 +122,12 @@ async function runGler(wasm, options = {}) {
 	const mirror = document.createElement("div");
 	mirror.id = scope;
 	mirror.dataset.glerA11y = "";
-	const sheet = document.createElement("style");
-	sheet.textContent = `#${scope} { position: fixed; transform-origin: 0 0; opacity: 0; pointer-events: none; }\n`
-		+ `#${scope} * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }`;
-	document.head.appendChild(sheet);
+	// (Not a <style>: a page whose Content-Security-Policy takes none would show
+	// all of the mirror as text.)
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(`#${scope} { position: fixed; transform-origin: 0 0; opacity: 0; pointer-events: none; }\n`
+		+ `#${scope} * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }`);
+	document.adoptedStyleSheets.push(sheet);
 	mirror.appendChild(ime);
 	// ARIA roles by Gler's Role (a11y.odin, same order, from Window).
 	const ROLES = [
@@ -226,18 +228,35 @@ async function runGler(wasm, options = {}) {
 	// (a transition, a flick), after a timeout for a timer, tooltip or caret
 	// blink, or never until the next wake. An idle page runs no frames.
 	// `frames` counts them (window.gler.frames).
+	//
+	// A page nobody sees (another tab is in front) gets no animation frames, but
+	// timers: the app's own timers and posts go on by those, as often as the
+	// browser lets them.
 	const FRAME_MS = 16;
-	let frameId = 0, timer = 0, inFrame = false, frames = 0;
+	let frameId = 0, timer = 0, soon = false, inFrame = false, frames = 0; // soon: `timer` stands in for an animation frame
 	function wake() {
-		if (inFrame || frameId || !exports) return;
+		if (inFrame || frameId || soon || !exports) return;
 		if (timer) {
 			clearTimeout(timer);
 			timer = 0;
 		}
-		frameId = requestAnimationFrame(frame);
+		nextFrame();
 	}
-	function frame(now) {
+	function nextFrame(hiddenMs = 0) {
+		if (document.hidden) {
+			timer = setTimeout(frame, hiddenMs);
+			soon = hiddenMs === 0;
+		} else frameId = requestAnimationFrame(frame);
+	}
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden || !frameId) return;
+		cancelAnimationFrame(frameId); // it would not come
 		frameId = 0;
+		wake();
+	}, { signal });
+	function frame() {
+		frameId = timer = 0;
+		soon = false;
 		frames++;
 		inFrame = true;
 		let next;
@@ -254,7 +273,7 @@ async function runGler(wasm, options = {}) {
 		}
 		if (next < 0) return;
 		if (next <= FRAME_MS) {
-			frameId = requestAnimationFrame(frame);
+			nextFrame(250); // (what moves goes on unseen, now and then)
 		} else {
 			timer = setTimeout(() => {
 				timer = 0;
@@ -472,6 +491,10 @@ async function runGler(wasm, options = {}) {
 		};
 		on("dragenter", dragging);
 		on("dragover", dragging);
+		on("dragleave", () => {
+			flush();
+			exports.gler_pointer_leave();
+		});
 		on("drop", (e) => {
 			if (!e.dataTransfer) return;
 			e.preventDefault();
@@ -516,7 +539,7 @@ async function runGler(wasm, options = {}) {
 	announcer.id = `${scope}-announcer`;
 	announcer.dataset.glerAnnouncer = "";
 	announcer.append(...announcers.filter(Boolean));
-	sheet.textContent += `\n#${scope}-announcer { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }`;
+	sheet.insertRule(`#${scope}-announcer { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }`);
 	function announce(live, text) {
 		const region = announcers[live];
 		if (!region) return;
@@ -981,8 +1004,16 @@ async function runGler(wasm, options = {}) {
 			gler_audio_running: () => audioWanted && audio?.ctx.state === "running",
 			gler_audio_close: audioClose,
 			gler_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
-			gler_ime: (mode, x, y, w, h, caret) => {
+			gler_ime: (mode, x, y, w, h, caret, purpose, again) => {
 				imeActive = mode !== IME_OFF;
+				area.inputMode = ["", "numeric", "decimal", "email", "url", "search", "tel"][purpose]; // (as Input_Purpose)
+				area.enterKeyHint = area.inputMode === "search" ? "search" : "";
+				// Its text went elsewhere: losing the focus is what ends a composition.
+				// (Not from in here: the end of it calls the module.)
+				if (again && composing) queueMicrotask(() => {
+					ime.blur();
+					if (imeActive && engaged) ime.focus({ preventScroll: true });
+				});
 				if (!imeActive) {
 					ime.blur();
 					ime.value = "";
@@ -999,6 +1030,13 @@ async function runGler(wasm, options = {}) {
 				// elements have the user (a host input took focus), the
 				// textarea waits for the next press on the canvas.
 				if (engaged && document.activeElement !== ime) ime.focus({ preventScroll: true });
+			},
+			gler_keyboard_again: () => {
+				// (A keyboard that is there covers a good part of the window.)
+				if (window.visualViewport && visualViewport.height * visualViewport.scale < window.innerHeight * 0.8) return;
+				if (document.activeElement !== ime || composing) return;
+				ime.blur();
+				ime.focus({ preventScroll: true });
 			},
 			gler_a11y: apply,
 			// The app opens its window on the canvas with this id, or on
@@ -1169,7 +1207,8 @@ async function runGler(wasm, options = {}) {
 		audioClose();
 		ime.blur();
 		announceTimers.forEach(clearTimeout);
-		for (const el of [area, secret, mirror, announcer, sheet]) el.remove();
+		for (const el of [area, secret, mirror, announcer]) el.remove();
+		document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
 		// The canvas goes back to what the page gave: no styles of Gler's, and
 		// a copy of it in its place, as a canvas keeps for good the context
 		// (WebGPU or 2D) it was first asked for.

@@ -79,8 +79,8 @@ caret_tick :: proc(ui: ^UI) -> bool {
 		ui.caret_key = key
 		ui.caret_since = now
 	}
-	on := true
-	if idle := now - ui.caret_since; f != 0 && idle < CARET_BLINK_STOP_MS do on = (idle / CARET_BLINK_MS) % 2 == 0
+	on := f == 0 || !ui.window.blurred
+	if idle := now - ui.caret_since; f != 0 && on && idle < CARET_BLINK_STOP_MS do on = (idle / CARET_BLINK_MS) % 2 == 0
 	changed := on != ui.caret_on
 	ui.caret_on = on
 	return changed
@@ -100,7 +100,7 @@ Caret_Key :: struct {
 // focused input, the caret stopped blinking, or the clock is paused).
 @(private)
 caret_next_blink :: proc(ui: ^UI) -> i64 {
-	if ui.main.clock.paused || focused_input(ui) == 0 do return -1
+	if ui.main.clock.paused || focused_input(ui) == 0 || ui.window.blurred do return -1
 	idle := clock_ms(ui) - ui.caret_since
 	if idle >= CARET_BLINK_STOP_MS do return -1
 	return CARET_BLINK_MS - idle % CARET_BLINK_MS

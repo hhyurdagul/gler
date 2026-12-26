@@ -76,6 +76,10 @@ Window :: struct {
 	normal_size:      [2]f32, // the size before it was maximized or fullscreen
 	text_input:       Text_Input, // what the platform's text input (IME) is on for (window_set_text_input)
 	ime_area:         [5]i32, // ...and the area last sent to it
+	ime_place:        Ime_Place, // ...and where it types, as it knows (text_input_sync)
+	composing:        bool,      // the input method holds a composition
+	blurred:          bool,      // another window has the keyboard (its caret does not show)
+	presented_at:     time.Tick, // the last frame reached the screen
 	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
 	gpu_losses:       u32,    // GPU devices (or surfaces) lost since the window opened
 	gpu_recent:       u32,       // ...in a row, each within a minute of the last (GPU_LOSSES_MAX)
@@ -92,20 +96,68 @@ is_window_open :: proc(ui: ^UI) -> bool {
 	return ui.window.open
 }
 
+// Where the system's input method types: a field, and the caret in it.
+@(private)
+Ime_Place :: struct {
+	node:          Node,
+	caret, anchor: i32,
+	length:        int, // of its text
+	purpose:       Input_Purpose,
+}
+
+@(private)
+ime_place :: proc(ui: ^UI) -> Ime_Place {
+	i := focused_input(ui)
+	if i == 0 do return {}
+	n := ui.nodes[i]
+	return {handle(ui, i), n.caret, n.anchor, len(n.text), input_purpose(ui)}
+}
+
+// The input method did what was just done to the field: it knows.
+@(private)
+ime_typed :: proc(ui: ^UI) {
+	ui.window.ime_place = ime_place(ui)
+}
+
+// Whether what the input method sends is of a composition whose field lost the
+// focus, or its caret its place, meanwhile. It is told now, and begins anew.
+@(private)
+ime_is_late :: proc(ui: ^UI) -> bool {
+	if !ui.window.composing || ime_place(ui) == ui.window.ime_place do return false
+	text_input_sync(ui)
+	return true
+}
+
 // Brings the platform's text input up to date: on while a field has focus,
 // its IME placed at the caret (`ime_area`). Calls `window_set_text_input`
 // only when that changed. The desktop syncs it before each frame; the web
 // also after each input event, after the accessibility mirror (which moves
 // the IME's textarea).
+//
+// An input method keeps what it composes, and a phone's keyboard the word before
+// the caret, to correct it. When another field has the focus, or the caret went
+// elsewhere other than by its typing, that is no longer there: it starts again
+// (`again`), or it would go on in the wrong place.
 @(private)
 text_input_sync :: proc(ui: ^UI) {
 	w := &ui.window
 	area, _ := ime_area(ui)
 	mode := text_input_mode(ui)
-	if mode == w.text_input && (mode == .Off || area == w.ime_area) do return
+	place := ime_place(ui)
+	again := mode == w.text_input && (place.node != w.ime_place.node || (place != w.ime_place && (MOBILE || w.composing)))
+	w.ime_place = place
+	if mode == w.text_input && !again && (mode == .Off || area == w.ime_area) do return
 	w.text_input = mode
 	w.ime_area = area if mode != .Off else {}
-	window_set_text_input(ui, mode, area)
+	if again do w.composing = false
+	window_set_text_input(ui, mode, area, again)
+}
+
+// Whether a key that has no name, and types `char`, is a Key event: where
+// nothing takes the text it types.
+@(private)
+char_only :: proc(ui: ^UI, char: rune, mods: Mods) -> bool {
+	return char != 0 && mods & TYPING_BLOCKERS == {} && focused_input(ui) == 0
 }
 
 // Shows the cursor of whatever is under the pointer (CSS `cursor`), with its
@@ -261,6 +313,7 @@ close_settle :: proc(ui: ^UI) {
 // The window took the keyboard's focus, or lost it.
 @(private)
 window_focus_moved :: proc(ui: ^UI, has: bool) {
+	ui.window.blurred = !has
 	append(&ui.events, Event{kind = .Window_Focus if has else .Window_Blur, node = handle(ui, ui.root)})
 }
 

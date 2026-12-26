@@ -34,6 +34,7 @@ Desc :: struct {
 	password:    bool, // inputs: masked (set_password)
 	read_only:   bool, // inputs, textareas: not editable (set_read_only)
 	max_length:  int,  // inputs, textareas: graphemes the user can make it hold, 0 = any (set_max_length)
+	purpose:     Input_Purpose, // inputs: the keyboard a phone shows (set_input_purpose)
 	role:        Role, // cols, rows, texts, paragraphs, lists: one of SEMANTIC_ROLES; .None = by kind (set_role)
 	level:       int,  // headings: 1 and up, 0 = 2; tree items: 1 and up, 0 = none given (set_role)
 	live:        Live, // a live region: its changes are announced (set_live)
@@ -187,9 +188,10 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 // tell assistive technology that it must be filled in and that its value is
 // not acceptable (set_required, set_invalid; they do not stop the app from
 // reading it). `described_by` is the id of its help or error text
-// (set_described_by); `role = .Spin_Button` makes it a number field.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.None, data := 0) -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role, action = {data = data}}
+// (set_described_by); `role = .Spin_Button` makes it a number field. `purpose`
+// says what it is for (a number, an address, ...): the keyboard a phone shows.
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.None, data := 0, purpose := Input_Purpose.Text) -> Desc {
+	return Desc{kind = .Input, purpose = purpose, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role, action = {data = data}}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls

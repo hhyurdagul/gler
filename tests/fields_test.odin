@@ -202,3 +202,22 @@ hiding_a_focused_textarea :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect_value(t, gler.scroll_offset(ui, e).y, at)
 }
+
+// What a field is for is known to the platform while it has the focus, and
+// checks nothing.
+@(test)
+input_purpose_is_the_focused_fields :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 200})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.input(id = "mail", purpose = .Email), gler.input(id = "name")}))
+	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Text)
+	mail, name := gler.find(ui, "mail"), gler.find(ui, "name")
+	gler.focus(ui, mail)
+	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Email)
+	gler.text_input(ui, "no address")
+	testing.expect_value(t, gler.get_text(ui, mail), "no address")
+	gler.focus(ui, name)
+	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Text)
+	gler.set_input_purpose(ui, name, .Phone)
+	testing.expect_value(t, gler.input_purpose(ui), gler.Input_Purpose.Phone)
+}

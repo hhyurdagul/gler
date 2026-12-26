@@ -106,8 +106,8 @@ wheel_with_primary_zooms :: proc(t: ^testing.T) {
 		ui := mounted()
 		defer gler.destroy(ui)
 		b: gler.Pointer_Batch
-		gler.pointer_batch_wheel(ui, &b, {100, 150}, {0, -40}, {gler.PRIMARY_MOD})
-		gler.pointer_batch_wheel(ui, &b, {100, 150}, {0, -40}, {gler.PRIMARY_MOD})
+		gler.pointer_batch_wheel(ui, &b, {100, 150}, {0, -100}, {gler.PRIMARY_MOD}) // a notch
+		gler.pointer_batch_wheel(ui, &b, {100, 150}, {0, -100}, {gler.PRIMARY_MOD})
 		gler.pointer_batch_flush(ui, &b)
 		ev := events(ui)
 		testing.expect(t, len(ev) == 1 && near(ev[0].zoom, 1.44))

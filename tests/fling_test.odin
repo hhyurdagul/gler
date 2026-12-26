@@ -375,3 +375,20 @@ selection_autoscroll_goes_on_while_the_pointer_rests :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect_value(t, gler.scroll_offset(ui, s).y, at) // let go: it stops
 }
+
+// A high-resolution wheel turns by parts of a notch: no touchpad, whose scroll
+// would flick on when it stops.
+@(test)
+wheel_parts_are_no_touchpad :: proc(t: ^testing.T) {
+	PARTS :: 120
+	s: gler.Wheel_Stream
+	for k in 1 ..= 8 do testing.expect(t, !gler.wheel_is_fine(&s, {0, 0.125}, i64(k) * 7, PARTS))
+	testing.expect(t, !gler.wheel_is_fine(&s, {0, -1}, 100, PARTS))
+	testing.expect(t, gler.wheel_is_fine(&s, {0, 0.1171875}, 1000, PARTS)) // 1.171875 px of a finger
+	testing.expect(t, gler.wheel_is_fine(&s, {0, 0.125}, 1010, PARTS)) // one of its steps happens to be a part
+	testing.expect(t, !gler.wheel_is_fine(&s, {0, 0.125}, 2000, PARTS)) // much later: a wheel
+	// Where the system has no parts, half a notch is a touchpad's.
+	s = {}
+	testing.expect(t, !gler.wheel_is_fine(&s, {0, 2}, 0, 1))
+	testing.expect(t, gler.wheel_is_fine(&s, {0, 0.5}, 10, 1))
+}
