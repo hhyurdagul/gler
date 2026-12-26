@@ -426,3 +426,40 @@ right_press_opens_the_fields_menu :: proc(t: ^testing.T) {
 	f, _ = gler.focused(ui)
 	testing.expect_value(t, f, field)
 }
+
+// The part of a composition the IME converts now is underlined thicker than
+// the rest of it, in an input and in an editable paragraph.
+@(test)
+the_converted_clause_is_underlined_thicker :: proc(t: ^testing.T) {
+	ui := new_ui("#root { background-color: white } input, #p { width: 200px; padding: 0; border: none; line-height: 30px; color: black; caret-color: transparent }")
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.input(id = "in"), gler.para(id = "p", editable = true)}))
+	// The x of the composition's caret at byte `cursor`.
+	caret_x :: proc(ui: ^gler.UI, cursor: int) -> f32 {
+		gler.set_preedit(ui, "        ", cursor, {4, 8})
+		gler.update(ui)
+		area, _ := gler.ime_area(ui)
+		return f32(area[0] + area[4])
+	}
+	// The rows with ink at column `x`: spaces are composed, so only the
+	// underline paints there.
+	rows :: proc(ui: ^gler.UI, node: gler.Node, x: f32) -> (n: int) {
+		c := gler.render(ui)
+		defer raster.destroy_canvas(&c)
+		r := gler.rect(ui, node)
+		for y in int(r.y) ..< int(r.y + r.h) do if raster.pixel(&c, int(x), y).r < 128 do n += 1
+		return
+	}
+	for id in ([]string{"in", "p"}) {
+		node := gler.find(ui, id)
+		gler.focus(ui, node)
+		x0, x1, x2 := caret_x(ui, 0), caret_x(ui, 4), caret_x(ui, 8)
+		testing.expectf(t, x1 > x0 + 2 && x2 > x1 + 2, "%s: the spaces go from %v to %v to %v", id, x0, x1, x2)
+		rest, clause := (x0 + x1) / 2, (x1 + x2) / 2
+		testing.expectf(t, rows(ui, node, rest) == 1, "%s: %d rows under the rest", id, rows(ui, node, rest))
+		testing.expectf(t, rows(ui, node, clause) == 2, "%s: %d rows under the clause", id, rows(ui, node, clause))
+		gler.set_preedit(ui, "        ") // no clause
+		testing.expectf(t, rows(ui, node, clause) == 1, "%s: %d rows without a clause", id, rows(ui, node, clause))
+		gler.set_preedit(ui, "")
+	}
+}

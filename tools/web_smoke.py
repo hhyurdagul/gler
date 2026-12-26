@@ -1047,9 +1047,9 @@ def run_dialog(chromium, profile, url):
         page.press('Escape')
         settle()
         # A composition in the name field as the dialog opens: the inert
-        # page ends it, its text goes nowhere (#name lost the focus it began
-        # with), and the textarea, focus taken away with it, gets it back in
-        # the dialog's field, where keys then type.
+        # page ends it, its text stays where it was composed and none of it
+        # reaches the dialog, and the textarea, focus taken away with it, gets
+        # it back in the dialog's field, where keys then type.
         press_on('#name')
         page.compose('あ')
         settle()
@@ -1059,7 +1059,7 @@ def run_dialog(chromium, profile, url):
         page.type_keys('ok')
         settle()
         problem = problem or expect('#preset', 'ok', 'a composition in #name as the dialog opened') or \
-            expect('#name', 'Ada', 'a composition in #name as the dialog opened')
+            expect('#name', 'Adaあ', 'a composition in #name as the dialog opened')
         if problem:
             return problem
         # Enter saves and closes it; a press on the name field types there.
@@ -1071,7 +1071,7 @@ def run_dialog(chromium, profile, url):
         press_on('#name')
         page.type_keys('z')
         settle()
-        problem = expect_focus('TEXTAREA Name', 'a press on #name after the dialog') or expect('#name', 'Adaz', 'keys after the dialog closed')
+        problem = expect_focus('TEXTAREA Name', 'a press on #name after the dialog') or expect('#name', 'Adaあz', 'keys after the dialog closed')
         if problem:
             return problem
         # The actions menu by a real press: the mirror has a menu of menu
