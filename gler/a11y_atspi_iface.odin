@@ -256,6 +256,8 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 			// as browsers give it.
 			if xml := ATSPI_XML_ROLES[a.role]; xml != "" && a.role != .Heading do attribute(&w, "xml-roles", xml)
 			if .Invalid in a.states do attribute(&w, "invalid", "true")
+			if a.place.x > 0 do attribute(&w, "posinset", fmt.tprintf("%d", a.place.x))
+			if a.place != {} do attribute(&w, "setsize", fmt.tprintf("%d", a.place.y))
 			// Live regions: `live` on the region, `container-live` on it and
 			// what is in it (what a screen reader looks for in a changed
 			// object).
@@ -876,8 +878,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	case .Window:                               if a11y_active(ui) do out += {.Active}
 	case .Check_Box, .Switch, .Radio_Button:    out += {.Checkable}
 	case .Tab, .Option, .Tree_Item, .Table_Row: out += {.Selectable}
-	case .Slider:                               out += {.Horizontal}
-	case .Splitter:                             out += {.Vertical if a.bounds.h > a.bounds.w else .Horizontal}
+	case .Slider, .Splitter:                    out += {.Vertical if a.bounds.h > a.bounds.w else .Horizontal}
 	}
 	return out
 }

@@ -216,7 +216,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	case live(ui, ui.scroll_drag.node) != 0:
 		scrollbar_drag(ui, pos)
 	case sliding != 0:
-		slide_to(ui, sliding, slider_value_at(ui, sliding, to_local(ui, sliding, pos).x - ui.slide_grab))
+		slider_drag(ui, sliding, to_local(ui, sliding, pos))
 	case selecting != 0:
 		select_drag(ui, selecting, pos)
 		autoscroll_selection(ui, selecting, pos)
@@ -322,7 +322,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 			}
 			ui.selecting = handle(ui, target)
 		}
-		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos).x)
+		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos))
 	case box != 0:
 		// Inside a clickable box: the box takes the press as a button does
 		// (no text selection).

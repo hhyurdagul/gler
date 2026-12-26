@@ -1959,7 +1959,8 @@ dbus_exposes_structure_and_validation :: proc(t: ^testing.T) {
 
 // Announcements go out as Announcement events with their politeness in
 // detail1 and the text as the value, in order, while someone listens; a
-// change of the text in a live region is a text change, as for any label.
+// change of the text in a live region is one too, beside the text change it is
+// for any label (screen readers follow live regions in web pages only).
 // Nobody listening: nothing is kept for later.
 @(test)
 dbus_announces :: proc(t: ^testing.T) {
@@ -1983,9 +1984,10 @@ dbus_announces :: proc(t: ^testing.T) {
 			if s.path == fb_obj_path(gler.find(ui, "count")) do append(&text_events, fmt.tprintf("%s:%s", kind, text))
 		}
 	}
-	if testing.expect_value(t, len(said), 2) {
-		testing.expect_value(t, said[0], "1:Saved")
-		testing.expect_value(t, said[1], "2:Disk full")
+	if testing.expect_value(t, len(said), 3) {
+		testing.expect_value(t, said[0], "1:count: 4")
+		testing.expect_value(t, said[1], "1:Saved")
+		testing.expect_value(t, said[2], "2:Disk full")
 	}
 	if testing.expect_value(t, len(text_events), 2) {
 		testing.expect_value(t, text_events[0], "delete:3")
@@ -2261,4 +2263,47 @@ atspi_active_row_is_the_active_descendant :: proc(t: ^testing.T) {
 		told += 1
 	}
 	testing.expect_value(t, told, 1)
+}
+
+// What a screen reader needs to read a dropdown while the user chooses: the
+// option the keys are on is its active descendant while it is open, and a new
+// choice of a closed one is a change of its selection. A virtual list says how
+// many rows it stands for, a row which it is; a toggle that it is a switch.
+@(test)
+atspi_dropdown_choices_and_list_places :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "choices", gler.col(children = {
+		gler.dropdown({"Red", "Green", "Blue"}, id = "pick", label = "Color"),
+		gler.dropdown({"S", "M"}, id = "size", label = "Size"),
+		gler.list(500, 30, id = "rows", label = "Rows"),
+		gler.toggle("Wifi", id = "wifi"),
+	}))
+	defer fb_close(&f, ui)
+	pick, size, rows, wifi := gler.find(ui, "pick"), gler.find(ui, "size"), gler.find(ui, "rows"), gler.find(ui, "wifi")
+	gler.focus(ui, size)
+	gler.key_down(ui, .Down)
+	gler.update(ui)
+	gler.focus(ui, pick)
+	gler.key_down(ui, .Space)
+	gler.update(ui)
+	gler.key_down(ui, .Down)
+	gler.update(ui)
+	ACC :: "org.a11y.atspi.Accessible"
+	script := []Fb_Msg {
+		{path = fb_obj_path(rows), interface = ACC, member = "GetAttributes"},
+		{path = fb_obj_path(gler.children(ui, rows)[2]), interface = ACC, member = "GetAttributes"},
+		{path = fb_obj_path(wifi), interface = ACC, member = "GetAttributes"},
+	}
+	if !fb_run(t, &f, ui, script) do return
+	chose, on := 0, 0
+	for s in f.seen {
+		if s.member == "SelectionChanged" && s.path == fb_obj_path(size) do chose += 1
+		if s.member == "ActiveDescendantChanged" && s.path == fb_obj_path(pick) do on += 1
+	}
+	testing.expect_value(t, chose, 1)
+	testing.expect(t, on >= 1, "the option the keys are on")
+	testing.expect_value(t, fb_attrs(f.replies[0])["setsize"], "500")
+	row := fb_attrs(f.replies[1])
+	testing.expect(t, row["posinset"] == "3" && row["setsize"] == "500", "the third of 500")
+	testing.expect_value(t, fb_attrs(f.replies[2])["xml-roles"], "switch")
 }

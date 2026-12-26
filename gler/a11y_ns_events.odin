@@ -58,7 +58,7 @@ ns_collect :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_Ch
 	}
 	for ch in changes {
 		a := &cur[ch.index]
-		if a.text_name && a.name != "" && ch.kinds & {.Added, .Name} != {} do ns_live_change(b, cur, ch, out)
+		if live := a11y_live_change(b.tree, b.at, cur, ch); live != .Off do append(&out.said, Ns_Said{a.name, live})
 		if .Added in ch.kinds {
 			if .Selected in a.states do ns_selection_change(cur, ch.index, out, note_once)
 			continue
@@ -97,17 +97,6 @@ ns_selection_change :: proc(cur: []Accessible, k: i32, out: ^Ns_Notes, note_once
 		case .Tab_List, .List_Box, .Menu, .List: note_once(out, cur[p].node, .Selected_Children)
 		case: continue
 		}
-		return
-	}
-}
-
-// A text changed or came: said when it is in a live region that was there
-// before (an alert that comes is said too, as in browsers).
-@(private)
-ns_live_change :: proc(b: ^A11y_Backend, cur: []Accessible, ch: A11y_Change, out: ^Ns_Notes) {
-	for r := ch.index; r >= 0; r = cur[r].parent do if cur[r].live != .Off {
-		_, there := a11y_index_of(b.tree, b.at, cur[r].node)
-		if there || cur[r].live == .Assertive do append(&out.said, Ns_Said{cur[ch.index].name, cur[r].live})
 		return
 	}
 }

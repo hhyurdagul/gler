@@ -619,6 +619,7 @@ async function runGler(wasm, options = {}) {
 				e.now = f64(); e.min = f64(); e.max = f64(); e.step = f64();
 				const caret = i32(), anchor = i32();
 				e.active = u32();
+				e.place = [i32(), i32()]; // a virtual list's row: which, of how many
 				e.name = decoder.decode(utf8());
 				e.description = decoder.decode(utf8());
 				const value = utf8();
@@ -737,9 +738,11 @@ async function runGler(wasm, options = {}) {
 		attr(el, "aria-invalid", s & INVALID ? "true" : null);
 		attr(el, "aria-required", s & REQUIRED ? "true" : null);
 		attr(el, "aria-busy", s & BUSY ? "true" : null);
+		attr(el, "aria-posinset", e.place[0] > 0 ? String(e.place[0]) : null);
+		attr(el, "aria-setsize", e.place[0] > 0 ? String(e.place[1]) : null);
 		attr(el, "aria-level", role === HEADING || (role === TREE_ITEM && e.level > 0) ? String(e.level) : null);
 		range(el, e);
-		attr(el, "aria-orientation", role === SPLITTER ? (e.bounds[3] > e.bounds[2] ? "vertical" : "horizontal") : null);
+		attr(el, "aria-orientation", role === SPLITTER || role === SLIDER ? (e.bounds[3] > e.bounds[2] ? "vertical" : "horizontal") : null);
 		attr(el, "aria-live", LIVE_NAMES[e.live] ?? null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];

@@ -460,14 +460,16 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   change its value. `click` on it opens the popup, which shows in `tree`
   (`#lang/col[0]/option[2]` is its third option, clickable); a click
   elsewhere closes it.
-- On a focused slider: `left`/`down` and `right`/`up` move one step,
+- On a focused slider: `left`/`down` and `right`/`up` (in right-to-left text
+  `right`/`down` and `left`/`up`) move one step,
   `pagedown`/`pageup` a tenth of the range, `home`/`end` to the ends (a
   Change event each time it moves). Its value is its text in `tree`
   (`slider #vol "40" min=0 max=100 step=1`), so `expect #vol 40` works.
   Apps move the range with `gler.set_slider_range(ui, node, min, max)`.
 - On a focused radio: arrows move to the previous or next radio of its
   group (wrapping, skipping disabled ones) and choose it; `space` chooses
-  the focused one. On a focused tab: `left`/`right` do the same,
+  the focused one. On a focused tab: `left`/`right` do the same (`up`/`down`
+  in a tab list laid out as a column),
   `home`/`end` go to the first or last tab, `enter`/`space` choose. A
   group is one `tab` stop: its chosen item.
 - Typing on a focused dropdown (or in an open menu)

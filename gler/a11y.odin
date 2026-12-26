@@ -189,7 +189,8 @@ Accessible :: struct {
 	caret:       i32,  // text fields: byte offsets in `value`
 	anchor:      i32,
 	labelled_by: Node, // the node that names it (set_labelled_by), {} for none
-	active:      Node, // the row the user is on while the focus stays here (set_active_row), {} for none
+	active:      Node, // the row the user is on while the focus stays here (set_active_row, an open dropdown's option), {} for none
+	place:       [2]i32, // a virtual list and its rows, of which the tree holds a few: which row it is (from 1, 0: the list) and of how many; {} for any other node
 	described:   bool, // `description` is another node's text (set_described_by), not a tooltip
 	level:       u8,   // headings: 1 and up; tree items: 1 and up, 0 = not given
 	live:        Live, // a live region (set_live; an alert or a status is one by its role)
@@ -617,7 +618,15 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	case .Dropdown:
 		a.value = n.text
 		a.states += {.Expandable}
-		if live(ui, ui.open_dropdown) == i do a.states += {.Expanded}
+		if live(ui, ui.open_dropdown) == i {
+			a.states += {.Expanded}
+			// The option the keys are on, which Enter would choose.
+			for p := n.first_child; p != 0; p = ui.nodes[p].next_sibling do if .Popup in ui.nodes[p].flags {
+				for c := ui.nodes[p].first_child; c != 0; c = ui.nodes[c].next_sibling {
+					if ui.nodes[c].kind == .Option && int(ui.nodes[c].action.value) == ui.dropdown_highlight do a.active = handle(ui, c)
+				}
+			}
+		}
 	case .Slider:
 		x := node_ext(ui, i)
 		a.value = n.text
@@ -680,6 +689,8 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	}
 	if a.role == .Heading do a.level = props.level if props.level > 0 else 2
 	if a.role == .Tree_Item do a.level = props.level
+	if a.role == .List && n.kind == .List do a.place = {0, i32(ui.lists[i].count)}
+	if a.role == .List_Item && .List_Row in n.flags do a.place = {n.row_index + 1, i32(ui.lists[n.parent].count)}
 	// A paragraph's selection (the one the mouse made, or assistive
 	// technology): offsets in its name, which is its text trimmed.
 	if n.kind == .Text && n.label == "" && !is_valid(ui, n.labelled_by) && in_text_selection(ui, i) {
@@ -1111,7 +1122,7 @@ A11y_Change_Kind :: enum u8 {
 	States,
 	Bounds,
 	Relations, // the node that names it, the active row
-	Attributes, // heading level, live region
+	Attributes, // heading level, live region, place in a virtual list
 }
 
 @(private)
@@ -1149,11 +1160,26 @@ a11y_diff :: proc(prev, cur: []Accessible, prev_at: []i32 = nil, allocator := co
 			if a.states != b.states do kinds += {.States}
 			if a.bounds != b.bounds do kinds += {.Bounds}
 			if a.labelled_by != b.labelled_by || a.active != b.active do kinds += {.Relations}
-			if a.level != b.level || a.live != b.live do kinds += {.Attributes}
+			if a.level != b.level || a.live != b.live || a.place != b.place do kinds += {.Attributes}
 		}
 		if kinds != {} do append(&out, A11y_Change{a.node, i32(k), kinds})
 	}
 	return out[:]
+}
+
+// What change `ch` of `cur` (against `prev`) says in a live region, for the
+// systems that want it as an announcement: a text that changed or came in a
+// region that was there before (an alert that comes is said too, as in
+// browsers). `.Off` when it says nothing.
+@(private)
+a11y_live_change :: proc(prev: []Accessible, prev_at: []i32, cur: []Accessible, ch: A11y_Change) -> Live {
+	a := &cur[ch.index]
+	if !a.text_name || a.name == "" || ch.kinds & {.Added, .Name} == {} do return .Off
+	for r := ch.index; r >= 0; r = cur[r].parent do if cur[r].live != .Off {
+		_, there := a11y_index_of(prev, prev_at, cur[r].node)
+		return cur[r].live if there || cur[r].live == .Assertive else .Off
+	}
+	return .Off
 }
 
 // Where each node of `tree` is in it, by node index (-1: not there).

@@ -709,7 +709,9 @@ been run.
   adds the range and step. A press moves the thumb to the pointer (or
   grabs it where it was pressed) and drags it until the release; each move
   that changes the value is a Change event (no separate input/change pair
-  as in HTML).
+  as in HTML). `slider_track` says which way it runs: along the longer side of
+  its content box, from the left (the right in right-to-left text) or up. A
+  finger that moves along it drags it; one that moves across scrolls.
 - **Radio groups and tabs** (`choice.odin`): `radio_group(options,
   selected)` builds a `radio` per option; `tabs(labels, panels, selected)`
   a `tab-list` of `tab`s and a `tab-panel` around each panel. Both take
@@ -723,7 +725,7 @@ been run.
   `selected_index`/`set_selected_index` and the `choose` command work as for
   dropdowns. Each group is one Tab stop (the chosen item, else the first
   that can take focus); arrows move focus and choice together, as in
-  browsers.
+  browsers, to the item on that side as layout put them.
 - **Dialogs** (`dialog.odin`): `dialog(children)` is hidden until
   `open_dialog`; `close_dialog`, `is_dialog_open`. Open, it has the `Open`
   flag (`:open`, `open` in the tree), which the UA sheet makes a fixed
@@ -2951,7 +2953,8 @@ Maybe(bool))` makes any node but a dropdown or a menu item with a submenu
 expandable: a disclosure is a button with it, an accordion's header too.
 `set_row_selected(ui, node, on)` is a tree item's or row's selected state
 (selectable by their role). `set_active_row(ui, field, row)` says which row
-the user is on while the focus stays in a field (a palette, a combo box):
+the user is on while the focus stays in a field (a palette, a combo box; a
+dropdown's open popup has it by itself):
 AT-SPI's `ActiveDescendantChanged`, `aria-activedescendant` on the web. A
 clickable box with the role `.Splitter` is a divider with a value
 (`set_range_value`); `check` holds its length, not its thickness, to the
@@ -3051,8 +3054,9 @@ thread never blocks; any failure leaves the backend off for good. Objects:
 the application root, the window (a frame) as its only child, and one
 object per Accessible at `/org/a11y/atspi/accessible/INDEX_GEN` (its node
 handle), with Component, Action, Value, Text and EditableText as its role
-takes them (a combo box's Text is its choice; an open one's selected option
-is the highlighted one, which Up and Down move; a label's, heading's or
+takes them (a combo box's Text is its choice, whose change is a
+SelectionChanged too while it is closed; an open one's selected option
+is the highlighted one, which Up and Down move, and its active descendant; a label's, heading's or
 status's is its name), and its LABELLED_BY / LABEL_FOR relations. Headings
 are AT-SPI headings with the object attribute `level` (a tree item with a
 level given has it too); progress bars, trees and tree items, tables, table
@@ -3080,8 +3084,11 @@ description, states), and `AddAccessible` and `RemoveAccessible` keep
 clients' copies right: a node entering the tree is added (before its
 parent's ChildrenChanged names it), one leaving is removed (each of its
 descendants too). `announce` is the `Announcement` event (politeness in
-detail1: 1 polite, 2 assertive; the text the value); a change of a live
-region's text is the TextChanged events any label's change is. Nodes behind an open dialog are neither enabled nor
+detail1: 1 polite, 2 assertive; the text the value), and so is a change of a
+live region's text, or an alert that comes (`a11y_live_change`): Orca does not
+follow the live attributes outside of web pages. A virtual list says how many
+rows it has (`setsize`) and a row which it is (`posinset`); on Windows and the
+web they have the same. Nodes behind an open dialog are neither enabled nor
 sensitive. Requests are
 answered from the published tree, rebuilt when the UI frame or the focus
 moved; actions run `a11y_do` and friends, then update the UI, so the reply

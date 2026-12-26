@@ -203,7 +203,7 @@ ns_value :: proc(ui: ^UI, k: i32, attr: Ns_Attr) -> Ns_Id {
 	case .Min_Value:         return ns_float(a.range[1])
 	case .Max_Value:         return ns_float(a.range[2])
 	case .Orientation:
-		return ns_string("AXVerticalOrientation" if a.role != .Slider && a.bounds.h > a.bounds.w else "AXHorizontalOrientation")
+		return ns_string("AXVerticalOrientation" if a.bounds.h > a.bounds.w else "AXHorizontalOrientation")
 	case .Enabled:    return ns_bool(a.states & {.Disabled, .Inert} == {})
 	case .Focused:    return ns_bool(a.node == ns_place(ui, tree, b.at))
 	case .Selected:   return ns_bool(.Selected in a.states)

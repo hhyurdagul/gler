@@ -818,3 +818,20 @@ a11y_splitter_is_a_thin_target :: proc(t: ^testing.T) {
 	for issue in gler.check_usability(ui, {}, {}, context.temp_allocator) do if issue.kind == .Small_Target do small[gler.node_id(ui, issue.node)] = true
 	testing.expect(t, "divide" not_in small && "short" in small && "thin" in small, fmt.tprint(small))
 }
+
+// An open dropdown's active row is the option the keys are on.
+@(test)
+a11y_open_dropdown_says_which_option :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	pick := gler.mount(ui, gler.dropdown({"A", "B", "C"}, 1))
+	gler.focus(ui, pick)
+	gler.key_down(ui, .Space)
+	gler.key_down(ui, .Down)
+	gler.update(ui)
+	options, _ := gler.find_all(ui, "option")
+	testing.expect_value(t, acc(gler.a11y_tree(ui), pick).active, options[2])
+	gler.key_down(ui, .Escape)
+	gler.update(ui)
+	testing.expect_value(t, acc(gler.a11y_tree(ui), pick).active, gler.Node{})
+}

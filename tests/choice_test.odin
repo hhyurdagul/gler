@@ -1,5 +1,6 @@
 package gler_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "../gler"
@@ -193,5 +194,36 @@ tab_leaves_a_group_after_a_programmatic_choice :: proc(t: ^testing.T) {
 		f, _ = gler.focused(ui)
 		testing.expectf(t, gler.node_id(ui, f) == want, "backwards %v, direct focus: focus on %q, not #%s", backwards, gler.node_id(ui, f), want)
 		gler.destroy(ui)
+	}
+}
+
+// The arrow keys go the way layout put the items: from the right in
+// right-to-left text, up and down in a column of tabs.
+@(test)
+choice_keys_follow_the_layout :: proc(t: ^testing.T) {
+	ui := new_ui(".rtl { direction: rtl } #side tab-list { flex-direction: column }", {400, 300})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.tabs({"A", "B", "C"}, id = "tabs", class = "rtl"),
+		gler.radio_group({"A", "B", "C"}, id = "radios", class = "rtl"),
+		gler.tabs({"A", "B", "C"}, id = "side"),
+	}))
+	steps := []struct {
+		id:   string,
+		key:  gler.Key,
+		want: string,
+	}{
+		{"tabs", .Left, "B"}, {"tabs", .Right, "A"}, {"tabs", .Down, "A"},
+		{"radios", .Right, "C"}, {"radios", .Down, "A"}, {"radios", .Left, "B"},
+		{"side", .Down, "B"}, {"side", .Right, "B"}, {"side", .Up, "A"},
+	}
+	for s, k in steps {
+		if k % 3 == 0 {
+			first, _ := gler.find_all(ui, fmt.tprintf("#%s :checked", s.id))
+			gler.focus(ui, first[0])
+		}
+		gler.key_down(ui, s.key)
+		got := gler.get_text(ui, gler.find(ui, s.id))
+		testing.expectf(t, got == s.want, "#%s %v: %q, want %q", s.id, s.key, got, s.want)
 	}
 }

@@ -24,6 +24,8 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 	for ch in changes {
 		a := &cur[ch.index]
 		path := a11y_path(a.node)
+		// (Screen readers do not follow the live attributes outside of web pages.)
+		if live := a11y_live_change(prev, b.at, cur, ch); live != .Off do a11y_say(b, a11y_path(cur[0].node), a.name, live)
 		if .Added in ch.kinds {
 			if .Focused in a.states do gained = ch.index
 			continue
@@ -37,11 +39,12 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 		}
 		if .Name in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-name", a.name)
 		if .Description in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-description", a.description)
-		// A label's text is its name: a change of it is an edit of its text
-		// (how a screen reader hears a live region change).
+		// A label's text is its name: a change of it is an edit of its text.
 		if .Name in ch.kinds && a.text_name && .Value not_in ch.kinds do a11y_text_events(b, p, a, path)
 		if .Value in ch.kinds {
 			if .Editable in a.states || a.role == .Combo_Box || a.text_name do a11y_text_events(b, p, a, path) // a combo box's text is its choice
+			// Screen readers read a closed one's new choice only for this.
+			if a.role == .Combo_Box && a.value != p.value && .Expanded not_in a.states && .Expanded not_in p.states do a11y_event_int(b, path, ATSPI_EVENT, "SelectionChanged", "", 0)
 			if (a.role == .Slider || a.role in VALUE_ROLES) && a.range != p.range {
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
 				dbus_w_f64(&w, a.range[0])
@@ -184,12 +187,17 @@ a11y_text_events :: proc(b: ^A11y_Backend, p, a: ^Accessible, path: string) {
 a11y_announce_events :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
 	for a in a11y_take_announcements(ui) {
-		path := a11y_path(b.tree[0].node) if len(b.tree) > 0 else ATSPI_ROOT
-		// The politeness is detail1 (AtspiLive: polite 1, assertive 2).
-		w := a11y_event(b, path, ATSPI_EVENT, "Announcement", "", i32(a.live), 0, "s")
-		dbus_w_str(&w, a.text)
-		a11y_event_end(&w)
+		a11y_say(b, a11y_path(b.tree[0].node) if len(b.tree) > 0 else ATSPI_ROOT, a.text, a.live)
 	}
+}
+
+// An Announcement event of the window at `path`.
+@(private = "file")
+a11y_say :: proc(b: ^A11y_Backend, path, text: string, live: Live) {
+	// The politeness is detail1 (AtspiLive: polite 1, assertive 2).
+	w := a11y_event(b, path, ATSPI_EVENT, "Announcement", "", i32(live), 0, "s")
+	dbus_w_str(&w, text)
+	a11y_event_end(&w)
 }
 
 // Window Activate/Deactivate when the window gains or loses input focus.

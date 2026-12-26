@@ -370,8 +370,7 @@ uia_property :: proc(ui: ^UI, k: i32, id: Uia_Property) -> Uia_Variant {
 		return uia_v_bool(!uia_shows(a))
 	case .Orientation:
 		#partial switch a.role {
-		case .Slider:   return uia_v_i32(1) // horizontal
-		case .Splitter: return uia_v_i32(2 if a.bounds.h > a.bounds.w else 1)
+		case .Slider, .Splitter: return uia_v_i32(2 if a.bounds.h > a.bounds.w else 1)
 		}
 	case .Framework_Id:
 		return uia_v_str("Gler")

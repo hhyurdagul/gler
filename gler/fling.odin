@@ -162,7 +162,8 @@ set_touchpad_momentum :: proc(ui: ^UI, on: bool) {
 // precise (never eased) steps of its motion, and flicks on when it lifts
 // still moving (`touch_up`). On a node that tracks the pointer
 // (set_track_pointer) it is the left button instead: pressed at once, it
-// moves, lifts or is taken away as the pointer.
+// moves, lifts or is taken away as the pointer; so it is on a slider once it
+// moves along it.
 touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	stop_scrolling_input(ui)
 	t := &ui.scroll_input
@@ -194,6 +195,17 @@ touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	}
 	d := pos - t.start
 	if !t.scrolling && d.x * d.x + d.y * d.y < TOUCH_SLOP * TOUCH_SLOP do return
+	if !t.scrolling {
+		// Along a slider it is its thumb's drag; across, it scrolls.
+		if s := hit_test(ui, t.start); s != 0 && ui.nodes[s].kind == .Slider && .Disabled not_in ui.nodes[s].flags {
+			if axis, _, _ := slider_track(ui, s); abs(d[axis]) > abs(d[1 - axis]) {
+				t.pressing = true
+				pointer_down(ui, t.start)
+				pointer_move(ui, pos)
+				return
+			}
+		}
+	}
 	t.scrolling = true
 	now := clock_ms(ui)
 	delta := t.last - pos // the content follows the finger: a finger moving up scrolls down

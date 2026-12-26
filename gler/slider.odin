@@ -4,12 +4,14 @@ import "core:fmt"
 import "core:math"
 import "core:strconv"
 
-// Sliders: a track across the content box, filled with an opaque
+// Sliders: a track along the longer side of the content box, from its start
+// (the left, or the right in right-to-left text; the bottom of one taller
+// than wide), filled with an opaque
 // `accent-color` up to the thumb and tinted with the text color (30% alpha)
 // after it; the thumb is an `accent-color` disc with a white ring, about 1em
 // across. Pressing the track moves the thumb there (pressing the thumb
-// keeps it under the pointer) and drags it; Left/Down and Right/Up move one
-// step, PageDown/PageUp a tenth of the range, Home/End to the ends. Every
+// keeps it under the pointer) and drags it; Left/Down and Right/Up (Left and
+// Right the other way round in right-to-left text) move one step, PageDown/PageUp a tenth of the range, Home/End to the ends. Every
 // change reports a Change event. The value is also the node's text
 // (formatted with as many decimals as the step and the minimum have), so `tree`, `expect`
 // and diffs show it.
@@ -131,37 +133,55 @@ thumb_size :: proc(ui: ^UI, i: u32) -> f32 {
 	return math.round(ui.nodes[i].style.font_size * 1.15)
 }
 
-// Where the thumb's center sits for the current value, along the track.
+// Slider `i`'s track: the axis it runs along, where the thumb's center is at
+// the minimum (px along it) and how far on at the maximum (back for less than
+// 0). 0 long: no room to move.
 @(private)
-thumb_x :: proc(ui: ^UI, i: u32) -> f32 {
+slider_track :: proc(ui: ^UI, i: u32) -> (axis: int, from, length: f32) {
 	c := input_content(ui, i)
+	axis = 1 if c.h > c.w else 0
 	d := thumb_size(ui, i)
-	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
-	t := f32((node_ext(ui, i).value - lo) / (hi - lo)) if hi > lo else 0
-	return c.x + d / 2 + t * max(c.w - d, 0)
+	start, size := axis_span(c, axis)
+	from, length = start + d / 2, max(size - d, 0)
+	if axis == 1 || ui.nodes[i].style.text_dir == .Rtl do from, length = from + length, -length
+	return
 }
 
-// The value whose thumb center is at window x.
+// Where the thumb's center sits for the current value, along the track.
 @(private)
-slider_value_at :: proc(ui: ^UI, i: u32, x: f32) -> f64 {
-	c := input_content(ui, i)
-	d := thumb_size(ui, i)
-	room := c.w - d
-	t: f32 = 0
-	if room > 0 do t = clamp((x - c.x - d / 2) / room, 0, 1)
+thumb_at :: proc(ui: ^UI, i: u32) -> f32 {
+	_, from, length := slider_track(ui, i)
+	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
+	t := f32((node_ext(ui, i).value - lo) / (hi - lo)) if hi > lo else 0
+	return from + t * length
+}
+
+// The value whose thumb center is `at` px along the track's axis.
+@(private)
+slider_value_at :: proc(ui: ^UI, i: u32, at: f32) -> f64 {
+	_, from, length := slider_track(ui, i)
+	t := clamp((at - from) / length, 0, 1) if length != 0 else 0
 	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
 	return lo + f64(t) * (hi - lo)
 }
 
-// A press on slider `i` at `x`: the thumb follows the pointer until the
+// A press on slider `i` at `p`: the thumb follows the pointer until the
 // release. Pressed on the thumb, it keeps its offset from the pointer.
 @(private)
-slider_press :: proc(ui: ^UI, i: u32, x: f32) {
+slider_press :: proc(ui: ^UI, i: u32, p: [2]f32) {
 	if .Disabled in ui.nodes[i].flags do return
-	cx := thumb_x(ui, i)
-	ui.slide_grab = x - cx if abs(x - cx) <= thumb_size(ui, i) / 2 else 0
+	axis, _, _ := slider_track(ui, i)
+	at := thumb_at(ui, i)
+	ui.slide_grab = p[axis] - at if abs(p[axis] - at) <= thumb_size(ui, i) / 2 else 0
 	ui.sliding = handle(ui, i)
-	slide_to(ui, i, slider_value_at(ui, i, x - ui.slide_grab))
+	slider_drag(ui, i, p)
+}
+
+// The pointer drags slider `i`'s thumb to `p`.
+@(private)
+slider_drag :: proc(ui: ^UI, i: u32, p: [2]f32) {
+	axis, _, _ := slider_track(ui, i)
+	slide_to(ui, i, slider_value_at(ui, i, p[axis] - ui.slide_grab))
 }
 
 // Keys on a focused slider. Returns true when used.
@@ -172,9 +192,12 @@ slider_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	unit := node_ext(ui, i).step if node_ext(ui, i).step > 0 else (hi - lo) / 100
 	page := max(unit, (hi - lo) / 10)
 	v := node_ext(ui, i).value
+	along := -unit if ui.nodes[i].style.text_dir == .Rtl else unit
 	#partial switch key {
-	case .Left, .Down:   v -= unit
-	case .Right, .Up:    v += unit
+	case .Left:          v -= along
+	case .Right:         v += along
+	case .Down:          v -= unit
+	case .Up:            v += unit
 	case .Page_Down:     v -= page
 	case .Page_Up:       v += page
 	case .Home:          v = lo
@@ -189,19 +212,29 @@ slider_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 paint_slider :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	c := input_content(ui, i)
 	d := thumb_size(ui, i)
-	cy := c.y + c.h / 2
 	th := max(2, math.round(d * 0.25))
 	accent := s.accent_color
 	accent[3] = 255
 	track := s.color
 	track[3] = u8(f32(track[3]) * 0.3)
-	tx := thumb_x(ui, i)
-	bar := Rect{c.x, cy - th / 2, c.w, th}
+	axis, _, run := slider_track(ui, i)
+	at := thumb_at(ui, i)
+	start, length := axis_span(c, axis)
+	middle, across := axis_span(c, 1 - axis)
+	middle += across / 2
+	span :: proc(axis: int, a, length, b, across: f32) -> (r: Rect) {
+		set_span(&r, axis, a, length)
+		set_span(&r, 1 - axis, b, across)
+		return
+	}
+	bar := span(axis, start, length, middle - th / 2, th)
 	append(out, Draw_Rect{rect = snap(scaled(bar, scale)), radii = th * scale / 2, fill = track, opacity = opacity})
-	filled := Rect{c.x, bar.y, tx - c.x, th}
-	if filled.w > 0 do append(out, Draw_Rect{rect = snap(scaled(filled, scale)), radii = th * scale / 2, fill = accent, opacity = opacity})
+	lo, hi := start, at // from the end where the minimum is
+	if run < 0 do lo, hi = at, start + length
+	filled := span(axis, lo, hi - lo, middle - th / 2, th)
+	if hi > lo do append(out, Draw_Rect{rect = snap(scaled(filled, scale)), radii = th * scale / 2, fill = accent, opacity = opacity})
 	ring := max(1, math.floor(2 * scale))
-	thumb := Rect{tx - d / 2, cy - d / 2, d, d}
+	thumb := span(axis, at - d / 2, d, middle - d / 2, d)
 	append(out, Draw_Rect{rect = snap(scaled(thumb, scale)), radii = d * scale / 2, fill = accent, border = {ring, ring, ring, ring}, border_colors = all_sides({255, 255, 255, 255}), opacity = opacity})
 }
 

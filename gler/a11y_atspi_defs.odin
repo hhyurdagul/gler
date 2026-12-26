@@ -105,6 +105,7 @@ ATSPI_XML_ROLES := #partial [Role]string {
 	.Alert         = "alert",
 	.Status        = "status",
 	.Heading       = "heading",
+	.Switch        = "switch", // (a toggle button to clients that know no switch)
 }
 
 @(private)

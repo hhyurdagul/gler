@@ -228,3 +228,67 @@ slider_keeps_a_large_fractional_minimum :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.slider_value(ui, s), 1000000001.25)
 	testing.expect_value(t, gler.get_text(ui, s), "1000000001.25")
 }
+
+// In right-to-left text the minimum is at the right, for the drawing, the
+// pointer and the arrow keys; a slider taller than wide has it at the bottom.
+@(test)
+slider_runs_the_way_of_its_box_and_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #000000 }
+#root { align-items: flex-start; padding: 20px }
+#rtl { direction: rtl }
+#up { width: 24px; height: 160px }
+`, {300, 300})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {gler.slider(25, id = "rtl"), gler.slider(25, id = "up")}))
+	gler.update(ui)
+	accent := [4]u8{47, 111, 237, 255}
+	canvas := gler.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	rtl, up := gler.find(ui, "rtl"), gler.find(ui, "up")
+	r, u := gler.rect(ui, rtl), gler.rect(ui, up)
+	at :: proc(c: ^raster.Canvas, p: [2]f32) -> [4]u8 {return raster.pixel(c, int(p.x), int(p.y))}
+	testing.expect(t, at(&canvas, {r.x + r.w - 10, r.y + 12}) == accent && at(&canvas, {r.x + 10, r.y + 12}) != accent)
+	testing.expect(t, at(&canvas, {u.x + 12, u.y + u.h - 10}) == accent && at(&canvas, {u.x + 12, u.y + 10}) != accent)
+
+	gler.focus(ui, rtl)
+	gler.key_down(ui, .Right)
+	testing.expect_value(t, gler.slider_value(ui, rtl), 24)
+	gler.key_down(ui, .Left)
+	gler.key_down(ui, .Up)
+	testing.expect_value(t, gler.slider_value(ui, rtl), 26)
+	press :: proc(ui: ^gler.UI, p: [2]f32) {
+		gler.pointer_down(ui, p)
+		gler.pointer_up(ui, p)
+	}
+	press(ui, {r.x + 1, r.y + 12})
+	testing.expect_value(t, gler.slider_value(ui, rtl), 100)
+	press(ui, {u.x + 12, u.y + 1})
+	testing.expect_value(t, gler.slider_value(ui, up), 100)
+	press(ui, {u.x + 12, u.y + u.h / 2})
+	testing.expect_value(t, gler.slider_value(ui, up), 50)
+}
+
+// A finger that moves along a slider drags its thumb, one that moves across
+// it scrolls.
+@(test)
+finger_drags_a_slider :: proc(t: ^testing.T) {
+	ui := new_ui("#page { height: 200px; overflow: auto } .tall { height: 900px; flex-shrink: 0 }", {300, 200})
+	defer gler.destroy(ui)
+	page := gler.mount(ui, gler.col(id = "page", children = {gler.slider(50, id = "s"), gler.col(class = "tall")}))
+	s := gler.find(ui, "s")
+	gler.update(ui)
+	r := gler.rect(ui, s)
+	swipe :: proc(ui: ^gler.UI, from, by: [2]f32) {
+		gler.touch_down(ui, from)
+		for k in 1 ..= 5 do gler.touch_move(ui, from + by * f32(k) / 5)
+		gler.touch_up(ui, from + by)
+	}
+	middle := [2]f32{r.x + r.w / 2, r.y + r.h / 2}
+	swipe(ui, middle, {200, 10})
+	testing.expect_value(t, gler.slider_value(ui, s), 100)
+	testing.expect_value(t, gler.scroll_offset(ui, page).y, 0)
+	swipe(ui, middle, {5, -50})
+	testing.expect_value(t, gler.slider_value(ui, s), 100)
+	testing.expect_value(t, gler.scroll_offset(ui, page).y, 50)
+}

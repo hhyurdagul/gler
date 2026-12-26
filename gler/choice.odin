@@ -127,9 +127,9 @@ is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
 	return false
 }
 
-// Keys on a focused radio or tab. Arrows (Left/Right for tabs, any for
-// radios) move to the previous or next item that can take focus, wrapping,
-// and choose it; Home/End go to the first or last; Space (and Enter on a
+// Keys on a focused radio or tab. Arrows (for tabs those along the tab list:
+// Left/Right in a row, Up/Down in a column; any for radios) move to the
+// item that can take focus on that side, wrapping, and choose it; Home/End go to the first or last; Space (and Enter on a
 // tab) chooses the focused item. Returns true when used.
 @(private)
 choice_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
@@ -139,13 +139,23 @@ choice_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling do n += 1
 	k := item_index(ui, i)
 	tabs := ui.nodes[g].kind == .Tabs
+	// Which way the items follow each other, by where layout put the first two
+	// (so a right-to-left or reversed list has its own); radios in a column go
+	// left and right as text does.
+	step := [2]f32{-1 if ui.nodes[g].style.text_dir == .Rtl else 1, 1}
+	axis := 0
+	if a, b := choice_item(ui, g, 0), choice_item(ui, g, 1); a != 0 && b != 0 {
+		ra, rb := ui.nodes[a].rect, ui.nodes[b].rect
+		d := [2]f32{rb.x + rb.w / 2 - ra.x - ra.w / 2, rb.y + rb.h / 2 - ra.y - ra.h / 2}
+		axis = 1 if abs(d.y) > abs(d.x) else 0
+		if d[axis] != 0 do step[axis] = d[axis]
+	}
 	target, dir: int
 	#partial switch key {
-	case .Left:  target, dir = k - 1, -1
-	case .Right: target, dir = k + 1, 1
-	case .Up, .Down:
-		if tabs do return false
-		dir = -1 if key == .Up else 1
+	case .Left, .Right, .Up, .Down:
+		along := 1 if key == .Up || key == .Down else 0
+		if tabs && along != axis do return false
+		dir = 1 if (key == .Right || key == .Down) == (step[along] > 0) else -1
 		target = k + dir
 	case .Home:  target, dir = 0, 1
 	case .End:   target, dir = n - 1, -1

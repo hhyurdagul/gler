@@ -775,11 +775,13 @@ at 60% alpha.
 
 ## Sliders
 
-A slider draws a track across its content box: `accent-color` (opaque) up
-to the thumb, the text color at 30% alpha after it; the thumb is an
+A slider draws a track along its content box: `accent-color` (opaque) up
+to the thumb (from the left, or the right in `direction: rtl`; one taller than
+wide is vertical, from the bottom), the text color at 30% alpha after it; the thumb is an
 `accent-color` disc with a white ring, about 1em across (`font-size`
 scales it). Set its length with `width`; the UA sheet gives it `width:
-160px` and `padding: 4px 0`, so it is 24px tall at 14px text.
+160px` and `padding: 4px 0`, so it is 24px tall at 14px text; `width: 24px;
+height: 160px` makes a vertical one.
 
 ## Radio groups and tabs
 
