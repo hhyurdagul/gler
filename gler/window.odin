@@ -61,6 +61,7 @@ Platform_Window :: struct {
 	drag:          Drag_Window, // what is dragged out of it (drag_out.odin)
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	frame:         Frame_Watch, // whether the compositor asks for more frames, on Wayland
+	shell:         Shell_Window, // its place on the desktop when it is a bar or a popup, on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
 	asked_fullscreen, asked_maximized: Asked_State,
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none)
@@ -168,7 +169,7 @@ window_open_another :: proc(ui: ^UI) -> string {
 	if err := window_make(ui); err != "" do return err
 	w.os.wake_event = ui.main.window.os.wake_event
 	if img := ui.main.window.icon; img != nil do window_set_icon(ui, img)
-	if ui.config.attached && ui.opener != nil do _ = SDL.SetWindowParent(w.os.handle, ui.opener.window.os.handle)
+	if ui.config.attached && ui.opener != nil && ui.config.shell == nil && ui.opener.config.shell == nil do _ = SDL.SetWindowParent(w.os.handle, ui.opener.window.os.handle)
 	window_handshake(ui)
 	mark := time.tick_now()
 	if ui.config.gpu == .Off || ui.main.window.backend == .Cpu {
@@ -191,6 +192,27 @@ window_make :: proc(ui: ^UI) -> string {
 	w := &ui.window
 	title := strings.clone_to_cstring(window_title(ui), context.temp_allocator)
 	flags: SDL.WindowFlags = {.HIGH_PIXEL_DENSITY, .HIDDEN}
+	if SDL.GetCurrentVideoDriver() != "wayland" do ui.config.transparent = false
+	if ui.config.transparent do flags += {.TRANSPARENT}
+	if ui.config.shell != nil {
+		props := SDL.CreateProperties()
+		defer SDL.DestroyProperties(props)
+		_ = SDL.SetStringProperty(props, SDL.PROP_WINDOW_CREATE_TITLE_STRING, title)
+		_ = SDL.SetNumberProperty(props, SDL.PROP_WINDOW_CREATE_WIDTH_NUMBER, i64(ui.size.x))
+		_ = SDL.SetNumberProperty(props, SDL.PROP_WINDOW_CREATE_HEIGHT_NUMBER, i64(ui.size.y))
+		_ = SDL.SetNumberProperty(props, SDL.PROP_WINDOW_CREATE_FLAGS_NUMBER, transmute(i64)flags)
+		_ = SDL.SetBooleanProperty(props, SDL.PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, true)
+		w.os.handle = SDL.CreateWindowWithProperties(props)
+		if w.os.handle == nil do return fmt.tprintf("SDL_CreateWindowWithProperties: %s", SDL.GetError())
+		if err := shell_open(ui); err != "" {
+			shell_close(ui)
+			SDL.DestroyWindow(w.os.handle)
+			w.os.handle = nil
+			return err
+		}
+		w.open = true
+		return ""
+	}
 	if !ui.config.fixed_size do flags += {.RESIZABLE}
 	place := ui.config.placement
 	if (ui.config.maximized || place.maximized) && !ui.config.fixed_size do flags += {.MAXIMIZED}

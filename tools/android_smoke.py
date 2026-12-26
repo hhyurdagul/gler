@@ -280,7 +280,9 @@ def cube(app):
     if not app.window()['gpu']:  # (--no-gpu)
         print('cube     has no GPU to turn on')
         return
-    app.wait(lambda: app.frames() > 5, 'the cube does not turn')
+    # (An emulator's software GPU takes a second or more for each frame.)
+    before = app.frames()
+    app.wait(lambda: app.frames() > before + 1, 'the cube does not turn', 60)
 
 
 def settle():
