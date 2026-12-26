@@ -6,6 +6,7 @@ import "core:math"
 import "core:math/rand"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import "../gler"
 import svg "../gler/formats/svg"
 import raster "../gler/raster"
@@ -231,6 +232,20 @@ svg_damaged_and_hostile :: proc(t: ^testing.T) {
 	for k in 1 ..< 40 do fmt.sbprintf(&bomb, `<g id="u%d"><use href="#u%d"/><use href="#u%d"/></g>`, k, k - 1, k - 1)
 	strings.write_string(&bomb, `</defs><use href="#u39"/></svg>`)
 	draw(t, strings.to_string(bomb), 64, 64)
+	// Groups whose layers are the whole image though they draw two px, strokes
+	// too thin to have an area, and text that is all `&`: each would take minutes.
+	layers := strings.builder_make(context.temp_allocator)
+	group := strings.repeat(`<g opacity=".9">`, 8, context.temp_allocator)
+	fmt.sbprintf(&layers, `<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048"><defs><g id="u0">%s<path d="M0 0h1v1z"/><path d="M2047 2047h1v1z"/>%s</g>`, group, strings.repeat("</g>", 8, context.temp_allocator))
+	for k in 1 ..< 5 do fmt.sbprintf(&layers, `<g id="u%d">%s</g>`, k, strings.repeat(fmt.tprintf(`<use href="#u%d"/>`, k - 1), 10, context.temp_allocator))
+	strings.write_string(&layers, `</defs><use href="#u4"/></svg>`)
+	thin := strings.concatenate({`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><path id="p" fill="none" stroke="red" stroke-width="1e-30" transform="scale(1e4)" d="M0 0q`, strings.repeat("9 0 9 9 ", 16000, context.temp_allocator), `"/></defs>`, strings.repeat(`<use href="#p"/>`, 500, context.temp_allocator), `</svg>`}, context.temp_allocator)
+	amps := strings.concatenate({`<svg xmlns="http://www.w3.org/2000/svg" a="`, strings.repeat("&", 4 << 20, context.temp_allocator), `"/>`}, context.temp_allocator)
+	start := time.tick_now()
+	draw(t, strings.to_string(layers), 2048, 2048)
+	draw(t, thin, 8, 8)
+	draw(t, amps, 8, 8)
+	testing.expectf(t, time.tick_since(start) < 20 * time.Second, "took %v", time.tick_since(start))
 	// Nesting past MAX_DEPTH, a stroke of many long edges (past
 	// MAX_EDGE_WORK: not drawn), enormous numbers.
 	deep := strings.concatenate({`<svg xmlns="http://www.w3.org/2000/svg">`, strings.repeat("<g>", svg.MAX_DEPTH, context.temp_allocator), strings.repeat("</g>", svg.MAX_DEPTH, context.temp_allocator), "</svg>"}, context.temp_allocator)

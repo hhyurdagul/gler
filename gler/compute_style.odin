@@ -351,6 +351,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Outline_Color:              s.outline_color = color_value(ui, v, s.color)
 	case .Outline_Offset:             s.outline_offset = px(v, fs)
 	case .User_Select:                s.user_select = User_Select(v.(Keyword))
+	case .Color_Scheme:               s.color_scheme = transmute(Color_Schemes)u8(v.(Keyword))
 	case .Overflow_X:                 s.overflow[0] = Overflow(v.(Keyword))
 	case .Overflow_Y:                 s.overflow[1] = Overflow(v.(Keyword))
 	case .White_Space:                s.white_space = White_Space(v.(Keyword))
@@ -632,6 +633,7 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Outline_Color:              dst.outline_color = src.outline_color
 	case .Outline_Offset:             dst.outline_offset = src.outline_offset
 	case .User_Select:                dst.user_select = src.user_select
+	case .Color_Scheme:               dst.color_scheme = src.color_scheme
 	case .Overflow_X:                 dst.overflow[0] = src.overflow[0]
 	case .Overflow_Y:                 dst.overflow[1] = src.overflow[1]
 	case .White_Space:                dst.white_space = src.white_space

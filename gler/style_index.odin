@@ -48,7 +48,7 @@ Invalidation :: struct {
 // `restyle_state` invalidates (the structural pseudo-classes change only
 // with the tree, `restyle_children`).
 @(private)
-STATE_PSEUDOS :: css.Pseudo_Set{.Hover, .Active, .Focus, .Focus_Visible, .Focus_Within, .Disabled, .Enabled, .Placeholder_Shown, .Checked, .Empty, .Open, .Read_Only, .Read_Write}
+STATE_PSEUDOS :: css.Pseudo_Set{.Hover, .Active, .Focus, .Focus_Visible, .Focus_Within, .Disabled, .Enabled, .Placeholder_Shown, .Checked, .Empty, .Open, .Read_Only, .Read_Write, .Invalid}
 
 // The most `var()` declaration parses kept (`var_parse_get`); past it the
 // store starts over.
@@ -122,6 +122,10 @@ selector_keys :: proc(c: ^css.Compound, out: ^[dynamic]Selector_Key) {
 	if c.type_name != "" {
 		for name, k in KIND_NAMES do if name == c.type_name {
 			append(out, Selector_Key{by = .Kind, kind = k})
+			return
+		}
+		if heading_type(c.type_name) != 0 {
+			append(out, Selector_Key{by = .Kind, kind = .Text})
 			return
 		}
 	}

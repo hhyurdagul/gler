@@ -29,6 +29,7 @@ stroke_edges :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, tol: 
 				return
 			}
 		}
+		if !flattened(ctx) do return
 		// Repeated points go (a corner stays one).
 		kept := 1
 		for k in 1 ..< len(ctx.pts) {

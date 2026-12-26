@@ -20,6 +20,8 @@ Sys_File :: ^os.File
 @(private)
 sys_read_file :: proc(path: string, allocator := context.allocator) -> ([]byte, string) {
 	when ODIN_PLATFORM_SUBTARGET == .Android do if strings.has_prefix(path, "content://") do return android_read(path, allocator)
+	// (A device or a pipe, `/dev/zero`, may never end.)
+	if info, serr := os.stat(path, context.temp_allocator); serr == nil && info.type != .Regular do return nil, fmt.tprintf("cannot read %s: not a regular file", path)
 	data, err := os.read_entire_file(path, allocator)
 	if err != nil do return nil, fmt.tprintf("cannot read %s: %v", path, err)
 	return data, ""

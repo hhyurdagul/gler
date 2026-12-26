@@ -487,6 +487,7 @@ PROP_SAMPLES := [gler.Prop][2]string {
 	.Outline_Color              = {"red", "blue"},
 	.Outline_Offset             = {"1px", "2px"},
 	.User_Select                = {"auto", "none"},
+	.Color_Scheme               = {"light", "dark"},
 	.Overflow_X                 = {"hidden", "scroll"},
 	.Overflow_Y                 = {"hidden", "scroll"},
 	.White_Space                = {"pre-wrap", "pre"},

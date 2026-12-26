@@ -146,6 +146,8 @@ end_group :: proc(ctx: ^Ctx, g: Group, o: f32) {
 	if g.layer {
 		b := ctx.box
 		if b[2] > b[0] && b[3] > b[1] {
+			ctx.fill_px += (b[2] - b[0]) * (b[3] - b[1])
+			if ctx.fill_px > MAX_FILL_PX do ctx.stopped = true
 			under, layer := raster.Canvas{w = ctx.w, h = ctx.h, pixels = g.target}, raster.Canvas{w = ctx.w, h = ctx.h, pixels = ctx.target}
 			raster.composite_group(&under, &layer, b, o, .Normal)
 			for y in b[1] ..< b[3] do slice.zero(ctx.target[y * ctx.w + b[0]:y * ctx.w + b[2]])
@@ -425,6 +427,15 @@ shape_of :: proc(sh: ^Shape, e: ^Element, vp: [2]f32) {
 	}
 }
 
+// Counts the points a subpath was flattened to, also when nothing of it
+// comes to be drawn; false past the work a drawing may cost.
+@(private)
+flattened :: proc(ctx: ^Ctx) -> bool {
+	ctx.edge_work += len(ctx.pts)
+	if ctx.edge_work > MAX_EDGE_WORK do ctx.stopped = true
+	return !ctx.stopped
+}
+
 // Fills and strokes shape `sh` under `xf`.
 @(private)
 draw_shape :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, vp: [2]f32) {
@@ -446,6 +457,7 @@ draw_shape :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, vp: [2]
 				return
 			}
 		}
+		if !flattened(ctx) do return
 		for p in ctx.pts {
 			lo = {min(lo.x, p.x), min(lo.y, p.y)}
 			hi = {max(hi.x, p.x), max(hi.y, p.y)}

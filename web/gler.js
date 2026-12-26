@@ -1064,7 +1064,10 @@ async function runGler(wasm, options = {}) {
 				try { navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).catch(() => {}); } catch {}
 			},
 			gler_open_url: (ptr, len) => {
-				const opened = window.open(decoder.decode(new Uint8Array(memory.buffer, ptr, len)), "_blank");
+				const url = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+				// A script in a link would run as this page's.
+				try { if (new URL(url, location.href).protocol === "javascript:") return false; } catch { return false; }
+				const opened = window.open(url, "_blank");
 				if (opened) opened.opener = null;
 				return !!opened;
 			},

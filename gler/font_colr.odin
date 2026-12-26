@@ -17,7 +17,7 @@ import stbtt "vendor:stb/truetype"
 //
 // The graph is read by walking it with bounds-checked reads: a field outside
 // the table reads as 0, and a graph deeper than COLR_MAX_DEPTH, of more
-// than COLR_MAX_PAINTS paints, or whose glyph needs a canvas of more than
+// than COLR_MAX_PAINTS paints or COLR_MAX_POINTS points, or whose glyph needs a canvas of more than
 // COLR_MAX_PIXELS or paints its canvas more than COLR_MAX_COVERS times over
 // draws nothing, so a damaged or hostile table costs a bounded amount of
 // work. Each paint gives back the temp memory it took.
@@ -53,6 +53,9 @@ Colr :: struct {
 // largest canvas it may need (px): a limit reached draws no glyph.
 @(private)
 COLR_MAX_PAINTS :: 1 << 14
+// The most points its outlines may have together.
+@(private)
+COLR_MAX_POINTS :: 1 << 21
 @(private)
 COLR_MAX_DEPTH :: 64
 @(private)
@@ -213,6 +216,7 @@ Colr_Ctx :: struct {
 	fg:      [4]f32, // the text color (straight alpha, 0..1)
 	uses_fg: bool,
 	paints:  int, // visited so far
+	points:  int, // of the outlines read so far
 	painted: int, // px, by all of them (colr_spend)
 	groups:  int, // composite canvases open
 	lo, hi:  [2]f32, // Bounds: the reach in px
@@ -404,6 +408,11 @@ colr_walk :: proc(ctx: ^Colr_Ctx, base: Colr_Base, xf: raster.Affine, clip: Colr
 		return
 	}
 	// Version 0: each layer's glyph in its palette color, in order.
+	ctx.paints += base.count
+	if ctx.paints > COLR_MAX_PAINTS {
+		ctx.failed = true
+		return
+	}
 	for j in 0 ..< base.count {
 		rec := ctx.c.layer_records + 4 * (base.first + j)
 		glyph := colr_u16(ctx.c, rec)
@@ -572,7 +581,7 @@ colr_color_line :: proc(ctx: ^Colr_Ctx, at: int, is_var: bool, fill: ^Colr_Fill)
 // glyph the font has no outline for drawing nothing.
 @(private)
 colr_glyph_clip :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Colr_Clip, child: int, depth: int) {
-	verts := colr_outline(ctx.face, glyph)
+	verts := colr_outline(ctx, glyph)
 	if len(verts) == 0 do return
 	if ctx.mode == .Bounds {
 		lo, hi := shape_bounds(verts)
@@ -591,7 +600,7 @@ colr_glyph_clip :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Col
 @(private)
 colr_glyph_fill :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Colr_Clip, fill: Colr_Fill) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	verts := colr_outline(ctx.face, glyph)
+	verts := colr_outline(ctx, glyph)
 	if len(verts) == 0 do return
 	if ctx.mode == .Bounds {
 		lo, hi := shape_bounds(verts)
@@ -608,13 +617,16 @@ colr_glyph_fill :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Col
 
 // The outline of glyph `g` (font units, y up) at the face's instance.
 @(private)
-colr_outline :: proc(face: ^Font_Face, g: int) -> []stbtt.vertex {
+colr_outline :: proc(ctx: ^Colr_Ctx, g: int) -> (verts: []stbtt.vertex) {
+	face := ctx.face
 	switch face.kind {
-	case .Glyf, .Variable: return gvar_glyph_shape(&face.gvar, g, face.coords, context.temp_allocator)
-	case .Cff:             return cff2_glyph_shape(&face.cff, g, face.coords, context.temp_allocator)
+	case .Glyf, .Variable: verts = gvar_glyph_shape(&face.gvar, g, face.coords, context.temp_allocator)
+	case .Cff:             verts = cff2_glyph_shape(&face.cff, g, face.coords, context.temp_allocator)
 	case .Color_Bitmap:
 	}
-	return nil
+	ctx.points += len(verts)
+	if ctx.points > COLR_MAX_POINTS do ctx.failed = true
+	return nil if ctx.failed else verts
 }
 
 // The coverage of an outline under `xf`, within `clip`, as a clip of its own

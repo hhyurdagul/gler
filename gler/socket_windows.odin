@@ -290,6 +290,9 @@ Path_Lock :: struct {
 @(private)
 lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 	lp := wide(strings.concatenate({path, ".lock"}, context.temp_allocator))
+	// A lock is empty: anything else has the name by chance, and would be deleted.
+	info: win.WIN32_FILE_ATTRIBUTE_DATA
+	if win.GetFileAttributesExW(lp, win.GetFileExInfoStandard, &info) && (info.nFileSizeLow != 0 || info.nFileSizeHigh != 0) do return {}, false
 	deadline := monotonic_ms() + i64(wait_ms)
 	for {
 		h := win.CreateFileW(lp, win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_ALWAYS, win.FILE_FLAG_DELETE_ON_CLOSE, nil)

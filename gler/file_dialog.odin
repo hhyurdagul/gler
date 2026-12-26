@@ -85,7 +85,9 @@ write_file :: proc(f: User_File, data: []byte) -> string {
 
 // Opens `url` with what the user has for it: a browser, a mail client.
 // False when the system could not. Without a window nothing opens (the
-// reply to the command that asked lists it in its events).
+// reply to the command that asked lists it in its events). Every kind of link
+// the system knows opens, a file or another program's too: look at how a link
+// starts (`https:`, `mailto:`) when it comes from someone else's text.
 open_url :: proc(ui: ^UI, url: string) -> bool {
 	when GLER_TOOLING do if len(ui.pending) > 0 do log_event(ui, fmt.tprintf("open_url %s", url))
 	return window_open_url(ui, url) if is_window_open(ui) else true

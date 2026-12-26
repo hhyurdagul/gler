@@ -352,6 +352,8 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 		return parse_cursor(ui, comps, out)
 	case .Will_Change:
 		return parse_will_change(comps, out)
+	case .Color_Scheme:
+		return parse_color_scheme(comps, out)
 	case .Clip_Path:
 		return parse_clip_path(ui, comps, out)
 	case .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite:

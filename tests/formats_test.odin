@@ -147,6 +147,14 @@ jpeg_opt_in :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.add_image(ui, "j", #load(DATA + "halves.jpg")), "")
 	cut := #load(DATA + "halves.jpg")
 	testing.expect(t, strings.has_prefix(gler.add_image(ui, "k", cut[:100]), "damaged JPEG"))
+	// Scans of ten bytes that each go over 8192 x 8192 px.
+	many := make([dynamic]u8, context.temp_allocator)
+	append(&many, 0xff, 0xd8, 0xff, 0xdb, 0, 67, 0)
+	for _ in 0 ..< 64 do append(&many, 1)
+	append(&many, 0xff, 0xc2, 0, 11, 8, 0x20, 0, 0x20, 0, 1, 1, 0x11, 0)
+	for _ in 0 ..< 100_000 do append(&many, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0, 0x10)
+	append(&many, 0xff, 0xd9)
+	testing.expect_value(t, gler.add_image(ui, "many", many[:]), "JPEG image with too many scans")
 }
 
 // An image or font of a format whose package is not imported is refused

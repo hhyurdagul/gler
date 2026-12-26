@@ -347,7 +347,8 @@ set_live :: proc(ui: ^UI, node: Node, live: Live, loc := #caller_location) {
 }
 
 // Says that the value of `node` is not acceptable (a field that failed its
-// validation), or that it is again (aria-invalid).
+// validation), or that it is again (aria-invalid): CSS selects it with
+// `:invalid`.
 set_invalid :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	next := node_ext(ui, i).a11y
@@ -375,8 +376,11 @@ set_busy :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 
 @(private)
 a11y_props_set :: proc(ui: ^UI, i: u32, props: A11y_Props) {
-	if node_ext(ui, i).a11y == props do return
+	old, level := node_ext(ui, i).a11y, heading_level(ui, i)
+	if old == props do return
 	make_ext(ui, i).a11y = props
+	if old.invalid != props.invalid do restyle_state(ui, i, {.Invalid})
+	if heading_level(ui, i) != level do restyle(ui, i)
 	ui.dirty += {.Paint} // the backends sync after the next update
 }
 

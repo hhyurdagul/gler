@@ -12,50 +12,57 @@ UA_SHEET_NAME :: "gler:ua"
 
 // Built-in defaults, applied before every other sheet. All but the title
 // bar's rules are in an anonymous layer, the first of all (cascade_layer.odin):
-// any app rule overrides them, whatever its specificity or layer.
+// any app rule overrides them, whatever its specificity or layer. Dark where
+// the app's `color-scheme` allows it (color_scheme.odin).
 @(private)
 UA_STYLESHEET :: `
 @layer {
 :root {
-  background-color: #ffffff;
-  color: #1b1d22;
+  background-color: light-dark(#ffffff, #1b1d22);
+  color: light-dark(#1b1d22, #e6e8ec);
   font-family: Inter;
   font-size: 14px;
 }
+h1, h2, h3, h4, h5, h6 { font-weight: 600; }
+h1 { font-size: 1.75em; }
+h2 { font-size: 1.4em; }
+h3 { font-size: 1.15em; }
 button {
   padding: 6px 14px;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
-  background-color: #f4f5f7;
+  background-color: light-dark(#f4f5f7, #2c2f36);
   text-align: center;
 }
-button:hover { background-color: #e9ebef; }
-button:active { background-color: #dfe2e8; }
+button:hover { background-color: light-dark(#e9ebef, #373b44); }
+button:active { background-color: light-dark(#dfe2e8, #414650); }
 button:disabled { opacity: 0.5; }
-button:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; }
 /* Clickable boxes (clickable): only they take focus among cols and rows. */
-col:focus-visible, row:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+col:focus-visible, row:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; }
 input, textarea {
   width: 200px;
   padding: 6px 8px;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
-  background-color: #ffffff;
+  background-color: light-dark(#ffffff, #141519);
 }
 textarea { height: 80px; resize: both; }
-input:focus, textarea:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
-input::placeholder, textarea::placeholder { color: #6b7079; }
+input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outline: 1px solid light-dark(#2f6fed, #6f9fff); }
+/* After :focus: the ring is around the red border. */
+input:invalid, textarea:invalid, dropdown:invalid { border-color: light-dark(#d22f27, #ff7a70); }
+input::placeholder, textarea::placeholder { color: light-dark(#6b7079, #9298a3); }
 input:disabled, textarea:disabled { opacity: 0.5; }
 checkbox:disabled, toggle:disabled { opacity: 0.5; }
-checkbox:focus-visible, toggle:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
+checkbox:focus-visible, toggle:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; border-radius: 4px; }
 dropdown {
   padding: 6px 28px 6px 10px;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
-  background-color: #ffffff;
+  background-color: light-dark(#ffffff, #141519);
 }
-dropdown:hover { border-color: #aeb2bb; }
-dropdown:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+dropdown:hover { border-color: light-dark(#aeb2bb, #666b77); }
+dropdown:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; }
 dropdown:disabled { opacity: 0.5; }
 /* The open popup (dropdown.odin); Gler places it, keep it fixed. Above
    dialogs, so a dropdown in a dialog opens over it. */
@@ -65,13 +72,13 @@ dropdown .options {
   max-height: 280px;
   overflow: auto;
   padding: 4px;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 8px;
-  background-color: #ffffff;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+  background-color: light-dark(#ffffff, #26282e);
+  box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 option { padding: 6px 10px; border-radius: 4px; }
-option.highlight, option:hover { background-color: #e9ebef; }
+option.highlight, option:hover { background-color: light-dark(#e9ebef, #373b44); }
 option.selected { font-weight: 600; }
 /* Dialogs (dialog.odin): hidden until opened; Gler centers an open one in
    the window, over a backdrop. */
@@ -86,10 +93,10 @@ dialog:open {
   overflow: auto;
   padding: 20px;
   gap: 12px;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 10px;
-  background-color: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  background-color: light-dark(#ffffff, #26282e);
+  box-shadow: 0 12px 32px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.6));
 }
 /* Popovers and menus (popover.odin): hidden until opened; Gler places an
    open one against its anchor or point, keep it fixed. Above dialogs, as a
@@ -100,19 +107,19 @@ popover:open, menu:open {
   position: fixed;
   z-index: 3000;
   overflow: auto;
-  border: 1px solid #c9ccd3;
+  border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 8px;
-  background-color: #ffffff;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+  background-color: light-dark(#ffffff, #26282e);
+  box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 popover:open { padding: 12px; gap: 8px; }
 menu:open { min-width: 160px; padding: 4px; }
 /* The end padding holds a submenu's arrow (the right one, the left in
    right-to-left text). */
 menu-item { padding: 6px 24px; border-radius: 4px; }
-menu-item:hover, menu-item:focus, menu-item:open { background-color: #e9ebef; }
+menu-item:hover, menu-item:focus, menu-item:open { background-color: light-dark(#e9ebef, #373b44); }
 menu-item:disabled { opacity: 0.5; background-color: transparent; }
-separator { flex-shrink: 0; min-width: 1px; min-height: 1px; background-color: #e2e4e9; }
+separator { flex-shrink: 0; min-width: 1px; min-height: 1px; background-color: light-dark(#e2e4e9, #3c4049); }
 menu separator { margin: 4px 0; }
 /* Tooltips (tooltip.odin): Gler places them under their node; keep them
    fixed, above everything. */
@@ -122,8 +129,8 @@ tooltip {
   max-width: 280px;
   padding: 4px 8px;
   border-radius: 4px;
-  background-color: #1b1d22;
-  color: #ffffff;
+  background-color: light-dark(#1b1d22, #e6e8ec);
+  color: light-dark(#ffffff, #1b1d22);
   font-size: 12px;
   font-weight: 400;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
@@ -132,19 +139,19 @@ tooltip {
 list { overflow: auto; }
 .list-row { align-items: center; }
 /* Links (runs.odin): spans that report an action, a tab stop each. */
-link { color: #2f6fed; text-decoration: underline; cursor: pointer; }
+link { color: light-dark(#2f6fed, #6f9fff); text-decoration: underline; cursor: pointer; }
 link:disabled { opacity: 0.5; cursor: default; }
-link:focus-visible { outline: 2px solid #2f6fed; outline-offset: 1px; border-radius: 2px; }
+link:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 1px; border-radius: 2px; }
 /* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }
-slider:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
+slider:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; border-radius: 4px; }
 /* Radio groups and tabs (choice.odin). A radio is at least a 24px target. */
 radio-group { gap: 6px; }
 radio { min-height: 24px; }
 radio:disabled { opacity: 0.5; }
-radio:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
-tab-list { flex-shrink: 0; gap: 2px; border-bottom-width: 1px; border-style: solid; border-color: #c9ccd3; }
+radio:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; border-radius: 4px; }
+tab-list { flex-shrink: 0; gap: 2px; border-bottom-width: 1px; border-style: solid; border-color: light-dark(#c9ccd3, #4a4e58); }
 tab {
   padding: 8px 14px;
   border-bottom-width: 2px;
@@ -153,8 +160,8 @@ tab {
   border-radius: 6px 6px 0 0;
 }
 tab:hover { background-color: rgba(128, 128, 128, 0.12); }
-tab:checked { border-color: #2f6fed; font-weight: 600; }
-tab:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+tab:checked { border-color: light-dark(#2f6fed, #6f9fff); font-weight: 600; }
+tab:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; }
 tab-panel { display: none; flex-grow: 1; padding-top: 12px; }
 tab-panel:checked { display: flex; }
 }
@@ -232,6 +239,7 @@ Compiled_Rule :: struct {
 Compiled_Decl :: struct {
 	decl:    ^css.Declaration,
 	values:  []Prop_Value, // empty when custom or has_var
+	dark:    []Prop_Value, // the same for a dark element, when the value has light-dark() (color_scheme.odin)
 	custom:  bool,         // `--name: ...`
 	has_var: bool,         // value contains var(): a property is parsed per node after substitution, a custom property is substituted on its element
 }
@@ -239,7 +247,23 @@ Compiled_Decl :: struct {
 // The element kinds a type selector names, for error messages.
 @(private)
 kind_list :: proc() -> string {
-	return strings.join(slice.enumerated_array(&KIND_NAMES), ", ", context.temp_allocator)
+	return strings.concatenate({strings.join(slice.enumerated_array(&KIND_NAMES), ", ", context.temp_allocator), ", h1 to h6"}, context.temp_allocator)
+}
+
+// The level `h1` to `h6` name, type selectors for the texts that are headings
+// (gler.heading, set_role); 0: another name.
+@(private)
+heading_type :: proc(name: string) -> u8 {
+	return name[1] - '0' if len(name) == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6' else 0
+}
+
+// The heading level of node `i` as `h1` to `h6` count it: 0 when it is no
+// heading text, 6 for the deeper ones.
+@(private)
+heading_level :: proc(ui: ^UI, i: u32) -> u8 {
+	props := node_ext(ui, i).a11y
+	if ui.nodes[i].kind != .Text || props.role != .Heading do return 0
+	return min(props.level, 6) if props.level > 0 else 2
 }
 
 // The first compound whose type selector names no element kind.
@@ -248,7 +272,7 @@ unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 	for c in sel.compounds {
 		for fn in c.fns do for a in fn.args do if bad, found := unknown_kind(a); found do return bad, true
 		if c.type_name == "" do continue
-		known := false
+		known := heading_type(c.type_name) != 0
 		for k in KIND_NAMES do if k == c.type_name do known = true
 		if !known do return c, true
 	}
@@ -377,12 +401,23 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 				}
 				cd.has_var = true
 			} else {
-				values := make([dynamic]Prop_Value, context.temp_allocator)
-				if err := parse_declaration(ui, d.name, d.value, &values); err != "" {
-					append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(err, alloc)})
-					continue
+				schemed := has_light_dark(d.value)
+				values: [2][dynamic]Prop_Value // light, dark
+				failed := false
+				for &v, dark in values[:2 if schemed else 1] {
+					v = make([dynamic]Prop_Value, context.temp_allocator)
+					value, err := d.value, ""
+					if schemed do value, err = choose_light_dark(d.value, dark == 1)
+					if err == "" do err = parse_declaration(ui, d.name, value, &v)
+					if err != "" {
+						append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(err, alloc)})
+						failed = true
+						break
+					}
 				}
-				cd.values = clone_values(values[:], alloc)
+				if failed do continue
+				cd.values = clone_values(values[0][:], alloc)
+				if schemed do cd.dark = clone_values(values[1][:], alloc)
 			}
 			append(&decls, cd)
 		}
@@ -481,7 +516,10 @@ contains_var :: proc(toks: []css.Token) -> bool {
 match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 	kind := ui.nodes[i].kind
 	flags := ui.nodes[i].flags
-	if c.type_name != "" && KIND_NAMES[kind] != c.type_name do return false
+	if c.type_name != "" && KIND_NAMES[kind] != c.type_name {
+		h := heading_type(c.type_name)
+		if h == 0 || heading_level(ui, i) != h do return false
+	}
 	if c.id != "" && ui.nodes[i].id != c.id do return false
 	classes := ui.nodes[i].classes
 	for want in c.classes {
@@ -522,6 +560,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Root:              ok = kind == .Root
 		case .Open:              ok = .Open in flags || live(ui, ui.open_dropdown) == i || (kind == .Menu_Item && submenu_open(ui, i))
 		case .Read_Write:        ok = is_editor(ui, i) && .Disabled not_in flags && is_editable(ui, i)
+		case .Invalid:           ok = node_ext(ui, i).a11y.invalid
 		case .Read_Only:         ok = !(is_editor(ui, i) && .Disabled not_in flags && is_editable(ui, i))
 		}
 		if !ok do return false
@@ -1284,21 +1323,24 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	props: Prop_Set // the ones that have one
 	order: [Prop]u32 = --- // when each was declared: read where specified (logical properties)
 	seq: u32
+	dark := matches_dark(ui, matches, parent_style, env)
 	for &m in matches {
 		if m.decl.custom do continue
-		values := m.decl.values
+		values := m.decl.dark if dark && m.decl.dark != nil else m.decl.values
 		if m.decl.has_var {
 			buf := make([dynamic]css.Token, context.temp_allocator)
 			err := substitute_vars(ui, env, m.decl.decl.value, 0, &buf)
 			if err == "" {
 				// The same tokens parse to the same values: parse each once.
-				cached, hash, found := var_parse_get(ui, m.decl, buf[:])
+				toks := buf[:]
+				if has_light_dark(toks) do toks, err = choose_light_dark(toks, dark)
+				cached, hash, found := var_parse_get(ui, m.decl, toks)
 				if found {
 					values = cached
-				} else {
+				} else if err == "" {
 					parsed := make([dynamic]Prop_Value, context.temp_allocator)
-					err = parse_declaration(ui, m.decl.decl.name, buf[:], &parsed)
-					if err == "" do values = var_parse_put(ui, hash, m.decl, buf[:], parsed[:])
+					err = parse_declaration(ui, m.decl.decl.name, toks, &parsed)
+					if err == "" do values = var_parse_put(ui, hash, m.decl, toks, parsed[:])
 				}
 			}
 			if err != "" {

@@ -22,6 +22,7 @@ register :: proc "contextless" () {
 // file), made with `allocator`, the way up the camera says (as browsers show
 // them: `image-orientation: from-image`).
 decode :: proc(data: []byte, allocator: runtime.Allocator) -> (raster.Image_Samples, string) {
+	if scans(data) > MAX_SCANS do return {}, "JPEG image with too many scans"
 	im, err := jpeg.load_from_bytes(data, {}, allocator)
 	if err != nil do return {}, fmt.tprintf("damaged JPEG image (%v)", err)
 	s := raster.Image_Samples{im.width, im.height, im.channels, im.depth, im.pixels[:]}
@@ -44,6 +45,29 @@ decode :: proc(data: []byte, allocator: runtime.Allocator) -> (raster.Image_Samp
 		s.pixels = turned
 	}
 	return s, ""
+}
+
+// The most scans a JPEG file may have. Each goes over the whole image, and may
+// take ten bytes to say; encoders write about ten.
+@(private)
+MAX_SCANS :: 100
+
+@(private)
+scans :: proc(data: []byte) -> (n: int) {
+	for at := 2; at + 4 <= len(data); {
+		if data[at] != 0xff || data[at + 1] == 0xff { // a scan's data, or a fill byte
+			at += 1
+			continue
+		}
+		switch data[at + 1] {
+		case 0x00, 0x01, 0xd0 ..= 0xd9: // in a scan's data, and the markers with nothing after them
+			at += 2
+		case:
+			if data[at + 1] == 0xda do n += 1
+			at += 2 + int(data[at + 2]) << 8 + int(data[at + 3])
+		}
+	}
+	return
 }
 
 // The Exif orientation of a JPEG file: 1 (upright, or not said) to 8.

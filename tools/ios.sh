@@ -55,10 +55,13 @@ out=${out:-$work/$base.app}
 odin_root=${ODIN_ROOT:-$(odin root)}
 odin_root=${odin_root%/}
 MIN=17.4 SDL=3.4.20 WGPU=29.0.1.1
+sdl_sum=36b7e4cefcf7d55d227b3df5e686f8f33ab34193173a976445d1b57c80009e44 # the downloads' SHA-256: new with each version
 if [ -n "$device" ]; then
 	sdk=iphoneos subtarget=iphone triple=arm64-apple-ios$MIN slice=ios-arm64 wgpu=wgpu-ios-aarch64-release platform=iPhoneOS
+	wgpu_sum=e36c9913b9e5095a530fa9121c50b16a4e3dd020e1eebf601f2f47ce24d56941
 else
 	sdk=iphonesimulator subtarget=iphonesimulator triple=arm64-apple-ios$MIN-simulator slice=ios-arm64_x86_64-simulator wgpu=wgpu-ios-aarch64-simulator-release platform=iPhoneSimulator
+	wgpu_sum=750e706765bef3744313745194774d095c916fc21d2a0e7d4d7b0bc4d0c92789
 fi
 
 # What several of these scripts need is made by one at a time, and is there whole
@@ -69,10 +72,14 @@ until mkdir "$lock" 2>/dev/null; do
 	sleep 1
 done
 trap 'rmdir "$lock" 2>/dev/null || true' EXIT
-fetch() { curl -fsSL -o "$work/$1" "$2"; }
+fetch() { # FILE URL SHA256
+	curl -fsSL -o "$work/$1" "$2"
+	sum=$(shasum -a 256 "$work/$1" | cut -d' ' -f1)
+	[ "$sum" = "$3" ] || die "$1: sha256 $sum, expected $3"
+}
 frameworks=$work/SDL3-$SDL.xcframework
 if [ ! -d "$frameworks" ]; then
-	fetch sdl.dmg "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.dmg"
+	fetch sdl.dmg "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.dmg" $sdl_sum
 	mount=$(mktemp -d)
 	hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$work/sdl.dmg"
 	rm -rf "$work/sdl.new"
@@ -85,7 +92,7 @@ framework=$frameworks/$slice/SDL3.framework
 [ -d "$framework" ] || die "no $slice in SDL's xcframework"
 wgpu_dir=$work/$wgpu-$WGPU
 if [ ! -d "$wgpu_dir" ]; then
-	fetch wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$wgpu.zip"
+	fetch wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$wgpu.zip" $wgpu_sum
 	rm -rf "$work/wgpu.new"
 	mkdir "$work/wgpu.new"
 	unzip -q "$work/wgpu.zip" -d "$work/wgpu.new"

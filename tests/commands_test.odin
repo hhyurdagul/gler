@@ -502,6 +502,15 @@ control_open_keeps_files_and_live_listeners :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(data), "precious")
 	gler.destroy(ui)
 
+	// So is a path whose lock would be another program's file.
+	other := fmt.tprintf("%s/flake.lock", dir)
+	testing.expect_value(t, os.write_entire_file(other, "precious"), nil)
+	ui = counter_ui({control = fmt.tprintf("%s/flake", dir)})
+	testing.expect(t, !ui.control.active)
+	gler.destroy(ui)
+	data, _ = os.read_entire_file(other, context.temp_allocator)
+	testing.expect_value(t, string(data), "precious")
+
 	// A second app on a live app's path is refused; the live one keeps it.
 	path := fmt.tprintf("%s/live.sock", dir)
 	first := counter_ui({control = path})

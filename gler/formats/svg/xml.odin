@@ -169,8 +169,8 @@ decode_refs :: proc(v: string) -> string {
 			i += 1
 			continue
 		}
-		j := strings.index_byte(v[i:], ';')
-		if j < 0 || j > 12 {
+		j := strings.index_byte(v[i:min(i + 13, len(v))], ';') // no reference is longer
+		if j < 0 {
 			strings.write_byte(&b, '&')
 			i += 1
 			continue

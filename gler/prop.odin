@@ -216,6 +216,7 @@ Prop :: enum u16 {
 	// imp/csslayers: container queries (container.odin)
 	Container_Type,
 	Container_Name,
+	Color_Scheme,
 }
 
 // --- Property table ---------------------------------------------------------
@@ -593,6 +594,7 @@ PROP_INFO := [Prop]Prop_Info {
 		{"normal", u8(Container_Type.Normal)}, {"size", u8(Container_Type.Size)}, {"inline-size", u8(Container_Type.Inline_Size)},
 	}},
 	.Container_Name = {name = "container-name", flags = {.Reaching}},
+	.Color_Scheme   = {name = "color-scheme", flags = {.Inherited}},
 }
 
 // Shorthands: each expands into its longhands at parse time (parse_shorthand).

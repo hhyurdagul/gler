@@ -121,7 +121,10 @@ lists_sweep :: proc(ui: ^UI) {
 	}
 	for _, &s in ui.anim_base do lists_mark_style(&m, &s)
 	for &s in ui.sheets {
-		for &r in s.rules do for &d in r.decls do for pv in d.values do lists_mark_value(&m, pv.value)
+		for &r in s.rules do for &d in r.decls {
+			for pv in d.values do lists_mark_value(&m, pv.value)
+			for pv in d.dark do lists_mark_value(&m, pv.value)
+		}
 		for &k in s.keyframes do for &t in k.tracks do for pt in t.points do if pt.value != nil do lists_mark_value(&m, pt.value^)
 	}
 	x := &ui.style_index

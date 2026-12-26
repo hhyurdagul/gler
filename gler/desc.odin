@@ -93,8 +93,8 @@ text :: proc(text: string, id := "", class := "", tooltip := "", lang := "", rol
 }
 
 // A heading of the given `level` (1 and up) for assistive technology, which
-// lists the headings of a window and jumps between them: a text styled by
-// the app as it likes (`set_role`).
+// lists the headings of a window and jumps between them. CSS selects it as
+// `h1` to `h6` (and as `text`).
 heading :: proc(text: string, level := 1, id := "", class := "", tooltip := "", lang := "", ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip, lang = lang, role = .Heading, level = level, ref = ref}
 }

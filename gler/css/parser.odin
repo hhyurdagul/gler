@@ -102,6 +102,7 @@ Pseudo :: enum u8 {
 	Open,
 	Read_Only,
 	Read_Write,
+	Invalid,
 }
 Pseudo_Set :: bit_set[Pseudo; u32]
 
@@ -126,6 +127,7 @@ PSEUDO_NAMES := [Pseudo]string {
 	.Open              = "open",
 	.Read_Only         = "read-only",
 	.Read_Write        = "read-write",
+	.Invalid           = "invalid",
 }
 
 // Functional pseudo-classes.

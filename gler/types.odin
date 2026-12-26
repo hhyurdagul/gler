@@ -595,6 +595,7 @@ Style :: struct {
 	text_align_last:  Text_Align_Last,
 	current_colors:   Current_Colors, // colors that are `currentcolor` (follow `color` as it animates)
 	container_type:   Container_Type,
+	color_scheme:     Color_Schemes,
 }
 
 // The colors that can be `currentcolor` (their initial value): they take the

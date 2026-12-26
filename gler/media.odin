@@ -109,6 +109,7 @@ media_env :: proc(ui: ^UI) -> Media_Env {
 media_sync :: proc(ui: ^UI, force := false) {
 	env := media_env(ui)
 	if !force && env == ui.media_env do return
+	if env.prefs.color_scheme != ui.media_env.prefs.color_scheme do ui.dirty += {.Style} // what `color-scheme: light dark` computes to
 	ui.media_env = env
 	flipped := false
 	for &s in ui.sheets do for c in s.parsed.conditions do if c.kind == .Media {
@@ -511,8 +512,10 @@ supports_eval :: proc(ui: ^UI, c: ^css.Cond) -> bool {
 	case .Supports_Decl:
 		if strings.has_prefix(c.name, "--") do return true
 		if contains_var(c.values[0]) do return is_known_property(c.name)
+		value, err := choose_light_dark(c.values[0], false)
+		if err != "" do return false
 		out := make([dynamic]Prop_Value, context.temp_allocator)
-		return parse_declaration(ui, c.name, c.values[0], &out) == ""
+		return parse_declaration(ui, c.name, value, &out) == ""
 	case .Supports_Selector:
 		for s in c.selectors do if _, bad := unknown_kind(s); bad do return false
 		return true

@@ -337,7 +337,11 @@ lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 		if c_flock(c.int(fd), LOCK_EX | LOCK_NB) == 0 {
 			held, linked: posix.stat_t
 			if posix.fstat(fd, &held) == .OK && posix.lstat(lp, &linked) == .OK && held.st_ino == linked.st_ino && held.st_dev == linked.st_dev {
-				return {fd}, true
+				// A lock is empty: anything else has the name by chance
+				// (`--control flake` in a project with a flake.lock).
+				if held.st_size == 0 do return {fd}, true
+				posix.close(fd)
+				return {}, false
 			}
 			posix.close(fd)
 			// The holder released it between our open and lock: try again,

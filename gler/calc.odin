@@ -359,7 +359,10 @@ calc_mark_transform :: proc(marks: []bool, t: ^Transform_List) {
 @(private)
 calc_mark_parsed :: proc(ui: ^UI, marks: []bool) {
 	for &s in ui.sheets {
-		for &r in s.rules do for &d in r.decls do for pv in d.values do calc_mark_value(marks, pv.value)
+		for &r in s.rules do for &d in r.decls {
+			for pv in d.values do calc_mark_value(marks, pv.value)
+			for pv in d.dark do calc_mark_value(marks, pv.value)
+		}
 		for &k in s.keyframes do for &t in k.tracks do for pt in t.points do if pt.value != nil do calc_mark_value(marks, pt.value^)
 	}
 	for _, e in ui.style_index.var_parses do for pv in e.values do calc_mark_value(marks, pv.value)
