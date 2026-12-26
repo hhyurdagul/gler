@@ -7,7 +7,7 @@ import "../gler"
 import raster "../gler/raster"
 
 // A w x h PNG: left half red, right half blue.
-@(private = "file")
+@(private)
 halves_png :: proc(w, h: int) -> []byte {
 	c := raster.make_canvas(w, h, {0, 0, 255, 255}, context.temp_allocator)
 	for y in 0 ..< h do for x in 0 ..< w / 2 do c.pixels[y * w + x] = {255, 0, 0, 255}

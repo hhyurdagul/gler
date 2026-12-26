@@ -233,8 +233,9 @@ the music example's scenarios.
   results against `tools/budgets.json` (`make budget`); `tools/scale` (a large
   tree) and `tools/doc` (a long document) are bench apps; `tools/web_smoke.py` drives the web build in
   headless Chromium (`make web-smoke`); `tools/svg_refs.sh` makes the
-  Chromium drawings `tests/svg_test.odin` compares SVG images with (in the
-  `ci` shell).
+  Chromium drawings `tests/svg_test.odin` compares SVG images with, and
+  `tools/layout_refs.py` writes Chromium's boxes into the layout cases of
+  `tests/data/layout/cases.txt` (both in the `ci` shell).
 - `assets/fonts/` bundled fonts, `assets/hyphen/` hyphenation patterns
   (embedded with `#load`: US English in the core, German, French, Spanish
   and Turkish by `gler/hyphen`, only into apps that add them),

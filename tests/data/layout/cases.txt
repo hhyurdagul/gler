@@ -1,0 +1,1194 @@
+// Layout cases with the boxes headless Chromium gives them: read by
+// tests/layout_cases_test.odin, whose Chromium lines tools/layout_refs.py
+// writes (it says what the lines mean).
+
+// A px length and a percentage mix as calc() does
+#p{width:400px;align-items:flex-start} #a{height:20px;width:0;transition:width 100ms linear} #a.on{width:100%}
+| p(a)
+! class a on
+! clock 25
+= p 0 0 400 20, a 0 0 100 20
+
+#p{width:400px} #a{height:20px;position:relative;left:-20px;transition:left 100ms linear} #a.on{left:100%}
+| p(a)
+! class a on
+! clock 50
+= p 0 0 400 20, a 190 0 400 20
+
+#p{width:400px} #a{height:20px;width:20px;transition:width 100ms linear} #a.on{width:calc(100% - 20px)}
+| p(a)
+! class a on
+! clock 50
+= p 0 0 400 20, a 0 0 200 20
+
+#p{width:400px} #a{height:20px;animation:k 100ms linear infinite} @keyframes k{from{width:0}to{width:50%}}
+| p(a)
+! clock 25
+= p 0 0 400 20, a 0 0 50 20
+
+:root{line-height:20px} #p{align-items:flex-start} #x{transition:all 100ms linear} #x.on{text-indent:20px}
+| p(x"aaa bbb")
+! class x on
+! clock 50
+= p 0 0 780 20, x 0 0 63.25 20
+
+:root{line-height:20px} #x{animation:k 100ms linear} @keyframes k{from{opacity:1}to{opacity:0;display:none}}
+| p@row(x"aaa bbb")
+! clock 75
+= p 0 0 780 20, x 0 0 53.25 20
+
+// Images keep their ratio
+#x{align-items:flex-start} #m{max-height:25px}
+| x(m@image"300x100")
+= x 0 0 780 25, m 0 0 75 25
+
+#x{align-items:flex-start} #m{max-width:100px;max-height:20px}
+| x(m@image"300x100")
+= x 0 0 780 20, m 0 0 60 20
+
+#x{align-items:flex-start} #m{min-height:80px}
+| x(m@image"60x40")
+= x 0 0 780 80, m 0 0 120 80
+
+#x{align-items:flex-start} #m{height:200px;max-height:100px}
+| x(m@image"60x40")
+= x 0 0 780 100, m 0 0 150 100
+
+#x{height:80px}
+| x@row(m@image"60x40")
+= x 0 0 780 80, m 0 0 120 80
+
+:root{line-height:20px} #x{height:80px;align-items:center} #m{height:100%}
+| x@row(m@image"60x40" y"text")
+= x 0 0 780 80, m 0 0 120 80, y 120 30 24.8 20
+
+:root{line-height:20px} #r{height:300px} #x{flex:1}
+| r(h"Title" x@row(m@image"60x40" b"text"))
+= r 0 0 780 300, h 0 0 780 20, x 0 20 780 280, m 0 20 420 280, b 420 20 24.8 280
+
+#x{position:relative;width:200px;height:100px} #m{position:absolute;inset:0}
+| x(m@image"60x40")
+= x 0 0 200 100, m 0 0 60 40
+
+// An aspect ratio from a flexed, stretched or inset height
+:root{line-height:20px} #r{height:300px} #x{flex:1} #t{aspect-ratio:1}
+| r(h"Title" x@row(t b"text"))
+= r 0 0 780 300, h 0 0 780 20, x 0 20 780 280, t 0 20 280 280, b 280 20 24.8 280
+
+:root{line-height:20px} #r{height:300px} #t{flex:1;aspect-ratio:1;align-self:center}
+| r(h"Title" t)
+= r 0 0 780 300, h 0 0 780 20, t 250 20 280 280
+
+#r{height:300px;position:relative} #t{position:absolute;top:0;bottom:0;aspect-ratio:1}
+| r(t)
+= r 0 0 780 300, t 0 0 300 300
+
+#r{height:300px;position:relative} #t{position:absolute;inset:0;aspect-ratio:4}
+| r(t)
+= r 0 0 780 300, t 0 0 780 195
+
+#t{width:100px;aspect-ratio:1;min-height:0} #u{height:300px;flex-shrink:0}
+| r(t(u))
+= r 0 0 780 100, t 0 0 100 100, u 0 0 100 300
+
+#t{width:100px;aspect-ratio:auto 2;padding:10px}
+| r(t)
+= r 0 0 780 60, t 0 0 100 60
+
+#r{height:4px} #t{height:30px;aspect-ratio:3}
+| r(t)
+= r 0 0 780 4, t 0 0 780 30
+
+// Left, right, self-start and self-end
+:root{line-height:20px} #r{height:200px;justify-content:right}
+| r(a"title" b"x")
+= r 0 0 780 200, a 0 0 780 20, b 0 20 780 20
+
+:root{line-height:20px} #r{width:300px;justify-content:left;direction:rtl}
+| r@row(a"title" b"x")
+= r 0 0 300 20, a 7.66 0 24.11 20, b 0 0 7.66 20
+
+:root{line-height:20px} #r{width:300px;justify-content:right;direction:rtl}
+| r@row(a"title" b"x")
+= r 0 0 300 20, a 275.89 0 24.11 20, b 268.23 0 7.66 20
+
+:root{line-height:20px} #r{display:grid;width:300px;grid-template-columns:50px 50px;justify-content:left;direction:rtl}
+| r(a"title" b"x")
+= r 0 0 300 20, a 50 0 50 20, b 0 0 50 20
+
+:root{line-height:20px} #r{display:grid;width:300px;grid-template-columns:150px 150px;justify-items:left;direction:rtl}
+| r(a"title" b"x")
+= r 0 0 300 20, a 150 0 24.11 20, b 0 0 7.66 20
+
+:root{line-height:20px} #r{align-items:self-end} #a{direction:rtl}
+| r(a"title" b"x")
+= r 0 0 780 40, a 0 0 24.11 20, b 772.34 20 7.66 20
+
+// Absolute boxes aligned between their insets, or where their parent would put them
+:root{line-height:20px} #r{width:400px;height:200px;position:relative} #o{position:absolute;inset:0;place-self:center}
+| r(o"Hello")
+= r 0 0 400 200, o 183.12 90 33.75 20
+
+:root{line-height:20px} #r{width:400px;height:200px;position:relative} #o{position:absolute;inset:10px;align-self:end;justify-self:right;width:50px}
+| r(o"Hello")
+= r 0 0 400 200, o 340 170 50 20
+
+:root{line-height:20px} #r{width:400px;height:200px;position:relative;align-items:center;justify-content:center} #o{position:absolute}
+| r(a"xx" o"Hello")
+= r 0 0 400 200, a 192.34 90 15.3 20, o 183.12 90 33.75 20
+
+:root{line-height:20px} #r{width:400px;height:200px;display:grid;place-items:center} #o{position:absolute}
+| r(o"Hello")
+= r 0 0 400 200, o 183.12 90 33.75 20
+
+:root{line-height:20px} #r{width:400px;height:200px;flex-direction:row-reverse;direction:rtl;align-items:flex-end} #o{position:absolute}
+| r(o"Hello")
+= r 0 0 400 200, o 0 180 33.75 20
+
+#r{position:relative;width:20px;height:20px} #o{position:absolute;inset:15px;margin:auto;width:10px;height:10px}
+| r(o)
+= r 0 0 20 20, o 15 10 10 10
+
+// Percentages: a minimum counts 0 where it is not known; a grid item moves by its area
+:root{line-height:20px} #b{min-width:max(100px, 20%)}
+| q@row(p(b"y") c"z")
+= q 0 0 780 20, p 0 0 100 20, b 0 0 100 20, c 100 0 7.73 20
+
+:root{line-height:20px} #q{align-self:flex-start} #a{min-height:calc(40px + 50%)}
+| q(r(a"x" b"y"))
+= q 0 0 7.88 60, r 0 0 7.88 60, a 0 0 7.88 70, b 0 70 7.88 20
+
+#n0{display:grid;grid-template-columns:100px 100px} #n1{height:10px;position:relative;left:20%}
+| n0(n1 n2)
+= n0 0 0 780 10, n1 20 0 100 10, n2 100 0 100 10
+
+#n0{display:grid;grid-template-columns:100px 100px;direction:rtl} #n1{height:10px;position:relative;left:20%}
+| n0(n1 n2)
+= n0 0 0 780 10, n1 700 0 100 10, n2 580 0 100 10
+
+// Generated boxes without text have no line
+:root{line-height:20px} #x{align-items:center;gap:8px} #x::before,#x::after{content:"";flex:1;border-top:1px solid;height:auto} #x{width:200px;align-items:stretch}
+| r(x@row(t"or"))
+= r 0 0 780 20, x 0 0 200 20, t 93.16 0 13.67 20
+
+#x::before{content:""}
+| r(x)
+= r 0 0 780 0, x 0 0 780 0
+
+// Words that stay whole, and what letter-spacing turns off
+:root{line-height:20px} text{width:min-content}
+| r(a"C++" b"g++" c"10%%" d"$$$" e"a||b" f"x|y" g"wait!?")
+= r 0 0 780 140, a 0 0 28.77 20, b 0 20 27.12 20, c 0 40 42.03 20, d 0 60 26.95 20, e 0 80 25.75 20, f 0 100 20.23 20, g 0 120 38.48 20
+
+:root{line-height:20px} #r{align-items:flex-start} text{letter-spacing:1px}
+| r(a"a->b" b"=>" c"fi")
+= r 0 0 780 60, a 0 0 36.14 20, b 0 20 20.53 20, c 0 40 10.58 20
+
+:root{line-height:20px} #r{width:80px;align-items:flex-start} #a{text-indent:20px}
+| r@row(a"wordyword xx" b"another long text here")
+= r 0 0 80 80, a 0 0 94.36 40, b 94.36 0 50.83 80
+
+// A sticky box too large for both insets keeps the start one
+#s{overflow:auto;max-height:120px} #e0{flex-shrink:0;height:30px} #e1{flex-shrink:0;height:200px;position:sticky;top:0;bottom:5px}
+| s(e0 e1)
+! scroll s 0 10
+= s 0 0 780 120, e0 0 -10 780 30, e1 0 0 780 200
+
+#s{overflow:auto;width:300px} #e0{flex-shrink:0;width:400px} #e1{flex-shrink:0;height:30px;width:400px;position:sticky;right:5px;left:0}
+| s@row(e0 e1)
+! scroll s 1000 0
+= s 0 0 300 30, e0 -500 0 400 30, e1 -100 0 400 30
+
+// Flex lines (random)
+:root{line-height:20px} #n0{align-items:center;min-width:200px;box-sizing:content-box} #n1{margin:3px 8px -6px 5%} #n2{min-height:4px;border-width:2px 5px 0 9px;border-style:solid;box-sizing:content-box} #n3{min-height:0;max-height:33.3%}
+| n0(n1(n2"fff" n3"g"))
+= n0 0 0 780 39, n1 391.27 3 28.45 42, n2 391.27 3 28.45 22, n3 391.27 25 28.45 13.98
+
+:root{line-height:20px} #n0{flex-direction:column;align-items:self-start;align-content:normal;height:100%;padding:0;position:relative;left:5px} #n1{flex-direction:column-reverse;align-items:normal;width:min-content;padding:25%} #n2{justify-content:normal} #n3{height:4px} #n4{padding:4px} #n5{height:10%;padding:15px}
+| n0@row(n1@row(n2(n3"aaa bb" n4"fff")) n5"hhhhhhhh")
+= n0 5 0 780 600, n1 5 0 413.59 422, n2 200 195 23.59 32, n3 200 195 23.59 4, n4 200 199 23.59 28, n5 5 422 96.23 60
+
+:root{line-height:20px} #n0{flex-direction:column-reverse;align-items:center;align-content:end;max-width:120%} #n1{order:1} #n2{flex-direction:column;min-width:0;max-width:4px;margin:5% 15px 8px 5%} #n3{align-items:flex-end;margin:5% -6px 0 0} #n4{min-width:200px;min-height:80px;max-height:0;order:-1} #n5{min-height:0;max-height:clamp(20px, 30%, 100px);margin:0 15px 0 -6px}
+| n0@row(n1"bb" n2@row(n3@row(n4"jj g eeeee iii fff") n5"eeeee"))
+= n0 0 0 780 167.19, n1 381.42 0 17.16 20, n2 400 59 4 100.19, n3 400 59.19 10 80, n4 400 59.19 200 80, n5 394 139.19 0 20
+
+:root{line-height:20px} #n0{gap:17px;position:relative;right:7px;left:3px} #n1{margin:auto} #n2{flex-direction:row;align-items:flex-end;align-content:end} #n3{flex-direction:row-reverse;justify-content:stretch;gap:5px 12px} #n5{margin-inline:auto} #n6{padding:3px;position:relative;right:7px;left:3px}
+| n0(n1"oooo bb hhhhhhhh iii eeeee aaa oooo eeeee bb" n2(n3@row(n4"bb iii bb g eeeee hhhhhhhh dd dd aaa oooo iii g jj eeeee dd cccccc" n5"hhhhhhhh aaa" n6"bb" n7"mmmmmmmm-nn")) n8"kkkk mmmmmmmm-nn dd dd mmmmmmmm-nn oooo mmmmmmmm-nn g iii")
+= n0 3 0 780 100, n1 235.72 0 314.56 20, n2 3 37 780 26, n3 3 37 716.09 26, n4 277 37 442.09 26, n5 171.25 37 93.75 26, n6 139.09 37 23.16 26, n7 3 37 121.09 26, n8 3 80 780 20
+
+:root{line-height:20px} #n0{flex-direction:row-reverse;align-items:self-end;width:33.3%;border-width:2px 5px 0 9px;border-style:solid;align-self:start} #n1{align-self:normal} #n2{flex-direction:row;width:max-content;border-width:2px 5px 0 9px;border-style:solid;align-self:stretch}
+| n0(n1"g" n2@row)
+= n0 0 0 259.73 22, n1 246.14 2 8.59 20, n2 232.14 2 14 20
+
+:root{line-height:20px} #n0{flex-shrink:.4} #n1{align-content:flex-end;flex-shrink:.4} #n2{flex-direction:column-reverse;align-items:stretch;align-content:start;flex-shrink:0} #n4{position:relative;bottom:10px} #n5{flex-direction:column;min-height:17px;max-height:none;position:relative;left:5px} #n7{min-width:0;position:relative;top:10px}
+| n0(n1@row(n2@row(n3"jj aaa aaa" n4"aaa") n5@row(n6"oooo" n7"kkkk")))
+= n0 0 0 780 40, n1 0 0 780 40, n2 0 0 61.83 40, n3 0 20 61.83 20, n4 0 -10 61.83 20, n5 66.83 0 33.58 40, n6 66.83 0 33.58 20, n7 66.83 30 33.58 20
+
+:root{line-height:20px} #n0{max-height:10%;margin:15px 0} #n1{min-height:0;padding:120px} #n2{min-height:0;padding:3px 15px 50px 0}
+| n0(n1"oooo dd dd fff jj mmmmmmmm-nn bb oooo oooo" n2"bb hhhhhhhh cccccc")
+= n0 0 15 780 60, n1 0 15 780 240, n2 0 255 780 53
+
+:root{line-height:20px} #n0{flex-direction:row;align-items:self-end;min-height:auto;border-left:7px solid} #n2{min-width:0;max-height:25%;border:3px solid} #n3{min-height:50px;border-left:7px solid} #n5{min-width:0} #n6{min-height:auto;max-width:none} #n7{max-height:none}
+| n0@row(n1"hhhhhhhh" n2"fff" n3@row(n4@row(n5"mmmmmmmm-nn g mmmmmmmm-nn cccccc dd iii hhhhhhhh mmmmmmmm-nn fff" n6"dd hhhhhhhh" n7"g")))
+= n0 0 0 780 50, n1 7 30 66.23 20, n2 73.23 37.5 20.45 12.5, n3 93.69 0 662.25 50, n4 100.69 0 655.25 50, n5 100.69 0 559.34 50, n6 660.03 0 87.31 50, n7 747.34 0 8.59 50
+
+:root{line-height:20px} #n0{flex-direction:row;gap:5px 3%} #n1{flex-direction:row} #n2{align-self:flex-start} #n4{align-self:baseline}
+| n0@row(n1@row(n2"iii cccccc" n3"fff cccccc eeeee g cccccc cccccc oooo bb eeeee") n4@row)
+= n0 0 0 780 20, n1 0 0 392.97 20, n2 0 0 62.11 20, n3 62.11 0 330.86 20, n4 416.36 0 0 0
+
+:root{line-height:20px} #n0{flex-direction:row;justify-content:flex-start;flex-shrink:.4;margin:-6px;position:relative;top:10px} #n2{flex-direction:column;justify-content:left} #n4{align-items:normal;flex:none;margin:0} #n5{flex:none;margin:15px;position:relative;right:20%}
+| n0@row(n1(n2(n3"mmmmmmmm-nn kkkk mmmmmmmm-nn" n4@row) n5"jj"))
+= n0 -6 4 792 70, n1 -6 4 280.8 70, n2 -6 4 280.8 20, n3 -6 4 280.8 20, n4 -6 24 280.8 0, n5 -47.16 39 250.8 20
+
+:root{line-height:20px} #n0{flex-direction:column;align-content:stretch} #n1{align-items:self-start;margin-left:auto;position:relative;bottom:10px;order:1} #n2{justify-content:space-evenly} #n4{margin-inline:auto} #n5{margin-bottom:auto} #n8{order:0}
+| n0@row(n1@row(n2(n3"dd kkkk mmmmmmmm-nn oooo dd jj bb g dd" n4"dd dd dd") n5"iii cccccc bb oooo iii") n6(n7"kkkk" n8"iii eeeee bb mmmmmmmm-nn aaa mmmmmmmm-nn iii jj dd bb aaa eeeee eeeee oooo cccccc hhhhhhhh"))
+= n0 0 0 780 80, n1 344.33 30 435.67 40, n2 344.33 30 300.86 40, n3 344.33 30 300.86 20, n4 465.09 50 59.31 20, n5 645.19 30 134.81 20, n6 0 0 780 40, n7 0 0 780 20, n8 0 20 780 20
+
+:root{line-height:20px} #n0{flex-direction:row-reverse} #n2{align-items:center} #n3{flex:1 0 30%} #n4{align-items:end} #n5{flex:auto} #n6{flex-direction:row-reverse;align-items:baseline;flex-basis:0;margin:5% 5%} #n7{margin:3px 8px}
+| n0@row(n1@row(n2@row(n3"mmmmmmmm-nn bb dd iii mmmmmmmm-nn jj eeeee fff fff") n4@row(n5"aaa") n6@row(n7"kkkk") n8"mmmmmmmm-nn"))
+= n0 0 0 780 84.59, n1 193.94 0 586.06 84.59, n2 193.94 0 349.8 84.59, n3 193.94 22.3 349.8 40, n4 543.73 0 23.59 84.59, n5 543.73 64.59 23.59 20, n6 596.62 29.3 46.73 26, n7 604.62 32.3 30.73 20, n8 672.66 0 107.34 84.59
+
+:root{line-height:20px} #n0{box-sizing:content-box;align-self:normal} #n2{border-left:7px solid;align-self:flex-start}
+| n0@row(n1"jj g g" n2"cccccc g mmmmmmmm-nn jj bb bb iii mmmmmmmm-nn dd")
+= n0 0 0 780 20, n1 0 0 31.83 20, n2 31.83 0 405.66 20
+
+:root{line-height:20px} #n0{order:1;box-sizing:content-box} #n1{flex-direction:row;border-width:2px 5px 0 9px;border-style:solid} #n2{border:3px solid;margin:0} #n3{flex-direction:column-reverse;align-content:space-evenly;position:relative;bottom:10px;order:1} #n4{margin:-6px -6px 0 -6px}
+| n0(n1@row(n2"hhhhhhhh" n3@row(n4"bb mmmmmmmm-nn")))
+= n0 0 0 780 28, n1 0 0 780 28, n2 9 2 72.23 26, n3 81.23 -8 130.19 26, n4 75.23 -2 142.19 20
+
+:root{line-height:20px} #n0{justify-content:normal;align-content:center;width:50px;border-width:2px 5px 0 9px;border-style:solid;position:relative;right:7px;left:3px} #n1{align-items:flex-end;box-sizing:content-box} #n2{width:33.3%;box-sizing:content-box} #n4{width:10%;border:3px solid;position:relative;bottom:10px;box-sizing:content-box}
+| n0@row(n1@row(n2@row(n3"hhhhhhhh dd oooo iii fff aaa cccccc mmmmmmmm-nn hhhhhhhh cccccc mmmmmmmm-nn fff fff iii fff bb" n4 n5"cccccc aaa kkkk")))
+= n0 3 0 50 182, n1 12 2 158.55 180, n2 12 2 52.78 180, n3 12 2 104.55 180, n4 116.55 -8 6 180, n5 122.55 2 48 180
+
+:root{line-height:20px} #n0{justify-content:center;flex:2;box-sizing:content-box} #n1{flex-shrink:3;margin:15px 3px;position:relative;bottom:10px} #n2{flex-direction:row-reverse;align-content:end;flex:1 0 30%;box-sizing:content-box} #n3{flex:0 1 50px;box-sizing:content-box} #n4{margin:auto;box-sizing:content-box} #n5{justify-content:center;gap:120px;box-sizing:content-box} #n6{box-sizing:content-box}
+| n0@row(n1"mmmmmmmm-nn jj" n2(n3"dd" n4"iii cccccc dd aaa cccccc" n5@row(n6"oooo kkkk kkkk kkkk dd dd bb hhhhhhhh kkkk kkkk g bb aaa eeeee bb bb" n7"aaa") n8"hhhhhhhh oooo bb aaa aaa g aaa eeeee kkkk oooo aaa jj bb mmmmmmmm-nn aaa kkkk"))
+= n0 0 0 780 600, n1 3 5 131.81 570, n2 137.81 0 642.19 600, n3 757.52 0 22.48 600, n4 684.38 270 73.14 60, n5 400.17 0 284.2 600, n6 400.17 0 140.61 600, n7 660.78 0 23.59 600, n8 137.81 0 262.36 600
+
+:root{line-height:20px} #n0{align-content:flex-end;padding:0} #n1{flex-direction:row-reverse;justify-content:space-around;align-items:start;padding:4px 17px} #n2{flex-direction:column;align-items:flex-end;gap:200px} #n4{padding:3px} #n5{justify-content:space-between;align-content:start;gap:120px} #n6{box-sizing:content-box} #n7{box-sizing:content-box} #n8{padding:15px}
+| n0@row(n1(n2@row(n3"jj eeeee fff kkkk mmmmmmmm-nn g g fff eeeee iii jj bb hhhhhhhh bb cccccc mmmmmmmm-nn" n4"jj bb oooo aaa bb") n5(n6"g" n7"kkkk" n8"fff g g bb aaa")))
+= n0 0 0 780 358, n1 0 0 780 358, n2 134.47 4 628.53 266, n3 134.47 4 628.53 40, n4 643.02 244 119.98 26, n5 17 4 117.47 350, n6 17 4 117.47 20, n7 17 144 117.47 20, n8 17 284 117.47 70
+
+:root{line-height:20px} #n0{flex-direction:row;justify-content:space-between;align-items:normal;min-height:auto;max-width:none} #n1{min-width:100%} #n3{max-height:10px;margin:3px}
+| n0(n1"cccccc" n2"fff mmmmmmmm-nn oooo eeeee aaa" n3"aaa mmmmmmmm-nn hhhhhhhh oooo dd jj aaa kkkk kkkk")
+= n0 0 0 780 80, n1 0 0 780 80, n2 780 0 104.55 80, n3 887.55 3 104.55 10
+
+:root{line-height:20px} #n0{flex-direction:row-reverse;align-items:center;padding:15px 0} #n1{flex-direction:row-reverse;align-content:stretch;flex-basis:50%;padding:50px 17px;margin:0;margin:auto} #n2{flex-direction:row-reverse} #n3{flex:auto;width:17px} #n4{flex:auto;width:auto;margin:auto;box-sizing:content-box} #n5{flex:1 1 auto;box-sizing:content-box} #n6{flex-grow:2;margin:0 auto;box-sizing:content-box}
+| n0@row(n1@row(n2@row(n3"bb cccccc aaa jj kkkk cccccc oooo hhhhhhhh jj" n4"jj aaa bb iii hhhhhhhh" n5"g eeeee kkkk cccccc fff cccccc jj bb kkkk" n6"oooo aaa g dd cccccc")))
+= n0 0 0 780 310, n1 195 15 390 280, n2 212 65 356 180, n3 551 65 17 180, n4 466.91 135 84.09 40, n5 300.3 65 166.61 180, n6 212 65 88.3 180
+
+:root{line-height:20px} #n1{align-items:center;margin-bottom:auto} #n2{justify-content:flex-end;align-items:flex-end} #n4{justify-content:normal}
+| n0(n1@row(n2@row(n3"mmmmmmmm-nn") n4@row(n5"aaa eeeee g fff bb cccccc iii g cccccc" n6"jj cccccc oooo")) n7"aaa cccccc dd mmmmmmmm-nn cccccc cccccc hhhhhhhh eeeee kkkk")
+= n0 0 0 780 40, n1 0 0 780 20, n2 0 0 121.09 20, n3 0 0 121.09 20, n4 121.09 0 347.05 20, n5 121.09 0 250.81 20, n6 371.91 0 96.23 20, n7 0 20 780 20
+
+:root{line-height:20px} #n0{flex-direction:column;justify-content:center;align-items:flex-start;align-content:normal;min-width:100%;padding:8px;border:3px solid} #n1{padding:15px} #n2{border-width:2px 5px 0 9px;border-style:solid;margin:0 auto}
+| n0@row(n1"oooo oooo" n2"dd bb eeeee")
+= n0 0 0 780 94, n1 11 11 101.09 50, n2 341.5 61 96.98 22
+
+:root{line-height:20px} #n0{justify-content:start;position:relative;bottom:10px} #n2{align-items:normal} #n3{margin:8px} #n4{position:relative;top:10px}
+| n0@row(n1"mmmmmmmm-nn iii oooo aaa jj" n2@row(n3"cccccc g hhhhhhhh" n4"hhhhhhhh kkkk") n5"kkkk iii")
+= n0 0 -10 780 36, n1 0 -10 210.97 36, n2 210.97 -10 247.59 36, n3 218.97 -2 130.69 20, n4 357.66 0 100.91 36, n5 458.56 -10 44.84 36
+
+:root{line-height:20px} #n0{flex-direction:column;height:30px;min-height:50px;max-height:80px} #n1{height:50%}
+| n0@row(n1"iii" n2"kkkk iii hhhhhhhh")
+= n0 0 0 780 50, n1 0 0 780 25, n2 0 25 780 20
+
+:root{line-height:20px} #n0{flex-direction:row;align-content:center;gap:4px;align-self:baseline} #n1{flex-direction:row;gap:120px} #n2{gap:5px 3%} #n3{flex-direction:column} #n4{width:200px;align-self:baseline} #n5{gap:5px 3%;align-self:baseline} #n6{align-self:baseline} #n7{width:4px;height:120%}
+| n0@row(n1@row(n2@row(n3@row n4"mmmmmmmm-nn g bb fff mmmmmmmm-nn bb bb cccccc oooo kkkk fff iii dd kkkk dd eeeee") n5@row(n6"bb" n7"iii" n8"hhhhhhhh oooo g cccccc hhhhhhhh iii mmmmmmmm-nn dd iii")))
+= n0 0 0 753.84 80, n1 0 0 753.84 80, n2 0 0 200 80, n3 0 0 0 80, n4 6 0 194 80, n5 320 0 433.84 40, n6 320 0 17.16 20, n7 350.16 0 4 20, n8 367.16 0 386.69 40
+
+:root{line-height:20px} #n0{flex-direction:row;justify-content:space-between;width:120px} #n1{flex-direction:row;justify-content:flex-end;align-content:flex-end;height:calc(100% - 3em)} #n2{height:30px;box-sizing:content-box} #n3{flex-direction:row-reverse;height:100%;position:relative;bottom:10px} #n4{width:auto}
+| n0@row(n1@row(n2"cccccc" n3@row(n4"eeeee oooo mmmmmmmm-nn")))
+= n0 0 0 120 60, n1 0 0 152.55 18, n2 0 0 48 30, n3 48 -10 104.55 18, n4 48 -10 104.55 18
+
+:root{line-height:20px} #n0{flex-direction:row-reverse;min-width:0;padding:0} #n1{min-height:0;max-width:4px;max-height:none;align-self:normal} #n2{max-width:none;margin:-6px;align-self:flex-end}
+| n0@row(n1"oooo" n2"kkkk cccccc bb iii hhhhhhhh hhhhhhhh oooo jj fff cccccc hhhhhhhh hhhhhhhh eeeee bb hhhhhhhh fff")
+= n0 0 0 780 20, n1 776 0 4 20, n2 110.55 6 671.45 20
+
+:root{line-height:20px} #n0{justify-content:start;gap:5px 12px;flex:1 1 auto;margin:15px} #n1{flex-direction:row} #n2{margin:5%;margin:auto} #n3{margin:5%;margin-inline:auto}
+| n0@row(n1@row n2"fff cccccc mmmmmmmm-nn fff eeeee cccccc dd iii cccccc dd iii iii kkkk mmmmmmmm-nn eeeee mmmmmmmm-nn" n3"cccccc")
+= n0 15 15 750 570, n1 15 15 0 570, n2 27 280 678 40, n3 717 52.5 48 495
+
+:root{line-height:20px} #n0{flex-direction:row;align-items:end;align-content:center;box-sizing:content-box} #n1{margin:5%;box-sizing:content-box} #n2{height:200px;box-sizing:content-box}
+| n0@row(n1"bb" n2"cccccc iii iii fff eeeee")
+= n0 0 0 780 200, n1 39 141 17.16 20, n2 95.16 0 139.34 200
+
+:root{line-height:20px} #n0{flex-direction:column-reverse;align-items:center;align-content:flex-end;width:100%;height:120px;min-width:50%;box-sizing:content-box} #n1{align-items:baseline;width:10px;height:120px} #n2{flex-direction:row;width:min-content;padding:15px;position:relative;bottom:10px} #n3{width:4px;padding:25%;box-sizing:content-box} #n4{padding:3px 0 3px 8px} #n5{width:30px;min-width:auto}
+| n0@row(n1@row(n2(n3"hhhhhhhh aaa hhhhhhhh jj dd oooo aaa oooo aaa bb dd jj oooo hhhhhhhh iii cccccc") n4"eeeee g") n5"oooo hhhhhhhh hhhhhhhh dd jj eeeee bb eeeee iii")
+= n0 0 0 780 120, n1 385 0 10 120, n2 385 -10 34 352, n3 400 5 6 322, n4 419 13 48.81 46, n5 375 -160 30 160
+
+:root{line-height:20px} #n0{align-items:center;align-self:flex-start} #n2{box-sizing:content-box;align-self:stretch}
+| n0@row(n1"dd jj kkkk aaa eeeee" n2"oooo")
+= n0 0 0 168.39 20, n1 0 0 134.81 20, n2 134.81 0 33.58 20
+
+// Wrapping rows (random)
+:root{line-height:20px} #n0{flex-wrap:wrap;gap:5px 12px} #n1{align-self:flex-start} #n2{flex-direction:row;flex-wrap:wrap-reverse;justify-content:center;gap:5px 12px} #n4{align-self:normal} #n6{flex-wrap:wrap;justify-content:flex-start;align-content:flex-end}
+| n0@row(n1"eeeee mmmmmmmm-nn" n2@row(n3@row(n4"oooo jj eeeee bb jj mmmmmmmm-nn bb hhhhhhhh iii" n5"dd jj") n6@row(n7"kkkk aaa hhhhhhhh")))
+= n0 0 0 780 20, n1 0 0 165.84 20, n2 177.84 0 519.53 20, n3 177.84 0 379.11 20, n4 177.84 0 351.23 20, n5 529.08 0 27.88 20, n6 568.95 0 128.42 20, n7 568.95 0 128.42 20
+
+:root{line-height:20px} #n0{border-left:7px solid;margin:15px 0 0 15px} #n1{flex:auto} #n2{flex-wrap:wrap-reverse;align-content:space-between} #n3{flex:auto;margin:-6px} #n4{margin:0} #n5{flex-wrap:wrap-reverse;justify-content:normal;align-items:self-end;align-content:space-between;flex-shrink:3}
+| n0@row(n1"mmmmmmmm-nn" n2@row(n3"eeeee oooo eeeee dd cccccc aaa dd g iii" n4"oooo hhhhhhhh cccccc oooo kkkk aaa eeeee g g" n5@row))
+= n0 15 15 765 20, n1 22 15 173.5 20, n2 195.5 15 584.5 20, n3 189.5 9 271.33 32, n4 454.83 15 325.17 20, n5 780 15 0 20
+
+:root{line-height:20px} #n0{justify-content:space-between} #n1{flex-wrap:wrap;height:100px;border:3px solid} #n2{flex-direction:row}
+| n0(n1(n2@row(n3"g bb oooo kkkk kkkk" n4"g")) n5"oooo bb hhhhhhhh")
+= n0 0 0 780 120, n1 0 0 780 100, n2 3 3 774 20, n3 3 3 136.53 20, n4 139.53 3 8.59 20, n5 0 100 780 20
+
+:root{line-height:20px} #n0{flex-wrap:wrap;height:100px;justify-content:normal;align-content:space-between;width:200px} #n1{flex-direction:row-reverse;align-items:flex-start;flex-shrink:3;height:10px} #n3{flex-direction:row} #n4{width:100%}
+| n0(n1(n2"hhhhhhhh") n3(n4"aaa"))
+= n0 0 0 200 100, n1 0 0 66.23 10, n2 0 0 66.23 20, n3 0 10 66.23 20, n4 0 10 66.23 20
+
+:root{line-height:20px} #n0{flex-direction:column;gap:50px} #n2{flex-direction:row;flex-wrap:wrap;gap:5px 3%} #n3{margin:8px 3px}
+| n0(n1"dd kkkk" n2@row(n3"bb"))
+= n0 0 0 780 106, n1 0 0 780 20, n2 0 70 780 36, n3 3 78 17.16 20
+
+:root{line-height:20px} #n0{flex-direction:row} #n2{flex-direction:row-reverse;flex-wrap:wrap-reverse;align-items:normal;align-content:flex-end;margin-right:auto} #n4{margin-bottom:auto}
+| n0@row(n1"hhhhhhhh kkkk aaa iii oooo" n2(n3"oooo" n4"bb g oooo oooo eeeee hhhhhhhh hhhhhhhh fff iii"))
+= n0 0 0 780 20, n1 0 0 180.05 20, n2 180.05 0 355.86 20, n3 502.33 0 33.58 20, n4 180.05 0 322.28 20
+
+:root{line-height:20px} #n0{justify-content:start} #n1{flex-wrap:wrap;align-items:normal;align-content:space-evenly} #n2{flex-direction:column-reverse;flex-wrap:wrap;height:100px;justify-content:right;align-content:space-around;border-width:2px 5px 0 9px;border-style:solid} #n3{border:3px solid} #n4{flex-direction:row;flex-wrap:wrap;justify-content:start;align-content:space-around}
+| n0@row(n1@row(n2@row(n3"mmmmmmmm-nn dd g mmmmmmmm-nn eeeee oooo aaa g g eeeee jj dd mmmmmmmm-nn bb aaa aaa") n4(n5"aaa")))
+= n0 0 0 780 100, n1 0 0 735.86 100, n2 0 0 712.27 100, n3 9 2 698.27 26, n4 712.27 0 23.59 100, n5 712.27 40 23.59 20
+
+:root{line-height:20px} #n0{flex-wrap:wrap-reverse;align-items:flex-start} #n1{width:0;height:4px;margin-inline:auto}
+| n0@row(n1"jj" n2"hhhhhhhh mmmmmmmm-nn bb g aaa aaa iii cccccc fff")
+= n0 0 0 780 20, n1 207.84 16 0 4, n2 415.67 0 364.33 20
+
+:root{line-height:20px} #n0{justify-content:space-around;margin:auto} #n1{flex-direction:row-reverse;flex-wrap:wrap;justify-content:flex-end} #n2{flex-direction:row;flex-wrap:wrap;align-items:flex-start;align-content:end}
+| n0@row(n1@row n2(n3"cccccc" n4"eeeee"))
+= n0 345.59 290 88.81 20, n1 345.59 290 0 20, n2 345.59 290 88.81 20, n3 345.59 290 48 20, n4 393.59 290 40.81 20
+
+:root{line-height:20px} #n0{align-items:end} #n1{padding:50px 3px} #n2{padding:0 50%} #n3{padding:3px} #n4{padding:0}
+| n0(n1"cccccc" n2"jj" n3"bb bb aaa iii dd jj g mmmmmmmm-nn cccccc jj g fff cccccc fff iii dd" n4"jj kkkk kkkk")
+= n0 0 0 780 186, n1 726 0 54 120, n2 -6.78 120 786.78 20, n3 325.72 140 454.28 26, n4 703.88 166 76.12 20
+
+// Grids (random)
+:root{line-height:20px} #n0{display:grid;grid-template-columns:minmax(100px, 50px) minmax(min-content, 100px);grid-auto-rows:10px 40px;align-content:space-between;max-height:50px;padding:8px 3px} #n1{justify-self:self-end} #n2{min-width:17px;max-width:none;max-height:none;padding:80px 15px 3px 17px;margin:15px 15px 3px 15px} #n3{max-width:0;grid-column:3 / 1}
+| n0(n1"g fff mmmmmmmm-nn fff kkkk hhhhhhhh jj kkkk mmmmmmmm-nn" n2"bb iii bb cccccc kkkk dd cccccc hhhhhhhh eeeee" n3@row)
+= n0 0 0 780 50, n1 -1.55 8 104.55 10, n2 118 23 98.22 83, n3 3 18 0 40
+
+:root{line-height:20px} #n0{align-content:stretch} #n3{justify-content:flex-start;grid-column:2 / span 2;grid-row:2;justify-self:self-end}
+| n0@row(n1"mmmmmmmm-nn" n2(n3) n4"kkkk cccccc aaa hhhhhhhh iii eeeee iii eeeee hhhhhhhh eeeee hhhhhhhh iii aaa oooo g kkkk")
+= n0 0 0 780 20, n1 0 0 121.09 20, n2 121.09 0 0 20, n3 121.09 0 0 0, n4 121.09 0 609.48 20
+
+:root{line-height:20px} #n0{margin:8px;position:relative;bottom:10px} #n1{max-width:none} #n2{position:relative;right:7px;left:3px}
+| n0@row(n1"mmmmmmmm-nn jj hhhhhhhh" n2"iii g fff kkkk cccccc")
+= n0 8 -2 764 20, n1 8 -2 201.98 20, n2 212.98 -2 127.69 20
+
+:root{line-height:20px} #n0{margin-top:auto} #n1{display:grid;grid-template-columns:20% repeat(auto-fit, 40px);grid-auto-rows:auto;margin-left:auto} #n2{position:relative;top:10px} #n3{flex:1 1 auto} #n4{flex-grow:1} #n5{flex:2;margin-left:auto;align-self:stretch} #n6{flex:1 0 30%;margin:0 auto}
+| n0(n1(n2@row(n3"fff oooo eeeee oooo g aaa g kkkk dd eeeee fff hhhhhhhh jj fff g oooo" n4"fff bb iii oooo hhhhhhhh" n5"aaa") n6"dd iii kkkk"))
+= n0 0 420 780 180, n1 104.08 420 675.92 180, n2 104.08 430 135.17 180, n3 104.08 430 66.22 180, n4 170.3 430 66.22 180, n5 236.52 430 23.59 180, n6 239.25 420 40 180
+
+:root{line-height:20px} #n0{display:grid;grid-template-rows:repeat(auto-fit, 60px);align-content:start;gap:5px 12px} #n1{display:grid;grid-auto-rows:10px 40px;grid-auto-columns:1fr;align-items:normal;gap:50px} #n3{align-content:flex-start}
+| n0(n1@row(n2"eeeee mmmmmmmm-nn g dd iii jj iii eeeee eeeee" n3))
+= n0 0 0 780 60, n1 0 0 780 60, n2 0 0 780 10, n3 0 60 780 40
+
+:root{line-height:20px} #n0{align-content:space-around;padding:8px;border:3px solid;align-self:self-start} #n2{display:grid;grid-template-columns:minmax(min-content, 100px);justify-content:start;gap:5px 3%;border:3px solid} #n3{display:grid;grid-template-rows:minmax(min-content, 100px) 100px 30% auto;align-items:flex-start;gap:5px 12px} #n4{border:3px solid;grid-row:-1} #n5{border:3px solid;margin-right:auto}
+| n0(n1"mmmmmmmm-nn iii dd g iii cccccc kkkk dd jj" n2@row(n3@row(n4"hhhhhhhh" n5"oooo kkkk cccccc fff bb g mmmmmmmm-nn cccccc fff kkkk mmmmmmmm-nn iii fff hhhhhhhh oooo eeeee")))
+= n0 0 0 323.33 380, n1 11 11 301.33 20, n2 11 31 301.33 338, n3 14 34 110.55 332, n4 14 439.59 110.55 26, n5 14 34 110.55 186
+
+:root{line-height:20px} #n0{align-items:end;grid-column:4} #n1{display:grid;grid-template-columns:auto minmax(min-content, 100px) 2fr;grid-template-rows:minmax(min-content, 100px) minmax(0, 1fr) minmax(20px, max-content) minmax(20px, max-content);justify-content:space-evenly} #n2{justify-self:flex-start}
+| n0(n1@row(n2@row(n3"mmmmmmmm-nn bb hhhhhhhh")) n4"iii")
+= n0 0 0 780 160, n1 467.66 0 312.34 140, n2 467.66 0 212.34 100, n3 467.66 0 212.34 100, n4 769.83 140 10.17 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:1fr 40px minmax(50px, 1fr);grid-auto-columns:auto;justify-items:flex-start;align-items:baseline;margin:0 0} #n1{grid-row:auto} #n2{display:grid;grid-template-columns:fit-content(80px) max-content 0 max-content;align-content:center;min-height:0} #n3{align-content:end;flex-grow:.3;margin:5% 5%} #n4{flex-basis:50%;margin:-6px;justify-self:self-end}
+| n0@row(n1@row(n2(n3)) n4"eeeee kkkk")
+= n0 0 0 780 28, n1 0 9 0 0, n2 0 9 0 0, n3 0 9 0 0, n4 364 -6 52 40
+
+:root{line-height:20px} #n0{align-content:center;min-width:0} #n1{align-items:start;min-width:0;align-self:normal} #n2{max-width:50%;max-height:10%;position:relative;right:20%;align-self:normal} #n3{max-width:50%;max-height:120%;position:relative;right:20%} #n4{min-height:0} #n5{max-width:120%} #n6{min-height:auto}
+| n0@row(n1@row(n2(n3"fff" n4"aaa mmmmmmmm-nn" n5"aaa aaa aaa jj oooo")) n6"jj eeeee hhhhhhhh hhhhhhhh eeeee g fff hhhhhhhh oooo fff aaa fff hhhhhhhh kkkk eeeee g")
+= n0 0 0 780 120, n1 0 0 148.62 120, n2 -29.72 0 74.31 12, n3 -44.58 0 37.16 14.39, n4 -29.72 14.39 74.31 0, n5 -29.72 14.39 74.31 40, n6 148.62 0 601.61 120
+
+:root{line-height:20px} #n0{justify-content:flex-start;align-items:self-start;flex:0 1 50px} #n1{flex:0 1 50px;margin:-6px;align-self:end} #n2{flex:1;position:relative;right:7px;left:3px} #n3{flex:1 0 30%;margin:8px;position:relative;right:20%}
+| n0(n1"cccccc aaa fff g oooo" n2"jj" n3"oooo mmmmmmmm-nn")
+= n0 0 0 780 94, n1 642.06 -6 143.94 41.81, n2 3 29.81 6.78 20, n3 -148 57.81 158.61 28.19
+
+:root{line-height:20px} #n0{display:grid;gap:200px;flex:1 0 30%;width:min-content;align-self:flex-start} #n1{width:10px;border:3px solid;margin-top:auto;position:relative;bottom:10px;grid-column:1 / 3;grid-row:-1} #n2{height:50%;position:relative;bottom:10px;grid-row:span 2 / -1;justify-self:end} #n3{margin-bottom:auto;justify-self:stretch}
+| n0@row(n1@row(n2"eeeee dd mmmmmmmm-nn aaa oooo" n3@row))
+= n0 0 0 200 600, n1 0 524 10 66, n2 3 517 104.55 60, n3 107.55 527 0 0
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:repeat(auto-fill, minmax(40px, 1fr));justify-content:space-evenly;align-content:end;gap:200px;min-height:auto} #n1{display:grid;gap:80px;max-width:none} #n2{justify-content:normal;align-content:flex-end;grid-row:span 2} #n4{max-height:50%} #n5{justify-self:flex-end}
+| n0@row(n1@row(n2(n3"fff kkkk oooo mmmmmmmm-nn oooo" n4"fff kkkk") n5"cccccc cccccc jj iii bb oooo g fff g oooo oooo hhhhhhhh jj iii cccccc jj") n6"kkkk dd iii fff aaa hhhhhhhh dd jj fff dd bb jj cccccc fff fff hhhhhhhh")
+= n0 0 0 780 260, n1 0 0 45 260, n2 0 0 104.55 80, n3 0 0 104.55 60, n4 0 60 104.55 20, n5 0 160 104.55 100, n6 245 0 45 260
+
+:root{line-height:20px} #n0{justify-content:stretch;height:17px;min-width:120%;max-width:120%;max-height:200px} #n1{min-width:auto;min-height:0} #n2{max-width:none}
+| n0@row(n1"fff" n2"iii mmmmmmmm-nn")
+= n0 0 0 936 17, n1 0 0 14.45 17, n2 14.45 0 135.2 17
+
+:root{line-height:20px} #n0{display:grid;grid-auto-rows:min-content;align-items:start;width:10%;height:4px} #n1{width:25%;margin-top:auto;grid-row:4;align-self:stretch} #n2{gap:50px;flex:auto;width:80px;height:17px;grid-column:1} #n3{width:50%;grid-row:4} #n4{flex:2;height:calc(10px + 2em)} #n5{align-items:start;gap:0;align-self:start} #n6{margin-inline:auto} #n7{flex:1 0 30%;height:0}
+| n0@row(n1"cccccc fff bb oooo aaa cccccc fff hhhhhhhh oooo bb kkkk jj iii hhhhhhhh dd fff" n2 n3(n4"fff" n5@row(n6"dd cccccc" n7"aaa fff eeeee g aaa eeeee cccccc dd mmmmmmmm-nn fff dd jj oooo aaa kkkk cccccc")))
+= n0 0 0 78 4, n1 0 17 20 320, n2 0 0 80 17, n3 80 17 76.27 60, n4 80 17 76.27 20, n5 80 37 152.53 40, n6 80 37 47.98 40, n7 127.98 37 104.55 0
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:minmax(auto, 80px);justify-items:flex-end;align-content:space-between;width:30px;height:25%} #n1{display:grid;grid-template-columns:100px 1fr 1fr;grid-auto-flow:row;grid-row:1 / -1} #n2{width:17px;padding:4px 8px;grid-column:span 2} #n3{width:4px;height:min(100%, 20em);grid-column:span 2 / -1}
+| n0(n1@row(n2"g g iii jj g g jj cccccc cccccc bb jj hhhhhhhh mmmmmmmm-nn fff bb dd" n3"oooo mmmmmmmm-nn iii cccccc bb"))
+= n0 0 0 30 150, n1 -24 0 104 468, n2 -24 0 17 348, n3 76 348 4 120
+
+:root{line-height:20px} #n0{align-items:stretch;width:200px;height:10px} #n1{display:grid;grid-template-columns:auto;grid-template-rows:fit-content(80px) 1fr;grid-auto-columns:auto;justify-items:end;justify-content:normal} #n3{justify-content:start;align-items:flex-start;width:max-content;height:120px} #n5{height:100%}
+| n0(n1@row(n2"iii" n3@row(n4"jj")) n5"g fff dd")
+= n0 0 0 200 10, n1 0 0 200 140, n2 189.83 0 10.17 20, n3 193.22 20 6.78 120, n4 193.22 20 6.78 20, n5 0 140 200 10
+
+:root{line-height:20px} #n0{align-items:flex-end} #n1{gap:17px;margin:8px} #n2{grid-column:auto}
+| n0@row(n1@row(n2"g iii fff mmmmmmmm-nn mmmmmmmm-nn") n3"iii aaa oooo g fff oooo fff oooo kkkk fff kkkk bb iii iii aaa eeeee")
+= n0 0 0 780 36, n1 8 8 291.16 20, n2 8 8 291.16 20, n3 307.16 16 408.84 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:fit-content(80px) calc(20% + 10px) minmax(20px, max-content);align-items:normal;align-content:start} #n2{padding:3px;justify-self:end} #n3{justify-content:end;padding:3px 0} #n4{align-items:center;padding:3px;border-left:7px solid} #n5{padding:4px} #n7{padding:8px 0}
+| n0@row(n1"iii" n2@row(n3@row(n4@row n5"g" n6"cccccc aaa mmmmmmmm-nn oooo mmmmmmmm-nn") n7"cccccc bb"))
+= n0 0 0 780 112, n1 0 0 10.17 112, n2 -11.97 0 188.14 112, n3 -8.97 3 134.14 106, n4 -8.97 6 13 100, n5 4.03 6 16.59 100, n6 20.62 6 104.55 100, n7 125.17 3 48 106
+
+:root{line-height:20px} #n0{justify-content:stretch} #n1{margin:0 auto} #n2{margin-inline:auto;align-self:center}
+| n0@row(n1"g" n2"aaa kkkk mmmmmmmm-nn iii hhhhhhhh aaa dd dd kkkk oooo hhhhhhhh bb aaa hhhhhhhh hhhhhhhh oooo")
+= n0 0 0 780 20, n1 16.34 0 8.59 20, n2 57.61 0 706.05 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:fit-content(80px) fit-content(40%) 40px;align-items:end;flex:0 1 50px;width:120%;margin:3px -6px 5% 0} #n1{width:50%;height:10%;grid-row:2}
+| n0(n1"eeeee fff jj aaa kkkk g kkkk mmmmmmmm-nn eeeee mmmmmmmm-nn iii jj jj hhhhhhhh eeeee cccccc" n2"oooo fff dd")
+= n0 0 3 936 280, n1 0 257 52.27 26, n2 0 3 104.55 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:repeat(2, max-content 2fr);grid-template-rows:min-content minmax(20px, max-content) min-content;grid-auto-rows:minmax(20px, auto);align-items:center;margin:8px} #n1{display:grid;justify-content:normal;align-items:flex-start;grid-column:3 / 1} #n2{margin:8px 0}
+| n0@row(n1@row n2"iii dd dd g kkkk cccccc eeeee hhhhhhhh kkkk")
+= n0 8 8 764 56, n1 8 26 231.47 0, n2 239.47 16 301.05 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:calc(20% + 10px) 100px;align-items:normal;gap:5px 3%} #n1{display:grid;grid-template-columns:min-content 1fr 1fr;grid-auto-columns:auto;gap:5px 12px;grid-column:auto} #n3{margin:0 auto;grid-column:2;grid-row:2} #n4{display:grid;grid-template-columns:repeat(2, fit-content(40%));grid-auto-rows:auto} #n6{margin-top:auto;grid-column:span 3} #n7{grid-row:-1}
+| n0@row(n1@row(n2"dd dd" n3"iii" n4(n5"hhhhhhhh" n6"aaa aaa")) n7"mmmmmmmm-nn")
+= n0 0 0 780 65, n1 189.39 0 100 65, n2 189.39 0 17.16 40, n3 246.58 45 10.17 20, n4 218.55 0 66.23 40, n5 218.55 0 66.23 20, n6 218.55 20 66.23 20, n7 0 0 166 65
+
+:root{line-height:20px} #n0{justify-content:flex-end} #n1{display:grid;grid-template-columns:30% minmax(min-content, 100px) minmax(auto, 1fr);justify-items:flex-end;align-content:center} #n2{grid-column:span 2 / -1} #n3{grid-column:auto;justify-self:center} #n4{border:3px solid;grid-column:2;justify-self:center}
+| n0@row(n1@row(n2"dd bb" n3"cccccc" n4"kkkk"))
+= n0 0 0 780 46, n1 632 0 148 46, n2 741.77 0 38.23 20, n3 630.2 20 48 26, n4 708.02 20 36.73 26
+
+:root{line-height:20px} #n0{align-items:flex-start;border:3px solid} #n1{max-width:none;max-height:100%}
+| n0(n1"oooo fff iii aaa cccccc" n2"kkkk")
+= n0 0 0 780 46, n1 3 3 145.53 20, n2 3 23 30.73 20
+
+:root{line-height:20px} #n3{display:grid;grid-template-columns:repeat(2, calc(20% + 10px) minmax(min-content, 100px)) minmax(50px, 1fr);grid-template-rows:repeat(auto-fill, 25% 60px) minmax(30px,60px)} #n4{grid-column:-2} #n5{grid-column:span 2;grid-row:2 / span 2} #n6{justify-self:flex-end} #n7{grid-column:span 2;grid-row:span 2}
+| n0@row(n1@row(n2"hhhhhhhh" n3@row(n4"aaa jj iii kkkk hhhhhhhh mmmmmmmm-nn fff cccccc aaa eeeee kkkk hhhhhhhh bb dd kkkk jj" n5"g fff fff aaa fff" n6"kkkk eeeee hhhhhhhh" n7"oooo eeeee mmmmmmmm-nn jj kkkk bb iii kkkk g dd cccccc g mmmmmmmm-nn cccccc fff cccccc")) n8"iii eeeee")
+= n0 0 0 780 200, n1 0 0 739.19 200, n2 0 0 66.23 200, n3 66.23 0 672.95 200, n4 555.39 0 183.8 50, n5 66.23 50 244.58 120, n6 310.81 50 144.58 60, n7 455.39 50 283.8 120, n8 739.19 0 40.81 200
+
+:root{line-height:20px} #n0{align-items:self-start;align-content:space-around} #n1{display:grid;grid-template-rows:repeat(3, fit-content(40%) minmax(20px, max-content)) auto;border:3px solid} #n2{flex:1;grid-column:2} #n3{flex-basis:0;margin-inline:auto} #n4{border-left:7px solid;margin-left:auto}
+| n0@row(n1@row(n2"aaa mmmmmmmm-nn mmmmmmmm-nn jj fff" n3"fff dd dd dd fff") n4@row(n5"dd") n6"dd mmmmmmmm-nn")
+= n0 0 0 780 86, n1 0 0 404.84 86, n2 99.09 3 302.75 20, n3 3 23 96.09 20, n4 613.66 0 24.16 20, n5 620.66 0 17.16 20, n6 637.81 0 142.19 20
+
+// Absolute and fixed boxes (random)
+:root{line-height:20px} #n0{justify-content:flex-start} #n1{align-items:self-end;min-width:0} #n2{align-items:normal;align-content:flex-start;max-height:none} #n3{max-width:none;align-self:stretch} #n4{min-height:30px;max-width:4px}
+| n0(n1@row(n2@row(n3"g iii iii jj iii")) n4"iii kkkk aaa oooo jj kkkk hhhhhhhh hhhhhhhh iii hhhhhhhh oooo mmmmmmmm-nn eeeee eeeee dd cccccc")
+= n0 0 0 780 360, n1 0 0 780 20, n2 0 0 61.64 20, n3 0 0 61.64 20, n4 0 20 4 340
+
+:root{line-height:20px} #n0{align-content:space-around;border-width:2px 5px 0 9px;border-style:solid;margin:5%} #n3{display:grid;grid-template-columns:minmax(min-content, 100px) 30%;grid-auto-columns:1fr;position:fixed;right:0;} #n4{border-width:2px 5px 0 9px;border-style:solid;grid-row:1} #n5{margin:-6px;grid-column:3 / 1;grid-row:3 / 1} #n8{border:3px solid;margin:-6px -6px -6px 8px}
+| n0@row(n1"hhhhhhhh kkkk oooo jj oooo aaa cccccc bb iii g jj g cccccc jj mmmmmmmm-nn oooo" n2(n3@row(n4"iii dd" n5"cccccc dd aaa mmmmmmmm-nn jj" n6"mmmmmmmm-nn")) n7"jj hhhhhhhh jj dd mmmmmmmm-nn" n8"aaa aaa fff")
+= n0 39 39 702 42, n1 48 41 441.72 40, n2 489.72 41 0 40, n3 438.56 41 341.44 42, n4 640.98 41 139.02 22, n5 432.56 35 214.42 54, n6 640.98 63 139.02 20, n7 489.72 41 183.67 40, n8 681.39 35 60.61 52
+
+:root{line-height:20px} #n0{align-items:start;max-height:17px} #n1{border-left:7px solid} #n2{border:3px solid;margin:3px 15px} #n3{margin:8px -6px 5% 5%} #n4{margin:3px -6px 0 5%} #n5{justify-content:normal;max-width:25%;max-height:none;margin:-6px} #n6{max-width:120%} #n7{margin:-6px 3px} #n8{min-height:17px;position:absolute;left:10px;bottom:10%}
+| n0(n1"oooo g" n2(n3(n4"oooo eeeee") n5@row(n6"mmmmmmmm-nn" n7"mmmmmmmm-nn mmmmmmmm-nn" n8"aaa")))
+= n0 0 0 780 17, n1 0 0 53.11 20, n2 15 23 367.22 111.05, n3 36.05 34 349.17 23, n4 53.5 37 337.72 20, n5 12 69.05 90.3 68, n6 12 69.05 104.56 68, n7 119.56 63.05 104.56 80, n8 10 520 23.59 20
+
+:root{line-height:20px} #n0{height:10px} #n1{justify-content:center;align-items:flex-start;width:calc(50% - 10px)} #n2{width:auto;height:max-content;margin:3px -6px 8px 8px;position:absolute;left:20px;right:30px;bottom:10%}
+| n0(n1@row(n2"jj" n3"bb fff oooo aaa hhhhhhhh aaa dd mmmmmmmm-nn aaa") n4"oooo")
+= n0 0 0 780 10, n1 0 0 380 20, n2 28 512 728 20, n3 4.05 0 371.89 20, n4 0 20 780 20
+
+:root{line-height:20px} #n0{justify-content:normal;margin:0} #n1{width:80px} #n2{justify-content:flex-start;position:fixed;inset-inline:5px;bottom:0} #n3{height:50%;border:3px solid} #n4{border-width:2px 5px 0 9px;border-style:solid} #n5{width:auto;border-left:7px solid} #n7{width:min-content;margin:15px}
+| n0@row(n1"kkkk mmmmmmmm-nn eeeee dd iii" n2(n3(n4"cccccc" n5"cccccc" n6"jj iii iii dd jj" n7"iii")))
+= n0 0 0 780 80, n1 0 0 80 80, n2 5 482 770 118, n3 5 482 770 118, n4 8 485 764 22, n5 8 507 764 20, n6 8 527 764 20, n7 23 562 10.17 20
+
+:root{line-height:20px} #n0{align-content:space-evenly;direction:rtl;align-self:center} #n1{min-height:4px;align-self:center} #n2{align-content:flex-start;min-width:auto;direction:rtl} #n3{direction:rtl;align-self:flex-start} #n4{width:33.3%}
+| n0@row(n1"g g" n2@row(n3"iii mmmmmmmm-nn" n4"fff g jj jj eeeee"))
+= n0 265.25 0 249.48 40, n1 493.62 10 21.11 20, n2 265.25 0 228.38 40, n3 358.42 0 135.2 20, n4 282.38 0 76.05 40
+
+:root{line-height:20px} #n0{justify-content:normal;align-items:self-start} #n1{margin:0} #n2{align-items:center} #n3{margin:15px 15px 5% 5%;position:absolute;left:10px;top:20px;bottom:30px} #n6{margin:15px;position:absolute;right:10%;top:10px}
+| n0(n1@row(n2(n3"dd" n4"cccccc" n5"eeeee") n6"cccccc oooo g jj oooo") n7"mmmmmmmm-nn kkkk mmmmmmmm-nn oooo bb cccccc hhhhhhhh bb fff")
+= n0 0 0 780 60, n1 0 0 48 40, n2 0 0 48 40, n3 49 35 17.16 496, n4 0 0 48 20, n5 3.59 20 40.81 20, n6 540.73 25 146.27 20, n7 0 40 500.95 20
+
+:root{line-height:20px} #n0{justify-content:end;align-items:stretch} #n3{padding:200px 4px 0 3px;position:absolute;right:0;inset-block:5px} #n5{position:absolute;;} #n6{align-content:start} #n7{padding:50px} #n8{padding:15px 4px}
+| n0(n1(n2@row(n3"g")) n4@row(n5"kkkk g eeeee dd eeeee iii jj g dd" n6(n7"kkkk fff" n8"dd fff g jj eeeee")))
+= n0 0 0 780 170, n1 0 0 780 0, n2 0 0 780 0, n3 764.41 5 15.59 590, n4 0 0 780 170, n5 0 0 212.28 20, n6 0 0 149.12 170, n7 0 0 149.12 120, n8 0 120 149.12 50
+
+:root{line-height:20px} #n0{justify-content:right;align-items:self-end;flex-grow:2} #n1{align-content:space-between;flex:1;padding:0 3px} #n2{align-items:self-start;flex:0 1 50px;position:fixed;right:10%;bottom:0} #n3{flex:1 1 auto;padding:15px} #n5{position:absolute;justify-self:center;inset-inline:0;top:20px;bottom:30px} #n6{flex:auto}
+| n0(n1@row(n2@row(n3 n4"bb" n5"jj eeeee bb" n6"eeeee mmmmmmmm-nn")) n7"bb")
+= n0 0 0 780 600, n1 774 0 6 580, n2 489 570 213 30, n3 489 570 30 30, n4 519 570 17.16 20, n5 559.19 590 72.62 0, n6 536.16 570 165.84 20, n7 762.84 580 17.16 20
+
+:root{line-height:20px} #n0{align-content:normal;gap:5px 3%} #n1{align-self:self-start} #n2{display:grid;grid-template-columns:minmax(min-content, 100px) 40px;grid-template-rows:repeat(auto-fit, minmax(40px, 1fr)) minmax(30px,60px);grid-auto-flow:row;align-self:self-start} #n3{position:absolute;left:10px;} #n4{align-self:flex-end} #n5{gap:5px 3%;align-self:start} #n6{align-self:normal} #n8{position:fixed;;}
+| n0@row(n1@row(n2@row(n3"dd aaa kkkk" n4"iii") n5(n6"oooo hhhhhhhh fff bb g iii iii aaa oooo kkkk jj dd g eeeee fff dd" n7"dd" n8"aaa")))
+= n0 0 0 780 100, n1 0 0 552.22 100, n2 0 0 140 100, n3 10 0 79.34 20, n4 0 20 100 20, n5 140 0 412.22 45, n6 140 0 412.22 20, n7 140 25 412.22 20, n8 140 0 23.59 20
+
+:root{line-height:20px} #n0{justify-content:end;height:50px} #n1{display:grid;grid-template-columns:repeat(auto-fill, minmax(40px, 1fr));grid-auto-columns:1fr} #n2{justify-self:flex-end;align-self:center}
+| n0@row(n1(n2"bb") n3"fff hhhhhhhh mmmmmmmm-nn")
+= n0 0 0 780 50, n1 530.34 0 40 50, n2 553.19 15 17.16 20, n3 570.34 0 209.66 50
+
+:root{line-height:20px} #n0{justify-content:space-between;align-content:space-between;gap:5px 3%} #n1{align-items:normal;flex:1 1 auto;position:fixed;right:10%;inset-block:5px} #n4{justify-content:space-evenly;gap:5px 12px;flex:1} #n6{flex-shrink:0;margin:5% 0 0 -6px}
+| n0(n1(n2"eeeee oooo" n3"cccccc" n4@row(n5"bb") n6"fff fff cccccc mmmmmmmm-nn aaa mmmmmmmm-nn oooo fff cccccc"))
+= n0 0 0 780 0, n1 237.81 5 464.19 590, n2 237.81 5 464.19 20, n3 237.81 25 464.19 20, n4 237.81 45 464.19 506.8, n5 461.33 45 17.16 506.8, n6 231.81 575 470.19 20
+
+:root{line-height:20px} #n0{justify-content:right;align-content:end;margin:15px 0} #n1{align-content:center;gap:5px 3%;min-width:auto} #n2{min-width:0;margin:5% 0 15px 0}
+| n0(n1@row(n2"aaa"))
+= n0 0 15 780 74, n1 0 15 780 74, n2 0 54 23.59 20
+
+:root{line-height:20px} #n0{align-items:self-start;align-content:space-between} #n2{justify-content:normal}
+| n0@row(n1"cccccc cccccc dd bb dd aaa mmmmmmmm-nn eeeee iii cccccc aaa g iii mmmmmmmm-nn eeeee fff" n2@row)
+= n0 0 0 780 20, n1 0 0 668.83 20, n2 668.83 0 0 0
+
+// Right to left (random)
+:root{line-height:20px} #n0{align-items:normal;align-content:space-between;width:30px;align-self:self-start} #n1{width:120px} #n2{width:100%} #n3{flex:1;height:25%;align-self:stretch} #n4{flex-basis:50%;width:80px}
+| n0@row(n1@row(n2"dd dd dd mmmmmmmm-nn jj" n3"kkkk kkkk hhhhhhhh" n4"kkkk"))
+= n0 0 0 30 60, n1 0 0 120 60, n2 0 0 104.55 60, n3 104.55 0 66.23 15, n4 170.78 0 30.73 60
+
+:root{line-height:20px} #n0{flex-direction:column-reverse;justify-content:space-evenly;flex-basis:content} #n1{margin:5% 3px 5% -6px} #n3{flex-basis:auto;direction:rtl} #n4{flex:2}
+| n0(n1@row(n2"iii fff eeeee dd g iii hhhhhhhh jj eeeee mmmmmmmm-nn oooo hhhhhhhh kkkk hhhhhhhh kkkk bb") n3"kkkk" n4"aaa")
+= n0 0 0 780 138, n1 -6 79 783 20, n2 -6 79 639.95 20, n3 0 20 780 20, n4 0 0 780 20
+
+:root{line-height:20px} #n0{align-items:stretch;align-content:space-around;margin:15px} #n1{margin:0} #n2{flex-direction:row-reverse;align-items:end;min-width:4px;max-width:none} #n3{max-width:4px;margin:0} #n4{flex-direction:column-reverse;align-content:space-between} #n5{justify-content:center;direction:rtl}
+| n0@row(n1"dd eeeee mmmmmmmm-nn hhhhhhhh bb eeeee oooo eeeee hhhhhhhh jj jj iii mmmmmmmm-nn mmmmmmmm-nn kkkk iii" n2@row(n3"oooo cccccc" n4(n5@row)))
+= n0 15 15 750 40, n1 15 15 746 40, n2 761 15 4 40, n3 761 15 4 40, n4 761 55 0 0, n5 761 55 0 0
+
+:root{line-height:20px} #n0{flex-direction:row;flex-wrap:wrap-reverse;align-content:space-evenly;height:10px} #n1{flex-direction:row-reverse;align-items:center;width:min-content} #n2{direction:rtl} #n3{width:max-content;height:calc(50% - 10px);direction:rtl}
+| n0@row(n1@row(n2"eeeee cccccc g bb jj eeeee fff dd dd bb eeeee hhhhhhhh fff fff jj cccccc") n3"bb cccccc aaa oooo fff")
+= n0 0 0 780 10, n1 0 0 66.22 180, n2 0 0 66.22 180, n3 66.22 180 152.5 0
+
+:root{line-height:20px} #n0{flex-direction:column-reverse;align-items:self-start;align-content:stretch;height:33.3%} #n1{width:100%;height:30px;direction:rtl} #n2{width:120px;direction:rtl}
+| n0@row(n1"dd" n2"hhhhhhhh aaa")
+= n0 0 0 780 199.8, n1 0 169.8 780 30, n2 660 149.8 120 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:repeat(auto-fill, minmax(30px, 80px) minmax(50px, auto));grid-template-rows:fit-content(80px) minmax(0, 1fr) 2fr;grid-auto-flow:row;grid-auto-columns:25%;flex-wrap:wrap;flex-grow:1} #n1{border-left:7px solid} #n2{grid-row:4;justify-self:center;direction:rtl}
+| n0@row(n1"eeeee cccccc dd kkkk kkkk" n2"bb")
+= n0 0 0 780 600, n1 0 0 80 60, n2 31.42 580 17.16 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:minmax(0, 1fr) minmax(20px, max-content) min-content auto;justify-content:start;padding:10px 15px 10px 3px;direction:rtl} #n1{display:grid;grid-template-rows:auto fit-content(80px) 0 auto;justify-items:end;align-content:normal;border-left:7px solid} #n2{grid-column:2 / span 2} #n3{grid-column:-1;direction:rtl}
+| n0@row(n1@row(n2"bb" n3"fff hhhhhhhh oooo mmmmmmmm-nn aaa"))
+= n0 0 0 780 60, n1 23 10 742 40, n2 30 10 17.16 20, n3 342.59 30 274.69 20
+
+:root{line-height:20px} #n0{display:grid;grid-template-columns:2fr minmax(50px, 1fr);grid-auto-columns:auto;justify-content:space-between;align-items:stretch;max-width:4px} #n1{min-width:auto} #n2{flex-direction:row-reverse;direction:rtl} #n3{min-width:4px;direction:rtl} #n4{display:grid;grid-template-columns:repeat(auto-fit, minmax(50px, auto));justify-content:space-between;margin:-6px 0 5% 3px;direction:rtl}
+| n0(n1"fff hhhhhhhh aaa hhhhhhhh cccccc cccccc jj jj eeeee" n2(n3"g aaa eeeee hhhhhhhh jj dd bb bb g" n4))
+= n0 0 0 4 140, n1 0 0 66.23 140, n2 66.23 0 50 140, n3 66.23 0 47 140, n4 116.23 -6 0 143.5
+
+:root{line-height:20px} #n0{flex-direction:column-reverse} #n1{flex-direction:row-reverse;flex-wrap:wrap-reverse;align-self:center} #n2{align-self:flex-start}
+| n0(n1(n2"aaa aaa" n3"fff bb eeeee kkkk eeeee eeeee iii kkkk fff" n4"bb"))
+= n0 0 0 780 20, n1 220.05 0 339.89 20, n2 508.83 0 51.11 20, n3 237.2 0 271.62 20, n4 220.05 0 17.16 20
+
+:root{line-height:20px} #n0{flex-direction:row;align-items:flex-end;min-height:0} #n1{flex-wrap:wrap;align-items:center;flex:0 1 50px;height:max-content;border:3px solid;direction:rtl} #n2{max-height:50%} #n3{flex:auto}
+| n0@row(n1@row(n2"eeeee hhhhhhhh mmmmmmmm-nn mmmmmmmm-nn g g oooo bb eeeee" n3"fff"))
+= n0 0 0 780 166, n1 0 0 110.55 166, n2 3 3 104.55 140, n3 3 143 104.55 20
+
+:root{line-height:20px} #n0{justify-content:stretch;border-left:7px solid} #n1{align-items:normal;align-content:stretch;border:3px solid;align-self:self-end} #n3{border:3px solid;direction:rtl;align-self:normal} #n4{align-self:center}
+| n0@row(n1@row(n2@row(n3"oooo kkkk mmmmmmmm-nn aaa fff")) n4"kkkk")
+= n0 0 0 780 32, n1 7 0 251.2 32, n2 10 3 245.2 26, n3 10 3 245.2 26, n4 258.2 6 30.73 20
+
+:root{line-height:20px} #n0{flex-wrap:wrap;justify-content:end;width:4px} #n1{flex-wrap:wrap;height:33.3%} #n2{flex-direction:row;justify-content:center;align-items:normal;width:120px;min-height:auto;max-height:200px} #n3{height:50%;direction:rtl;align-self:baseline} #n4{height:80px} #n5{width:min-content;align-self:self-start} #n6{height:50%;max-width:80px;max-height:none;direction:rtl}
+| n0@row(n1@row(n2@row(n3"mmmmmmmm-nn" n4"bb") n5"bb") n6"bb fff aaa hhhhhhhh eeeee")
+= n0 0 0 4 160, n1 -116 0 120 53.27, n2 -116 0 120 80, n3 -116.86 0 104.56 40, n4 -12.3 0 17.16 80, n5 -116 80 17.16 20, n6 -62.22 66.64 66.22 80
+
+// Container queries and units (random)
+:root{line-height:20px} #n0{align-items:self-end;flex-basis:10cqi;@container (width < 100px){width:30%};container-name:big} #n1{flex:2;padding:0} #n2{container-type:inline-size;padding:17px 17px 3px 0;max-height:30cqb;@container (height > 50px){width:70px}} #n3{container-name:big}
+| n0(n1"dd hhhhhhhh mmmmmmmm-nn fff jj" n2@row(n3"kkkk"))
+= n0 0 0 780 78, n1 538.55 0 241.45 38, n2 763 38 17 40, n3 763 55 30.73 20
+
+:root{line-height:20px} #n0{align-items:stretch;container-type:inline-size;flex:2;@container small (block-size < 5rem){display:grid}} #n1{align-items:self-end;flex:auto} #n2{@container small (width > 50px) and (height > 20px){width:30%}} #n3{border-left:7px solid;padding:25cqmin} #n4{flex:auto;min-width:30cqb} #n5{height:calc(10cqw + 5px);@container big (height > 50px){width:30%}}
+| n0@row(n1@row(n2(n3"bb bb mmmmmmmm-nn aaa eeeee hhhhhhhh jj eeeee fff") n4"oooo aaa aaa oooo eeeee g dd dd fff cccccc cccccc cccccc cccccc bb mmmmmmmm-nn eeeee" n5"hhhhhhhh fff"))
+= n0 0 0 780 600, n1 0 0 780 600, n2 0 200 411.55 400, n3 0 200 411.55 400, n4 411.55 540 302.22 60, n5 713.77 517 66.23 83
+
+:root{line-height:20px} #n0{align-items:self-start;gap:5px 3%;container-type:inline-size;width:max-content;min-width:auto;margin:0 3px 5% 5%} #n1{width:25%;height:17px;max-width:80px;max-height:20cqh} #n2{height:200px;min-height:120px;border-left:7px solid}
+| n0@row(n1"kkkk" n2"aaa cccccc iii kkkk cccccc")
+= n0 39 0 0 200, n1 39 0 0 17, n2 39 0 54.98 200
+
+:root{line-height:20px} #n0{container-type:inline-size;@container (inline-size >= 20em){padding:9px}} #n1{width:100%;gap:50cqw;@container (inline-size >= 20em){height:40px}} #n2{width:0;min-width:0;@container small (inline-size >= 20em){width:30%}} #n3{flex-direction:column;align-content:stretch;container-type:inline-size;height:17px}
+| n0@row(n1"jj" n2"mmmmmmmm-nn" n3@row(n4"jj mmmmmmmm-nn dd aaa fff"))
+= n0 0 0 780 40, n1 0 0 780 40, n2 780 0 0 40, n3 780 0 0 17, n4 780 0 0 120
+
+:root{line-height:20px} #n0{align-content:start;container-type:inline-size;flex:1;padding:15px 3px;height:40cqmax;container-name:small} #n1{flex:1;padding:0;container-name:big} #n2{border-left:7px solid;@container (height > 50px){display:grid}}
+| n0(n1"jj" n2"mmmmmmmm-nn bb eeeee hhhhhhhh g mmmmmmmm-nn fff hhhhhhhh eeeee")
+= n0 0 0 780 600, n1 3 15 774 550, n2 3 565 774 20
+
+:root{line-height:20px} #n0{container-type:inline-size} #n1{@container (min-aspect-ratio: 2/1){display:none};container-name:small} #n2{@container not (width > 300px){flex-direction:row}} #n3{container-name:big small}
+| n0(n1"kkkk jj bb dd mmmmmmmm-nn cccccc jj oooo mmmmmmmm-nn" n2"fff" n3"g")
+= n0 0 0 780 60, n1 0 0 780 20, n2 0 20 780 20, n3 0 40 780 20
+
+:root{line-height:20px} #n0{container-type:inline-size;height:30px} #n1{align-content:end} #n2{container-type:inline-size;width:fit-content} #n4{margin-left:30cqb;@container (block-size < 5rem){display:grid}} #n6{width:calc(10px + 2em);@container big (100px <= width <= 400px){width:30%}} #n7{height:fit-content} #n8{width:80px;margin-left:min(30cqi, 60px);@container (min-width: 200px){padding:9px};container-name:big}
+| n0(n1(n2@row(n3"oooo iii jj" n4"mmmmmmmm-nn" n5"aaa") n6@row(n7"aaa")) n8"kkkk")
+= n0 0 0 780 30, n1 0 0 780 60, n2 0 0 0 40, n3 0 0 33.58 40, n4 213.58 0 104.56 40, n5 318.14 0 23.59 40, n6 0 40 38 20, n7 0 40 23.59 20, n8 60 60 80 38
+
+:root{line-height:20px} #n0{align-items:flex-end;container-type:size} #n1{max-height:10cqi;container-name:big}
+| n0@row(n1"dd" n2"cccccc mmmmmmmm-nn cccccc")
+= n0 0 0 780 0, n1 0 -20 17.16 20, n2 17.16 -20 224.95 20
+
+:root{line-height:20px} #n0{container-type:inline-size;max-height:20cqh} #n1{@container (min-width: 200px){flex:none};container-name:small} #n2{margin-left:min(30cqi, 60px);container-name:big}
+| n0@row(n1"eeeee" n2"cccccc fff fff")
+= n0 0 0 780 20, n1 0 0 40.81 20, n2 100.81 0 84.77 20
+
+:root{line-height:20px} #n0{container-type:size;margin:8px 8px -6px 3px} #n1{min-width:50cqw;@container small (height > 50px){padding:9px}} #n2{margin:-6px}
+| n0@row(n1"kkkk fff iii cccccc dd mmmmmmmm-nn mmmmmmmm-nn eeeee aaa" n2"g eeeee cccccc")
+= n0 3 8 769 0, n1 3 8 458.58 0, n2 455.58 2 105.27 12
+
+:root{line-height:20px} #n0{flex-direction:row;container-type:inline-size} #n1{flex-direction:column-reverse;align-items:start;container-type:size;margin:0 8px;min-width:calc(10cqw + 5px);container-name:small} #n2{flex-direction:row-reverse;justify-content:right;align-content:stretch;flex:1;margin:-6px} #n3{container-name:big small}
+| n0@row(n1@row(n2) n3"bb hhhhhhhh")
+= n0 0 0 780 20, n1 8 0 83 20, n2 2 -6 0 32, n3 99 0 87.31 20
+
+:root{line-height:20px} #n0{justify-content:flex-end;container-type:inline-size;min-width:20cqh;@container big not (width > 300px){display:none}}
+| n0(n1"oooo dd cccccc cccccc jj dd mmmmmmmm-nn fff oooo" n2"dd")
+= n0 0 0 780 40, n1 0 0 780 20, n2 0 20 780 20
+
+:root{line-height:20px} #n0{align-items:center;@container (width){flex-direction:row}} #n1{align-items:start;container-type:size;width:calc(10cqw + 5px)} #n2{justify-content:flex-start;align-items:stretch} #n3{padding:20cqh}
+| n0@row(n1@row(n2(n3"mmmmmmmm-nn fff iii aaa eeeee mmmmmmmm-nn fff dd dd")))
+= n0 0 0 780 0, n1 0 0 83 0, n2 0 0 104.56 100, n3 0 0 104.56 100
+
+:root{line-height:20px} #n0{justify-content:center;gap:5px 12px} #n1{align-items:flex-end;gap:0;direction:rtl;flex-basis:min(30cqi, 60px)} #n2{height:25cqmin} #n3{container-type:size;direction:rtl;@container (block-size < 5rem){height:40px}} #n4{height:200px;container-name:small}
+| n0@row(n1@row(n2"iii kkkk jj fff g" n3@row(n4"eeeee")))
+= n0 0 0 780 150, n1 360 0 60 150, n2 360 0 60 150, n3 360 150 0 0, n4 319.19 150 40.81 200
+
+:root{line-height:20px} #n0{@container (100px <= width <= 400px){height:40px}} #n2{margin:-6px 3px 0 0;flex-basis:25cqmin;@container small (inline-size >= 20em){flex-direction:row}}
+| n0@row(n1"fff" n2"eeeee jj")
+= n0 0 0 780 20, n1 0 0 14.45 20, n2 14.45 -6 150 26
+
+:root{line-height:20px} #n0{padding:4px} #n1{align-content:start} #n2{padding:8px} #n3{align-items:self-start;padding:3px 15px 50% 0} #n4{align-content:space-between;padding:8px;margin-left:30cqb} #n6{margin-left:50cqw}
+| n0(n1@row(n2"eeeee dd eeeee" n3@row(n4@row n5"jj" n6"aaa oooo aaa jj dd mmmmmmmm-nn mmmmmmmm-nn eeeee eeeee cccccc iii g aaa jj eeeee bb")) n7"eeeee mmmmmmmm-nn dd iii iii mmmmmmmm-nn oooo eeeee dd oooo kkkk bb bb g eeeee hhhhhhhh" n8"iii iii dd")
+= n0 0 0 780 617, n1 4 4 772 569, n2 4 4 59.66 569, n3 63.66 4 712.34 569, n4 243.66 7 16 16, n5 259.66 7 6.78 20, n6 656.44 7 104.56 180, n7 4 573 772 20, n8 4 593 772 20
+
+// Aspect ratios (random)
+:root{line-height:20px} #n0{align-self:end} #n1{align-items:flex-end;align-self:start} #n4{aspect-ratio:1} #n5{flex-direction:row-reverse;justify-content:right;align-items:center;aspect-ratio:2;align-self:self-end} #n6{justify-content:space-around} #n7{flex-direction:row-reverse;align-content:space-between;align-self:self-end} #n8{flex-direction:column;align-items:flex-end}
+| n0(n1@row(n2@row) n3(n4(n5@row n6@row) n7@row n8@row))
+= n0 780 0 0 0, n1 780 0 0 0, n2 780 0 0 0, n3 780 0 0 0, n4 780 0 0 0, n5 780 0 0 0, n6 780 0 0 0, n7 780 0 0 0, n8 780 0 0 0
+
+:root{line-height:20px} #n0{gap:5px 3%} #n1{align-items:start} #n2{justify-content:space-between;align-items:flex-end;aspect-ratio:2;align-self:flex-start} #n3{justify-content:stretch}
+| n0(n1@row(n2@row n3))
+= n0 0 0 780 0, n1 0 0 780 0, n2 0 0 0 0, n3 0 0 0 0
+
+:root{line-height:20px} #n0{width:25%;aspect-ratio:2} #n1{align-content:start} #n2{justify-content:flex-end;padding:0}
+| n0@row(n1 n2)
+= n0 0 0 195 97.5, n1 0 0 0 97.5, n2 0 0 0 97.5
+
+:root{line-height:20px} #n1{justify-content:space-between;align-items:flex-start;align-content:start;height:200px;aspect-ratio:2} #n3{justify-content:normal;align-items:center;align-content:flex-start;aspect-ratio:1} #n4{width:200px} #n5{width:50px;height:10px} #n6{align-items:center;height:10%} #n7{justify-content:flex-end}
+| n0(n1@row n2(n3@row n4@row(n5 n6@row n7@row)))
+= n0 0 0 780 990, n1 0 0 780 200, n2 0 200 780 790, n3 0 200 780 780, n4 0 980 200 10, n5 0 980 50 10, n6 50 980 0 1, n7 50 980 0 10
+
+:root{line-height:20px} #n0{gap:5px 12px} #n1{flex-direction:row} #n2{flex-direction:column-reverse;gap:200px} #n3{aspect-ratio:16 / 9} #n4{justify-content:left;gap:17px} #n5{flex-direction:row;align-content:flex-start;gap:200px} #n7{align-items:baseline}
+| n0@row(n1 n2@row n3@row n4(n5@row(n6@row n7@row)))
+= n0 0 0 780 0, n1 0 0 0 0, n2 12 0 0 0, n3 24 0 0 0, n4 36 0 200 0, n5 36 0 200 0, n6 36 0 0 0, n7 236 0 0 0
+
+:root{line-height:20px} #n0{height:4px;align-self:flex-start} #n1{align-items:self-end;aspect-ratio:2;align-self:center} #n2{align-items:end;height:max-content;align-self:normal} #n3{align-items:baseline;padding:8px;aspect-ratio:16 / 9} #n4{height:50px;aspect-ratio:16 / 9}
+| n0@row(n1(n2(n3@row) n4@row))
+= n0 0 0 88.88 4, n1 0 -31 88.88 66, n2 0 -31 88.88 16, n3 60.44 -31 28.44 16, n4 0 -15 88.88 50
+
+:root{line-height:20px} #n1{flex-direction:column;justify-content:right;align-items:center;height:120px} #n2{justify-content:center;align-items:normal;width:max(20%, 40px);aspect-ratio:16 / 9} #n3{flex-direction:column;align-items:start;height:100%} #n4{height:10%} #n5{align-items:self-start;width:4px} #n6{flex-direction:column;align-items:flex-start;align-content:stretch;width:17px}
+| n0@row(n1 n2(n3(n4) n5@row n6@row))
+= n0 0 0 780 120, n1 0 0 0 120, n2 0 0 156 120, n3 0 0 156 120, n4 0 0 0 12, n5 0 120 4 0, n6 0 120 17 0
+
+:root{line-height:20px} #n0{align-content:center;width:max(20%, 40px)} #n1{align-items:center;align-content:stretch;width:10px} #n2{aspect-ratio:0.5} #n3{justify-content:start} #n4{flex-direction:column-reverse;align-items:self-end;width:max-content;height:50px} #n5{flex-direction:row;height:80px;aspect-ratio:1}
+| n0(n1 n2@row(n3@row n4 n5))
+= n0 0 0 156 312, n1 0 0 10 0, n2 0 0 156 312, n3 0 0 0 312, n4 0 0 0 50, n5 0 0 80 80
+
+:root{line-height:20px} #n0{aspect-ratio:2} #n1{justify-content:space-evenly} #n2{align-content:center;aspect-ratio:0.5} #n3{justify-content:flex-end;align-items:start} #n5{padding:8px 15px;aspect-ratio:1}
+| n0(n1 n2 n3@row(n4 n5@row))
+= n0 0 0 780 1590, n1 0 0 780 0, n2 0 0 780 1560, n3 0 1560 780 30, n4 750 1560 0 0, n5 750 1560 30 30
+
+:root{line-height:20px} #n0{align-content:start} #n1{justify-content:normal;align-items:normal} #n2{align-content:flex-start;aspect-ratio:0.5} #n3{align-items:center;align-content:stretch;aspect-ratio:3 / 1} #n4{justify-content:right;align-items:flex-start;align-content:space-between}
+| n0@row(n1@row(n2@row n3) n4@row n5@row)
+= n0 0 0 780 0, n1 0 0 0 0, n2 0 0 0 0, n3 0 0 0 0, n4 0 0 0 0, n5 0 0 0 0
+
+// Text (random)
+:root{line-height:20px} #n0{flex-direction:column-reverse;justify-content:start;align-items:self-start} #n2{overflow-wrap:anywhere}
+| n0@row(n1"cccccc" n2"eeeee hhhhhhhh aaa aaa mmmmmmmm-nn")
+= n0 0 0 780 40, n1 0 20 48 20, n2 0 0 291.05 20
+
+:root{line-height:20px} #n0{align-content:space-around;gap:30px;width:100%;padding:15px} #n1{align-content:start;width:25%;height:0;word-spacing:5px} #n2{height:25%} #n3{width:calc(100% - 3em);word-break:break-word}
+| n0@row(n1@row(n2 n3"dd cccccc mmmmmmmm-nn"))
+= n0 0 0 780 30, n1 15 15 187.5 0, n2 15 15 0 0, n3 15 15 145.5 0
+
+:root{line-height:20px} #n0{align-items:center} #n1{justify-content:space-evenly;direction:rtl} #n4{word-break:break-word} #n6{direction:rtl} #n7{font-weight:600} #n8{direction:rtl;overflow-wrap:anywhere}
+| n0@row(n1(n2@row(n3"eeeee cccccc jj eeeee dd iii cccccc oooo cccccc") n4"g" n5@row(n6"iii bb" n7"fff") n8"oooo bb iii iii aaa"))
+= n0 0 0 780 80, n1 0 0 324.77 80, n2 0 0 324.77 20, n3 0 0 324.77 20, n4 0 20 324.77 20, n5 0 40 324.77 20, n6 293.5 40 31.27 20, n7 278.31 40 15.19 20, n8 0 60 324.77 20
+
+:root{line-height:20px} #n0{white-space:pre} #n1{justify-content:normal;align-content:center}
+| n0@row(n1@row(n2"cccccc"))
+= n0 0 0 780 20, n1 0 0 48 20, n2 0 0 48 20
+
+:root{line-height:20px} #n0{align-items:start;line-height:1.5} #n1{font-weight:bold} #n2{flex-direction:row;align-content:space-evenly} #n3{letter-spacing:2px} #n4{font-size:1.5em}
+| n0(n1"g jj eeeee oooo hhhhhhhh oooo hhhhhhhh hhhhhhhh hhhhhhhh" n2(n3"cccccc g cccccc oooo g cccccc kkkk aaa eeeee" n4@row(n5"iii hhhhhhhh aaa g eeeee" n6"g")))
+= n0 0 0 780 52.5, n1 0 0 432.25 21, n2 0 21 669.94 31.5, n3 0 21 409.34 31.5, n4 409.34 21 260.59 31.5, n5 409.34 21 247.7 31.5, n6 657.05 21 12.89 31.5
+
+:root{line-height:20px} #n1{flex-direction:column} #n2{flex-direction:row-reverse;justify-content:flex-end;word-spacing:5px} #n3{word-break:break-all} #n4{flex-direction:column;gap:120px} #n5{white-space:pre} #n7{flex-direction:row;white-space:pre}
+| n0@row(n1(n2@row(n3"oooo g") n4(n5"g") n6"mmmmmmmm-nn") n7@row n8"jj")
+= n0 0 0 780 60, n1 0 0 121.09 60, n2 0 0 121.09 20, n3 0 0 51.11 20, n4 0 20 121.09 20, n5 0 20 121.09 20, n6 0 40 121.09 20, n7 121.09 0 0 60, n8 121.09 0 6.78 60
+
+:root{line-height:20px} #n0{height:10%} #n1{white-space:pre} #n3{height:30px} #n4{height:80px} #n5{width:10%;font-weight:bold} #n6{height:0}
+| n0@row(n1@row(n2@row(n3"jj" n4"iii dd dd jj jj aaa eeeee bb kkkk hhhhhhhh hhhhhhhh iii mmmmmmmm-nn jj aaa oooo") n5"hhhhhhhh jj jj" n6"hhhhhhhh eeeee"))
+= n0 0 0 780 60, n1 0 0 766.34 60, n2 0 0 563.81 60, n3 0 0 6.78 30, n4 6.78 0 557.03 80, n5 563.81 0 76.62 60, n6 640.44 0 110.98 0
+
+:root{line-height:20px} #n0{gap:4px;width:200px;word-spacing:5px} #n1{width:calc(100% - 3em);word-break:break-all}
+| n0(n1"jj kkkk mmmmmmmm-nn cccccc aaa" n2"jj oooo jj aaa hhhhhhhh aaa fff dd fff")
+= n0 0 0 200 84, n1 0 0 158 40, n2 0 44 200 40
+
+:root{line-height:20px} #n0{align-items:flex-start;padding:4px;direction:rtl;font-weight:bold} #n1{direction:rtl} #n2{align-items:self-start}
+| n0@row(n1"kkkk bb" n2(n3"dd"))
+= n0 0 0 780 28, n1 722.55 4 53.45 20, n2 704.89 4 17.66 20, n3 704.89 4 17.66 20
+
+:root{line-height:20px} #n0{line-height:1.5} #n2{gap:5px 3%;word-break:break-word} #n3{line-height:30px}
+| n0@row(n1"aaa fff hhhhhhhh hhhhhhhh mmmmmmmm-nn fff kkkk eeeee fff" n2@row(n3"kkkk eeeee eeeee oooo oooo aaa aaa jj kkkk jj aaa cccccc oooo g eeeee kkkk"))
+= n0 0 0 780 60, n1 0 0 351.88 60, n2 351.88 0 428.12 60, n3 351.88 0 428.12 60
+
+// Selectors, layers, nesting and variables (random)
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .a :where(:has(> .e.d.d text.a) > *#n7.b){width:229px;width:initial} :nth-child(n){width:126px !important} text.b, :nth-last-of-type(odd).a:nth-of-type(3)>text.e:nth-last-child(2n of col.a.c ~ :where(.c)#n8.c, :only-of-type:has(~ text:NOT(.d.b *.a):not(:nth-of-type(n):nth-child(2N + 1) :nth-last-child(-n+2)))){margin-left:39px} text:nth-last-of-type(-2n+5).d, *{width:61px !important;width:209px} row:root row:has(+ .d) #n0, col:nth-last-of-type(3n-1){width:var(--v, 77px);width:258px !important} :first-child, col:has(.d)#n10 + col:has(+ .c){width:175px}
+| n0.d.e@row(n1.a.b.e(n2.d@row(n3@row n4.a.c.d"x" n5.d"x" n6) n7(n8.b.d n9.a.b n10.a.c.e"x")))
+= n0 0 0 126 40, n1 0 0 126 40, n2 0 0 126 20, n3 0 0 126 0, n4 126 0 126 20, n5 252 0 61 20, n6 313 0 126 0, n7 0 20 126 20, n8 0 20 258 0, n9 0 20 126 0, n10 0 20 126 20
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} row#n1{margin-left:45px} #n0{font-size:initial;height:9px} .d:nth-of-type(n+2), .c.a:has(~ col, + .c) :has(*.e).d{font-size:150%} .a > :nth-last-child(odd):has(col col, ~ .e):nth-last-child(2n+1){width:4px !important} :is(.b#n6 + .e).b.a{height:16px !important} .b > .e#n0.b ~ text.d{font-size:initial;&{width:224px}margin-left:28px} :NOT(:root + col:has(+ COL, + :is(#n2.e)), :nth-last-child(-n).e.b){width:269px;width:114px}
+| n0.a@row(n1(n2.b.e(n3.d"x" n4.a.b.e@row n5.c n6"x") n7.c@row))
+= n0 0 0 114 9, n1 0 0 4 40, n2 0 0 114 40, n3 0 0 114 20, n4 0 20 114 0, n5 0 20 114 0, n6 0 20 114 20, n7 0 40 114 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @layer y.q{.c#n4.b > *#n3.d, col.b{font-size:inherit;width:19px;.a &{width:272px}height:47px} .d{width:267px}} #n6, :nth-last-child(n of row, text){width:10px} .a > COL.b .b.c:where(COL>#n0){--v:167px !important;~ text:last-of-type{margin:16px}}
+| n0(n1 n2@row(n3.b.c(n4.c.d"x") n5.a.b.c"x" n6.a.e@row(n7.c.e n8.c) n9))
+= n0 0 0 10 47, n1 0 0 0 0, n2 0 0 10 47, n3 0 0 19 47, n4 0 0 10 20, n5 19 0 10 20, n6 29 0 10 0, n7 29 0 0 0, n8 29 0 0 0, n9 39 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} col.b .a, row.b{width:228px} .b.e{margin:10px;&&{width:295px !important}} :where(*.b, .d.e), row{width:126px} :has(text:first-child)#n9:empty{height:30px;margin:4px}
+| n0(n1.a.b.c(n2.a.b.c.d.e n3.b) n4.a.e"x" n5.a@row)
+= n0 0 0 126 40, n1 0 0 126 20, n2 10 10 295 0, n3 0 20 126 0, n4 0 20 7.66 20, n5 0 40 126 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .e:has(> col).c + :first-of-type:nth-last-child(odd).d > text.c, col:is(col.d.a + text.c.a) ~ COL.d{width:var(--v, 77px);margin:14px} text:has(+ COL) > .e.b.a{width:240px} text:has(> :nth-of-type(3n-1):not(COL.e.d, *.e):not(col.b)) ~ .c.e, .a:where(col, COL.e) ~ :NOT(row#n7.a text.d).d{width:79px} :nth-last-of-type(1).c.c row{margin:7px}
+| n0.d@row(n1.a.c"x" n2.b.d n3.a.c.e)
+= n0 0 0 7.66 20, n1 0 0 7.66 20, n2 7.66 0 0 0, n3 7.66 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} row.b + .c:first-of-type.a{height:25px} .d:not(col.a:only-child, .b .c).b + :root.a{--v:280px !important;.c &{--v:5px}} :first-of-type:nth-last-of-type(2n)>*#n6:not(.d:where(:has(*.b.b)).c) + #n7{height:41px}
+| n0.c@row(n1(n2 n3.b.d.e(n4.b.c.d.e@row n5.a.b.e"x") n6.a.d"x"))
+= n0 0 0 7.66 40, n1 0 0 7.66 40, n2 0 0 0 0, n3 0 0 7.66 20, n4 0 0 0 0, n5 0 0 7.66 20, n6 0 20 7.66 20
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .d :not(col#n0.c).c:NOT(COL.c) :nth-of-type(3n-1), *:is(COL#n2, COL):first-of-type{width:198px;& .a{width:35px}} row:not(row, COL>col.e:is(.d.d:last-child, col)){height:50px;&{height:15px}}
+| n0(n1.d(n2.a@row n3.c(n4.a@row n5.a.b.c.d)) n6.b.c.e"x" n7@row)
+= n0 0 0 198 20, n1 0 0 198 0, n2 0 0 35 0, n3 0 0 198 0, n4 0 0 35 0, n5 0 0 35 0, n6 0 0 7.66 20, n7 0 20 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .b.e:not(*:NOT(.d:NOT(col>*.a.a) :NOT(col.b > #n5.c, col:empty.c), COL).d, col)>.e, *:nth-last-of-type(0n+1){--v:97px;height:3px;& .a{margin-left:30px !important}} COL:has(.d), row.c:first-of-type{width:31px;margin-left:16px} @container style(--v){col + col.c, :has(> #n5:last-child.a) :nth-last-of-type(-2n+5){width:var(--w, var(--v, 12px)) !important;width:29px;> :is(:nth-last-child(-n), text){margin-left:45px}}} col:has(+ *)#n7 col:nth-child(2n+1):nth-last-of-type(3) ~ .e:is(.c):has(.c, ~ *.e), row:not(col.b) ~ #n2{--w:var(--v);width:6px}
+| n0(n1.a.c(n2.d(n3.b.e"x" n4.d"x" n5.d) n6.b.e n7.a.d.e n8.d(n9.a@row n10.b.c.e n11.b.d.e@row)))
+= n0 16 0 31 3, n1 46 0 31 3, n2 62 0 31 26, n3 62 0 7.66 20, n4 62 20 7.66 3, n5 62 23 0 3, n6 46 26 0 0, n7 76 26 0 0, n8 62 26 31 3, n9 92 26 0 0, n10 62 26 0 3, n11 62 29 0 3
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} COL#n7:has(row:nth-of-type(3n-1))>.e:is(row:is(text:not(.d#n9.d).d, :where(row.b, COL.e ~ text:nth-last-child(-n))), :is(:has(.e, > :nth-child(1)):nth-child(n of .e))):has(+ row.a, *.a), COL.a ~ :only-of-type{height:19px} row:is(row.b:NOT(COL.a:NOT(*:nth-child(3).d)), *#n0), row{height:10px;--v:112px} :nth-last-child(n+2 of .e, col#n10) + col.b, #n10:nth-last-of-type(1).c text:nth-child(even){margin-left:16px} .c, :where(*.e)#n5 *{margin-left:42px}
+| n0.b@row(n1.b(n2.d(n3 n4.b.d@row n5.a.b.c.d.e"x" n6.d) n7.c.e(n8)))
+= n0 0 0 49.66 10, n1 0 0 49.66 30, n2 0 0 49.66 30, n3 0 0 0 0, n4 0 0 0 10, n5 42 10 7.66 20, n6 0 30 0 0, n7 42 30 0 0, n8 42 30 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} :where(:has(:nth-last-child(2 of .d:first-of-type, .b)), text:has(> col, :not(:root.b)):nth-last-of-type(3)) ~ :has(+ text:nth-last-of-type(2N + 1) text.c.d) + row:has(+ #n3 .c:nth-child(2 of .b):where(.a)):NOT(col.e.d, col + COL.a){--v:52px !important} #n11:NOT(row), .a > #n2:NOT(.d.b.e + COL.e:nth-last-of-type(+2)):has(+ .c.d:only-of-type){--v:82px}
+| n0.b(n1.a.b.e(n2.a.c.e(n3.d n4.c.e n5.c.d)))
+= n0 0 0 0 0, n1 0 0 0 0, n2 0 0 0 0, n3 0 0 0 0, n4 0 0 0 0, n5 0 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} col.a > .a + *:not(.a.b:has(*.e:is(text, col.b + row.b), row:where(col:nth-child(n), row.a:only-child):not(text.a.b, text) > .a.e)), :has(~ :first-child>.a.e:not(#n1, :is(*:nth-last-of-type(3n-1), text.e))) :nth-of-type(-2n+5){--w:calc(var(--v, 5px) + 3px);~ text{width:237px}} row#n6 > COL.e row{--v:115px;width:237px} COL.a, :has(col.e row.d:first-of-type) ~ col{width:158px} text:where(row:has(+ #n7.d:nth-last-child(2N + 1)))>.e, COL + COL.e{font-size:inherit} .e, row:is(:last-of-type, :NOT(.d.a.e .d.d, :nth-last-of-type(1) col) + COL){height:4px}
+| n0.d(n1.a"x" n2(n3@row(n4.d.e"x" n5@row n6.c n7.c"x")))
+= n0 0 0 15.31 24, n1 0 0 7.66 20, n2 0 20 15.31 4, n3 0 20 15.31 4, n4 0 20 7.66 4, n5 7.66 20 0 4, n6 7.66 20 0 0, n7 7.66 20 7.66 20
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} col.a ~ .e:only-child:NOT(COL.b, #n5){height:54px} :has(+ #n6 ~ text.e):has(> row.d.d){margin-left:35px} *:nth-last-of-type(2){height:21px} row.d:last-of-type>*{width:192px !important} row ~ .e.d:root{--v:87px;--v:127px} .c, :has(row) + #n3{height:19px}
+| n0.c@row(n1.e@row(n2(n3.c@row)) n4(n5 n6.a))
+= n0 0 0 0 19, n1 0 0 0 19, n2 0 0 0 19, n3 0 0 0 19, n4 0 0 0 21, n5 0 0 0 21, n6 0 21 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} text.d.e{margin:11px} .d > col#n6:only-of-type, *.b ~ COL.e *.d{height:41px;& .c:nth-child(3).d{height:2px}width:4px} .c:only-child:where(.a:only-child :has(> text:where(text > .c.c):is(*))#n9.c, *:NOT(row:NOT(row#n0.d, row.d) row, .b)), #n1:is(*).d{margin-left:2px;width:151px} col{width:160px} #n5, :NOT(row.e:root + .e)#n11{height:36px !important}
+| n0.a.e(n1.a(n2.d.e@row(n3.a.d@row n4.d"x" n5.a) n6.c.e"x" n7.c@row n8.a.e(n9@row n10.b.c)))
+= n0 0 0 160 56, n1 0 0 160 56, n2 0 0 167.66 36, n3 0 0 0 0, n4 0 0 7.66 20, n5 7.66 0 160 36, n6 0 36 7.66 20, n7 0 56 0 0, n8 0 56 160 0, n9 0 56 0 0, n10 0 56 160 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} text:has(> .e).a > :not(text:has(> col:empty.c), row:root.c) > text.d:is(text ~ text, text#n0){width:267px} text.c ~ text.b ~ text, :only-of-type>.b{--v:45px;height:17px} :NOT(row:NOT(COL:first-child, :where(:nth-last-child(2N + 1).b ~ .d)).d){width:279px}
+| n0.a.c.d.e(n1.b.c@row(n2.b.e@row(n3@row) n4.a.c(n5.c n6.c.d@row)))
+= n0 0 0 279 17, n1 0 0 279 17, n2 0 0 279 17, n3 0 0 279 0, n4 279 0 279 0, n5 279 0 279 0, n6 279 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} COL, row:NOT(.c) :last-of-type.e COL.d{font-size:150%;--v:31px !important} COL.c col:nth-last-child(-n+2 of col, row:last-of-type.a){margin-left:14px !important} *.d col, col:nth-of-type(1) ~ COL{--v:125px} COL.a>row:nth-child(-n+2):NOT(*.c ~ *.a.a, COL:NOT(.e.c)) .b:nth-last-of-type(2N + 1):not(text.d.c, :not(.b)#n6:nth-last-child(even)), row.a.c{width:192px;width:22px} @layer{.d>:last-of-type.e:has(~ .c, text:NOT(:where(text.c))), * :only-of-type:has(> COL:where(row:not(COL.c))).c{height:42px !important;font-size:initial}}
+| n0.a.b.d@row(n1.a.d.e(n2(n3@row n4.a.c@row n5.d"x" n6.a"x")) n7.c@row)
+= n0 0 0 22 42, n1 0 0 22 42, n2 0 0 22 40, n3 0 0 0 0, n4 0 0 22 0, n5 0 0 17.2 20, n6 0 20 17.2 20, n7 22 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @layer y.q, x; @media (300px <= width < 900px){COL:has(text :NOT(:nth-last-child(+2):NOT(.c, .b)), ~ * ~ COL.c):nth-last-of-type(-n+2)>#n3{margin-left:38px}} @container style(--v){row.c, COL.e ~ *.a.a{margin-left:16px;> #n4{height:42px !important}} *:not(*, col):not(COL .c)>.d, *:nth-last-of-type(n+2)#n5>row{margin:15px;--w:initial}} text>row:nth-last-of-type(0n+1).d :has(*, > .b ~ :not(text#n5, text.e)).e.a, .a:only-of-type{width:109px;col.c#n1{width:299px}height:11px} @layer y{text, :has(*:is(col.c, col.c)>text.a.b, ~ .d).c:has(text){height:48px}}
+| n0.c@row(n1.d(n2.a.c.e@row n3.a.b@row(n4.a.c.e) n5.c(n6.c@row n7.b.d.e@row n8.c.d@row)))
+= n0 0 0 109 11, n1 0 0 109 11, n2 0 0 0 0, n3 0 0 109 11, n4 0 0 109 11, n5 0 11 0 0, n6 0 11 0 0, n7 0 11 0 0, n8 0 11 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @layer y.q, x; .d.e.a *.a:nth-last-child(3 of col.b:root), col.c.d{font-size:150%} @media screen, (width: 1px){row, :where(*:nth-child(n+2 of col#n0, col:root), :has(COL#n1.b):NOT(.a, row.a).c).e:nth-child(0n+1){--w:initial;font-size:1.5em}} row#n3 ~ text{width:147px;&{margin-left:7px}} .a:has(~ text.e>col.e):has(row.e), .c{--v:31px}
+| n0.b.d.e(n1.a(n2.a.b.e@row(n3.b"x" n4.a.d"x")) n5.b n6.c@row(n7.d@row) n8.c.e@row)
+= n0 0 0 22.94 20, n1 0 0 22.94 20, n2 0 0 22.94 20, n3 0 0 11.47 20, n4 11.47 0 11.47 20, n5 0 20 0 0, n6 0 20 0 0, n7 0 20 0 0, n8 0 20 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @layer y.q, x; COL:nth-last-of-type(3) row:first-child{width:101px;height:39px;:first-child:only-child{--v:inherit}--v:initial} :nth-of-type(2).a text:has(~ row.a.d)>text:nth-last-of-type(2n):not(COL.c:is(:nth-last-of-type(even).e:first-of-type)), .a:not(row.a:NOT(COL.d), .b):empty{margin-left:36px}
+| n0.a.d(n1.a@row(n2@row(n3.e"x" n4) n5.a.c(n6@row n7.c@row)))
+= n0 0 0 7.66 20, n1 0 0 7.66 20, n2 0 0 7.66 20, n3 0 0 7.66 20, n4 7.66 0 0 0, n5 7.66 0 0 0, n6 7.66 0 0 0, n7 7.66 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} text:where(*:not(*), :root:has(col.c :NOT(col.a, .c).c) + .e:not(.e)), row#n5 > :only-of-type *:has(> *, + #n6.d).e{width:112px;width:18px !important;+ col.e:has(*){height:35px}margin-left:27px} COL{margin:18px}
+| n0.a.b.d(n1@row(n2.c@row(n3.b n4.a.c"x") n5.a"x" n6.c(n7.c@row n8.b.c.e@row) n9.c"x") n10.e)
+= n0 18 18 94.97 72, n1 18 18 94.97 36, n2 18 18 43.66 36, n3 36 36 0 0, n4 54 18 7.66 20, n5 61.66 18 7.66 20, n6 87.31 36 0 0, n7 87.31 36 0 0, n8 87.31 36 0 0, n9 105.31 18 7.66 20, n10 36 72 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} text ~ :where(:where(:has(+ .b:nth-last-child(odd)), .e.e:NOT(text)):has(row + :is(text.e > COL.b, col:last-child > .b.a)).d):NOT(#n0:is(:nth-of-type(n)>.e.e):nth-last-of-type(-n+2), .c #n3):has(COL:NOT(COL.d, .b)){width:184px;width:224px} col .d ~ *{width:11px;:is(&, .b) row:has(*.c, > .a.a:nth-child(N of .b>.d.c.d, .a)){--v:unset}--v:42px}
+| n0.c@row(n1.d n2.d.e@row(n3.a n4.a(n5"x" n6.a"x")) n7.e n8.a.e@row)
+= n0 0 0 7.66 40, n1 0 0 0 0, n2 0 0 7.66 40, n3 0 0 0 0, n4 0 0 7.66 40, n5 0 0 7.66 20, n6 0 20 7.66 20, n7 7.66 0 0 0, n8 7.66 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @layer y, x; row:only-child :not(text.a, COL:root):root#n6, col:nth-child(2n+1 of text.d){margin-left:25px} .d.d, text:has(+ .b#n0 > COL.d).d > :has(text.b){width:82px;.c &{height:26px}} *:NOT(COL:not(text:NOT(text.e.e ~ text.e:first-of-type).c ~ col) row) col:nth-child(+2 of :only-child:has(col.d):nth-last-of-type(n+2), .d.d.e){--v:47px} COL:has(> row:root:empty, + text:where(col:not(.d col, .c.b#n7), .c):not(text.a ~ .e) > :nth-last-of-type(3n-1).d){width:236px}
+| n0(n1.c@row n2(n3.e@row(n4)))
+= n0 0 0 0 0, n1 0 0 0 0, n2 0 0 0 0, n3 0 0 0 0, n4 0 0 0 0
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} #n11, .b:root{height:27px !important;width:250px} text{margin-left:41px;height:48px} @media (width < 400px){col#n2, COL.a{margin:0px} @layer{col ~ .d, COL#n9.a + col.a.a{--w:initial} @supports selector(:has(.a)) and (width: 1px){:nth-of-type(3n-1)>*.c#n3, #n5 text{--v:161px;margin-left:18px !important}}}} .d + :last-child{width:81px;width:149px} text :has(:nth-child(+2)).e ~ *.c:not(row.d.a .b:not(*.b), #n10.e){--w:initial;--v:254px} *:last-of-type > :not(row, .d#n1).d.c{width:115px} *:nth-last-of-type(-n) .e{height:23px;width:calc(var(--v, 10px) * 2)}
+| n0.a.b(n1.b.d(n2@row(n3.b.c.d n4 n5.b.c@row)) n6.a n7.b.c.e(n8@row(n9.e@row n10.b@row n11.c"x")))
+= n0 0 0 291 27, n1 0 0 115 0, n2 0 0 115 0, n3 0 0 115 0, n4 115 0 0 0, n5 115 0 0 0, n6 0 0 0 0, n7 0 0 291 27, n8 0 0 291 27, n9 0 0 0 0, n10 0 0 0 0, n11 41 0 250 27
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} row + text.c, COL.d{width:81px} row>#n4{margin:2px} text:where(col, .b>col:has(+ .e#n5.c)).c{height:51px;width:initial} text.a#n3 > text.b:nth-last-child(0n+1), col>text.c#n5 > #n6{width:91px;&{width:var(--v, 77px)}height:7px} @layer y{@layer y{col, .b{--v:40px;text{width:2px !important}}}} col + text, col.d>text:is(col.d){width:249px !important}
+| n0.c(n1.b.d(n2@row(n3.e n4.b n5.c"x" n6.a.b) n7.b.c"x"))
+= n0 0 0 81 40, n1 0 0 81 40, n2 0 0 6 20, n3 0 0 0 0, n4 2 2 0 0, n5 4 0 2 20, n6 6 0 0 0, n7 0 20 2 20
+
+*{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} *#n8>.d.c{width:196px} #n9 col:is(COL, :nth-of-type(n):root text):where(:nth-last-child(-n+2) col, .c:not(.b#n10)){width:70px} :nth-of-type(even).c{margin-left:2px} :not(text, COL + *) * col, row:last-of-type ~ :has(+ :not(COL:where(col.e.e > .c, text.c), .b)){height:59px;width:68px}
+| n0.d@row(n1.d(n2.c@row(n3.a.e n4.b@row) n5.c"x" n6.a.d"x"))
+= n0 0 0 68 59, n1 0 0 68 59, n2 0 0 68 59, n3 0 0 68 59, n4 68 0 0 0, n5 0 59 68 59, n6 0 118 7.66 20
+
+// Class changes (random)
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} :is(.a:nth-of-type(3).b > .d){margin-left:47px} text:first-child{margin-left:48px}
+| n0.d.e@row(n1.a.d"x" n2(n3.b@row n4.a.c(n5.b.c"x" n6.c.d@row)))
+! class n1 a b e
+! class n0 c
+= n0 0 0 111.31 20, n1 48 0 7.66 20, n2 55.66 0 55.66 20, n3 55.66 0 0 0, n4 55.66 0 55.66 20, n5 103.66 0 7.66 20, n6 55.66 20 0 0
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} :nth-last-child(3n-1){width:var(--w, var(--v, 12px))} text.d, .b:has(~ text){height:14px;--v:240px;:has(~ text.e#n6){height:15px}} text.d ~ row{width:280px;width:calc(var(--v, 10px) * 2)}
+| n0.b.c(n1.d(n2.c(n3"x") n4.b.c.e@row) n5.e(n6.a@row n7.b.c.e@row) n8.d"x")
+! class n7 b c e
+! class n7 b c
+= n0 0 0 12 34, n1 0 0 12 20, n2 0 0 12 20, n3 0 0 7.66 20, n4 0 20 0 0, n5 0 20 12 0, n6 0 20 12 0, n7 0 20 0 0, n8 0 20 7.66 14
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} :not(COL:not(row:nth-last-child(3n-1 of .a, .d), .b.e *:only-of-type.b)):last-child:has(> col#n6.e, + *), .a{height:58px;&&{margin:15px}} .e.d#n2 > row:has(~ col.b, .b) > col.e, :where(COL:has(> #n3:nth-of-type(2):nth-last-child(3), + .b:where(*:only-of-type ~ COL.c.a)):first-child ~ *:root#n10){height:59px}
+| n0.a@row(n1.b.c(n2.a.e"x" n3.b.c.e(n4 n5.d n6.d.e"x")))
+! class n1 b
+! class n2 a b c e
+! class n0 b
+! class n2 d
+! class n5 a e
+= n0 0 0 30 128, n1 0 0 30 128, n2 0 0 7.66 20, n3 0 20 30 108, n4 0 20 0 0, n5 15 35 0 58, n6 0 108 7.66 20
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} *.e{width:187px;> *:is(:has(~ text.d), :nth-last-of-type(n)){width:initial !important}width:2px !important} :where(*, COL):not(:NOT(.d, :nth-of-type(2))) row.b{width:217px !important} col:is(text.b:not(*.c, text)) ~ :is(:empty):not(row.e ~ :has(COL.d.d):has(+ text:is(COL.b, .c), > :nth-of-type(+2).d)#n3, text:nth-child(1).d){height:32px}
+| n0.e(n1.b.e(n2.c(n3@row n4 n5.c)) n6@row n7@row)
+! class n3 b
+= n0 0 0 2 0, n1 0 0 0 0, n2 0 0 0 0, n3 0 0 0 0, n4 0 0 0 0, n5 0 0 0 0, n6 0 0 0 0, n7 0 0 0 0
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .b, :is(row.c)>:has(~ row.c.e > #n0){width:90px !important;width:113px} *{width:88px} .c:has(:nth-last-of-type(2n) :last-child)>COL:has(~ text:only-child.a > .a, ~ col) ~ *:is(text.a):last-of-type{width:101px;&{width:99px}} @supports not (display: grid){text ~ .a, text#n6{height:55px}} col text{margin:16px;width:9px}
+| n0.b(n1.a n2.a.b(n3.a.d@row n4.b.d(n5.c.d@row n6.a n7.a.d.e@row n8.d.e"x")))
+! class n6 b
+= n0 0 0 90 52, n1 0 0 88 0, n2 0 0 90 52, n3 0 0 88 0, n4 0 0 90 52, n5 0 0 88 0, n6 0 0 90 0, n7 0 0 88 0, n8 16 16 9 20
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} .b.b, COL > COL:only-child{margin-left:36px} @layer{*.b:empty>col:last-of-type{--w:initial;width:134px} COL.e > col:is(row:nth-of-type(n+2), col){width:116px;~ row.c{height:19px}}}
+| n0.b.d.e@row(n1.b(n2 n3.b.e(n4.b.d n5) n6.c n7.d.e"x"))
+! class n0 b c d
+= n0 36 0 224 20, n1 72 0 188 20, n2 72 0 0 0, n3 108 0 152 0, n4 144 0 116 0, n5 108 0 116 0, n6 72 0 0 0, n7 72 0 7.66 20
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} text:is(.a + #n11, text.d){height:12px;margin:13px;> .a:has(:nth-child(1 of .c)):nth-last-of-type(2n+1){width:118px}--v:271px} .b + col.c{width:9px !important}
+| n0@row(n1.a.b.d@row(n2.a.d@row(n3.a.d n4.a.c.e"x") n5"x") n6.a)
+! class n2 
+! class n2 
+! class n0 c
+= n0 0 0 15.31 20, n1 0 0 15.31 20, n2 0 0 7.66 20, n3 0 0 0 0, n4 0 0 7.66 20, n5 7.66 0 7.66 20, n6 15.31 0 0 0
+
+:root{line-height:20px} *{flex:none;align-self:flex-start;min-width:0;min-height:0;line-height:20px} @container style(--v: 40px){:nth-of-type(2):NOT(#n10.a:has(+ .c, .c:not(COL.e, col)) ~ row#n11):NOT(*), *.b:not(:has(COL#n9 ~ COL.e)){width:25px !important}} col :first-of-type{width:48px}
+| n0.e(n1.a.b.e@row(n2.a.d n3.b(n4.a.d.e"x" n5.d) n6.d.e(n7.a.c@row) n8.c.d@row(n9.a.b@row n10.b.c"x")))
+! class n4 a c
+! class n10 a b d
+! class n3 a
+= n0 0 0 48 20, n1 0 0 48 20, n2 0 0 48 0, n3 48 0 48 20, n4 48 0 48 20, n5 48 20 48 0, n6 96 0 48 0, n7 96 0 48 0, n8 144 0 48 20, n9 144 0 48 0, n10 192 0 48 20
+
+// Scrolling and sticky boxes (random)
+:root{line-height:20px} #s{overflow:auto;height:150px;width:300px;padding:0;position:static} #e0{flex-shrink:0;height:60px;width:400px;margin:0 0 20px;padding:10px} #e1{flex-shrink:0;height:200px;width:100px;position:sticky;left:0;left:10px}
+| s(e0 e1@row)
+! scroll s 1000 200
+= s 0 0 300 150, e0 -100 -130 400 60, e1 10 -50 100 200
+
+:root{line-height:20px} #s{overflow:auto;max-height:120px;width:300px;padding:0;position:relative} #e0{flex-shrink:0} #e1{flex-shrink:0;position:sticky;top:10%;right:5px} #e2{flex-shrink:0;height:200px;width:400px} #e3{flex-shrink:0;height:30px;width:400px} #e4{flex-shrink:0;height:30px;width:auto;position:sticky;bottom:5px;top:10px} #e5{flex-shrink:0;height:200px;width:100px;border:3px solid}
+| s(e0(e1(e2@row e3@row e4@row)) e5)
+! scroll s 20 10
+= s 0 0 300 120, e0 -20 -10 300 260, e1 -20 -10 300 260, e2 -20 -10 400 200, e3 -20 190 400 30, e4 -20 85 300 30, e5 -20 250 100 200
+
+:root{line-height:20px} #s{overflow:auto;height:100px;width:300px;padding:10px;position:relative} #e0{flex-shrink:0;height:60px;width:400px;position:sticky;left:0;bottom:5px} #e1{flex-shrink:0;position:sticky;top:10%} #e2{flex-shrink:0;height:20px;width:400px;padding:4px 9px} #e3{flex-shrink:0;height:20px;width:auto;position:sticky;right:0;left:0}
+| s(e0 e1(e2) e3)
+! scroll s 150 200
+= s 0 0 300 100, e0 -110 -10 400 60, e1 -110 50 280 20, e2 -110 50 400 20, e3 10 70 280 20
+
+:root{line-height:20px} #s{overflow:auto;height:100px;width:300px;padding:10px;position:static} #e0{flex-shrink:0;height:30px;width:auto} #e1{flex-shrink:0;height:20px;width:50px;position:sticky;top:10px;left:0} #e2{flex-shrink:0;height:30px;width:50px;position:sticky;bottom:0;top:10px;margin:0 0 20px} #e3{flex-shrink:0;height:20px;width:100px;position:sticky;left:0;margin:0 0 20px;border:3px solid}
+| s(e0 e1@row e2@row e3)
+! scroll s 0 0
+= s 0 0 300 100, e0 10 10 280 30, e1 10 40 50 20, e2 10 60 50 30, e3 10 110 100 20
+
+:root{line-height:20px} #s{overflow:auto;height:150px;width:200px;padding:10px;position:static} #s{flex-direction:row} #e0{flex-shrink:0;height:20px;width:100px;padding:10px} #e1{flex-shrink:0;height:200px;width:auto;position:sticky;right:0;top:10px;margin:5px 0} #e2{flex-shrink:0;height:200px;width:400px} #e3{flex-shrink:0;height:200px;width:50px}
+| s(e0 e1@row e2 e3)
+! scroll s 150 200
+= s 0 0 200 150, e0 -140 -70 100 20, e1 -40 -65 0 200, e2 -40 -70 400 200, e3 360 -70 50 200
+
+:root{line-height:20px} #s{overflow:auto;height:100px;width:300px;padding:10px;position:static} #e0{flex-shrink:0;position:sticky;top:10px;right:0} #e1{flex-shrink:0;height:200px;width:auto;position:sticky;top:0;left:10px} #e2{flex-shrink:0;height:60px;width:100px;position:sticky;top:10%} #e3{flex-shrink:0;height:200px;width:auto;margin:-5px}
+| s(e0(e1@row e2) e3@row)
+! scroll s 0 10
+= s 0 0 300 100, e0 10 20 280 260, e1 10 20 280 200, e2 10 220 100 60, e3 5 255 290 200
+
+:root{line-height:20px} #s{overflow:auto;height:150px;width:200px;padding:0;position:static} #e0{flex-shrink:0} #e1{flex-shrink:0;height:30px;width:50px;position:sticky;bottom:5px} #e2{flex-shrink:0;height:60px;width:auto}
+| s(e0(e1 e2))
+! scroll s 0 10
+= s 0 0 200 150, e0 0 0 200 90, e1 0 0 50 30, e2 0 30 200 60
+
+:root{line-height:20px} #s{overflow:auto;height:100px;width:300px;padding:5px 20px;position:static} #e0{flex-shrink:0} #e1{flex-shrink:0;height:200px;width:100px;position:sticky;left:0;bottom:0}
+| s(e0(e1))
+! scroll s 1000 200
+= s 0 0 300 100, e0 20 -105 260 200, e1 20 -105 100 200
+
+:root{line-height:20px} #s{overflow:auto;height:150px;width:300px;padding:5px 20px;position:relative} #e0{flex-shrink:0;height:60px;width:100px;position:sticky;left:10px} #e1{flex-shrink:0;height:20px;width:100px;margin:0 0 20px} #e2{flex-shrink:0;height:30px;width:50px;position:relative;top:5px;margin:10px} #e3{flex-shrink:0;height:20px;width:auto;position:sticky;left:10px}
+| s(e0 e1 e2 e3@row)
+! scroll s 0 0
+= s 0 0 300 150, e0 30 5 100 60, e1 20 65 100 20, e2 30 120 50 30, e3 20 155 260 20
+
+:root{line-height:20px} #s{overflow:auto;height:100px;width:200px;padding:0;position:static} #e0{flex-shrink:0;height:20px;width:400px;position:sticky;top:0;right:0} #e1{flex-shrink:0;height:200px;width:400px;position:relative;top:5px;border:3px solid}
+| s(e0 e1)
+! scroll s 150 1000
+= s 0 0 200 100, e0 -150 0 400 20, e1 -150 -100 400 200
+
+:root{line-height:20px} #s{overflow:auto;height:150px;width:200px;padding:10px;position:relative} #e0{flex-shrink:0;height:30px;width:50px;margin:10px;padding:10px} #e1{flex-shrink:0;height:30px;width:50px}
+| s(e0@row e1)
+! scroll s 0 10
+= s 0 0 200 150, e0 20 20 50 30, e1 10 60 50 30
+
+:root{line-height:20px} #s{overflow:auto;height:150px;width:200px;padding:5px 20px;position:relative} #e0{flex-shrink:0;position:sticky;top:10%;left:0;padding:4px 9px} #e1{flex-shrink:0;height:30px;width:100px;margin:-5px} #e2{flex-shrink:0;height:30px;width:auto;position:absolute;bottom:0;right:0}
+| s(e0@row(e1@row e2@row))
+! scroll s 150 10
+= s 0 0 200 150, e0 20 19 160 28, e1 24 18 100 30, e2 180 17 0 30
+
+// Transitions and animations (random)
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{word-spacing:6px;transition-property:text-align, word-spacing;transition-duration:100ms, 100ms;transition-delay:0s;transition-timing-function:steps(3, start)} #x.on{text-align:right;min-width:60%;padding-left:3px} #y{max-width:60px;transition:all 350ms step-end -.3s} #y.on{flex-grow:1;margin-left:-10px;display:flex} @keyframes a{to{min-width:30%;animation-timing-function:steps(2, jump-both)}} @keyframes b{from{width:auto;animation-timing-function:ease-in} to{flex-basis:60px}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 170
+! clock 170
+! clock 250
+! clock 75
+= p 0 0 300 20, x 0 0 59.25 20, y 59.25 0 37.08 20, z 59.25 0 37.08 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:column} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{white-space:pre;order:2;transition:all 1s ease-in-out 0s;animation:a 1s ease-out .2s 3 alternate backwards, b 1s steps(3, start) -50ms infinite reverse both} #x.on{top:10px;flex-shrink:1} #y{position:relative;transition:padding 100ms cubic-bezier(.2, 1.8, .7, -0.5), white-space 200ms;animation:b 0s steps(4) .2s 3 alternate-reverse none} #y.on{word-spacing:6px} @keyframes a{to{padding-left:3px}} @keyframes b{from{flex-grow:1;flex-shrink:0} to{max-width:60px;flex-basis:auto;animation-timing-function:step-end}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 25
+! class y t on
+! class x t
+! clock 170
+! clock 55
+= p 0 0 300 40, x 0 20 53.48 20, y 0 0 43.08 20, z 0 0 43.08 20
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{left:10%;transition:flex-basis 1s linear, font-weight 200ms} #x.on{order:2} #y{text-indent:20px;flex-shrink:0;transition:min-width 1s cubic-bezier(.2, 1.8, .7, -0.5), order 200ms} #y.on{left:10%;width:120px;white-space:pre} @keyframes a{20%{text-indent:0} 20%{box-sizing:border-box} 80%{padding-left:20px}} @keyframes b{from{order:0} to{top:10px;animation-timing-function:ease-in-out}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 60
+! class x t on
+! clock 30
+= p 0 0 400 20, x 97.08 0 53.25 20, y 0 0 57.08 20, z 0 0 57.08 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{width:120px;top:-5px;animation:b 100ms step-end 100ms infinite normal none} #x.on{min-width:auto;flex-direction:column;width:120px} #y{font-weight:400;position:relative;animation:a .2s cubic-bezier(0.1, 0.7, 1, 0.1) -50ms .3 normal backwards} #y.on{margin-left:0;font-size:10px;display:flex} @keyframes a{from{position:absolute} to{position:absolute;animation-timing-function:linear}} @keyframes b{from{box-sizing:border-box;padding:0} to{border-width:0;animation-timing-function:ease-out}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class x t on
+! clock 10
+! class x t on
+! clock 250
+! clock 10
+= p 0 0 300 20, x 0 -5 120 20, y 120 0 37.08 20, z 120 0 37.08 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{margin:1em auto;transition-property:flex-basis, margin;transition-duration:0s, 50ms;transition-delay:.2s;transition-timing-function:ease-in} #x.on{flex-basis:auto;flex-direction:row} #y{text-indent:0;transition-property:position, text-indent;transition-duration:50ms, 50ms;transition-delay:-50ms;transition-timing-function:ease-in-out} #y.on{position:absolute;margin-left:calc(5% + 3px)} @keyframes a{20%{display:none;flex-grow:2} 20%{gap:10px} 80%{max-width:none}} @keyframes b{0%, 60%{padding:5px} 100%{text-align:right}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 130
+! clock 10
+! clock 55
+= p 0 0 300 48, x 104.84 14 53.25 20, y 262.92 0 37.08 20, z 262.92 0 37.08 20
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{line-height:35px;transition-property:position, line-height;transition-duration:350ms, .2s;transition-delay:350ms;transition-timing-function:steps(4)} #x.on{position:relative} #y{column-gap:5px;position:relative;transition:all .2s ease-in 350ms} #y.on{height:40px;gap:15px;text-indent:20px} @keyframes a{from{position:relative} to{flex-direction:column;animation-timing-function:ease-in-out}} @keyframes b{to{white-space:pre-wrap}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 100
+! clock 333
+= p 0 0 400 35, x 0 0 53.25 35, y 53.25 0 37.08 20, z 53.25 0 37.08 20
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{flex-basis:60px} #x.on{flex-basis:60px;letter-spacing:-1px;padding:5px;animation:a 350ms ease-out -50ms 1 normal forwards} #y{margin-left:auto} #y.on{font-size:20px;font-weight:700;animation:a 1s step-end 50ms .3 alternate-reverse forwards} @keyframes a{to{line-height:30px}} @keyframes b{30%{position:relative;left:10%}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 1000
+! clock 250
+! class y t on
+! class x t on
+! clock 333
+= p 0 0 400 40, x 0 0 60 40, y 346.5 0 53.5 20, z 346.5 0 53.5 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:column} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{column-gap:30px;height:90px;animation:b 350ms ease 100ms 3 normal both} #x.on{display:flex;max-width:none} #y{line-height:20px;flex-basis:60px} #y.on{display:none;border-width:8px;animation:a 100ms steps(3, start) 0s 2 normal backwards} @keyframes a{from{column-gap:5px;padding-left:3px;animation-timing-function:step-end}} @keyframes b{30%{top:auto;text-align:right}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t on
+! clock 30
+= p 0 0 300 90, x 0 0 53.25 90, y 0 0 0 0, z 0 0 0 0
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{position:relative;animation:a 50ms step-end 1s 2 alternate backwards} #x.on{margin:1em auto;min-width:auto} #y{position:absolute;font-size:1.5em} #y.on{padding-left:3px;margin:12px;margin:12px;animation:a 1s linear -.3s 1.5 reverse forwards, b 1s ease-in .2s 1 reverse backwards} @keyframes a{20%{column-gap:5px} 20%{box-sizing:border-box;font-weight:700} 80%{text-indent:0;white-space:pre}} @keyframes b{0%{top:-5px;padding:10% 3px;animation-timing-function:cubic-bezier(0.1, 0.7, 1, 0.1)} 50%{border-width:8px;flex-basis:60px} 100%{gap:15px}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! clock 250
+! class x t on
+! clock 10
+! class x t
+! clock 333
+= p 0 0 400 20, x 0 0 53.25 20, y 0 0 55.62 20, z 0 0 55.62 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:column} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{padding:5px;transition-property:box-sizing, padding;transition-duration:0s, 1s;transition-delay:1s;transition-timing-function:ease;animation:a .2s step-start 100ms 3 alternate none, b 50ms steps(4) .2s 2 normal none} #x.on{box-sizing:content-box} #y{letter-spacing:-1px;column-gap:5px;transition:font-size 100ms step-start, height 200ms;animation:b 50ms ease-in -.3s 2 alternate none} #y.on{order:0} @keyframes a{from{gap:15px;margin-left:30px}} @keyframes b{0%{white-space:pre;margin-left:0} 50%{gap:15px;gap:10px} 100%{padding-left:20px;animation-timing-function:ease-in}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t on
+! class y t
+! clock 10
+! clock 75
+= p 0 0 300 50, x 0 0 63.25 30, y 0 30 32.08 20, z 0 30 32.08 20
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:column} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{flex-shrink:0;order:2;animation:b 0s ease-in-out 350ms 1.5 normal none} #x.on{margin:12px} #y{box-sizing:content-box;animation:b .2s linear .2s infinite normal both} #y.on{text-align:left} @keyframes a{from{height:40px;animation-timing-function:cubic-bezier(.2, 1.8, .7, -0.5)} to{margin-left:calc(5% + 3px);font-weight:700;animation-timing-function:cubic-bezier(0.1, 0.7, 1, 0.1)}} @keyframes b{20%{gap:15px} 20%{gap:15px} 80%{width:120px;flex-grow:2}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t on
+! clock 333
+= p 0 0 400 40, x 0 20 53.25 20, y 0 0 120 20, z 0 0 120 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:column} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{width:120px;white-space:pre;transition:width 50ms steps(3, jump-none), min-width 200ms;animation:b 100ms step-start .2s infinite normal both} #x.on{display:none} #y{flex-grow:1;transition:column-gap 350ms steps(3, jump-none), height 200ms;animation:a 50ms cubic-bezier(0.1, 0.7, 1, 0.1) .2s 1.5 alternate both} #y.on{column-gap:30px;max-width:none} @keyframes a{0%, 60%{left:20%;height:5em} 100%{padding:1em}} @keyframes b{30%{box-sizing:border-box}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t on
+! clock 170
+! clock 120
+= p 0 0 300 90, x 0 0 120 20, y 60 20 48.73 70, z 65.83 25.83 37.08 20
+
+:root{line-height:20px} #p{width:400px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{padding:10% 3px;margin:1em auto;transition:flex-direction 0s steps(3, jump-none), border-width 200ms} #x.on{border-width:0;position:absolute} #y{left:10%;transition:all 350ms steps(3, start) 50ms} #y.on{padding:0;border-width:4px 8px} @keyframes a{from{gap:10px}} @keyframes b{from{gap:15px;animation-timing-function:steps(4)} to{letter-spacing:-1px}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t
+! clock 25
+! class y t on
+! clock 30
+= p 0 0 400 128, x 151.84 14 59.25 100, y 402.92 0 37.08 20, z 402.92 0 37.08 20
+
+:root{line-height:20px} #p{width:300px;position:relative;align-items:flex-start;flex-direction:row} .t{position:relative;border-style:solid;line-height:20px;font-size:14px} #x{flex-grow:0} #x.on{flex-direction:column;animation:a .2s ease 1s 3 normal none, b 50ms ease-in 100ms infinite alternate none} #y{height:0;gap:15px;animation:a 1s ease-in -.3s infinite normal backwards} #y.on{line-height:20px;flex-grow:2;padding:10% 3px} @keyframes a{from{font-size:20px} to{max-width:200px}} @keyframes b{to{box-sizing:border-box;word-spacing:6px}}
+| p(x.t"aaa bbb" y.t(z"cc dd"))
+! class y t on
+! class x t on
+! class x t on
+! clock 30
+= p 0 0 300 60, x 0 0 53.25 20, y 53.25 0 246.75 60, z 56.25 30 240.75 20
+
+// Spans (random)
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x{width:130px}
+| r(x@para(s0@span"aaa " s1@span" aaa aaa world. world."))
+= r 0 0 400 40, x 0 0 130 40, s0 0 1 27.53 17, s1 0 1 131.55 37
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s0{font-weight:700} #x{width:max-content}
+| r(x@para(s0@span"a-b "))
+= r 0 0 400 20, x 0 0 26.83 20, s0 0 1 26.83 17
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s0{padding:0 6px} #s1{display:none} #x{width:130px}
+| r(x@para(s0@span"bb g " s1@span" a-b hhhhhhhh " s2@span"it’s kkkk,"))
+= r 0 0 400 20, x 0 0 130 20, s0 0 1 45.61 17, s1 0 0 0 0, s2 45.61 1 56.66 17
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s1{letter-spacing:2px;padding:0 6px} #x{width:90px;padding:7px}
+| r(x@para(s0@span"jj " s1@span" cccccc "))
+= r 0 0 400 54, x 0 0 90 54, s0 7 8 10.72 17, s1 7 8 71.94 37
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s0{margin-left:-4px;word-spacing:4px} #s1{line-height:1} #x{width:200px}
+| r(x@para(s0@span"eeeee world. a-b it’s " s1@span"Hello, (x),"))
+= r 0 0 400 40, x 0 0 200 40, s0 -4 1 154.47 17, s1 0 1 192.19 37
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s1{font-size:1.5em;line-height:20px} #x{width:300px}
+| r(x@para(s0@span"hhhhhhhh a-b dd Hello,," s1@span" a-b hhhhhhhh,"))
+= r 0 0 400 44, x 0 0 300 44, s0 0 3 159.88 17, s1 0 -3 206 47
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s1{font-weight:600;font-size:17px} #x{width:130px}
+| r(x@para(s0@span" dd oooo (x) bb" s1@span" hhhhhhhh,"))
+= r 0 0 400 42, x 0 0 130 42, s0 0 2 101.48 17, s1 0 0 105.78 41
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #s0{font-size:1.5em;line-height:20px;word-spacing:4px} #s1{text-transform:uppercase} #s2{line-height:1} #x{line-height:26px}
+| r(x@para(s0@span"it’s," s1@span"hhhhhhhh dd " s2@span"eeeee "))
+= r 0 0 400 26, x 0 0 189.05 26, s0 0 -2 32.97 25, s1 32.97 4 111.33 17, s2 144.3 4 44.75 17
+
+// Generated text (random)
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x{width:300px}
+| r(x"Hello, fff jj eeeee eeeee eeeee")
+= r 0 0 400 20, x 0 0 300 20
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::before{content:"";line-height:30px;letter-spacing:2px} #x::after{content:"note";margin:0 5px} #x{width:130px}
+| r(x"dd oooo it’s world. cccccc it’s")
+= r 0 0 400 60, x 0 0 130 60
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::after{content:"a" "b";display:none;font-size:20px} #x{width:min-content}
+| r(x"bb")
+= r 0 0 400 20, x 0 0 17.16 20
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::before{content:"a" "b";display:none} #x{width:60px}
+| r(x"jj fff fff a-b eeeee iii")
+= r 0 0 400 60, x 0 0 60 60
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x{width:min-content}
+| r(x"aaa")
+= r 0 0 400 20, x 0 0 23.59 20
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::before{content:counter(q);text-transform:uppercase;margin-right:12px} #x{width:90px;text-align:center}
+| r(x"it’s dd Hello,")
+= r 0 0 400 40, x 0 0 90 40
+
+// Generated boxes (random)
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::before{content:"note";height:15px;flex:1} #x::after{content:"note";position:absolute;top:3px;left:4px} #x{width:130px}
+| r(x@row(y"a-b a-b dd" z))
+= r 0 0 400 20, x 0 0 130 20, y 39.23 0 70.77 20, z 110 0 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::before{content:"> ";order:3;align-self:center;min-width:50px} #x::after{content:"a b c d e f";order:-1;flex:1} #x{width:200px}
+| r(x(y"(x) a-b oooo" z))
+= r 0 0 400 70, x 0 0 200 70, y 0 20 200 20, z 0 40 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::before{content:"\2022";border:2px solid;position:absolute;top:3px;left:4px;margin:4px} #x::after{content:"\2022";padding:5px;flex:none} #x{justify-content:space-between} #x{width:200px}
+| r(x@row(y"cccccc dd hhhhhhhh" z))
+= r 0 0 400 30, x 0 0 200 30, y 0 0 139.23 30, z 150.69 0 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::before{content:"a b c d e f";flex:1;min-width:50px} #x::after{content:"> ";position:absolute;top:3px;left:4px} #x{width:300px}
+| r(x(y"g aaa oooo" z))
+= r 0 0 400 50, x 0 0 300 50, y 0 20 300 20, z 0 40 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::after{content:"note";min-width:50px;flex:none;order:-1} #x{width:130px}
+| r(x(y"(x) g jj" z))
+= r 0 0 400 50, x 0 0 130 50, y 0 20 130 20, z 0 40 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::after{content:"> ";flex:1;font-size:20px;width:40%} #x{width:min-content}
+| r(x@row(y"cccccc aaa aaa" z))
+= r 0 0 400 40, x 0 0 81.23 40, y 0 0 56.95 40, z 56.95 0 11.05 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::before{content:"note";min-width:50px;margin:4px} #x::after{content:"note";height:15px;order:-1;width:40%}
+| r(x(y"Hello, iii fff" z))
+= r 0 0 400 73, x 0 0 70.28 73, y 0 43 70.28 20, z 0 63 20 10
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #z{height:10px;width:20px} #x::after{content:"\2022";flex:none;flex:1} #x{flex-wrap:wrap} #x{width:60px}
+| r(x@row(y"(x) oooo Hello," z))
+= r 0 0 400 60, x 0 0 60 60, y 0 0 60 40, z 0 40 20 10
+
+// Images (random)
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{margin:4px} #x{width:max-content} #x{width:60px}
+| r(x@row(m0@image"300x100" y"jj iii eeeee iii"))
+= r 0 0 400 108, x 0 0 60 108, m0 4 4 300 100, y 308 0 40.81 108
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{flex:1} #x{align-items:center} #x{width:fit-content}
+| r(x(m0@image"300x100" y"it’s aaa it’s cccccc"))
+= r 0 0 400 120, x 0 0 300 120, m0 0 0 300 100, y 90.36 100 119.27 20
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{aspect-ratio:auto 3} #m1{align-self:flex-start} #x{height:200px} #x{width:min-content}
+| r(x@row(m0@image"300x100" y"(x) fff a-b iii"))
+= r 0 0 400 200, x 0 0 317.86 200, m0 0 50 300 100, y 300 0 17.86 200
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{min-width:0;object-fit:cover;box-sizing:content-box} #x{height:80px} #x{width:300px}
+| r(x(m0@image"60x40" m1@image"300x100" y"cccccc eeeee a-b cccccc"))
+= r 0 0 400 80, x 0 0 300 80, m0 120 0 60 40, m1 0 40 300 100, y 0 140 300 20
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{width:50%;box-sizing:content-box;min-width:0} #m1{box-sizing:content-box;max-width:100%} #x{width:300px}
+| r(x@row(m0@image"60x40" y"oooo iii fff dd"))
+= r 0 0 400 100, x 0 0 300 100, m0 0 0 150 100, y 150 0 87.17 100
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{max-width:40px;border:3px solid} #m1{align-self:center} #x{width:60px}
+| r(x@row(m0@image"30x90" y"jj Hello, eeeee dd"))
+= r 0 0 400 96, x 0 0 60 96, m0 0 0 36 96, y 36 0 40.81 96
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{box-sizing:content-box;width:50px} #m1{max-width:100%;width:min-content;aspect-ratio:auto 3} #x{display:grid;grid-template-columns:1fr 1fr} #x{width:min-content}
+| r(x@row(m0@image"30x90" y"bb g eeeee iii"))
+= r 0 0 400 150, x 0 0 90.81 150, m0 0 0 50 150, y 50 0 40.81 150
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{flex:1} #m1{aspect-ratio:auto 3} #x{height:200px} #x{width:60px}
+| r(x@row(m0@image"30x90" m1@image"30x90" y"world. bb a-b bb"))
+= r 0 0 400 200, x 0 0 60 200, m0 0 55 30 90, m1 30 55 30 90, y 60 0 41.09 200
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{width:min-content;min-width:0;flex:1} #x{display:grid;grid-template-columns:1fr 1fr} #x{width:200px}
+| r(x@row(m0@image"60x40" y"aaa bb world. iii"))
+= r 0 0 400 40, x 0 0 200 40, m0 0 0 60 40, y 100 0 100 40
+
+:root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #m0{max-width:100%} #x{align-items:center} #x{width:90px}
+| r(x@row(m0@image"300x100" y"fff cccccc world. iii"))
+= r 0 0 400 80, x 0 0 90 80, m0 0 25 90 30, y 90 0 48 80
+
+// Images of a percentage width shrink with their track or column
+#x{display:grid;grid-template-columns:1fr 1fr 1fr;width:300px} .i{width:100%}
+| x(a.i@image"300x100" b.i@image"60x40" c.i@image"300x100")
+= x 0 0 300 66.66, a 0 0 100 33.33, b 100 0 100 66.66, c 200 0 100 33.33
+
+#x{display:grid;grid-template-columns:1fr 1fr 1fr;width:300px} .i{max-width:100%}
+| x(a.i@image"300x100" b.i@image"60x40" c.i@image"300x100")
+= x 0 0 300 40, a 0 0 99.98 33.33, b 100 0 60 40, c 200 0 99.98 33.33
+
+#x{width:300px} .i{width:100%} .c{flex:1}
+| x@row(p.c(a.i@image"300x100") q.c(b.i@image"60x40") s.c(c.i@image"300x100"))
+= x 0 0 300 66.66, p 0 0 100 66.66, a 0 0 100 33.33, q 100 0 100 66.66, b 100 0 100 66.66, s 200 0 100 66.66, c 200 0 100 33.33
+
+:root{line-height:20px} #x{width:200px} .i{max-width:100%}
+| x@row(a.i@image"300x100" y"some longer text here")
+= x 0 0 200 80, a 0 0 200 80, y 200 0 42.08 80
+
+#x{display:grid;grid-template-columns:100px 100px}
+| x(a@image"60x40" b@image"300x100")
+= x 0 0 780 100, a 0 0 60 40, b 100 0 300 100
+
+#n1{margin:auto;position:fixed;justify-self:center;inset-inline:0}
+| n1
+= n1 390 0 0 0
