@@ -2428,7 +2428,9 @@ size. Outlines are border-only rects painted after the node's children.
   draw more often than its display shows frames (`present_due_ms`), whatever a
   mouse that reports 8000 times a second changes. Its frames keep a
   schedule, one display interval after the other (`frame_left_ms`): waiting an
-  interval after each frame would add the time that drawing it took. A present that
+  interval after each frame would add the time that drawing it took. (Except
+  after a frame that had to wait for the GPU, which then gets a whole interval:
+  `frame_next`.) A present that
   fails (the surface outdated or timed out: it is configured again; lost:
   the GPU starts again, "Platform contract") leaves the frame unpresented,
   and `window_wait` then sleeps at most `PRESENT_RETRY_MS` instead of until

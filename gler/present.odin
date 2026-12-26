@@ -17,6 +17,7 @@ present_frame :: proc(ui: ^UI) {
 	// The schedule moves on with every frame, and with every turn something moves
 	// in (its next is due then, whether this one could be shown or not).
 	start, shown, drawn := time.tick_now(), w.presented_frame, w.presented_at
+	w.gpu.waited = 0
 	due := frame_left_ms(ui) == 0
 	defer if due && (w.presented_frame != shown || w.presented_at != drawn || anim_next_ms(ui) >= 0) do frame_next(ui, start)
 	if w.suspended || w.hidden do return
@@ -252,13 +253,17 @@ frame_left_ms :: proc(ui: ^UI) -> i64 {
 }
 
 // The frame drawn in the turn that began at `start` had its place in the schedule:
-// the next is an interval later. It begins anew after a pause, or a frame that took
-// longer than its own.
+// the next is an interval later. It begins anew after a pause. A frame that had to
+// wait for the GPU, which still drew the one before, is followed by a whole
+// interval for the GPU: without one the next only waits again, and a phone (an
+// S24+, measured) then takes three times as long for everything.
 @(private = "file")
 frame_next :: proc(ui: ^UI, start: time.Tick) {
 	w := &ui.window
+	now := time.tick_now()
 	next := time.tick_add(w.frame_due, frame_length(ui))
 	if time.tick_diff(start, next) <= 0 do next = time.tick_add(start, frame_length(ui))
+	if w.gpu.waited >= time.Millisecond do next = time.tick_add(now, frame_length(ui))
 	w.frame_due = next
 }
 

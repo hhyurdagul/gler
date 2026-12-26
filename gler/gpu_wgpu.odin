@@ -120,6 +120,7 @@ Gpu :: struct {
 	// The last window frame submitted (desktop): the next one waits for it.
 	in_flight:     wgpu.SubmissionIndex,
 	has_in_flight: bool,
+	waited:         time.Duration, // how long the last present waited for it (frame_next)
 	present_error: bool, // the last present failed with an error that was reported
 	occluded:      bool, // the surface gave no texture because the window is not visible
 	// The device was lost (the platform's device-lost callback says so) or
@@ -1112,6 +1113,7 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 			waited := time.tick_now()
 			wgpu.DevicePoll(g.device, true, &g.in_flight)
 			perf_add(perf, .Wait, waited)
+			g.waited = time.tick_since(waited)
 			g.has_in_flight = false
 		}
 	}
