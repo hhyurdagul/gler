@@ -233,13 +233,21 @@ definite_size :: #force_inline proc(b: Lay_Box, axis: int, ref: f32) -> (f32, bo
 	return box_size(b, size_prop(b, axis), axis, ref)
 }
 
+// The min-width or min-height along `axis` as a border box: its percentages
+// count 0 while `ref` is unknown (-1), so `max(100px, 20%)` is 100px there
+// (CSS Sizing 3, 5.2.2). ok = false for `auto`.
+@(private)
+min_size :: #force_inline proc(b: Lay_Box, axis: int, ref: f32) -> (f32, bool) {
+	return box_size(b, min_prop(b, axis), axis, max(ref, 0))
+}
+
 // Border-box `size` within the min- and max- size along `axis`
 // (percentages of `ref`), and no smaller than the padding and border.
 @(private)
 clamp_size :: #force_inline proc(b: Lay_Box, axis: int, ref, size: f32) -> f32 {
 	size := size
 	if v, ok := box_size(b, max_prop(b, axis), axis, ref); ok do size = min(size, v)
-	if v, ok := box_size(b, min_prop(b, axis), axis, ref); ok do size = max(size, v)
+	if v, ok := min_size(b, axis, ref); ok do size = max(size, v)
 	return max(size, edge_along(b, axis))
 }
 

@@ -502,18 +502,18 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space); in `wrap-reverse`, `flex-start` and `flex-end` swap with the lines while `start` and `end` stay the writing mode's. No effect without `flex-wrap`. In a grid: distributes the rows (`normal`/`stretch` grow `auto` rows) |
 | `width`, `height` | length \| % \| `auto` \| `min-content` \| `max-content` \| `fit-content` | Border-box unless `box-sizing: content-box`. The keywords size the box by its content, never stretched: along the inline axis (`width` in horizontal writing) `min-content` is its narrowest (the longest word), `max-content` its widest (no wrapping), `fit-content` the widest within the room, down to the narrowest; along the block axis each is the content's height. In a flex line the item still shrinks down to its automatic minimum, as in CSS. `fit-content(<length>)` is not supported. A percentage height (or minimum, maximum, `row-gap`) needs a definite height around it, as in CSS (a height in px, a stretched or flexed one in a definite column, the window's); without one it is `auto` (a gap 0) |
 | `box-sizing` | `border-box` \| `content-box` | Whether `width`/`height`, `min-*`, `max-*` and `flex-basis` size the border box or the content box. Initial `border-box` (CSS: `content-box`) |
-| `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
+| `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size. A percentage counts 0 where what it is of is not known yet (a parent sized by its content): `max(100px, 20%)` is 100px there |
 | `max-width`, `max-height` | length \| % \| `none` | |
 | `flex` | `none` \| `auto` \| grow [shrink] [basis] \| basis | `flex: 1` = `1 1 0%`, as in browsers: in a column of auto height the item is as tall as its content |
 | `flex-grow`, `flex-shrink` | number | Factors that sum to less than 1 hand out only that fraction of the free space (`flex-grow: 0.5` on the only item takes half of it), as in CSS Flexbox 9.7 |
 | `flex-basis` | length \| % \| `auto` \| `content` \| `min-content` \| `max-content` \| `fit-content` | `content` = `max-content`: the item's content size, whatever its `width`/`height` (with `auto` a definite width or height is the basis). A percentage of a height that is not definite is `content` |
 | `gap`, `row-gap`, `column-gap` | length \| % | `gap: row column`. A percentage is of the content box's width (`column-gap`) or height (`row-gap`) as laid out, and counts as 0 in the box's own intrinsic size (as in Chromium: a box sized by its content then makes room for the gaps out of its items) |
 | `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
-| `aspect-ratio` | `auto` \| ratio (`w [/ h]`) \| `auto` and a ratio | A box with one size definite gets the other through the ratio: the width from a definite height (its own, or a row's definite height it stretches to), the height from the width layout gave it. Visible content can make it bigger, and that size is its automatic minimum (with `overflow` other than visible the ratio holds). Stretching across a flex line wins over the ratio; `box-sizing` picks the boxes it relates. On images, a ratio without `auto` replaces the natural one |
-| `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`; `flex-start`/`flex-end` follow a reversed direction, `start`/`end` do not. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
-| `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` `baseline` | Default `stretch` (`normal`). In `wrap-reverse`, `flex-start` is the line's end and `flex-end` its start. `baseline` (first baseline): across a flex row, or along a grid's rows (items starting in the same row), items sit so their first baselines line up, and the line or row grows to hold what reaches above and below it. A box's first baseline is its first line of text's (a button's, an input's or a checkbox label's where its text paints), a flex row's baseline-aligned items' (else its first item's), a column's or a grid's first item's; a box without text takes its bottom edge. Along a column's items, and in vertical writing, `baseline` is `start`. `first`/`last baseline` are not supported |
+| `aspect-ratio` | `auto` \| ratio (`w [/ h]`) \| `auto` and a ratio | A box with one size definite gets the other through the ratio: the width from a definite height (its own, one it stretches to across a row or between `top` and `bottom`, or one it flexes to: `flex: 1` in a column of definite height), the height from the width layout gave it. Visible content can make it bigger, and that size is its automatic minimum (with `overflow` other than visible, or a `min-height`, the ratio holds). Stretching across a flex line wins over the ratio; `box-sizing` picks the boxes it relates (`auto` and a ratio: always the content boxes). On images, a ratio without `auto` replaces the natural one |
+| `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`; `flex-start`/`flex-end` follow a reversed direction, `start`/`end` do not; `left` and `right` are the window's sides whatever the `direction`, and `start` in a column. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
+| `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` `baseline` | Default `stretch` (`normal`). In `wrap-reverse`, `flex-start` is the line's end and `flex-end` its start; `self-start` and `self-end` are of the item's own `direction`. `baseline` (first baseline): across a flex row, or along a grid's rows (items starting in the same row), items sit so their first baselines line up, and the line or row grows to hold what reaches above and below it. A box's first baseline is its first line of text's (a button's, an input's or a checkbox label's where its text paints), a flex row's baseline-aligned items' (else its first item's), a column's or a grid's first item's; a box without text takes its bottom edge. Along a column's items, and in vertical writing, `baseline` is `start`. `first`/`last baseline` are not supported |
 | `align-self` | `auto` or an `align-items` value | |
-| `justify-items`, `justify-self` | as `align-items` (`justify-self`: also `auto`), plus `left`, `right`, `legacy` | Grid items along the row; default `stretch` |
+| `justify-items`, `justify-self` | as `align-items` (`justify-self`: also `auto`), plus `left`, `right`, `legacy` | Grid items along the row; default `stretch`. With `align-self`, also an absolute box between both insets (see Positioning) |
 | `place-items`, `place-self`, `place-content` | align [justify] | Shorthands: the align-*, then the justify-* value (the same when one) |
 | `grid-template-columns`, `grid-template-rows` | `none` \| track list | See Grid |
 | `grid-template-areas` | `none` \| strings | See Grid |
@@ -526,7 +526,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On an absolutely positioned box between both insets (`left` and `right`, or `top` and `bottom`) they share the space its size leaves: both center it, one takes it all (an overflowing box centers vertically but keeps to its containing block's start side horizontally, as CSS 2.1); otherwise `auto` is 0 |
 | `border` | width style color, any order | All four sides. Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
 | `border-top`, `border-right`, `border-bottom`, `border-left` | width style color, any order | One side |
-| `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | Initial `0` (CSS: `medium`): a `border-style` alone draws nothing |
+| `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | Initial `0` (CSS: `medium`): a `border-style` alone draws nothing. Layout keeps a fraction (`1.5px`), which browsers round down to a whole px |
 | `border-style`, `border-*-style` | 1–4 of `none` `hidden` `solid` `dotted` `dashed` `double` `groove` `ridge` `inset` `outset` | `none`/`hidden` make the side's width 0. Sides meet on the line from the outer to the inner corner. Dashes are 2× the width with 1× gaps (3× and 2× under 3px), dots as wide as the line (round from 4px) with equal gaps, both stretched so a side starts and ends on one, as Chromium fits them; a dot's position can differ from a browser's by a pixel on thin borders, and dashes run straight along rounded corners. `double`: lines of a third of the width (rounded), solid under 3px. `groove`/`ridge`/`inset`/`outset` shade with Chromium's dark and lit faces (very dark colors lighten both, very light ones keep the lit face) |
 | `border-color`, `border-*-color` | 1–4 colors | Default `currentcolor` |
 | `border-radius`, `border-*-*-radius` | 1–4 lengths \| % [`/` 1–4 lengths \| %]; a corner: x [y] | Elliptical corners; % of the box's width (x) and height (y), so `50%` makes an ellipse. Overlapping radii scale down together (CSS). Content and clips inside the border use the radii less the border, per axis |
@@ -568,11 +568,11 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `font-variant-position` | `normal` \| `sub` \| `super` | Inherited. OpenType `subs`/`sups` (Inter has both); no synthesized smaller glyphs for fonts without them |
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
 | `font-feature-settings` | `normal` \| `"tag" [on \| off \| integer]`, comma-separated (8 at most) | Inherited. OpenType features by tag, applied after (and overriding) the ones `font-variant-*` turns on. Inter's include `ss01`–`ss08`, `cv01`–`cv14`, `case`, `dlig` |
-| `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do (in right-to-left text on its left, a ligature's for all its graphemes); carets, selection and wrapping follow it. Turns optional ligatures off |
+| `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do (in right-to-left text on its left, a ligature's for all its graphemes); carets, selection and wrapping follow it. Turns optional ligatures and contextual alternates off (Inter's `->` arrow too) |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
 | `text-align` | `left` `start` `center` `right` `end` `justify` | `start` and `end` follow `direction`; `left` and `right` do not. `justify` widens a wrapped line's spaces and no-break spaces (not the hanging ones) to fill it, as does line-clamp's last line with its "…" (CSS Overflow 4); a paragraph's last line aligns by `text-align-last`. Carets, selections and hit testing follow the widened spaces. Inherited |
 | `text-align-last` | `auto` \| `start` `center` `end` `left` `right` `justify` | The alignment of a paragraph's last line (before a `\n` or the end); `auto` is `text-align`, `start` for `justify`. Inherited |
-| `text-indent` | length \| % (of the content width), may be negative | The first line starts this far in from its start side and wraps that much narrower; counts in max-content. Inherited |
+| `text-indent` | length \| % (of the content width), may be negative | The first line starts this far in from its start side and wraps that much narrower; counts in min- and max-content. Inherited |
 | `text-transform` | `none` \| `uppercase` \| `lowercase` \| `capitalize` | Changes how a text node shows (not fields' values, not copied text). Applied character by character: a mapping that would change a character's byte length keeps the character (so `ß` stays `ß`, where browsers write `SS`). `capitalize` uppercases the first letter of each word (an apostrophe does not start one). Inherited |
 | `word-spacing` | `normal` \| length, may be negative | Added after every space (U+0020, U+00A0; not one a combining mark is on, a symbol showing the mark); carets, selection and wrapping follow it. Inherited |
 | `tab-size` | number (of spaces) \| length | A tab advances to the next multiple of it from its line's start (a space's width includes letter- and word-spacing); default 8; `0` makes a tab zero-wide. Control characters other than a tab paint nothing and take no room. Inherited |
@@ -619,7 +619,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `border-block-start`, `-end`, `border-inline-start`, `-end` | width style color, any order | One side |
 | `border-block-width`, `-style`, `-color`, `border-inline-width`, `-style`, `-color`, and each side's (`border-inline-start-color`...) | as `border-*-width`, `-style`, `-color`; shorthands 1–2 values | |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
-| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Gler's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter; Thai, Lao, Khmer and Myanmar between words once the app adds a list of them, `gler/words` or `add_word_list`, and only at spaces without; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
+| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Gler's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter nor inside `C++`, `a||b` or `100%%`; Thai, Lao, Khmer and Myanmar between words once the app adds a list of them, `gler/words` or `add_word_list`, and only at spaces without; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. A `\n` that ends the text starts an empty last line (a browser shows none), and a tab after a space at a wrap does not hang. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box. An SVG image (an app that imports `gler/formats/svg`) is drawn again at the size it fills, its viewBox placed by its own `preserveAspectRatio`, and paints `currentColor` in the element's `color`. A JPEG shows the way up its Exif orientation says (`image-orientation: from-image`, the only one) |
 | `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
@@ -681,7 +681,8 @@ A query container (`container-type: size` or `inline-size`) is sized as if
 it were empty along the axes it contains, as CSS size containment has it:
 its preferred and minimum sizes there are its padding and border (or its
 `width`/`height`, flex basis and min/max sizes), and its content overflows
-it when larger.
+it when larger. (Unlike in CSS, the fixed tracks of a grid that is one do
+not count either.)
 
 ## Grid
 
@@ -715,7 +716,7 @@ keeps its track from shrinking below it). Free space then grows the tracks
 equally up to their limits, `fr` tracks share what remains (in an
 indefinite size: the largest fr their items need), then `auto` tracks
 stretched by `normal`/`stretch` content distribution. Items fill their area
-(`stretch`) unless sized or aligned by `justify-self`/`align-self`.
+(`stretch`; an image keeps its size) unless sized or aligned by `justify-self`/`align-self`.
 Limits: a grid axis declares at most 10,000 tracks (`repeat()` counts,
 `auto-fill`/`auto-fit` repetitions and `grid-template-areas` included): a
 `repeat()` count past it is clamped, further tracks are dropped, and
@@ -740,9 +741,12 @@ positioned children use the container's padding box, not a grid area;
   containing block: the padding box of the nearest positioned ancestor, else
   the window. With both `left` and `right` (or `top` and `bottom`) it
   stretches between them, unless it has a size (then `margin: auto`
-  centers it there); otherwise it gets its fit-content size. Without
-  either inset it sits at its parent's content start (simpler than CSS's
-  static position). Only its containing block and that block's ancestors
+  centers it there), an `align-self` or `justify-self` that aligns it
+  (`inset: 0; place-self: center`: its own size, in the middle), or is an
+  image; otherwise it gets its fit-content size. Without
+  either inset it sits where its parent would align it as its only item: at
+  the content start, or in the middle of a box that centers its items.
+  Only its containing block and that block's ancestors
   clip and scroll it.
 - `fixed`: like absolute, in the window; nothing clips or scrolls it (menus,
   dropdowns, dialogs, toasts).
@@ -751,7 +755,9 @@ positioned children use the container's padding box, not a grid area;
   has (`top`, `bottom`, `left`, `right`) from the edges of that container's
   content box, as far as its parent's content box (less its margins) lets
   it: a header sticks while its section is in view and is pushed out with
-  it; a child of the scroll container itself sticks throughout. Scrolling
+  it; a child of the scroll container itself sticks throughout. Where there
+  is too little room for both of two opposite insets, `top` and the start
+  side hold. Scrolling
   moves it without a layout. It becomes the containing block of absolute
   descendants and a stacking context (CSS).
 - Stacking follows CSS: a stacking context is the window, a box with a
@@ -916,8 +922,13 @@ last rows that exist, not rows 0 and N-1.
 An image's natural size is its pixel size (1 image pixel = 1 logical px).
 With only `width` or only `height` set, the other follows the aspect ratio;
 stretched by `align-items: stretch`, its main size follows from the cross
-size the same way. Like CSS replaced elements, flex never shrinks it below
-its width. The picture is cut to the content box with the corners rounded
+size the same way, and a `min-height` or `max-height` that holds sets the
+width too. Like CSS replaced elements, flex never shrinks it below
+its width, and one that is absolute keeps its natural size between both
+insets. In a grid it keeps its natural size too, also with `stretch`
+(which CSS stretches): give it `width: 100%`. One whose `width` or
+`max-width` is a percentage adds nothing to the minimum of the boxes around
+it, so it shrinks with a `1fr` track or a `flex: 1` column. The picture is cut to the content box with the corners rounded
 by `border-radius` (less the border and padding): a radius of half the
 size makes a circle.
 
@@ -1027,7 +1038,8 @@ the last keyframe at the same offset wins per property, and the last
 sheet is removed or reloaded without it), the animations naming it end, and
 start over if it comes back. `rem`, viewport and container units in keyframes resolve as in rules. Properties that transition interpolate the
 same way (transform lists included); the others flip half way between two
-keyframes. Later animations in the list override earlier ones; animated
+keyframes, but for `display`, which is `none` only at the keyframe that says
+so (`to { opacity: 0; display: none }` fades the whole way). Later animations in the list override earlier ones; animated
 values are inherited and lay out like any other (an animated width
 relayouts). In keyframes, `!important` declarations are ignored and
 `animation-*`/`transition-*` properties, custom properties and `var()` are

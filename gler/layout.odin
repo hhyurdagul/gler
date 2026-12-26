@@ -64,6 +64,14 @@ lay_flags :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Flags {
 @(private)
 LAY_NOTED_MAX :: 2048
 
+// A box whose width follows from a height through its aspect ratio, and the
+// height it was taken from (-1: none known).
+@(private)
+Ratio_Note :: struct {
+	node:   Node,
+	height: f32,
+}
+
 // A box layout moved or resized, and where it was.
 @(private)
 Lay_Moved :: struct {
@@ -149,8 +157,9 @@ layout_update :: proc(ui: ^UI) {
 		return
 	}
 	layout_passes(ui)
-	if ui.lay_ortho {
+	if ui.lay_ortho || !ratio_heights_laid(ui, nil) {
 		// It met a vertical box (one just displayed): those lay out whole.
+		// So do boxes whose width follows from a flexed height.
 		layout_tree(ui)
 		return
 	}
@@ -161,23 +170,29 @@ layout_update :: proc(ui: ^UI) {
 
 // Lays out every node: again, up to ORTHO_RUNS times, while orthogonal
 // roots were laid out at other sizes than their parents gave them (the run
-// before tells the next: layout_ortho). (Lines are cleared once: what reads
+// before tells the next: layout_ortho), or a box with a ratio got another
+// height than its width was taken from (ratio_heights_laid). (Lines are cleared once: what reads
 // a node's lines before a run wraps it again reads the run before's.)
 @(private)
 layout_tree :: proc(ui: ^UI) {
 	records: map[u32]Ortho_Record
 	records.allocator = ui.allocator
 	ui.lay_records = &records
+	heights: map[u32]f32
+	heights.allocator = ui.allocator
+	ui.lay_ratio_heights = &heights
 	clear(&ui.lines)
 	for _ in 0 ..< ORTHO_RUNS {
 		ui.lay_all = true
 		ui.lay_ortho = false
 		ui.lay_redo = false
 		layout_passes(ui)
-		if !ui.lay_redo do break
+		if ratio_heights_laid(ui, &heights) && !ui.lay_redo do break
 	}
 	ui.lay_records = nil
+	ui.lay_ratio_heights = nil
 	delete(records)
+	delete(heights)
 	ui.lay_all = false
 	ui.lines_kept = len(ui.lines)
 }
@@ -187,8 +202,12 @@ layout_passes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
 	if !ui.lay_all && !same_rect(ui.nodes[r].box, {0, 0, ui.size.x, ui.size.y}) do lay_note(ui, r, ui.nodes[r].box)
-	if !ui.lay_all do for n in ui.lay_regrids do if is_valid(ui, n) do lay_add(ui, n.index, {.Width})
+	if !ui.lay_all {
+		for n in ui.lay_regrids do if is_valid(ui, n) do lay_add(ui, n.index, {.Width})
+		for r in ui.lay_ratios do if is_valid(ui, r.node) do lay_add(ui, r.node.index, {.Self})
+	}
 	clear(&ui.lay_regrids)
+	clear(&ui.lay_ratios)
 	if ui.nodes[r].style.display != .None {
 		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 		measure(ui, r, 0)
@@ -418,10 +437,11 @@ distribute :: proc(d: Align_Content, free: f32, n: int, gap: f32, rev := false) 
 
 // justify-content as a content distribution (normal and stretch start, as
 // in a flex container; a grid stretches its auto tracks apart:
-// stretches_tracks).
+// stretches_tracks), along `axis` of a container styled `s`.
 @(private)
-justify_distribution :: proc(j: Justify) -> Align_Content {
-	switch j {
+justify_distribution :: proc(s: ^Style, axis: int) -> Align_Content {
+	switch s.justify {
+	case .Left, .Right:                  return .End if side_is_end(s, axis, s.justify == .Right) else .Start
 	case .Normal, .Stretch, .Flex_Start: return .Flex_Start
 	case .Flex_End:                      return .Flex_End
 	case .Start:                         return .Start
@@ -432,6 +452,28 @@ justify_distribution :: proc(j: Justify) -> Align_Content {
 	case .Space_Evenly:                  return .Space_Evenly
 	}
 	return .Start
+}
+
+// Whether the right side (else the left) is the end of `axis` in a container
+// styled `s`. Along an axis that does not run left and right both are its
+// start (CSS Align).
+@(private)
+side_is_end :: proc(s: ^Style, axis: int, right: bool) -> bool {
+	return axis == 0 && !is_vertical(s.writing_mode) && right == (s.text_dir == .Ltr)
+}
+
+// Alignment `a` of an item styled `cs` along `axis` of its container, styled
+// `s`, with the sides `left`, `right`, `self-start` and `self-end` name as
+// Start or End.
+@(private)
+align_in :: proc(cs, s: ^Style, axis: int, a: Align) -> Align {
+	#partial switch a {
+	case .Left, .Right: return .End if side_is_end(s, axis, a == .Right) else .Start
+	case .Self_Start, .Self_End:
+		against := axis == 0 && cs.text_dir != s.text_dir
+		return .Start if (a == .Self_Start) != against else .End
+	}
+	return a
 }
 
 // Node `i`'s paddings and margins as measure wants them: percentages left
@@ -807,17 +849,29 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 	ui.nodes[i].content_fit[axis] = min_content + edges
 	if v, ok := definite_size(b, axis, -1); ok {
 		size = max(v, edges)
+		// Its automatic minimum is what the ratio gives, up to this size.
+		if aspect_of(b) > 0 && ui.nodes[i].kind != .Image && overflow_along(b, axis) == .Visible {
+			if axis == 0 do note_ratio(ui, i)
+			if other, has := ratio_basis(ui, i, axis); has do ui.nodes[i].content_fit[axis] = max(ui.nodes[i].content_fit[axis], ratio_size(b, axis, other))
+		}
 	} else if axis == 0 && intrinsic(size_prop(b, 0)) == INTRINSIC_MIN {
 		size = ui.nodes[i].content_fit[0] // min-content: its minimum
 	} else if aspect_of(b) > 0 && ui.nodes[i].kind != .Image {
 		// The size the ratio gives from the other axis; visible content can
 		// make the box bigger, and it is the box's automatic minimum.
+		if axis == 0 do note_ratio(ui, i)
 		if other, has := ratio_basis(ui, i, axis); has {
-			size = ratio_size(b, axis, other)
-			if overflow_along(b, axis) == .Visible {
+			size = max(ratio_size(b, axis, other), edges)
+			if overflow_along(b, axis) == .Visible && min_prop(b, axis).unit == .Auto {
 				size = max(size, ui.nodes[i].content_fit[axis] if axis == 0 else content + edges)
 				ui.nodes[i].content_fit[axis] = size
 			}
+		} else {
+			// Its height will be its min-height and edges at least.
+			lo, _ := min_size(b, 1, -1)
+			w := ratio_size(b, 0, max(lo, edge_along(b, 1)))
+			size = max(size, w)
+			ui.nodes[i].content_fit[0] = max(ui.nodes[i].content_fit[0], w)
 		}
 	}
 	// A flex item's flex-basis stands in for its size along the container's
@@ -855,7 +909,7 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 		// A definite maximum caps the automatic minimum too (CSS).
 		ui.nodes[i].content_fit[axis] = min(ui.nodes[i].content_fit[axis], v)
 	}
-	if v, ok := box_size(b, min_prop(b, axis), axis, -1); ok do size = max(size, v)
+	if v, ok := min_size(b, axis, -1); ok do size = max(size, v)
 	return size
 }
 
@@ -867,27 +921,73 @@ flexes_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 	return p != 0 && (i != ui.lay_frame || !is_ortho_root(ui, i)) && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(ui.nodes[p].style) == axis && !out_of_flow(ui.nodes[i].style)
 }
 
-// The other axis' border-box size an aspect ratio works from: a definite
-// height (its own, or a row's definite height it stretches to) for the
-// width; the width layout gave it for the height.
+// The other axis' border-box size an aspect ratio works from: the width
+// layout gave it for the height; for the width, a height that is definite
+// before layout (its own, one it stretches to: definite_along) or that the
+// last run of this layout gave it (ratio_heights_laid). (Not a grid area's:
+// its rows are sized later.)
 @(private, optimization_mode = "favor_size")
-ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
+ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (h: f32, ok: bool) {
 	if axis == 1 do return ui.nodes[i].box.w, true
+	b := lay_box(ui, i)
+	if h, ok = definite_size(b, 1, -1); ok do return clamp_size(b, 1, -1, h), true
+	if ui.lay_ratio_heights != nil {
+		if h, ok = ui.lay_ratio_heights^[i]; ok do return
+	}
+	p := ui.nodes[i].parent
+	flows := !out_of_flow(ui.nodes[i].style)
+	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) || (flows && is_grid(ui, p)) do return 0, false
+	if !flows && size_prop(b, 1) == {} && !stretches_between(ui, i, b, 1) do return 0, false
+	return definite_along(ui, i, 1)
+}
+
+// Whether a height from around ratio box `i` can give its width: a percentage,
+// one between insets, one it stretches to across a row or flexes to in a
+// column that does not stretch it.
+@(private, optimization_mode = "favor_size")
+ratio_follows :: proc(ui: ^UI, i: u32) -> bool {
 	s := ui.nodes[i].style
 	b := lay_box(ui, i)
-	if h, ok := definite_size(b, 1, -1); ok do return h, true
+	if h := size_prop(b, 1); out_of_flow(s) || h.unit == .Percent || h.unit == .Calc do return true
 	p := ui.nodes[i].parent
-	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
-	ps := ui.nodes[p].style
-	pct := size_prop(b, 1).unit == .Percent || size_prop(b, 1).unit == .Calc
-	if out_of_flow(s) || (!pct && (main_axis(ps) != 0 || wraps(ps) || !stretches(ui, i, b, 1))) do return 0, false
-	pb := lay_box(ui, p)
-	ph, ok := definite_size(pb, 1, -1)
-	if !ok do return 0, false
-	room := max(0, ph - edge_along(pb, 1))
-	if pct do return definite_size(b, 1, room)
-	before, after := margins(b, 1)
-	return max(0, room - before - after), true
+	if p == 0 || is_grid(ui, p) || wraps(ui.nodes[p].style) do return false
+	if !flexes_along(ui, i, 1) do return stretches(ui, i, b, 1)
+	return (s.flex_grow > 0 || s.flex_basis != {} || min_prop(b, 1).unit != .Auto) && !stretches(ui, i, b, 0)
+}
+
+// Notes that node `i`'s width follows, through its ratio, from heights around
+// it: every layout measures it again, and compares the one it follows with
+// the one laid out (ratio_heights_laid).
+@(private)
+note_ratio :: proc(ui: ^UI, i: u32) {
+	b := lay_box(ui, i)
+	if _, own := definite_size(b, 1, -1); own do return
+	lo, hi := min_prop(b, 1).unit, max_prop(b, 1).unit
+	if !ratio_follows(ui, i) && lo != .Percent && lo != .Calc && hi != .Percent && hi != .Calc do return
+	h, ok := ratio_basis(ui, i, 0)
+	append(&ui.lay_ratios, Ratio_Note{handle(ui, i), h if ok else -1})
+}
+
+// Whether each noted box got the height its width was taken from, or more.
+// The definite heights of those that did not (one flexed in a column of
+// definite height, or stretched to in such a row) go to `heights`, for the
+// next run.
+@(private)
+ratio_heights_laid :: proc(ui: ^UI, heights: ^map[u32]f32) -> bool {
+	stand := true
+	for r in ui.lay_ratios {
+		if !is_valid(ui, r.node) do continue
+		i := r.node.index
+		p := ui.nodes[i].parent
+		if p == 0 || starts_frame(ui, i) || out_of_flow(ui.nodes[i].style) || !ratio_follows(ui, i) do continue
+		if .Height_Definite not_in ui.nodes[p].bits || !laid_out_definite(ui, i) do continue
+		// (One that grew did so for what the width made of its content: taking
+		// it again would grow it further.)
+		if r.height >= 0 && ui.nodes[i].box.h > r.height - 0.01 do continue
+		stand = false
+		if heights != nil do heights^[i] = ui.nodes[i].box.h
+	}
+	return stand
 }
 
 // Whether node `i`'s height, as its parent laid it out, is definite as CSS
@@ -936,6 +1036,14 @@ min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool
 	return min_contribution_in(ui, c, axis, false)
 }
 
+// Whether an image shrinks with what holds it, its width or max-width being a
+// percentage: it adds nothing to the minimums around it (CSS Sizing 3, 5.2.2).
+@(private)
+image_shrinks :: proc(b: Lay_Box) -> bool {
+	for l in ([2]Length{size_prop(b, 0), max_prop(b, 0)}) do if l.unit == .Percent || l.unit == .Calc do return true
+	return false
+}
+
 // min_contribution in a pass known to be outside vertical boxes (`H`) or
 // any pass (lay_box_in).
 @(private)
@@ -952,6 +1060,8 @@ min_contribution_in :: proc(ui: ^UI, c: u32, axis: int, $H: bool) -> (out: f32, 
 	o := overflow_along(b, axis)
 	if definite {
 		out = size
+	} else if axis == 0 && ui.nodes[c].kind == .Image && image_shrinks(b) {
+		out = edge_along(b, 0)
 	} else if o == .Auto || o == .Scroll {
 		out = edge_along(b, axis)
 	} else if axis == 1 && b.s.flex_basis.unit == .Px && flexes_along(ui, c, axis) {
@@ -970,18 +1080,19 @@ min_contribution_in :: proc(ui: ^UI, c: u32, axis: int, $H: bool) -> (out: f32, 
 			out = max(out, size)
 		}
 	}
-	if lo, ok := box_size(b, min_prop(b, axis), axis, -1); ok do out = max(out, lo)
+	if lo, ok := min_size(b, axis, -1); ok do out = max(out, lo)
 	return
 }
 
 // Size along `axis` an aspect ratio gives from the other axis' border-box
-// size: between border boxes, or content boxes with box-sizing: content-box.
+// size: between border boxes, or content boxes with box-sizing: content-box
+// or an `auto` ratio (CSS Sizing 4).
 @(private)
 ratio_size :: proc(b: Lay_Box, axis: int, other: f32) -> f32 {
 	e := edge_sum(b)
 	ratio := aspect_of(b)
 	r := ratio if axis == 0 else 1 / ratio
-	if b.s.box_sizing == .Content_Box do return max(other - e[1 - axis], 0) * r + e[axis]
+	if b.s.box_sizing == .Content_Box || b.s.aspect_auto do return max(other - e[1 - axis], 0) * r + e[axis]
 	return other * r
 }
 
@@ -1035,6 +1146,10 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	if kind == .Slider {
 		d := thumb_size(ui, i)
 		return d, d
+	}
+	if ui.nodes[i].text == "" && is_generated(ui, i) {
+		ui.nodes[i].line_count, ui.nodes[i].text_size = 0, {} // `content: ""` has no line, as in CSS: a box to size and paint
+		return 0, 0
 	}
 	width := ui.nodes[i].box.w - edge_along(lay_box(ui, i), 0) - offset
 	h: f32

@@ -160,7 +160,7 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 	size := ui.nodes[c].fit[1]
 	at := mb
 	if !grows {
-		start, between := distribute(justify_distribution(s.justify), content - used, len(kids), gap, rev)
+		start, between := distribute(justify_distribution(s, 1), content - used, len(kids), gap, rev)
 		// Reversed, the items run up from the end and it is the last.
 		at = content - start - used - (between - gap) * f32(len(kids) - 1) + mb if rev else start + mb
 	}

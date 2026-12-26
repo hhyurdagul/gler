@@ -168,7 +168,8 @@ Feature :: struct {
 
 // The features `opts` asks for: font-variant-* first, then
 // font-feature-settings, which overrides them tag by tag. Letter-spacing
-// turns optional ligatures off (CSS: spaced letters must not join).
+// turns optional ligatures and contextual alternates off (CSS: spaced letters
+// must not join; `->` is not Inter's arrow then), as Chromium.
 @(private)
 shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 	@(static) TAGS := [Numeric_Variant]kbts.feature_tag {
@@ -187,7 +188,7 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 	if opts.spacing != 0 || .No_Common in opts.ligatures do append(&out, Feature{.liga, 0}, Feature{.clig, 0})
 	if .Discretionary in opts.ligatures do append(&out, Feature{.dlig, 1})
 	if .Historical in opts.ligatures do append(&out, Feature{.hlig, 1})
-	if .No_Contextual in opts.ligatures do append(&out, Feature{.calt, 0})
+	if opts.spacing != 0 || .No_Contextual in opts.ligatures do append(&out, Feature{.calt, 0})
 	if opts.vertical != 0 do append(&out, Feature{.vert, 1})
 	switch opts.caps {
 	case .Normal:
@@ -832,7 +833,7 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 			if .LINE_SOFT not_in b.Flags || p <= 0 || p >= len(text) || !tb.grapheme[p] do continue
 			before, _ := utf8.decode_last_rune_in_string(text[:p])
 			next, _ := utf8.decode_rune_in_string(text[p:])
-			if before == '/' && alnum(next) do continue
+			if before == '/' && alnum(next) || ascii_joined(before, next) do continue
 			// After a soft hyphen: a hyphenation point (hyphen_points), not a plain break.
 			if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
 			tb.line[p] = true
@@ -893,7 +894,8 @@ grapheme_bounds :: proc(ui: ^UI, text: string) -> []bool {
 // len(text); read-only: word-break normal's are the cached
 // Text_Breaks.line, the other modes' temp-allocated). As Chromium (ICU),
 // a slash does not break before a letter or digit (paths and URLs stay
-// whole). Thai, Lao, Khmer and Myanmar break between the words of the lists
+// whole), nor do ASCII symbols that UAX #14 breaks after (`C++`, `a||b`, `100%%`:
+// ascii_joined). Thai, Lao, Khmer and Myanmar break between the words of the lists
 // the app added (word_list.odin). word-break break-all adds every grapheme boundary between two
 // letters or digits (they break as ideographs do; no-break spaces,
 // punctuation and soft hyphens keep their rules); keep-all drops the ones
@@ -924,6 +926,16 @@ line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> (out, b
 		}
 	}
 	return
+}
+
+// Whether a line does not break between two ASCII characters where UAX #14
+// lets it, as Chromium: only a space, a hyphen or a question mark is broken
+// after, and an opening bracket or `<` before.
+@(private = "file")
+ascii_joined :: proc(before, next: rune) -> bool {
+	if before <= ' ' || before >= 0x7F || next <= ' ' || next >= 0x7F do return false
+	if before == '/' || before == '$' do return true
+	return before != '-' && before != '?' && next != '(' && next != '[' && next != '{' && next != '<'
 }
 
 // A letter or digit: what word-break and slashes look at around a break.

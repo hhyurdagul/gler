@@ -303,7 +303,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 			if min_prop(cb, axis).unit != .Auto {
 				// min-width: 0 lets an item shrink below its content (a
 				// percentage of the track counts as 0 here).
-				least, _ := box_size(cb, min_prop(cb, axis), axis, -1)
+				least, _ := min_size(cb, axis, -1)
 				mn = max(least, edges)
 			} else if !auto_min || (flex && hi - lo > 1) || overflow_along(cb, axis) != .Visible {
 				mn = edges
@@ -572,7 +572,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	vn := 0 // tracks that take space: auto-fit's collapsed ones do not
 	for c in collapsed do if !c do vn += 1
 	// Content distribution (auto tracks were stretched by size_tracks).
-	start, between := distribute(justify_distribution(s.justify) if axis == 0 else s.align_content, left, vn, gap)
+	start, between := distribute(justify_distribution(s, axis) if axis == 0 else s.align_content, left, vn, gap)
 	// Track starts; a collapsed track takes no gap.
 	pos := make([]f32, n, context.temp_allocator)
 	p := origin + start
@@ -615,7 +615,15 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		} else {
 			align = cs.align_self if cs.align_self != .Auto else s.align_items
 		}
-		place_aligned(ui, c, axis, area_start, room, align, room, shared[k0] if shared != nil && k1 > k0 else -1)
+		// (`normal` leaves an image at its own size, CSS Grid 6.2; `stretch` is
+		// not told apart from it.)
+		if align == .Stretch && ui.nodes[c].kind == .Image do align = .Start
+		place_aligned(ui, c, axis, area_start, room, align_in(cs, s, axis, align), room, shared[k0] if shared != nil && k1 > k0 else -1)
+		if cs.position == .Relative {
+			d := relative_shift(ui, c, axis, room)
+			at, size := axis_span(ui.nodes[c].box, axis)
+			set_span(&ui.nodes[c].box, axis, at - d if mirrors(ui, i, axis) else at + d, size) // (mirrored after: mirror_children)
+		}
 	}
 }
 

@@ -519,12 +519,19 @@ sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rec
 		bs, bz := axis_span(at, axis)
 		cs, cz := axis_span(cb, axis)
 		before, after := s.inset[3 - 3 * axis], s.inset[1 + axis] // left/right, top/bottom
-		if v, ok := resolve(ui, after, pz); ok {
-			e := min(0, ps + pz - v - (bs + bz))
+		b, has_b := resolve(ui, before, pz)
+		a, has_a := resolve(ui, after, pz)
+		if has_b && has_a {
+			// Too little room between them: the end one gives way (CSS Position 3).
+			if axis == 0 && ui.nodes[p].style.text_dir == .Rtl do b = min(b, pz - a - bz)
+			else do a = min(a, pz - b - bz)
+		}
+		if has_a {
+			e := min(0, ps + pz - a - (bs + bz))
 			d[axis] += max(e, min(0, cs - bs))
 		}
-		if v, ok := resolve(ui, before, pz); ok {
-			e := max(0, ps + v - bs)
+		if has_b {
+			e := max(0, ps + b - bs)
 			d[axis] += min(e, max(0, cs + cz - (bs + bz)))
 		}
 	}

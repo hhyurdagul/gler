@@ -287,13 +287,13 @@ layer_clip_shape :: proc(ui: ^UI, i: u32) -> u32 {
 }
 
 // Places an absolute or fixed box along `axis` in its containing block.
-// Without a start or end inset it stays at its parent's content start (an
-// approximation of CSS's static position). Between both insets, auto
+// Without a start or end inset it sits where its parent would align it
+// (static_position). Between both insets, auto
 // margins share the space its size leaves (CSS 2.1 10.3.7, 10.6.4): both
 // center it, except that along the inline axis an overflowing box keeps
 // to its containing block's start side.
 @(private)
-place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
+place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin, parent_avail: f32) {
 	cb := containing_block(ui, i)
 	cb_pos, cb_size := f32(0), ui.size[axis]
 	if cb != 0 {
@@ -308,25 +308,87 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	end, has_end := resolve(ui, inset_a, cb_size)
 	mb, ma := margins(b, axis)
 
-	// Between both insets it stretches; else it takes its fit-content size.
-	stretch := has_start && has_end
-	room := cb_size - start - end - mb - ma if stretch else cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
-	size := used_size(ui, i, b, axis, room, cb_size, stretch)
+	cs := ui.nodes[cb if cb != 0 else ui.root].style
+	if has_start && has_end && start + end > cb_size {
+		// No room between them: the end one gives way (CSS Position 3).
+		if axis == 0 && cs.text_dir == .Rtl do start = cb_size - end
+		else do end = cb_size - start
+	}
+	// Between both insets it stretches, or keeps its own size where
+	// align-self or justify-self aligns it; else it takes its fit-content size.
+	between := has_start && has_end
+	auto_b, auto_a := margin_autos(b, axis)
+	s := ui.nodes[i].style
+	align := s.justify_self if axis == 0 else s.align_self
+	stretch := between && (align == .Auto || align == .Stretch)
+	aligned := between && !stretch && !auto_b && !auto_a // (auto margins come first)
+	room := cb_size - start - end - mb - ma if between else cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
+	size := used_size(ui, i, b, axis, room, cb_size, stretch && stretches_between(ui, i, b, axis))
 
 	pos: f32
 	switch {
 	case has_start: pos = cb_pos + start + mb
 	case has_end:   pos = cb_pos + cb_size - end - ma - size
-	case:           pos = parent_origin + mb
+	case:           pos = static_position(ui, i, axis, parent_origin, parent_avail, size + mb + ma) + mb
 	}
-	if stretch {
-		auto_b, auto_a := margin_autos(b, axis)
+	if aligned {
+		// (One too large keeps to the start side: CSS Position 3.)
+		to := align_in(s, cs, axis, align) if size < room else .Start
+		rtl := axis == 0 && cs.text_dir == .Rtl
+		#partial switch to {
+		case .Center:         pos += (room - size) / 2
+		case .End, .Flex_End: if !rtl do pos += room - size
+		case:                 if rtl do pos += room - size
+		}
+	} else if between {
 		// Both insets and a size: the inset at the containing block's end
 		// side gives way (CSS 2.1 10.3.7).
-		if !auto_b && !auto_a && axis == 0 && ui.nodes[cb if cb != 0 else ui.root].style.text_dir == .Rtl do pos += room - size
+		if !auto_b && !auto_a && axis == 0 && cs.text_dir == .Rtl do pos += room - size
 		if auto_b || auto_a do pos += auto_margin_shift(ui, cb, axis, room - size, auto_b, auto_a)
 	}
 	set_span(&ui.nodes[i].box, axis, pos, size)
+}
+
+// Where positioned box `i`, `size` px with its margins, starts along `axis`
+// without an inset there: aligned in its parent's content box as if it were
+// the parent's only item (CSS Flexbox 4.1; in a grid, Grid 9.2).
+@(private)
+static_position :: proc(ui: ^UI, i: u32, axis: int, origin, avail, size: f32) -> f32 {
+	p := ui.nodes[i].parent
+	if p == 0 || !is_container(ui.nodes[p].kind) do return origin
+	s, ps := ui.nodes[i].style, ui.nodes[p].style
+	free := avail - size
+	at: f32
+	if !is_grid(ui, p) && main_axis(ps) == axis {
+		at, _ = distribute(justify_distribution(ps, axis), free, 1, 0, is_reversed(ps))
+		if is_reversed(ps) do at = free - at
+	} else {
+		align := cross_align(s, ps)
+		if is_grid(ui, p) {
+			align = s.justify_self if axis == 0 else s.align_self
+			if align == .Auto do align = ps.justify_items if axis == 0 else ps.align_items
+			align = align_in(s, ps, axis, align)
+		}
+		#partial switch align {
+		case .Center:         at = free / 2
+		case .End, .Flex_End: at = free
+		case .Stretch:        if ps.wrap == .Wrap_Reverse do at = free
+		}
+	}
+	return origin + (free - at if mirrors(ui, p, axis) else at)
+}
+
+// Whether positioned box `i` stretches between both insets along `axis`
+// where it has no size: an image keeps its natural size there, and a box with
+// an aspect ratio takes from it the height its width gives, or the width its
+// own height does.
+@(private)
+stretches_between :: proc(ui: ^UI, i: u32, b: Lay_Box, axis: int) -> bool {
+	if ui.nodes[i].kind == .Image do return false
+	if aspect_of(b) <= 0 do return true
+	if axis == 0 do return size_prop(b, 1) == {}
+	left, right := insets(b, 0)
+	return size_prop(b, 0) == {} && (left.unit == .Auto || right.unit == .Auto)
 }
 
 // How far auto margins move a box between both insets from its start, with

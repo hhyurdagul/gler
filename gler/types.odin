@@ -211,6 +211,12 @@ Align :: enum u8 {
 	// swaps (start and end are the writing mode's); a grid's start and end.
 	Flex_Start,
 	Flex_End,
+	// A side of the item's own writing direction, or of the window (`align_in`
+	// makes them Start or End).
+	Self_Start,
+	Self_End,
+	Left,
+	Right,
 }
 
 Justify :: enum u8 {
@@ -227,6 +233,8 @@ Justify :: enum u8 {
 	// start and end.
 	Flex_Start,
 	Flex_End,
+	Left, // whatever the direction; along a column, both are start
+	Right,
 }
 
 Text_Align :: enum u8 {

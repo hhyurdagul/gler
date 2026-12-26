@@ -2027,7 +2027,12 @@ as a flex column's item its automatic minimum is its min-content inline
 size (`flex_minimum`). `definite_along` walks up the frame it reads
 in to the frame's root: one laid out at its final box (`.Frame_Final`)
 gives that box, one only being sized what the frame it sits in knows of
-it, along the other axis (`set_frame` to `outer_frame` for the walk). The height pass lays it out at its final box, keeping
+it, along the other axis (`set_frame` to `outer_frame` for the walk). It also
+tells boxes with an aspect ratio, and images, the height their width follows
+from (`ratio_basis`). One that only the height pass finds (a height flexed in
+a column) asks for another run likewise (`ratio_heights_laid`, the heights in
+`ui.lay_ratio_heights`; an incremental layout that meets such a box is made
+whole). The height pass lays it out at its final box, keeping
 the percentage paddings and margins its parent resolved (of its parent's
 inline size). Images there swap
 their natural sizes. Frames nest to any depth: an orthogonal one in its

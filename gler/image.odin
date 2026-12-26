@@ -176,7 +176,7 @@ fit_image :: proc(ui: ^UI, s: ^Style, box: Rect, natural: [2]f32) -> Rect {
 }
 
 // Content size of an image along `axis`: its natural width (or the width its
-// definite height implies), then the height that keeps its aspect ratio at
+// definite height, or its height's limits, imply), then the height that keeps its aspect ratio at
 // the width it got. An `aspect-ratio` without auto replaces the natural one.
 @(private)
 measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
@@ -190,13 +190,22 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if is_turned(b) do nat = nat.yx // laid out in a vertical box's logical axes
 	explicit := aspect_of(b) > 0 && !s.aspect_auto
 	if axis == 0 {
-		if _, has_w := resolve(ui, size_prop(b, 0), -1); !has_w {
-			if h, ok := definite_size(b, 1, -1); ok {
-				if explicit do return max(ratio_size(b, 0, h) - edges.x, 0)
-				return max(h - edges.y, 0) * nat.x / nat.y
-			}
+		if _, has_w := resolve(ui, size_prop(b, 0), -1); has_w do return nat.x
+		// Its content width at border-box height `h`.
+		width :: proc(b: Lay_Box, explicit: bool, edges, nat: [2]f32, h: f32) -> f32 {
+			if explicit do return max(ratio_size(b, 0, h) - edges.x, 0)
+			return max(h - edges.y, 0) * nat.x / nat.y
 		}
-		return nat.x
+		note_ratio(ui, i)
+		if h, ok := ratio_basis(ui, i, 0); ok do return width(b, explicit, edges, nat, h)
+		// Its height will follow its width: the limits of one limit the other
+		// (CSS 2.1 10.4).
+		w := nat.x
+		ref: f32 = -1
+		if !is_grid(ui, ui.nodes[i].parent) do if room, ok := cb_along(ui, i, 1); ok do ref = room
+		if h, ok := box_size(b, max_prop(b, 1), 1, ref); ok do w = min(w, width(b, explicit, edges, nat, h))
+		if h, ok := min_size(b, 1, ref); ok do w = max(w, width(b, explicit, edges, nat, h))
+		return w
 	}
 	if explicit do return max(ratio_size(b, 1, ui.nodes[i].box.w) - edges.y, 0)
 	return max(ui.nodes[i].box.w - edges.x, 0) * nat.y / nat.x

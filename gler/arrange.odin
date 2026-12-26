@@ -128,8 +128,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
 			continue
 		}
 		#partial switch cs.position {
-		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
-		case .Relative:         offset_relative(ui, c, axis, avail)
+		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin, avail)
+		case .Relative:         if !is_grid(ui, i) do offset_relative(ui, c, axis, avail) // (a grid item's: of its area, arrange_grid)
 		}
 	}
 	if ui.lay_all {
@@ -299,7 +299,7 @@ flex_item :: proc(ui: ^UI, c: u32, axis: int, avail, ref: f32, rev: bool) -> Fle
 	it.base = max(it.base, edges)
 	it.inner = it.base - edges
 	max_v, has_max := box_size(b, max_prop(b, axis), axis, ref)
-	if v, ok := box_size(b, min_prop(b, axis), axis, ref); ok {
+	if v, ok := min_size(b, axis, ref); ok {
 		it.lo = v
 	} else if overflow_along(b, axis) != .Visible {
 		it.lo = 0 // a scroll container's automatic minimum (CSS)
@@ -353,7 +353,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 		left = 0
 	}
 	rev := is_reversed(s)
-	start, between := distribute(justify_distribution(s.justify), left, n, gap, rev)
+	start, between := distribute(justify_distribution(s, axis), left, n, gap, rev)
 
 	pos := origin + start
 	for it in items {
@@ -430,7 +430,7 @@ cross_align :: proc(cs, s: ^Style) -> Align {
 	case .Flex_Start: return .End if rev else .Start
 	case .Flex_End:   return .Start if rev else .End
 	}
-	return a
+	return align_in(cs, s, 1 - main_axis(s), a)
 }
 
 // Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`;
@@ -456,10 +456,10 @@ place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align
 
 	pos: f32
 	switch align {
-	case .Auto, .Start, .Flex_Start: pos = origin + b
+	case .Auto, .Start, .Flex_Start, .Self_Start, .Left: pos = origin + b
 	case .Stretch:                pos = origin + avail - a - size if rev else origin + b
 	case .Center:                 pos = origin + b + (room - size) / 2
-	case .End, .Flex_End:         pos = origin + avail - a - size
+	case .End, .Flex_End, .Self_End, .Right: pos = origin + avail - a - size
 	case .Baseline:
 		pos = origin + b
 		if shared >= 0 {

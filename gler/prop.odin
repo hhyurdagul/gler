@@ -339,16 +339,16 @@ PROP_INFO := [Prop]Prop_Info {
 	.Row_Gap        = {name = "row-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Align_Items = {name = "align-items", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Flex_Start)}, {"start", u8(Align.Start)},
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Self_Start)}, {"self-end", u8(Align.Self_End)}, {"flex-start", u8(Align.Flex_Start)}, {"start", u8(Align.Start)},
 		{"center", u8(Align.Center)}, {"flex-end", u8(Align.Flex_End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)}, {"baseline", u8(Align.Baseline)},
 	}},
 	.Align_Self = {name = "align-self", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Flex_Start)},
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Self_Start)}, {"self-end", u8(Align.Self_End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Flex_Start)},
 		{"start", u8(Align.Start)}, {"center", u8(Align.Center)}, {"flex-end", u8(Align.Flex_End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
 		{"baseline", u8(Align.Baseline)},
 	}},
 	.Justify_Content = {name = "justify-content", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Justify.Normal)}, {"stretch", u8(Justify.Stretch)}, {"left", u8(Justify.Start)}, {"right", u8(Justify.End)},
+		{"normal", u8(Justify.Normal)}, {"stretch", u8(Justify.Stretch)}, {"left", u8(Justify.Left)}, {"right", u8(Justify.Right)},
 		{"flex-start", u8(Justify.Flex_Start)}, {"start", u8(Justify.Start)}, {"center", u8(Justify.Center)}, {"flex-end", u8(Justify.Flex_End)}, {"end", u8(Justify.End)},
 		{"space-between", u8(Justify.Space_Between)}, {"space-around", u8(Justify.Space_Around)}, {"space-evenly", u8(Justify.Space_Evenly)},
 	}},
@@ -473,16 +473,15 @@ PROP_INFO := [Prop]Prop_Info {
 	.Grid_Row_End              = {name = "grid-row-end", effect = .Layout, parse = .Grid},
 	.Grid_Column_Start         = {name = "grid-column-start", effect = .Layout, parse = .Grid},
 	.Grid_Column_End           = {name = "grid-column-end", effect = .Layout, parse = .Grid},
-	// Left and right as start and end.
 	.Justify_Items = {name = "justify-items", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Align.Stretch)}, {"legacy", u8(Align.Stretch)}, {"stretch", u8(Align.Stretch)}, {"start", u8(Align.Start)},
-		{"self-start", u8(Align.Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Start)}, {"center", u8(Align.Center)},
-		{"end", u8(Align.End)}, {"self-end", u8(Align.End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.End)},
+		{"self-start", u8(Align.Self_Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Left)}, {"center", u8(Align.Center)},
+		{"end", u8(Align.End)}, {"self-end", u8(Align.Self_End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.Right)},
 	}},
 	.Justify_Self = {name = "justify-self", effect = .Layout, parse = .Keyword, options = {
 		{"auto", u8(Align.Auto)}, {"normal", u8(Align.Stretch)}, {"stretch", u8(Align.Stretch)}, {"start", u8(Align.Start)},
-		{"self-start", u8(Align.Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Start)}, {"center", u8(Align.Center)},
-		{"end", u8(Align.End)}, {"self-end", u8(Align.End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.End)},
+		{"self-start", u8(Align.Self_Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Left)}, {"center", u8(Align.Center)},
+		{"end", u8(Align.End)}, {"self-end", u8(Align.Self_End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.Right)},
 	}},
 	.Box_Sizing = {name = "box-sizing", effect = .Layout, parse = .Keyword, options = {{"border-box", u8(Box_Sizing.Border_Box)}, {"content-box", u8(Box_Sizing.Content_Box)}}},
 	.Order           = {name = "order", effect = .Layout, flags = {.Animated}},

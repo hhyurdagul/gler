@@ -63,7 +63,7 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 }
 
 // The widest line without wrapping (max-content, the first one indented)
-// and the widest part wrapping cannot break (min-content: a word, or a
+// and, indented too, the widest part wrapping cannot break (min-content: a word, or a
 // character with overflow-wrap: anywhere or word-break: break-word); with
 // `all_runs`, each run in its style.
 @(private)
@@ -85,6 +85,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, all_runs: []Text_Run = nil
 		// paint_line shapes it again): they paint, not it.
 		if wraps && sh != nil && ex[len(para)] > max(ui.size.x, ui.size.y) do shape_drop_glyphs(ui, sh)
 		max_w = max(max_w, ex[len(para)] + indent)
+		lead := indent // of its first part
 		indent = 0
 		if wraps && para != "" {
 			if s.overflow_wrap == .Anywhere || s.word_break == .Break_Word {
@@ -93,7 +94,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, all_runs: []Text_Run = nil
 				prev := 0
 				for p in 1 ..= len(para) {
 					if !bounds[p] do continue
-					min_w = max(min_w, ex[p] - ex[prev])
+					min_w = max(min_w, ex[p] - ex[prev] + (lead if prev == 0 else 0))
 					prev = p
 				}
 			} else {
@@ -111,7 +112,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, all_runs: []Text_Run = nil
 					w := ex[end] - ex[start]
 					if !breaks[p] do w += hw
 					else if runs != nil do w += box_edges_from(text, runs, p0 + end, p0 + p)
-					min_w = max(min_w, w)
+					min_w = max(min_w, w + (lead if start == 0 else 0))
 					start = p
 				}
 			}
