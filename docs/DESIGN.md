@@ -1601,9 +1601,10 @@ property: `docs/CSS.md`.
   margins keep a linear expression as their px and % parts, anything else in
   `Style.edge_calc`. The expressions, parsed and computed, are swept with
   the other style records (`pools_sweep` marks the `.Calc` lengths of
-  styles, records, sheets' values, `var()` parses and lists). Transitions interpolate a `px + %` term's
-  parts apart (`anim_get4`, `Length_Unit.Calc` as the kind) and change other
-  expressions at once.
+  styles, records, sheets' values, `var()` parses and lists). Transitions hold every
+  length as its px part and its percentage (`anim_length_parts`,
+  `anim_pair`; `calc_from_linear` back), which interpolate apart, and change
+  expressions of more than one term at once.
 - Generated content (`generated.odin`): after styling, `generate_content`
   walks the tree in document order (element, ::before, children, ::after)
   keeping the counters in scope (an instance per reset, scoped to the

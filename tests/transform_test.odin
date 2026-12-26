@@ -100,6 +100,44 @@ transform_transitions_interpolate :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.transitions_running(ui, b), 0)
 }
 
+// A translation from or to 0 slides, though the other end is a percentage:
+// its px and % parts interpolate apart (Chromium: 25px here).
+@(test)
+translations_mix_px_and_percent :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start }
+col > col { width: 100px; height: 20px; background-color: #ff0000 }
+#a { transition: transform 100ms linear; transform: translateX(0) }
+#a.on { transform: translateX(100%) }
+#b { transition: transform 100ms linear; transform: translate(-100px, 0) scale(1) }
+#b.on { transform: translate(200%, 0) scale(1) }
+#c { transition: translate 100ms linear; translate: 0 0 }
+#c.on { translate: 100% 0 }
+#d { animation: slide 100ms linear }
+@keyframes slide { from { transform: translateX(0) } to { transform: translateX(calc(80% + 20px)) } }
+`)
+	defer gler.destroy(ui)
+	ids := [4]string{"a", "b", "c", "d"}
+	root := gler.mount(ui, gler.col(id = "root"))
+	for id in ids do gler.add(ui, root, gler.col(id = id))
+	gler.update(ui)
+	for id in ids do gler.set_class(ui, gler.find(ui, id), "on", true)
+	gler.update(ui)
+	gler.step_clock(ui, 25)
+	gler.update(ui)
+	canvas := gler.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	starts := [4]int{25, 0, 25, 25} // (b: -25)
+	ends := [4]int{125, 75, 125, 125}
+	for id, k in ids {
+		y := 20 * k + 10
+		red :: proc(c: ^raster.Canvas, x, y: int) -> bool {return raster.pixel(c, x, y) == {255, 0, 0, 255}}
+		if starts[k] > 0 do testing.expectf(t, !red(&canvas, starts[k] - 1, y), "%s: starts before %d", id, starts[k])
+		testing.expectf(t, red(&canvas, starts[k], y), "%s: not at %d", id, starts[k])
+		testing.expectf(t, red(&canvas, ends[k] - 1, y) && !red(&canvas, ends[k], y), "%s: does not end at %d", id, ends[k])
+	}
+}
+
 @(test)
 transformed_box_contains_positioned_children :: proc(t: ^testing.T) {
 	ui := new_ui(`

@@ -629,7 +629,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `scroll-behavior` | `auto` \| `smooth` | Programmatic scrolls of the box (`scroll SEL`, `scroll_to_row`, `scroll_to`) ease over 300ms on the clock (`clock settle` finishes them), and so do the notches of a mouse wheel (ease-out over 140ms; each notch moves the target on, so notches add up; a touchpad's or a finger's steps move at once); focus and scrollbars scroll at once and stop a smooth scroll |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii (a radius smaller than the spread by less of it, and a sharp corner stays sharp). Color defaults to `currentcolor`. Not part of layout |
-| `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Gler's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
+| `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Gler's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump. A translation's px and % parts interpolate apart (`translateX(-100%)` to `translateX(0)`) |
 | `transform-origin` | 1–2 of `left` `center` `right` `top` `bottom`, length, % | Default `50% 50%`; 2D only |
 | `translate`, `rotate`, `scale` | `none` \| `x [y]`; `none` \| angle; `none` \| `x [y]` | Applied before `transform`, in that order (CSS); 2D only |
 | `text-overflow` | `clip` \| `ellipsis` | On a box with `overflow` other than `visible` (which also clips its own text): a line wider than the content box is cut at its edge, or with `ellipsis` at the last grapheme that leaves room for "…" (the line then starts at the left). Use with `white-space: pre` for one-line labels. `check` does not report ellipsized text as cut off |
@@ -957,12 +957,12 @@ duration it had covered (CSS's reversing: a transition 50% through reverses
 in half the duration, a second reversal in `|ease(progress) * factor + (1 -
 factor)|` of it, and a negative delay shrinks by the same factor; a positive
 delay and any other target take the whole time). Colors interpolate
-premultiplied; numbers and lengths interpolate when the units match
-(`auto` never does), except paddings and margins, whose px and % parts
-interpolate apart (`20px` to `10%` passes through a mix of both, as `calc()`
-would); a `calc()` of one px part and one % part (`calc(100% - 20px)`)
-interpolates its parts apart too, with another such expression (an
-expression with `min()`, `max()` or `clamp()` of both changes at once); `box-shadow` and `text-shadow` lists interpolate shadow by shadow, the
+premultiplied; numbers and lengths interpolate (`auto` never does), a length's
+px and % parts apart: `0` to `100%`, or `20px` to `10%`, passes through a
+mix of both, as `calc()` would, and so does a `calc()` of one px part and
+one % part (`calc(100% - 20px)`). An expression with `min()`, `max()` or
+`clamp()` of both changes at once, as do a `line-height` between a number
+and a length and a `text-decoration-thickness` between units; `box-shadow` and `text-shadow` lists interpolate shadow by shadow, the
 shorter one padded with transparent zero shadows that have the longer
 one's `inset` (lists whose shared shadows differ in `inset` change at once);
 `filter` and `backdrop-filter` lists interpolate function by function when

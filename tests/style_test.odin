@@ -284,7 +284,7 @@ style_value_grammar_edges :: proc(t: ^testing.T) {
 }
 
 // Percentage gaps parse (not negative ones), interpolate with percentages and
-// jump between a length and a percentage (CSS: unlike types are discrete).
+// lengths (the px and the % apart, as calc() mixes them).
 @(test)
 style_percent_gap :: proc(t: ^testing.T) {
 	bad := new_ui("#x { row-gap: -10% }")
@@ -316,8 +316,12 @@ style_percent_gap :: proc(t: ^testing.T) {
 	testing.expect_value(t, gap(ui), 60)
 	gler.set_classes(ui, b, "px")
 	gler.update(ui)
-	testing.expect_value(t, gap(ui), 50) // 30% to 50px: no interpolation
-	testing.expect_value(t, gler.transitions_running(ui, b), 0)
+	gler.step_clock(ui, 50)
+	gler.update(ui)
+	testing.expect_value(t, gap(ui), 55) // half way from 30% to 50px: calc(15% + 25px)
+	gler.settle_clock(ui)
+	gler.update(ui)
+	testing.expect_value(t, gap(ui), 50)
 }
 
 // A logical property named in transition-property transitions the physical

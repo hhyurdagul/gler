@@ -319,24 +319,26 @@ to_screen :: proc(ui: ^UI, i: u32, p: [2]f32) -> [2]f32 {
 // works too); otherwise both become matrices, decomposed into translate,
 // rotate, a remaining 2x2 and scale (CSS's 2D decomposition), and those
 // interpolate. Lists with percentages cannot become matrices without their
-// box: those jump.
+// box: those jump. A translation is its px along x and y, then its
+// percentages (`anim_pair`).
 
-// Per op: 8 bits of `ops` (kind, then whether x and y translate in %).
+// Per op: 8 bits of `ops`, its kind.
 @(private)
 DECOMPOSED :: u64(1) << 63
 
+// ok = false when a translation is a calc() that does not interpolate.
 @(private)
-op_sig :: proc(op: Transform_Op) -> u64 {
-	return u64(op.kind) | (u64(op.units[0] == .Percent) << 3) | (u64(op.units[1] == .Percent) << 4)
-}
-
-@(private)
-transform_anim :: proc(l: ^Transform_List) -> (v: Anim_Vec, ops: u64) {
-	for k in 0 ..< int(l.count) {
-		ops |= op_sig(l.ops[k]) << u64(8 * k)
-		for j in 0 ..< 6 do v[6 * k + j] = l.ops[k].v[j]
+transform_anim :: proc(ui: ^UI, l: ^Transform_List) -> (v: Anim_Vec, ops: u64, ok: bool) {
+	for &op, k in l.ops[:l.count] {
+		ops |= u64(op.kind) << u64(8 * k)
+		if op.kind == .Translate {
+			t := anim_pair(ui, {{op.v[0], op.units[0]}, {op.v[1], op.units[1]}}) or_return
+			copy(v[6 * k:], t[:])
+		} else {
+			copy(v[6 * k:], op.v[:])
+		}
 	}
-	return
+	return v, ops, true
 }
 
 @(private)
@@ -347,15 +349,7 @@ sig_count :: proc(ops: u64) -> int {
 }
 
 @(private)
-op_from :: proc(sig: u64, v: Anim_Vec, k: int) -> Transform_Op {
-	op := Transform_Op{kind = Transform_Kind(sig & 7)}
-	op.units = {.Percent if sig & 8 != 0 else .Px, .Percent if sig & 16 != 0 else .Px}
-	for j in 0 ..< 6 do op.v[j] = v[6 * k + j]
-	return op
-}
-
-@(private)
-transform_from_anim :: proc(v: Anim_Vec, ops: u64) -> Transform_List {
+transform_from_anim :: proc(ui: ^UI, v: Anim_Vec, ops: u64) -> Transform_List {
 	l: Transform_List
 	if ops == DECOMPOSED {
 		m := recompose(v)
@@ -364,9 +358,26 @@ transform_from_anim :: proc(v: Anim_Vec, ops: u64) -> Transform_List {
 		return l
 	}
 	n := sig_count(ops)
-	for k in 0 ..< n do l.ops[k] = op_from((ops >> u64(8 * k)) & 0xff, v, k)
+	for k in 0 ..< n {
+		op := anim_op(ops, v, k)
+		if op.kind == .Translate {
+			t := pair_length(ui, {op.v[0], op.v[1], op.v[2], op.v[3]}, false)
+			op.v = {t[0].value, t[1].value, 0, 0, 0, 0}
+			op.units = {t[0].unit, t[1].unit}
+		}
+		l.ops[k] = op
+	}
 	l.count = u8(n)
 	return l
+}
+
+// Function `k` of an animated list, its floats as they animate.
+@(private)
+anim_op :: proc(ops: u64, v: Anim_Vec, k: int) -> (op: Transform_Op) {
+	op.kind = Transform_Kind((ops >> u64(8 * k)) & 0xff)
+	op.units = {.Px, .Px}
+	for &x, j in op.v do x = v[6 * k + j]
+	return
 }
 
 // The identity floats of a function kind.
@@ -385,9 +396,9 @@ anim_matrix :: proc(v: Anim_Vec, ops: u64) -> (m: Affine, ok: bool) {
 	if ops == DECOMPOSED do return recompose(v), true
 	m = raster.IDENTITY
 	for k in 0 ..< sig_count(ops) {
-		sig := (ops >> u64(8 * k)) & 0xff
-		if sig & 24 != 0 do return {}, false
-		m = raster.affine_mul(m, op_matrix(nil, op_from(sig, v, k), {}, 1))
+		op := anim_op(ops, v, k)
+		if op.kind == .Translate && (op.v[2] != 0 || op.v[3] != 0) do return {}, false
+		m = raster.affine_mul(m, op_matrix(nil, op, {}, 1))
 	}
 	return m, true
 }
@@ -447,8 +458,7 @@ transform_unify :: proc(a: Anim_Vec, ak: u64, b: Anim_Vec, bk: u64) -> (a2, b2: 
 			a2, b2 = a, b
 			longer := ak if na > nb else bk
 			for k in short ..< long {
-				sig := (longer >> u64(8 * k)) & 0xff
-				id := identity_values(Transform_Kind(sig & 7))
+				id := identity_values(Transform_Kind((longer >> u64(8 * k)) & 0xff))
 				for j in 0 ..< 6 {
 					if na < nb do a2[6 * k + j] = id[j]
 					else do b2[6 * k + j] = id[j]
@@ -489,9 +499,8 @@ transform_same :: proc(a: Anim_Vec, ak: u64, b: Anim_Vec, bk: u64) -> bool {
 	}
 	strip :: proc(v: Anim_Vec, ops: u64) -> (out: [MAX_TRANSFORM_OPS]Transform_Op, n: int) {
 		for k in 0 ..< sig_count(ops) {
-			op := op_from((ops >> u64(8 * k)) & 0xff, v, k)
-			if op.v == identity_values(op.kind) && op.kind != .Translate do continue
-			if op.kind == .Translate && op.v[0] == 0 && op.v[1] == 0 do continue
+			op := anim_op(ops, v, k)
+			if op.v == identity_values(op.kind) do continue
 			out[n] = op
 			n += 1
 		}

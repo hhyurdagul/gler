@@ -121,7 +121,7 @@ Transition_End_Value :: enum {
 }
 
 // An animated value: colors (premultiplied), numbers and lengths use the
-// first floats; box-shadow lists 8 per shadow; transform lists 6 per
+// first floats (a length its px part, then its percentage); box-shadow lists 8 per shadow; transform lists 6 per
 // function (transform.odin); filter lists 8 per function;
 // font-variation-settings lists 3 per axis.
 @(private)
@@ -129,8 +129,8 @@ ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTER
 @(private)
 Anim_Vec :: [ANIM_FLOATS]f32
 
-// What must match for two values to interpolate: a length's unit, a shadow
-// list's count and inset flags (or a pair's units), a transform list's
+// What must match for two values to interpolate: a line-height's or a tab
+// size's unit, a shadow list's count and inset flags, a transform list's
 // functions.
 @(private)
 Anim_Kind :: struct {
@@ -541,10 +541,10 @@ transition_vals :: proc(ui: ^UI, p: Prop, from, to, rasv: ^Anim_Vec) -> []f32 {
 // when it cannot interpolate (auto lengths).
 @(private)
 anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
-	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
-		v[0], v[1] = l[0].value, l[1].value
-		kind.unit, kind.shape = .Px, u16(l[0].unit) | u16(l[1].unit) << 8
-		return v, kind, l[0].unit != .Calc && l[1].unit != .Calc // an expression does not interpolate
+	pair :: proc(ui: ^UI, l: Length_Pair) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
+		x := anim_pair(ui, l) or_return
+		copy(v[:], x[:])
+		return v, {unit = .Px}, true
 	}
 	if more, more_kind, more_ok, handled := anim_get_more(ui, s, p); handled do return more, more_kind, more_ok
 	#partial switch p {
@@ -575,14 +575,12 @@ anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, 
 		}
 		return v, kind, true
 	case .Transform:
-		list := &style_transform(ui, s).list
-		v, kind.ops = transform_anim(list)
-		for op in list.ops[:list.count] do if op.units[0] == .Calc || op.units[1] == .Calc do return v, kind, false // an expression does not interpolate
-		return v, kind, true
+		v, kind.ops, ok = transform_anim(ui, &style_transform(ui, s).list)
+		return
 	case .Translate:
-		return pair(style_transform(ui, s).translate)
+		return pair(ui, style_transform(ui, s).translate)
 	case .Transform_Origin:
-		return pair(style_transform(ui, s).origin)
+		return pair(ui, style_transform(ui, s).origin)
 	case .Scale:
 		sc := style_transform(ui, s).scale
 		v[0], v[1] = sc.x, sc.y
@@ -610,9 +608,6 @@ anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, 
 
 @(private)
 anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
-	unit :: proc(kind: Anim_Kind, axis: uint) -> Length_Unit {
-		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
-	}
 	if anim_set_more(ui, s, p, v, kind) do return
 	#partial switch p {
 	case .Filter, .Backdrop_Filter:
@@ -650,9 +645,9 @@ anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 	case .Transform, .Translate, .Transform_Origin, .Scale, .Rotate:
 		t := style_transform(ui, s)^
 		#partial switch p {
-		case .Transform:        t.list = transform_from_anim(v, kind.ops)
-		case .Translate:        t.translate = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
-		case .Transform_Origin: t.origin = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
+		case .Transform:        t.list = transform_from_anim(ui, v, kind.ops)
+		case .Translate:        t.translate = pair_length(ui, {v[0], v[1], v[2], v[3]}, false)
+		case .Transform_Origin: t.origin = pair_length(ui, {v[0], v[1], v[2], v[3]}, false)
 		case .Scale:            t.scale = {v[0], v[1]}
 		case:                   t.rotate = v[0]
 		}
@@ -679,23 +674,18 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 		a := f32(c[3]) / 255
 		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
 	}
-	// A calc() expression that is one term, `px + pct%`, interpolates the
-	// parts apart (with another such expression).
+	// The px part and the percentage, which interpolate apart, as calc()
+	// would mix them (CSS Values 4): `0` to `100%` too.
 	length :: proc(ui: ^UI, l: Length) -> ([4]f32, Length_Unit, bool) {
-		if l.unit == .Calc {
-			px, pct, linear := calc_linear(ui, l)
-			return {px, pct, 0, 0}, .Calc, linear
-		}
-		return {l.value, 0, 0, 0}, l.unit, l.unit != .Auto
+		px, pct, ok := anim_length_parts(ui, l)
+		return {px, pct, 0, 0}, .Px, ok && l.unit != .Auto
 	}
 	num :: proc(x: f32) -> ([4]f32, Length_Unit, bool) {
 		return {x, 0, 0, 0}, .Px, true
 	}
-	// A corner's radii, when both are in one unit (a zero length counts as px).
-	corner :: proc(p: Length_Pair) -> ([4]f32, Length_Unit, bool) {
-		ux := p[0].unit if p[0].unit != .Auto else .Px
-		uy := p[1].unit if p[1].unit != .Auto else .Px
-		return {p[0].value, p[1].value, 0, 0}, ux, ux == uy && ux != .Calc
+	corner :: proc(ui: ^UI, p: Length_Pair) -> ([4]f32, Length_Unit, bool) {
+		v, ok := anim_pair(ui, p)
+		return v, .Px, ok
 	}
 	#partial switch p {
 	case .Background_Color:  return color(s.background), .Px, true
@@ -721,7 +711,7 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Max_Width:         return length(ui, s.max_width)
 	case .Max_Height:        return length(ui, s.max_height)
 	case .Flex_Basis:        return length(ui, s.flex_basis)
-	case .Line_Height:       return length(ui, s.line_height)
+	case .Line_Height:       return {s.line_height.value, 0, 0, 0}, s.line_height.unit, s.line_height.unit != .Auto // a factor and a length do not mix
 	case .Letter_Spacing:    return num(s.letter_spacing)
 	case .Word_Spacing:      return num(s.word_spacing)
 	case .Font_Stretch:      return num(s.font_stretch)
@@ -729,8 +719,10 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Visibility:        return num(1 if s.visibility == .Visible else 0) // visible wins between (CSS)
 	case .Z_Index:           return {f32(s.z_index), 0, 0, 0}, .Px, s.has_z // auto does not interpolate
 	case .Text_Decoration_Color:     return color(s.decoration.color), .Px, true
-	case .Text_Decoration_Thickness: return length(ui, s.decoration.thickness)
-	case .Text_Indent:       return length(ui, s.text_indent)
+	case .Text_Decoration_Thickness: return {s.decoration.thickness.value, 0, 0, 0}, s.decoration.thickness.unit, s.decoration.thickness.unit != .Auto
+	case .Text_Indent:
+		v[0], v[1], ok = anim_length_parts(ui, s.text_indent)
+		return v, .Px, ok
 	case .Tab_Size:          return {s.tab_size.value, 0, 0, 0}, s.tab_size.unit, true // a number of spaces (Auto) and a width do not mix
 	// Computed paddings and margins: the px part and the percentage, which
 	// interpolate apart (a mix of both, as calc() would).
@@ -742,18 +734,16 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0 && !s.margin_auto[1]
 	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0 && !s.margin_auto[2]
 	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0 && !s.margin_auto[3]
-	// A percentage gap (stored negated) interpolates only with another.
-	// (A calc() gap interpolates when it is one `px + %` term, with another.)
 	case .Row_Gap:           return gap_anim(ui, s, 0)
 	case .Column_Gap:        return gap_anim(ui, s, 1)
 	case .Border_Top_Width:  return num(s.border_width[0])
 	case .Border_Right_Width: return num(s.border_width[1])
 	case .Border_Bottom_Width: return num(s.border_width[2])
 	case .Border_Left_Width: return num(s.border_width[3])
-	case .Border_Top_Left_Radius:     return corner(style_radius(ui, s)[0])
-	case .Border_Top_Right_Radius:    return corner(style_radius(ui, s)[1])
-	case .Border_Bottom_Right_Radius: return corner(style_radius(ui, s)[2])
-	case .Border_Bottom_Left_Radius:  return corner(style_radius(ui, s)[3])
+	case .Border_Top_Left_Radius:     return corner(ui, style_radius(ui, s)[0])
+	case .Border_Top_Right_Radius:    return corner(ui, style_radius(ui, s)[1])
+	case .Border_Bottom_Right_Radius: return corner(ui, style_radius(ui, s)[2])
+	case .Border_Bottom_Left_Radius:  return corner(ui, style_radius(ui, s)[3])
 	case .Outline_Width:     return num(s.outline_width)
 	case .Outline_Offset:    return num(s.outline_offset)
 	case .Top:               return length(ui, s.inset[0])
@@ -765,37 +755,51 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	return {}, .Auto, false
 }
 
-// A gap's animatable value (`k`: 0 row, 1 column): its px, or its percentage
-// (kind Percent), or the px and % parts of a one-term calc().
+// Length `l` as `px + pct%` (an unset one, `Auto`, is 0px); ok = false for a
+// calc() of more than one term, which does not interpolate.
+@(private)
+anim_length_parts :: proc(ui: ^UI, l: Length) -> (px, pct: f32, ok: bool) {
+	#partial switch l.unit {
+	case .Calc:    return calc_linear(ui, l)
+	case .Percent: return 0, l.value, true
+	}
+	return l.value, 0, true
+}
+
+// Two lengths: their px parts, then their percentages (`pair_length` back).
+@(private)
+anim_pair :: proc(ui: ^UI, l: Length_Pair) -> (v: [4]f32, ok: bool) {
+	v[0], v[2] = anim_length_parts(ui, l[0]) or_return
+	v[1], v[3] = anim_length_parts(ui, l[1]) or_return
+	return v, true
+}
+
+@(private)
+pair_length :: proc(ui: ^UI, v: [4]f32, nonneg: bool) -> Length_Pair {
+	return {calc_from_linear(ui, v[0], v[2], nonneg), calc_from_linear(ui, v[1], v[3], nonneg)}
+}
+
+// A gap's animatable value (`k`: 0 row, 1 column): its px and its percentage
+// (stored negated).
 @(private)
 gap_anim :: proc(ui: ^UI, s: ^Style, k: int) -> ([4]f32, Length_Unit, bool) {
 	if c := s.edge_calc[8 + k]; c != 0 {
 		px, pct, linear := calc_linear(ui, {f32(c), .Calc})
-		return {px, pct, 0, 0}, .Calc, linear
+		return {px, pct, 0, 0}, .Px, linear
 	}
 	g := s.gap[k]
-	return {abs(g), 0, 0, 0}, .Percent if g < 0 else .Px, true
+	return {max(g, 0), max(-g, 0), 0, 0}, .Px, true
 }
 
-// Sets gap `k` to the animated value `v` (`nn`: its first float, not negative).
+// Sets gap `k` to the animated value `v`.
 @(private)
-set_gap :: proc(ui: ^UI, s: ^Style, k: int, v: [4]f32, nn: f32, unit: Length_Unit) {
-	s.gap[k], s.edge_calc[8 + k] = -nn if unit == .Percent else nn, 0
-	if unit != .Calc do return
+set_gap :: proc(ui: ^UI, s: ^Style, k: int, v: [4]f32) {
 	l := calc_from_linear(ui, v[0], v[1], true)
-	switch l.unit {
+	s.gap[k], s.edge_calc[8 + k] = l.value, 0
+	#partial switch l.unit {
 	case .Percent: s.gap[k] = -l.value
 	case .Calc:    s.gap[k], s.edge_calc[8 + k] = 0, u32(l.value)
-	case .Px, .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: s.gap[k] = l.value
 	}
-}
-
-// The length an animated value `v` of `unit` makes: `x` of the unit, or a
-// calc() expression of the interpolated `px + pct%`.
-@(private)
-anim_length :: proc(v: [4]f32, x: f32, unit: Length_Unit, nonneg: bool, ui: ^UI) -> Length {
-	if unit == .Calc do return calc_from_linear(ui, v[0], v[1], nonneg)
-	return {x, unit}
 }
 
 @(private)
@@ -827,13 +831,13 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
 	case .Font_Size:         s.font_size = limit_font_size(x)
 	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
-	case .Width:             s.width = anim_length(v, nn, unit, true, ui)
-	case .Height:            s.height = anim_length(v, nn, unit, true, ui)
-	case .Min_Width:         s.min_width = anim_length(v, nn, unit, true, ui)
-	case .Min_Height:        s.min_height = anim_length(v, nn, unit, true, ui)
-	case .Max_Width:         s.max_width = anim_length(v, nn, unit, true, ui)
-	case .Max_Height:        s.max_height = anim_length(v, nn, unit, true, ui)
-	case .Flex_Basis:        s.flex_basis = anim_length(v, nn, unit, true, ui)
+	case .Width:             s.width = calc_from_linear(ui, x, v[1], true)
+	case .Height:            s.height = calc_from_linear(ui, x, v[1], true)
+	case .Min_Width:         s.min_width = calc_from_linear(ui, x, v[1], true)
+	case .Min_Height:        s.min_height = calc_from_linear(ui, x, v[1], true)
+	case .Max_Width:         s.max_width = calc_from_linear(ui, x, v[1], true)
+	case .Max_Height:        s.max_height = calc_from_linear(ui, x, v[1], true)
+	case .Flex_Basis:        s.flex_basis = calc_from_linear(ui, x, v[1], true)
 	case .Line_Height:       s.line_height = {nn, unit}
 	case .Letter_Spacing:    s.letter_spacing = x
 	case .Word_Spacing:      s.word_spacing = x
@@ -843,7 +847,7 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Z_Index:           s.z_index, s.has_z = i32(math.floor(f64(clamp(x, -2147483520, 2147483520)) + 0.5)), true
 	case .Text_Decoration_Color:     s.decoration.color = color(v)
 	case .Text_Decoration_Thickness: s.decoration.thickness = {nn, unit}
-	case .Text_Indent:       s.text_indent = anim_length(v, x, unit, false, ui)
+	case .Text_Indent:       s.text_indent = calc_from_linear(ui, x, v[1], false)
 	case .Tab_Size:          s.tab_size = {nn, unit}
 	case .Padding_Top:       s.padding[0], s.padding_pct[0], s.edge_calc[0] = nn, max(v[1], 0), 0
 	case .Padding_Right:     s.padding[1], s.padding_pct[1], s.edge_calc[1] = nn, max(v[1], 0), 0
@@ -853,22 +857,22 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Margin_Right:      s.margin[1], s.margin_pct[1], s.edge_calc[5] = x, v[1], 0
 	case .Margin_Bottom:     s.margin[2], s.margin_pct[2], s.edge_calc[6] = x, v[1], 0
 	case .Margin_Left:       s.margin[3], s.margin_pct[3], s.edge_calc[7] = x, v[1], 0
-	case .Row_Gap:           set_gap(ui, s, 0, v, nn, unit)
-	case .Column_Gap:        set_gap(ui, s, 1, v, nn, unit)
+	case .Row_Gap:           set_gap(ui, s, 0, v)
+	case .Column_Gap:        set_gap(ui, s, 1, v)
 	case .Border_Top_Width:  s.border_width[0] = nn
 	case .Border_Right_Width: s.border_width[1] = nn
 	case .Border_Bottom_Width: s.border_width[2] = nn
 	case .Border_Left_Width: s.border_width[3] = nn
-	case .Border_Top_Left_Radius:     set_corner(ui, s, 0, {{max(x, 0), unit}, {max(v[1], 0), unit}})
-	case .Border_Top_Right_Radius:    set_corner(ui, s, 1, {{max(x, 0), unit}, {max(v[1], 0), unit}})
-	case .Border_Bottom_Right_Radius: set_corner(ui, s, 2, {{max(x, 0), unit}, {max(v[1], 0), unit}})
-	case .Border_Bottom_Left_Radius:  set_corner(ui, s, 3, {{max(x, 0), unit}, {max(v[1], 0), unit}})
+	case .Border_Top_Left_Radius:     set_corner(ui, s, 0, pair_length(ui, v, true))
+	case .Border_Top_Right_Radius:    set_corner(ui, s, 1, pair_length(ui, v, true))
+	case .Border_Bottom_Right_Radius: set_corner(ui, s, 2, pair_length(ui, v, true))
+	case .Border_Bottom_Left_Radius:  set_corner(ui, s, 3, pair_length(ui, v, true))
 	case .Outline_Width:     s.outline_width = nn
 	case .Outline_Offset:    s.outline_offset = x
-	case .Top:               s.inset[0] = anim_length(v, x, unit, false, ui)
-	case .Right:             s.inset[1] = anim_length(v, x, unit, false, ui)
-	case .Bottom:            s.inset[2] = anim_length(v, x, unit, false, ui)
-	case .Left:              s.inset[3] = anim_length(v, x, unit, false, ui)
+	case .Top:               s.inset[0] = calc_from_linear(ui, x, v[1], false)
+	case .Right:             s.inset[1] = calc_from_linear(ui, x, v[1], false)
+	case .Bottom:            s.inset[2] = calc_from_linear(ui, x, v[1], false)
+	case .Left:              s.inset[3] = calc_from_linear(ui, x, v[1], false)
 	case:
 		when CHECKED do panic(fmt.tprintf("gler: '%s' is .Animated (PROP_INFO) but anim_set cannot set it", PROP_INFO[p].name))
 	}

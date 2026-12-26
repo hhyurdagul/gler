@@ -619,7 +619,11 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Act
 				continue
 			}
 		}
-		copy_prop(ui, s, &sa if eased < 0.5 else &sb, p)
+		from_b := eased >= 0.5
+		// `none` shows only at its own end (CSS Display 4): a box that fades
+		// out to it is there until then.
+		if p == .Display && (sa.display == .None) != (sb.display == .None) do from_b = eased >= 1 if sb.display == .None else eased > 0
+		copy_prop(ui, s, &sb if from_b else &sa, p)
 	}
 }
 
