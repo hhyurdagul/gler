@@ -214,9 +214,10 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)
 	nat := image_natural(p)
-	dest := scaled(fit_image(ui, s, box, {f32(nat.x), f32(nat.y)}), scale)
-	if p.drawn != nil do dest = snap(dest) // its texels are the screen's px
-	append(out, Draw_Image{image = drawn_image(ui, p, dest, s), dest = dest, mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
+	// On whole px, as boxes are: between them every texel would be spread over
+	// two, and an icon centered in an odd height is blurred.
+	dest := snap(scaled(fit_image(ui, s, box, {f32(nat.x), f32(nat.y)}), scale))
+	append(out, Draw_Image{image = drawn_image(ui, p, dest, s), dest = dest, mask = snap(scaled(box, scale)), radii = radii * scale, opacity = opacity})
 }
 
 // The image `p` as drawn over `dest` (device px) by a node of style `s`:

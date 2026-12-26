@@ -693,7 +693,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 					dest = Rect{f32(raster.px_round(pen_x)) + f32(cg.origin.x), f32(raster.px_round(pen_y)) + f32(cg.origin.y), f32(cg.image.w), f32(cg.image.h)}
 				} else {
 					k := size / cg.strike.ppem
-					dest = Rect{pen_x + f32(cg.strike.bearing_x) * k, pen_y - f32(cg.strike.bearing_y) * k, f32(cg.image.w), f32(cg.image.h)}
+					dest = Rect{math.round(pen_x + f32(cg.strike.bearing_x) * k), math.round(pen_y - f32(cg.strike.bearing_y) * k), f32(cg.image.w), f32(cg.image.h)}
 				}
 				append(out, Draw_Image{image = cg.image, dest = dest, mask = dest, opacity = opacity})
 				continue

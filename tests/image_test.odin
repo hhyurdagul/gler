@@ -348,3 +348,28 @@ canvas_text_is_text :: proc(t: ^testing.T) {
 	gler.canvas_text(gler.Canvas{}, "none", {}, BLUE_INK)
 	testing.expect(t, same(c, want))
 }
+
+// An image between two pixels (centered in an odd height, say) lies on whole
+// ones, as boxes do: its texels are the screen's, not each spread over two.
+// So does a background image that does not repeat.
+@(test)
+images_lie_on_whole_pixels :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { flex-direction: row; align-items: flex-start }
+.box { width: 21px; height: 21px; align-items: center; justify-content: center }
+#bg { background: url(checks) center no-repeat }
+`, {42, 21})
+	defer gler.destroy(ui)
+	c := raster.make_canvas(8, 8, {255, 255, 255, 255}, context.temp_allocator)
+	for &p, k in c.pixels do if (k + k / 8) % 2 == 0 do p = {0, 0, 0, 255}
+	data, _ := raster.encode_png(&c, context.temp_allocator)
+	testing.expect_value(t, gler.add_image(ui, "checks", data), "")
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(class = "box", children = {gler.image("checks")}), gler.col(id = "bg", class = "box")}))
+	drawn := gler.render(ui, context.temp_allocator)
+	for left in ([]int{7, 28}) do for y in 0 ..< 8 do for x in 0 ..< 8 {
+		got, want := raster.pixel(&drawn, left + x, 7 + y), c.pixels[y * 8 + x]
+		if !testing.expectf(t, got == want, "(%d, %d) of the image at %d is %v, not %v", x, y, left, got, want) do return
+	}
+	gpu_matches_cpu(t, ui)
+}

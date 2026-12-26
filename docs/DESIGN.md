@@ -2295,7 +2295,8 @@ until a texture goes, a large image's with its texture, and the passes'
 globals reach the GPU in one write per frame.
 Hit testing
 honors the clip shape (`clip_allows`), not masks. Rects snap
-to whole pixels (in their local space), border and outline widths to
+to whole pixels (in their local space), images and backgrounds that do not
+repeat too (between pixels an icon would be blurred), border and outline widths to
 whole device pixels (at least 1), glyphs are rasterized at the scaled
 size. Outlines are border-only rects painted after the node's children.
 

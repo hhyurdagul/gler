@@ -1093,6 +1093,11 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 		// was rounded up, the next tile's start would show at its edge.
 		if tile.x == area.w && origin.x == area.x do t.x, t.w = painted.x, painted.w
 		if tile.y == area.h && origin.y == area.y do t.y, t.h = painted.y, painted.h
+		// One that does not repeat lies on whole px, as an image's box does
+		// (paint_image); a pattern keeps its period.
+		px := snap(t)
+		if !repeats.x do t.x, t.w = px.x, max(px.w, 1)
+		if !repeats.y do t.y, t.h = px.y, max(px.h, 1)
 		if im.kind == .Url {
 			append(out, Draw_Image{image = drawn_image(ui, img, t, s), dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
 		} else {
