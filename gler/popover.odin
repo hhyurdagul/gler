@@ -502,7 +502,7 @@ menu_item_named :: proc(ui: ^UI, m: u32, text: string) -> (u32, string) {
 }
 
 // Places the open popovers, then the tooltip, once everything else is
-// arranged (layout_passes): along both axes one after the other, from the
+// arranged (layout_boxes): along both axes one after the other, from the
 // bottom of the stack, since the anchor may be in the one before (a
 // submenu's item) or a span, which only its paragraph's lines place.
 @(private)

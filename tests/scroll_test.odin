@@ -671,3 +671,42 @@ scrolled_content_moves_as_one :: proc(t: ^testing.T) {
 	for y in int(area.y) + 2 ..< int(area.y + area.h) - 2 do for x in int(area.x) + 2 ..< int(area.x) + 100 do same &&= raster.pixel(&before, x, y) == raster.pixel(&after, x, y)
 	testing.expect(t, same, "a textarea scrolled by 0.4px draws its lines elsewhere")
 }
+
+// A layout that takes two runs (a square as wide as its column made it tall)
+// clamps offsets once, at its end: the run before has a wider page beside the
+// square, shorter text and rows, and must not take the reader's place.
+@(test)
+scroll_stays_beside_a_box_with_a_ratio :: proc(t: ^testing.T) {
+	ui := gler.create({size = {640, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	gler.add_stylesheet(ui, "page.css", `#page { flex-direction: row; height: 100% } #s, list { flex: 1; min-width: 0; overflow: auto }
+#side { align-items: flex-start } #label { height: 24px } #square { flex: 1; aspect-ratio: 1 }`)
+	defer gler.destroy(ui)
+	WORDS :: "Lines of a long paragraph that wraps a lot. "
+	box, list, label: gler.Node
+	gler.mount(ui, gler.col(id = "page", children = {
+		gler.col(id = "s", ref = &box, children = {gler.text(strings.repeat(WORDS, 60, context.temp_allocator))}),
+		gler.list(200, 40, options = {.Variable}, ref = &list),
+		gler.col(id = "side", children = {gler.text("0", ref = &label), gler.col(id = "square")}),
+	}))
+	settle :: proc(ui: ^gler.UI) {
+		for _ in 0 ..< 6 {
+			gler.update(ui)
+			for ev in gler.poll(ui) do if ev.kind == .Fill do gler.add(ui, ev.node, gler.text(strings.repeat(WORDS, 1 + ev.index % 7, context.temp_allocator)))
+			clear(&ui.events)
+		}
+	}
+	settle(ui)
+	gler.scroll_to(ui, box, {0, 1e6})
+	gler.scroll_to(ui, list, {0, 1e6})
+	settle(ui)
+	gler.scroll_to(ui, list, {0, 1e6})
+	settle(ui)
+	for text in ([]string{"1", "2", "3"}) {
+		gler.set_text(ui, label, text)
+		settle(ui)
+		for n in ([]gler.Node{box, list}) {
+			testing.expect(t, gler.scroll_range(ui, n).y > 0)
+			testing.expect_value(t, gler.scroll_offset(ui, n), gler.scroll_range(ui, n)) // still at its end
+		}
+	}
+}

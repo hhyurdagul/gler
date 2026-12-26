@@ -403,6 +403,7 @@ window_sync_size :: proc(ui: ^UI) {
 	// One change can come as several events (resized, pixel size, display
 	// scale): only the first has anything to draw again.
 	if pixels != w.pixel_size || place != w.place || scale != w.scale do w.needs_redraw = true
+	if scale != w.scale do ui.dirty += {.Layout, .Paint} // (what is scrolled moved by whole px of the old one: scroll_px)
 	w.scale, w.pixel_size, w.place = scale, pixels, place
 	if pixels == surface do window_sized(ui, {f32(lw), f32(lh)} / w.os.units)
 	else do window_sized(ui, {f32(pixels.x), f32(pixels.y)} / scale)

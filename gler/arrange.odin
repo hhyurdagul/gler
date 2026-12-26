@@ -23,7 +23,7 @@ Flex_Item :: struct {
 // here for its marks alone: its box and all above it stay.
 @(private)
 arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
-	// Its spans are placed once its lines and box are (layout_passes).
+	// Its spans are placed once its lines and box are (layout_boxes).
 	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true

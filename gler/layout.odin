@@ -156,13 +156,14 @@ layout_update :: proc(ui: ^UI) {
 		layout_tree(ui)
 		return
 	}
-	layout_passes(ui)
+	layout_boxes(ui)
 	if ui.lay_ortho || !ratio_heights_laid(ui, nil) {
 		// It met a vertical box (one just displayed): those lay out whole.
 		// So do boxes whose width follows from a flexed height.
 		layout_tree(ui)
 		return
 	}
+	layout_scrolls(ui)
 	// (A popup or tooltip placed from scroll offsets the scroll pass then
 	// clamped is placed again by a whole layout: relayout.)
 	when CHECKED do if !overlays_stale(ui, 0) do layout_check(ui)
@@ -186,9 +187,10 @@ layout_tree :: proc(ui: ^UI) {
 		ui.lay_all = true
 		ui.lay_ortho = false
 		ui.lay_redo = false
-		layout_passes(ui)
+		layout_boxes(ui)
 		if ratio_heights_laid(ui, &heights) && !ui.lay_redo do break
 	}
+	layout_scrolls(ui)
 	ui.lay_records = nil
 	ui.lay_ratio_heights = nil
 	delete(records)
@@ -197,8 +199,10 @@ layout_tree :: proc(ui: ^UI) {
 	ui.lines_kept = len(ui.lines)
 }
 
+// Sizes and places every box (or what the marks reach), as if nothing were
+// scrolled.
 @(private)
-layout_passes :: proc(ui: ^UI) {
+layout_boxes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
 	if !ui.lay_all && !same_rect(ui.nodes[r].box, {0, 0, ui.size.x, ui.size.y}) do lay_note(ui, r, ui.nodes[r].box)
@@ -224,6 +228,16 @@ layout_passes :: proc(ui: ^UI) {
 		for axis in 0 ..< 2 do hide_subtree(ui, r, axis, 0)
 		ui.nodes[r].box = {0, 0, ui.size.x, ui.size.y}
 	}
+}
+
+// Ends a layout, once its boxes stand: clamps the scroll offsets to what there
+// is to scroll, moves what they move and computes the ink. (Not after each
+// run: a run before the last can have shorter content, and would clamp an
+// offset for good.)
+@(private)
+layout_scrolls :: proc(ui: ^UI) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	r := ui.root
 	// A node becoming a layer, or no longer one, leaves or joins its
 	// parent's ink.
 	if len(ui.ink_nodes) <= INK_NODES_MAX do for i in ui.ink_nodes {

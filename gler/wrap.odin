@@ -487,9 +487,10 @@ text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> (lin
 	#partial switch ui.nodes[i].kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab, .Menu_Item: top += (content.h - frame_text_size(ui, i).y) / 2
 	case .Textarea:
-		scroll := scroll_px(ui, node_ext(ui, i).text_scroll)
+		from_start := [2]f32{-1 if ui.nodes[i].style.text_dir == .Rtl else 1, 1}
+		scroll := scroll_px(ui, node_ext(ui, i).text_scroll * from_start)
+		content.x -= scroll.x
 		top -= scroll.y
-		content.x += scroll.x if ui.nodes[i].style.text_dir == .Rtl else -scroll.x // from its lines' start
 	}
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)

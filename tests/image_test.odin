@@ -1,5 +1,6 @@
 package gler_tests
 
+import "core:os"
 import "core:strings"
 import "core:math"
 import "core:testing"
@@ -372,4 +373,20 @@ images_lie_on_whole_pixels :: proc(t: ^testing.T) {
 		if !testing.expectf(t, got == want, "(%d, %d) of the image at %d is %v, not %v", x, y, left, got, want) do return
 	}
 	gpu_matches_cpu(t, ui)
+}
+
+// Setting an image's source again looks for a file that was not there.
+@(test)
+image_source_set_again_loads_the_file :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	path := tmp_path("gler-late-again-%d.png", os.get_pid())
+	defer os.remove(path)
+	node := gler.mount(ui, gler.image(path))
+	gler.update(ui)
+	testing.expect_value(t, gler.image_size(ui, node), [2]int{})
+	testing.expect(t, os.write_entire_file(path, halves_png(20, 10)) == nil)
+	gler.set_text(ui, node, path)
+	gler.update(ui)
+	testing.expect(t, gler.image_size(ui, node).x > 0)
 }

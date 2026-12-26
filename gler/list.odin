@@ -78,6 +78,11 @@ List_State :: struct {
 	goto_edge:  Row_Edge,
 	goto_into:  f64, // ...with .Top, the view starts this far into the row (refresh_list and the like hold what is in view)
 	goto_at:    f64,
+	// .Variable: the first row in view when layout `anchor_epoch` began, and how
+	// far the view starts into it: all runs of a layout hold that place.
+	anchor:       int,
+	anchor_into:  f64,
+	anchor_epoch: u32,
 }
 
 // How many rows the list stands for.
@@ -623,8 +628,11 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 	// the edge it was put at, until the rows around it are measured:
 	// list_seek, once the view's height is known.)
 	seeking := list_seeking(ui, i, st) || list_follows(ui, i, st) // (its end stays then: scroll_limit)
-	anchor := min(row_find(st, scroll), max(st.count - 1, 0))
-	inside := scroll - list_offset(st, anchor)
+	if st.anchor_epoch != ui.lay_epoch {
+		st.anchor_epoch = ui.lay_epoch
+		st.anchor = min(row_find(st, scroll), max(st.count - 1, 0))
+		st.anchor_into = scroll - list_offset(st, st.anchor)
+	}
 	any := false
 	// (Rows about to be rebuilt show what is no longer there.)
 	if !st.stale do for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -635,7 +643,7 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 		before, after := margins(lay_box(ui, c), 1)
 		any |= list_set_measured(st, k, ui.nodes[c].fit[1] + before + after)
 	}
-	if want := list_offset(st, anchor) + inside; any && !seeking && abs(want - scroll) > 0.001 {
+	if want := list_offset(st, st.anchor) + st.anchor_into; any && !seeking && abs(want - scroll) > 0.001 {
 		ui.nodes[i].scroll[saxis] = f32(want)
 		ui.nodes[i].scroll_max[saxis] = max(ui.nodes[i].scroll_max[saxis] + f32(want - scroll), 0) // (as in list_hold)
 		for &m in ui.smooth do if m.node.index == i {
@@ -714,7 +722,8 @@ arrange_list :: proc(ui: ^UI, i: u32, origin: f32) {
 list_row_shift :: proc(ui: ^UI, i: u32) -> f32 {
 	st := &ui.lists[i]
 	axis := list_axis(ui, i)
-	return scroll_sign(ui, i)[axis] * f32(scroll_px(ui, [1]f64{f64(ui.nodes[i].scroll[axis])})[0] - list_offset(st, st.first))
+	sign := f64(scroll_sign(ui, i)[axis])
+	return f32(scroll_px(ui, [1]f64{f64(ui.nodes[i].scroll[axis]) * sign})[0] - list_offset(st, st.first) * sign)
 }
 
 // Snapshot detail: a list's count and the rows it holds, a row's index.

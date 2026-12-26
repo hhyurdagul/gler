@@ -463,3 +463,20 @@ the_converted_clause_is_underlined_thicker :: proc(t: ^testing.T) {
 		gler.set_preedit(ui, "")
 	}
 }
+
+// A field sized by its content follows its placeholder's style.
+@(test)
+placeholder_style_sizes_the_field :: proc(t: ^testing.T) {
+	ui := new_ui("input { field-sizing: content; align-self: flex-start } .big::placeholder { font-size: 30px }")
+	defer gler.destroy(ui)
+	field: gler.Node
+	gler.mount(ui, gler.col(children = {gler.input(placeholder = "Your name", ref = &field)}))
+	gler.update(ui)
+	was := gler.rect(ui, field).w
+	gler.set_class(ui, field, "big", true)
+	gler.update(ui)
+	testing.expect(t, gler.rect(ui, field).w > was * 1.5)
+	gler.set_class(ui, field, "big", false)
+	gler.update(ui)
+	testing.expect_value(t, gler.rect(ui, field).w, was)
+}

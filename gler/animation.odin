@@ -328,6 +328,8 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 					fail(errors, sheet, &d, "var() is not supported in @keyframes", alloc)
 				case has_light_dark(d.value):
 					fail(errors, sheet, &d, "light-dark() is not supported in @keyframes", alloc)
+				case d.name == "color-scheme":
+					fail(errors, sheet, &d, "'color-scheme' is not supported in @keyframes", alloc)
 				case d.name == "animation-timing-function":
 					comps, cerr := descriptor_components(ui, d.value)
 					tf: Timing

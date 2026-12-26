@@ -728,7 +728,13 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 		rich_set_plain(ui, i, text) // an editable paragraph's text is its spans'
 		return
 	}
-	if ui.nodes[i].text == text do return
+	if ui.nodes[i].text == text {
+		// An image whose file was not there, or was removed, is looked for again.
+		if ui.nodes[i].kind == .Image && text != "" && ui.nodes[i].image != nil && ui.nodes[i].image.w == 0 {
+			if lookup_image(ui, text, retry = true).w > 0 do ui.dirty += {.Layout, .Paint}
+		}
+		return
+	}
 	// The selection's offsets are in its paragraph's text (a span's too).
 	whole := ui.nodes[i].parent if is_span(ui.nodes[i].kind) else i
 	selection_text_changed(ui, whole)

@@ -402,8 +402,10 @@ window_close :: proc(ui: ^UI) {
 window_sync_size :: proc(ui: ^UI) {
 	w := &ui.window
 	r := js.get_bounding_client_rect(w.os.canvas)
+	was := w.scale
 	w.scale = f32(js.device_pixel_ratio())
 	if w.scale <= 0 do w.scale = 1
+	if w.scale != was do ui.dirty += {.Layout, .Paint} // (what is scrolled moved by whole px of the old one: scroll_px)
 	size := [2]f32{f32(r.width), f32(r.height)}
 	if size.x <= 0 || size.y <= 0 do size = ui.size
 	pixels := [2]u32{u32(math.round(size.x * w.scale)), u32(math.round(size.y * w.scale))}

@@ -1117,6 +1117,10 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		if p.set != {} do had += {pseudo_element_at(n.pseudo_els, k)}
 		p.set = {}
 	}
+	// A field sized by its content is as wide as its placeholder's text.
+	hint_sizes := n.style.field_sizing == .Content
+	hint: Prop_Set
+	defer if hint_sizes && (hint == {}) != (.Placeholder not_in had) do mark_layout(ui, i)
 	inherits := false
 	defer n.marks = n.marks + {.Pseudo_Inherits} if inherits else n.marks - {.Pseudo_Inherits}
 	for e in can {
@@ -1139,6 +1143,10 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 			} else if !same_ink(ui, old, &st) {
 				ink_moved(ui, i)
 			}
+		}
+		if e == .Placeholder {
+			hint = set
+			if hint_sizes && !same_layout(ui, old, &st) do mark_layout(ui, i)
 		}
 		p.style = st
 		p.set = set
