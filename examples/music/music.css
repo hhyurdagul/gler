@@ -3,6 +3,7 @@
    icons are boxes cut by clip-path. */
 
 :root {
+  color-scheme: dark; /* the built-in parts too */
   --bg: #08080b;
   --panel: #121217;
   --surface: #18181f;

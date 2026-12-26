@@ -4,6 +4,7 @@ window { background: #f3f1ec; color: #24211d; padding: 16px; gap: 12px; }
 #view:active { cursor: grabbing; }
 #hint { position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 12px; background: rgba(20, 24, 32, 0.7); color: white; font-size: 13px; pointer-events: none; }
 .bar { gap: 16px; align-items: center; }
+:root { color-scheme: light dark }
 @media (prefers-color-scheme: dark) {
 	window { background: #1b1d22; color: #ece9e2; }
 	#view { background: radial-gradient(circle at 50% 40%, #3c4656, #14171d); }

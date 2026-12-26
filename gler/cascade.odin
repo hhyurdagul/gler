@@ -27,11 +27,13 @@ h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 h1 { font-size: 1.75em; }
 h2 { font-size: 1.4em; }
 h3 { font-size: 1.15em; }
+/* What brings its own background brings its text color with it. */
 button {
   padding: 6px 14px;
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
   background-color: light-dark(#f4f5f7, #2c2f36);
+  color: light-dark(#1b1d22, #e6e8ec);
   text-align: center;
 }
 button:hover { background-color: light-dark(#e9ebef, #373b44); }
@@ -46,6 +48,7 @@ input, textarea {
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
   background-color: light-dark(#ffffff, #141519);
+  color: light-dark(#1b1d22, #e6e8ec);
 }
 textarea { height: 80px; resize: both; }
 input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outline: 1px solid light-dark(#2f6fed, #6f9fff); }
@@ -62,6 +65,7 @@ dropdown {
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 6px;
   background-color: light-dark(#ffffff, #141519);
+  color: light-dark(#1b1d22, #e6e8ec);
 }
 dropdown:hover { border-color: light-dark(#aeb2bb, #666b77); }
 dropdown:focus-visible { outline: 2px solid light-dark(#2f6fed, #6f9fff); outline-offset: 2px; }
@@ -77,6 +81,7 @@ dropdown .options {
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 8px;
   background-color: light-dark(#ffffff, #26282e);
+  color: light-dark(#1b1d22, #e6e8ec);
   box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 option { padding: 6px 10px; border-radius: 4px; }
@@ -98,6 +103,7 @@ dialog:open {
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 10px;
   background-color: light-dark(#ffffff, #26282e);
+  color: light-dark(#1b1d22, #e6e8ec);
   box-shadow: 0 12px 32px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.6));
 }
 /* Popovers and menus (popover.odin): hidden until opened; Gler places an
@@ -112,6 +118,7 @@ popover:open, menu:open {
   border: 1px solid light-dark(#c9ccd3, #4a4e58);
   border-radius: 8px;
   background-color: light-dark(#ffffff, #26282e);
+  color: light-dark(#1b1d22, #e6e8ec);
   box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 popover:open { padding: 12px; gap: 8px; }

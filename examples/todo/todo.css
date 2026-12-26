@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark; /* the built-in parts too */
   --bg: #101216;
   --surface: #1a1d24;
   --surface-hover: #232733;

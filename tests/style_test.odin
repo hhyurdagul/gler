@@ -203,6 +203,7 @@ style_pseudo_classes_follow_state :: proc(t: ^testing.T) {
 style_outline_caret_and_input_states :: proc(t: ^testing.T) {
 	ui := new_ui(`
 :root { color: #112233; accent-color: #00ff0080 }
+input { color: inherit }
 #box { outline: 3px solid; outline-offset: -1px }
 #f { caret-color: red; outline: none }
 #f:placeholder-shown { color: #999999 }
