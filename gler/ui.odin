@@ -311,6 +311,7 @@ Timer_State :: struct {
 	clock:      Clock,
 	timers:     [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
 	last_timer: Timer, // the id the last timer got
+	reveal:     Node, // the field whose caret the next update brings into view (reveal_caret)
 	scroll_watch: [dynamic]Scroll_Watch, // the nodes that report how they scroll (set_track_scroll)
 }
 
@@ -719,6 +720,10 @@ update :: proc(ui: ^UI) -> bool {
 	// Likewise a tooltip whose owner the new styles hide (or a dialog now
 	// covers) stops waiting, or goes when it shows.
 	if tooltip_fixup(ui) do update_stages(ui)
+	if i := live(ui, ui.reveal); i != 0 {
+		ui.reveal = {}
+		bring_into_view(ui, i, caret = true)
+	}
 	scroll_watch_sync(ui)
 	ui.frame += 1
 	pools_collect(ui)

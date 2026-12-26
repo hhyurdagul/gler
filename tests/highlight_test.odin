@@ -216,6 +216,7 @@ highlights_are_no_edit :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(gler.poll(ui)), 0)
 	gler.key_down(ui, .Z, {gler.PRIMARY_MOD})
 	testing.expect_value(t, gler.get_text(ui, n), "one")
+	gler.update(ui)
 	frame := gler.frame(ui)
 	gler.set_highlights(ui, n, {{0, 3, "kw"}}) // the same again
 	gler.update(ui)

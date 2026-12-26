@@ -996,6 +996,15 @@ reveal_editor :: proc(ui: ^UI) {
 	if f := live(ui, ui.focused); f != 0 && is_editor(ui, f) do bring_into_view(ui, f, caret = true)
 }
 
+// The next update brings the caret of field `i`, which was typed in, into view:
+// the field may have been scrolled away. (Not at once: the app has yet to answer
+// what was typed, and one layout does for both.)
+@(private)
+reveal_caret :: proc(ui: ^UI, i: u32) {
+	ui.reveal = handle(ui, i)
+	ui.dirty += {.Paint}
+}
+
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
 // that brings `i` into view, as browsers do for focus and scrollIntoView
 // (`caret`: its caret, an editable paragraph's, as typing does).

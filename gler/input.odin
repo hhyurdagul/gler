@@ -565,7 +565,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	if focused_input(ui) == f && f != 0 {
 		node := handle(ui, f)
 		if edit_key(ui, f, key, mods) {
-			if command != .None && is_valid(ui, node) do bring_into_view(ui, f, caret = true) // it may have been scrolled away
+			if command != .None && is_valid(ui, node) do reveal_caret(ui, f)
 			if command == .Select_All || command <= .Text_End && .Shift in mods do set_primary_selection(ui)
 			return
 		}

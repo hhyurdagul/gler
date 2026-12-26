@@ -278,7 +278,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	end_preedit(ui)
 	clean := field_value(ui, i, text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
-	bring_into_view(ui, i, caret = true) // it may have been scrolled away
+	reveal_caret(ui, i)
 	return true
 }
 

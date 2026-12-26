@@ -1331,6 +1331,7 @@ typing_brings_the_field_into_view :: proc(t: ^testing.T) {
 		testing.expect_value(t, gler.scroll_offset(ui, page).y, 600)
 		if key == 0 do gler.text_input(ui, "a")
 		else do gler.key_down(ui, .Left)
+		gler.update(ui)
 		testing.expect_value(t, gler.scroll_offset(ui, page).y, 0)
 	}
 }
