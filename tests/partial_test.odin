@@ -1,6 +1,8 @@
 package gler_tests
 
+import "base:runtime"
 import "core:fmt"
+import "core:math/rand"
 import "core:strings"
 import "core:testing"
 import "../gler"
@@ -582,9 +584,92 @@ partial_frames_match_whole_ones :: proc(t: ^testing.T) {
 			}
 			if !testing.expectf(t, part.w == whole.w && part.h == whole.h, "%s, step %d: sizes differ", scene.name, k) do continue
 			for p, at in part.pixels do if p != whole.pixels[at] {
-				testing.expectf(t, false, "%s, step %d: pixel (%d,%d) is %v drawn in part, %v drawn whole (%d px drawn)", scene.name, k, at % part.w, at / part.w, p, whole.pixels[at], stats.drawn_px)
+				wrong := 0
+				for q, j in part.pixels do wrong += int(q != whole.pixels[j])
+				// Read once more, with nothing drawn: a px that is right now was
+				// spoiled on its way out of the frame, not in it.
+				again, _ := gler.render_gpu(ui, context.temp_allocator, session = &part_s)
+				testing.expectf(t, false, "%s, step %d: pixel (%d,%d) is %v drawn in part, %v drawn whole, %v read again (%d px differ, %d px drawn)", scene.name, k, at % part.w, at / part.w, p, whole.pixels[at], again.pixels[at] if at < len(again.pixels) else [4]u8{}, wrong, stats.drawn_px)
 				break
 			}
 		}
 	}
+}
+
+// Styles put together at random (the seed is fixed): boxes in boxes, each with
+// a few of the properties that decide where a change reaches, changed one box
+// at a time. Partial frames must be the whole ones, but for the 2 levels a
+// blur's smaller box may cost (DESIGN.md, Partial redraws).
+@(test)
+partial_frames_match_whole_ones_at_random :: proc(t: ^testing.T) {
+	state := rand.create(7)
+	context.random_generator = runtime.default_random_generator(&state)
+	BOXES :: 14
+	rule :: proc(k: int) -> string {
+		n :: proc(lo, hi: int) -> int {return lo + rand.int_max(hi - lo)}
+		color :: proc() -> string {return fmt.tprintf("rgba(%d, %d, %d, 0.%d)", n(0, 256), n(0, 256), n(0, 256), n(2, 10))}
+		b := strings.builder_make(context.temp_allocator)
+		fmt.sbprintf(&b, "#b%d {{ position: absolute; left: %d.4px; top: %dpx; width: %dpx; height: %dpx; background: %s; ", k, n(-10, 60), n(-10, 50), n(10, 90), n(10, 70), color())
+		for _ in 0 ..< 3 {
+			switch n(0, 16) {
+			case 0:  fmt.sbprintf(&b, "opacity: 0.%d; ", n(2, 10))
+			case 1:  fmt.sbprintf(&b, "transform: rotate(%ddeg) scale(1.%d, 0.%d); ", n(0, 90), n(0, 5), n(4, 10))
+			case 2:  fmt.sbprintf(&b, "transform: translate(%d.3px, 0.5px); ", n(-9, 9))
+			case 3:  fmt.sbprintf(&b, "overflow: hidden; border-radius: %dpx; ", n(0, 20))
+			case 4:  fmt.sbprintf(&b, "filter: blur(%dpx); ", n(1, 12))
+			case 5:  fmt.sbprintf(&b, "filter: drop-shadow(%dpx %dpx 3px %s); ", n(-9, 9), n(-9, 9), color())
+			case 6:  fmt.sbprintf(&b, "backdrop-filter: blur(%dpx); ", n(1, 12))
+			case 7:  strings.write_string(&b, "mix-blend-mode: multiply; ")
+			case 8:  strings.write_string(&b, "mix-blend-mode: difference; ")
+			case 9:  strings.write_string(&b, "clip-path: circle(40%); ")
+			case 10: strings.write_string(&b, "mask-image: linear-gradient(to right, #000, transparent); ")
+			case 11: fmt.sbprintf(&b, "box-shadow: %dpx 3px %dpx %s; ", n(-6, 6), n(0, 14), color())
+			case 12: fmt.sbprintf(&b, "border: %dpx dashed %s; ", n(1, 5), color())
+			case 13: fmt.sbprintf(&b, "background: conic-gradient(%s, %s); ", color(), color())
+			case 14: fmt.sbprintf(&b, "z-index: %d; ", n(-2, 3))
+			case 15: fmt.sbprintf(&b, "outline: 2px solid %s; ", color())
+			}
+		}
+		strings.write_string(&b, "}\n")
+		return strings.to_string(b)
+	}
+	ui := new_ui(":root { background: #fff } #root { position: relative; width: 160px; height: 120px }", {160, 120})
+	defer gler.destroy(ui)
+	kids: [BOXES]gler.Desc
+	#reverse for &d, k in kids {
+		in_it := make([dynamic]gler.Desc, context.temp_allocator)
+		append(&in_it, gler.text("Ag"))
+		for j in ([]int{2 * k + 1, 2 * k + 2}) do if j < BOXES do append(&in_it, kids[j])
+		d = gler.col(id = fmt.tprintf("b%d", k), children = in_it[:])
+	}
+	gler.mount(ui, gler.col(id = "root", children = kids[:1]))
+	part_s, whole_s: gler.Gpu_Session
+	defer gler.end_gpu_session(&part_s)
+	defer gler.end_gpu_session(&whole_s)
+	whole_s.full = true
+	partial := 0
+	rules: [BOXES]string
+	for frame in 0 ..< 240 {
+		if frame % 12 == 0 {
+			for &r, k in rules do r = rule(k)
+		} else {
+			// (An inner box more often: its frame is a small part.)
+			k := max(rand.int_max(BOXES), rand.int_max(BOXES))
+			rules[k] = rule(k)
+		}
+		if errs := gler.add_stylesheet(ui, "random.css", strings.concatenate(rules[:], context.temp_allocator)); !testing.expectf(t, len(errs) == 0, "%v", errs) do return
+		stats: gler.Gpu_Stats
+		part, ok := gler.render_gpu(ui, context.temp_allocator, stats = &stats, session = &part_s)
+		if !ok {
+			no_gpu(t, "partial_frames_match_whole_ones_at_random")
+			return
+		}
+		whole, _ := gler.render_gpu(ui, context.temp_allocator, session = &whole_s)
+		partial += int(stats.drawn_px > 0 && stats.drawn_px < part.w * part.h)
+		for p, at in part.pixels do for v, c in p do if abs(int(v) - int(whole.pixels[at][c])) > 2 {
+			testing.expectf(t, false, "frame %d: pixel (%d,%d) is %v drawn in part, %v drawn whole, with\n%s", frame, at % part.w, at / part.w, p, whole.pixels[at], strings.concatenate(rules[:], context.temp_allocator))
+			return
+		}
+	}
+	testing.expectf(t, partial > 50, "only %d frames were drawn in part", partial)
 }
