@@ -253,3 +253,32 @@ gradients_in_color_spaces_match_on_the_gpu :: proc(t: ^testing.T) {
 	gler.mount(ui, gler.col(id = "root", children = kids[:]))
 	gpu_matches_cpu(t, ui)
 }
+
+// A slow gradient mixes the two colors around each of its values instead of
+// showing bands of one, right on average; colors that are exact stay so.
+@(test)
+gradients_are_dithered :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: 64px; height: 320px; flex-shrink: 0; background: linear-gradient(#141414, #1c1c1c) }
+#b { width: 64px; height: 16px; flex-shrink: 0; background: linear-gradient(#3366cc, #3366cc) }
+`, {64, 336})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.col(id = "a"), gler.col(id = "b")}))
+	c := gler.render(ui, context.temp_allocator)
+	mixed := 0
+	for y := 0; y < 320; y += 8 {
+		sum: f32
+		differs := false
+		for k in 0 ..< 512 {
+			p := raster.pixel(&c, k % 64, y + k / 64)
+			sum += f32(p.r)
+			differs ||= p != raster.pixel(&c, 0, y)
+		}
+		mixed += int(differs)
+		want := 0x14 + 8 * (f32(y) + 4) / 320
+		testing.expectf(t, abs(sum / 512 - want) < 0.1, "rows from %d are %v on average, not %v", y, sum / 512, want)
+	}
+	testing.expectf(t, mixed > 30, "%d of 40 stretches are a mix", mixed)
+	for y in 320 ..< 336 do for x in 0 ..< 64 do if p := raster.pixel(&c, x, y); !testing.expect_value(t, p, [4]u8{0x33, 0x66, 0xcc, 255}) do return
+	gpu_matches_cpu(t, ui)
+}

@@ -211,7 +211,7 @@ review_render_radial_gradients_of_no_size :: proc(t: ^testing.T) {
 		{"radial-gradient(0px 20px, red, blue)", {30, 70}, BLUE},
 		{"radial-gradient(20px 0px, red, blue)", {30, 70}, BLUE},
 		{"radial-gradient(20px 0px, red, blue)", {50, 50}, BLUE},
-		{"repeating-radial-gradient(circle 0px, red, blue)", {30, 70}, {128, 0, 128, 255}}, // the average
+		{"repeating-radial-gradient(circle 0px, #ff0001, #0100ff)", {30, 70}, {128, 0, 128, 255}}, // the average
 		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 70}, RED},
 		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 90}, BLUE},
 		{"radial-gradient(0px 20px, red 30px, blue 30px)", {70, 5}, RED}, // bands along y
@@ -427,7 +427,7 @@ review_render_repeating_gradients_of_no_period :: proc(t: ^testing.T) {
 	for css in ([]string{"linear-gradient(90deg, red 5px, blue 5px)", "radial-gradient(red 5px, blue 5px)", "conic-gradient(red 20deg, blue 20deg)"}) {
 		for x in ([]int{31, 72, 108}) do testing.expect_value(t, pixel_of(fmt.tprintf("background: repeating-%s", css), x, 40), BLUE)
 	}
-	testing.expect_value(t, pixel_of("background: repeating-radial-gradient(circle 0px, red, blue)", 50, 40), PURPLE)
+	testing.expect_value(t, pixel_of("background: repeating-radial-gradient(circle 0px, #ff0001, #0100ff)", 50, 40), PURPLE)
 }
 
 // The half covered pixels at the edge of a rotated or shifted gradient or

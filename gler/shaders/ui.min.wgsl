@@ -670,6 +670,11 @@ x = select(1.055 * pow(x, vec3f(1.0 / 2.4)) - vec3f(0.055), 12.92 * x, x <= vec3
 }
 return vec4f(x * a, a);
 }
+fn dither(p: vec2u) -> f32 {
+let v = p.x ^ p.y;
+let m = ((v & 1u) << 5u) | ((p.x & 1u) << 4u) | ((v & 2u) << 2u) | ((p.x & 2u) << 1u) | ((v & 4u) >> 1u) | ((p.x & 4u) >> 2u);
+return (f32(m) / 64.0 - 63.0 / 128.0) / 255.0;
+}
 fn hsl_rgb(hue: f32, s: f32, l: f32) -> vec3f {
 let h = hue - 360.0 * floor(hue / 360.0);
 var k = vec3f(0.0, 8.0, 4.0) + vec3f(h / 30.0);
@@ -1037,7 +1042,8 @@ let period = bitcast<f32>(f.params.w);
 t = first + (t - first) - floor((t - first) / period) * period;
 }
 let cov = coverage(f.rect, f.radii, lp, m) * coverage(tb, vec4u(0u), lp, m);
-return gradient_srgb(hb >> SPACE_SHIFT, gradient_color(f.params.x, f.params.y, t)) * f.fill.x * cov * mask;
+let c = gradient_srgb(hb >> SPACE_SHIFT, gradient_color(f.params.x, f.params.y, t)) * f.fill.x;
+return vec4f(clamp(c.rgb + dither(vec2u(floor(p))), vec3f(0.0), vec3f(c.a)), c.a) * cov * mask;
 }
 if (kind == KIND_SHADOW) {
 var a = blurred_box(f.inner, f.radii, f.stroke.x, lp, m);

@@ -1,6 +1,7 @@
 package gler_raster
 
 import "core:math"
+import "core:math/linalg"
 
 // Gradients (CSS background images). The GPU shader computes the same t
 // and colors (one quad per gradient, its stops in the frame's data).
@@ -191,6 +192,18 @@ LAB_KAPPA :: 24389.0 / 27.0
 @(private)
 LAB_EPSILON :: 216.0 / 24389.0
 
+// What a gradient's colors are moved by at canvas px (x, y) before they are
+// rounded to 8 bits, less than half a step either way: a slow gradient (a dark
+// window's background) is a mix of two colors where it would be bands of one.
+// Skia's 8x8 pattern, as Chromium draws gradients; a color that is a whole
+// step stays it. The shader's `dither` is the same.
+@(private)
+dither :: #force_inline proc(x, y: int) -> f32 {
+	v := x ~ y
+	m := (v & 1) << 5 | (x & 1) << 4 | (v & 2) << 2 | (x & 2) << 1 | (v & 4) >> 1 | (x & 4) >> 2
+	return (f32(m) / 64 - 63.0 / 128) / 255
+}
+
 fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	if len(g.stops) < 2 || g.opacity <= 0 || c.singular || g.tile.w <= 0 || g.tile.h <= 0 do return
 	m := ramp_of(c.inv)
@@ -205,6 +218,7 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 			if cov <= 0 do continue
 			q := tile_point(p, g.tile, g.area, g.repeat)
 			col := gradient_srgb(g.space, gradient_color(g.stops, gradient_t(g.kind, g.geom, q), g.repeating)) * g.opacity
+			if col[3] > 0 do col.rgb = linalg.clamp(col.rgb + dither(x, y), 0, col[3])
 			if col[3] > 0 do blend(&c.pixels[px_at(c, x, y)], col, cov * clip_mask(c, px, py))
 		}
 	}

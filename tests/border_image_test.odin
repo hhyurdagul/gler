@@ -1,6 +1,7 @@
 package gler_tests
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "../gler"
 import raster "../gler/raster"
@@ -48,7 +49,9 @@ border_image_matches_chromium :: proc(t: ^testing.T) {
 		testing.expectf(t, len(gler.style_errors(ui)) == 0, "%s: %v", cs.css, gler.style_errors(ui))
 		for p in cs.px {
 			got := raster.pixel(&c, 20 + p[0], 20 + p[1])
-			testing.expectf(t, got.rgb == [3]u8{u8(p[2]), u8(p[3]), u8(p[4])}, "%s at %d,%d: %v, want %v %v %v", cs.css, p[0], p[1], got.rgb, p[2], p[3], p[4])
+			// (A gradient's values lie between two colors, mixed: raster.dither.)
+			near := strings.contains(cs.css, "gradient")
+			testing.expectf(t, max(abs(int(got.r) - p[2]), abs(int(got.g) - p[3]), abs(int(got.b) - p[4])) <= int(near), "%s at %d,%d: %v, want %v %v %v", cs.css, p[0], p[1], got.rgb, p[2], p[3], p[4])
 		}
 		raster.destroy_canvas(&c)
 		gler.destroy(ui)

@@ -1014,7 +1014,9 @@ render_gpu_blend_modes_match_cpu :: proc(t: ^testing.T) {
 	defer gler.destroy(ui)
 	testing.expectf(t, len(gler.style_errors(ui)) == 0, "%v", gler.style_errors(ui))
 	gler.mount(ui, gler.col(id = "root", children = kids))
-	gpu_matches_cpu(t, ui)
+	// (A mode such as saturation makes more of a level's difference in what it
+	// mixes: gradients that end between two.)
+	gpu_matches_cpu(t, ui, tolerance = 5)
 }
 
 // Repeating gradients where each period ends and the next begins: periods

@@ -2468,7 +2468,11 @@ size. Outlines are border-only rects painted after the node's children.
   by a turn, starts with a stop of its own at the same position); both
   renderers interpolate them linearly and convert the result to sRGB per
   pixel (`raster.gradient_srgb`, the shader's `gradient_srgb`; the space in
-  the instance's has_border), sRGB costing nothing extra. `Draw_Image.src` draws part
+  the instance's has_border), sRGB costing nothing extra. Before a color is
+  rounded to 8 bits it is moved by less than half a step, by its place in an
+  8x8 pattern of window px (`raster.dither`, the shader's `dither`; Skia's, as
+  Chromium): a slow gradient is a mix of its colors, not bands of them, and
+  an exact color stays as it is. `Draw_Image.src` draws part
   of an image, sampled within it (GPU: in `params`).
 - Border images (`border_image.odin`): each of the nine slices becomes, per
   tile, a `Draw_Image` of that `src` over the tile, or a `Draw_Gradient`
