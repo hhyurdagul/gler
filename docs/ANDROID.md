@@ -14,7 +14,8 @@ make android-smoke                          # and tries them, on a device or (ni
 
 `tools/android.sh --help` lists its options: the version, the ABIs, a keystore of
 your own (without one a package is signed with a debug key, which Google Play
-does not take) and a manifest of your own.
+does not take), what the app asks Android for (`--permission INTERNET`: an app
+without it reaches no network) and a manifest of your own.
 
 To try an app on a phone, turn on its developer options (Settings, About phone,
 tap "Build number" seven times), then "USB debugging" in them, plug it in and say
@@ -27,7 +28,9 @@ yes to the question it asks. `adb devices` lists it.
   bar. The UI fills what the status bar, the camera and the on-screen keyboard
   leave; around it shows the root's background, and the system's icons are dark or
   light by it. `@media (max-width: ...)` and `(orientation: ...)` tell a phone's
-  layout.
+  layout, `(hover: none)` and `(pointer: coarse)` a finger's.
+- A field's keyboard is made for what it takes: `input(purpose = .Email)`,
+  `.Number`, `.Phone` and so on (it checks nothing).
 - One finger scrolls and taps, two pinch (`set_zoomable`). A finger held still
   selects a word, more while it moves on, and offers Cut, Copy, Paste and Select
   all when it lifts; anywhere else it is the right button (`Context_Menu`).

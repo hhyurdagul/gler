@@ -184,6 +184,7 @@ add CFBundleSupportedPlatforms:0 string $platform
 add LSRequiresIPhoneOS bool true
 add MinimumOSVersion string $MIN
 add UIApplicationSupportsIndirectInputEvents bool true # (a mouse, on an iPad)
+add CADisableMinimumFrameDurationOnPhone bool true # (or an iPhone draws no more than 60 frames a second)
 add UILaunchScreen dict ''
 add UIDeviceFamily array ''
 add UIDeviceFamily:0 integer 1

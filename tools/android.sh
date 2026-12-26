@@ -8,6 +8,7 @@
 #   --abi LIST       arm64-v8a (phones and tablets), x86_64 (emulators), or both with a comma
 #   --version V      the version people see (1.0), and
 #   --code N         the number the system compares (1)
+#   --permission P   what the app may do: INTERNET, CAMERA, ... (again for each)
 #   --manifest FILE  an AndroidManifest.xml of the app's own instead of the one below
 #   --keystore FILE  signs with it (ANDROID_KEYSTORE_PASS: its password); without one,
 #                    with a debug key made in build/android
@@ -25,7 +26,7 @@ usage() { sed -n '2,/^set /{s/^# \{0,1\}//;/^set /d;p;}' "$0"; exit "${1:-0}"; }
 die() { echo "android.sh: $*" >&2; exit 1; }
 
 [ $# -gt 0 ] || usage 2
-app='' out='' id='' name='' icon='' abis=arm64-v8a version=1.0 code=1 manifest='' keystore='' debug='' install=''
+app='' out='' id='' name='' icon='' abis=arm64-v8a version=1.0 code=1 manifest='' permissions='' keystore='' debug='' install=''
 more=()
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
 	--abi) abis=$2; shift ;;
 	--version) version=$2; shift ;;
 	--code) code=$2; shift ;;
+	--permission) permissions+=" $2"; shift ;;
 	--manifest) manifest=$2; shift ;;
 	--keystore) keystore=$2; shift ;;
 	--debug) debug=1 ;;
@@ -147,11 +149,16 @@ done
 if [ -z "$manifest" ]; then
 	manifest=$dir/AndroidManifest.xml
 	xml() { sed 's/&/\&amp;/g;s/</\&lt;/g;s/"/\&quot;/g;s/^[?@]/\\&/' <<<"$1"; } # (? and @ begin a reference)
+	asks=''
+	for p in $permissions; do
+		case $p in *.*) ;; *) p=android.permission.$p ;; esac
+		asks+="  <uses-permission android:name=\"$p\"/>"$'\n'
+	done
 	cat >"$manifest" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$(xml "$id")" android:versionCode="$code" android:versionName="$(xml "$version")">
   <uses-sdk android:minSdkVersion="$MIN" android:targetSdkVersion="36"/>
-  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+$asks  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <application android:label="$(xml "$name")"${icon:+ android:icon=\"@mipmap/icon\"} android:extractNativeLibs="false"${debug:+ android:debuggable=\"true\"} android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:enableOnBackInvokedCallback="false">
     <activity android:name="org.gler.GlerActivity" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:windowSoftInputMode="adjustResize" android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|touchscreen|colorMode|mcc|mnc">
       <intent-filter>
