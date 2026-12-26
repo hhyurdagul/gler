@@ -566,6 +566,7 @@ displayed :: proc(ui: ^UI, i: u32) -> bool {
 popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 	if p.at != {} || !is_valid(ui, p.anchor) do return p.at // (both: at a point, held open by the anchor)
 	a := p.anchor.index
+	if !displayed(ui, a) do return {} // (nor does what it scrolls in move it: scroll_shift)
 	if !unscroll do return ui.nodes[a].rect
 	r := ui.nodes[a].box
 	sh := scroll_shift(ui, a)

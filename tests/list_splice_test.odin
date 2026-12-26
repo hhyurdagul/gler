@@ -315,3 +315,36 @@ disabled_row_yields_the_focus :: proc(t: ^testing.T) {
 	k, _ := gler.list_row(ui, n)
 	testing.expect_value(t, k, 48)
 }
+
+// A popover whose anchor is in a list that is not displayed any more has no
+// anchor: it goes to the window's corner, however the list was scrolled.
+@(test)
+popover_of_a_hidden_row :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 100px } .gone { display: none }")
+	defer gler.destroy(ui)
+	page, list, pop, other: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.col(ref = &page, children = {gler.list(60, 40, options = {.Variable}, ref = &list)}),
+		gler.text("0", ref = &other),
+		gler.popover(ref = &pop, children = {gler.text("popover")}),
+	}))
+	fill :: proc(ui: ^gler.UI) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Fill do gler.replace_children(ui, ev.node, {gler.text("row")})
+		clear(&ui.events)
+		gler.update(ui)
+	}
+	fill(ui)
+	gler.scroll_to(ui, list, {0, 333})
+	fill(ui)
+	gler.open_popover(ui, pop, gler.children(ui, gler.children(ui, list)[4])[0])
+	fill(ui)
+	gler.set_class(ui, page, "gone", true)
+	gler.update(ui)
+	at := gler.rect(ui, pop)
+	testing.expect_value(t, [2]f32{at.x, at.y}, [2]f32{})
+	gler.refresh_list(ui, list)
+	gler.set_text(ui, other, "1")
+	gler.update(ui) // CHECKED: as a whole layout places it
+	testing.expect_value(t, gler.rect(ui, pop), at)
+}

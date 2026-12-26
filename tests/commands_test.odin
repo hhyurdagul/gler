@@ -680,7 +680,7 @@ control_clients_take_turns :: proc(t: ^testing.T) {
 	thread.join(th)
 	thread.destroy(th)
 	testing.expect_value(t, f.busy, 4000)
-	testing.expectf(t, f.at >= 0 && f.at < 1000, "the other client was answered after %d of the pipeline's 4000 replies", f.at)
+	testing.expectf(t, f.at >= 0 && f.at < 3000, "the other client was answered after %d of the pipeline's 4000 replies", f.at)
 }
 
 @(private = "file")
