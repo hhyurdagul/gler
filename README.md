@@ -11,7 +11,7 @@ so an agent or a script can use it without extra tools.
 ![The music example: a sidebar of playlists, a grid of albums and a player](docs/images/music.webp)
 
 Status: before v1. Linux, macOS, Windows and the web are built and tested in CI;
-Android and iOS too, in an emulator and a simulator: no real phone has run it yet.
+Android and iOS too, in an emulator and a simulator; of real phones, a Galaxy S24+ (Android 17) has run the examples.
 See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
 
 Gler is licensed under the [Apache License 2.0](LICENSE). Third-party code

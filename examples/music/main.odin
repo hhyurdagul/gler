@@ -12,7 +12,8 @@ import "../../gler"
 // track is synthesized from its seed (synth.odin) and really plays: through
 // miniaudio on the desktop (audio.odin), Web Audio in the browser
 // (audio_web.odin). The position comes from the UI clock (a 250 ms timer), so command
-// runs that `clock step` are deterministic.
+// runs that `clock step` are deterministic. On a phone the same nodes make tabs, a
+// small player and a full-screen one (the end of music.css).
 
 STYLE :: #load("music.css", string)
 
@@ -32,7 +33,9 @@ Msg :: enum {
 	Play_Result,   // a track row of the search results (#result-T): data is its position in the list
 	Play_Library,  // a library row: data is its track (the row's index)
 	Browse_Tag,    // a search category tile (#tag-K): data is K
-	Show_Playing,  // the cover and title in the player: open its album
+	Show_Playing,  // the cover and title in the player: open its album (on a phone, the player first)
+	Hide_Playing,  // the arrow on a phone's full-screen player
+	Back,          // the arrow on a phone's album or playlist page
 	Toggle_Play,
 	Prev,
 	Next,
@@ -58,6 +61,10 @@ TAGS := []string{"Night", "Neon", "Ocean", "Summer", "Echo", "Golden", "River", 
 
 REPEAT_LABELS := [Repeat_Mode]string{.Off = "Repeat", .All = "Repeat: all", .One = "Repeat: one"}
 
+// As wide as music.css's phone layout goes: the player is a small bar over the
+// tabs, which opens to fill the screen.
+PHONE_WIDTH :: 640
+
 SEEK_STEP_MS :: 5000
 TICK_MS :: 250
 AUDIO_REST_MS :: 500 // from a pause to stopping the audio device (the fade is shorter)
@@ -69,6 +76,9 @@ SPACE_PLAYS :: bit_set[Msg]{.Nav_Home, .Nav_Library, .Nav_Search, .Open_Playlist
 
 App :: struct {
 	ui:          ^gler.UI,
+	page:        Page,
+	back:        Page, // the page the album or playlist was opened from
+	expanded:    bool, // a phone's player fills the screen
 	view_list:   int, // the playlist the view page shows, -1 for an album
 	view_tracks: [dynamic]int, // its rows' tracks, in order
 	found:       [dynamic]int, // the tracks the search results list, in order
@@ -105,6 +115,7 @@ App :: struct {
 	mute:        gler.Node,
 	volume_ctl:  gler.Node,
 	seek:        gler.Node,
+	played:      gler.Node,
 	elapsed:     gler.Node,
 	remaining:   gler.Node,
 	search:      gler.Node,
@@ -143,6 +154,7 @@ main :: proc() {
 		mute        = gler.find(ui, "mute"),
 		volume_ctl  = gler.find(ui, "volume"),
 		seek        = gler.find(ui, "seek"),
+		played      = gler.find(ui, "played"),
 		elapsed     = gler.find(ui, "elapsed"),
 		remaining   = gler.find(ui, "remaining"),
 		search      = gler.find(ui, "search-input"),
@@ -208,7 +220,7 @@ sidebar :: proc() -> gler.Desc {
 }
 
 nav_item :: proc(name, label: string, msg: Msg) -> gler.Desc {
-	return gler.clickable(gler.row(id = fmt.tprintf("nav-%s", name), class = "nav-item", children = {icon(name), gler.text(label)}), msg)
+	return gler.clickable(gler.row(id = fmt.tprintf("nav-%s", name), class = "nav-item", children = {icon(name), gler.text(label)}), msg, label = label) // (a narrow window shows the icon alone)
 }
 
 home_page :: proc() -> gler.Desc {
@@ -320,10 +332,11 @@ track_row :: proc(id: string, num, t: int, with_album: bool, msg: Msg, data: int
 
 player_bar :: proc() -> gler.Desc {
 	return gler.row(id = "player", children = {
+		control("fold", "Close the player", Msg.Hide_Playing),
 		gler.clickable(gler.row(id = "np", children = {
 			gler.col(id = "np-cover", class = "cover small"),
 			gler.col(id = "np-text", children = {gler.text("", id = "np-title"), gler.text("", id = "np-artist")}),
-		}), Msg.Show_Playing, label = "Show the playing album"),
+		}), Msg.Show_Playing, label = "Now playing"),
 		gler.col(id = "transport", children = {
 			gler.row(id = "controls", children = {
 				control("shuffle", "Shuffle", Msg.Shuffle),
@@ -342,6 +355,7 @@ player_bar :: proc() -> gler.Desc {
 			control("mute", "Mute", Msg.Mute),
 			gler.slider(70, 0, 100, 1, id = "volume", label = "Volume"),
 		}),
+		gler.col(id = "played"), // how far the track is, in a phone's small player
 	})
 }
 
@@ -378,6 +392,10 @@ handle :: proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 			if gler.is_key(ev, .Space) do set_playing(app, !app.playing)
 			if gler.is_key(ev, .Left) do seek_to(app, position(app) - SEEK_STEP_MS)
 			if gler.is_key(ev, .Right) do seek_to(app, position(app) + SEEK_STEP_MS)
+			if gler.is_key(ev, .Escape) && is_phone(app) do go_back(app)
+		case .Close_Request:
+			// A phone's back button: the app closes from its first page only.
+			if ODIN_PLATFORM_SUBTARGET == .Android && ev.source != .Quit && go_back(app) do gler.refuse_close(ui)
 		case .Fill:
 			if !gler.is_valid(ui, ev.node) do continue
 			// The row Gler built is the clickable track row: it only
@@ -408,8 +426,10 @@ on_action :: proc(app: ^App, msg: Msg, data: int) {
 	case .Nav_Library:
 		show_page(app, .Library)
 	case .Nav_Search:
+		// On a phone the keyboard would cover half of the page: a second tap brings it.
+		again := app.page == .Search
 		show_page(app, .Search)
-		gler.focus(ui, app.search)
+		if again || !is_phone(app) do gler.focus(ui, app.search)
 	case .Open_Playlist:
 		open_view(app, -1, data)
 	case .Open_Album:
@@ -435,7 +455,16 @@ on_action :: proc(app: ^App, msg: Msg, data: int) {
 		gler.set_text(ui, app.search, TAGS[data])
 		refresh_search(app)
 	case .Show_Playing:
-		open_view(app, catalog.tracks[app.track].album, -1)
+		if is_phone(app) && !app.expanded {
+			expand_player(app, true)
+		} else {
+			expand_player(app, false)
+			open_view(app, catalog.tracks[app.track].album, -1)
+		}
+	case .Hide_Playing:
+		expand_player(app, false)
+	case .Back:
+		go_back(app)
 	case .Toggle_Play:
 		set_playing(app, !app.playing)
 	case .Prev:
@@ -465,7 +494,29 @@ on_action :: proc(app: ^App, msg: Msg, data: int) {
 
 // --- Pages ------------------------------------------------------------------
 
+is_phone :: proc(app: ^App) -> bool {
+	return gler.window_size(app.ui).x <= PHONE_WIDTH
+}
+
+expand_player :: proc(app: ^App, on: bool) {
+	app.expanded = on
+	gler.set_class(app.ui, app.root, "expanded", on)
+}
+
+// Closes a phone's player, else goes to the page before; false on the first one.
+go_back :: proc(app: ^App) -> bool {
+	switch {
+	case app.expanded && is_phone(app): expand_player(app, false)
+	case app.page == .View:             show_page(app, app.back)
+	case app.page != .Home:             show_page(app, .Home)
+	case:                               return false
+	}
+	return true
+}
+
 show_page :: proc(app: ^App, page: Page) {
+	if page == .View && app.page != .View do app.back = app.page
+	app.page = page
 	for p, k in app.pages do if p != {} do gler.set_class(app.ui, p, "hidden", Page(k) != page)
 	gler.set_class(app.ui, app.nav[0], "active", page == .Home)
 	gler.set_class(app.ui, app.nav[1], "active", page == .Library)
@@ -503,6 +554,7 @@ open_view :: proc(app: ^App, album, list: int) {
 	if app.pages[.View] != {} do gler.remove(ui, app.pages[.View])
 	app.pages[.View] = gler.add(ui, app.content, gler.col(id = "view", class = fmt.tprintf("page p%d", palette), children = {
 		gler.row(id = "hero", children = {
+			control("back", "Back", Msg.Back),
 			gler.col(class = cover_class(palette, art, "big"), children = {gler.text(cover_word(title), class = "mark")}),
 			gler.col(id = "hero-text", children = {
 				gler.text(kicker, class = "kicker"),
@@ -727,9 +779,11 @@ track_ended :: proc(app: ^App) {
 show_progress :: proc(app: ^App) {
 	ui := app.ui
 	pos := int(position(app) / 1000)
+	secs := catalog.tracks[app.track].secs
 	gler.set_slider_value(ui, app.seek, f64(pos))
 	gler.set_text(ui, app.elapsed, clock_text(pos))
-	gler.set_text(ui, app.remaining, fmt.tprintf("-%s", clock_text(catalog.tracks[app.track].secs - pos)))
+	gler.set_text(ui, app.remaining, fmt.tprintf("-%s", clock_text(secs - pos)))
+	if is_phone(app) do gler.set_var(ui, app.played, "--played", fmt.tprintf("%.1f%%", f64(pos) / f64(secs) * 100))
 }
 
 apply_volume :: proc(app: ^App) {

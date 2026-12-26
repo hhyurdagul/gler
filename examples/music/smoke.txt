@@ -164,3 +164,50 @@ clock settle
 screenshot playlist
 
 check
+
+# A phone: tabs, a small player over them, which opens to fill the screen.
+size 411 840
+click #nav-home
+clock settle
+screenshot phone-home
+check
+click #quick-1
+click #row-2
+expect #np-title "Velvet Skyline"
+clock settle
+screenshot phone-playlist
+check
+click #np
+expect "#app.expanded"
+clock settle
+slide #seek 100
+screenshot phone-player
+check
+# Back closes the player, then the page.
+key escape
+expect "#app:not(.expanded)"
+expect "#view:not(.hidden)"
+key escape
+expect "#nav-home.active"
+# The big cover opens its album.
+click #np
+clock settle
+click #np
+expect "#app:not(.expanded)"
+expect #view-title "Fading Season"
+click #back
+click #nav-search
+expect "#search-input:not(:focus)"
+click #nav-search
+expect "#search-input:focus"
+click #nav-library
+clock settle
+screenshot phone-library
+check
+
+# On its side: the sidebar is a strip of icons.
+size 840 390
+click #playlist-2
+clock settle
+screenshot phone-sideways
+check

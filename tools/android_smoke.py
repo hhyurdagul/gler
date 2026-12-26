@@ -262,6 +262,18 @@ def widgets(app):
 def music(app):
     app.shows('Gler Music')
     app.on_screen()
+    # The small player opens over the screen; Back closes it, then goes back a page,
+    # and ends the app from its first one.
+    app.tap('#quick-1')
+    app.shows('#view-title "Late Night Drive"')
+    app.tap('#np')
+    app.wait(lambda: app.ctl('expect "#app.expanded"').get('ok'), 'the player does not open')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: app.ctl('expect "#app:not(.expanded)"').get('ok'), 'the back button did not close the player')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: app.ctl('expect "#nav-home.active"').get('ok'), 'the back button did not go back')
+    app.key('KEYCODE_BACK')
+    app.wait(lambda: not app.running(), 'the back button did not end the app')
 
 
 def cube(app):

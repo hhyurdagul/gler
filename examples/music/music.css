@@ -64,6 +64,8 @@
 }
 .i-home { clip-path: path("M8 1.2L15.2 7.6H13.2V14.6H9.7V10.2H6.3V14.6H2.8V7.6H0.8Z"); }
 .i-library { clip-path: path("M1.5 2h2.6v12.5H1.5z M6 2h2.6v12.5H6z M10.2 2.7l2.5-.7 3 11.9-2.5.7z"); }
+.i-fold { clip-path: path("M1.8 5.2L3.2 3.8L8 8.6L12.8 3.8L14.2 5.2L8 11.4Z"); }
+.i-back { clip-path: path("M10.8 1.8L12.2 3.2L7.4 8L12.2 12.8L10.8 14.2L4.6 8Z"); }
 .i-search {
   clip-path: path(evenodd, "M7 1.6A5.3 5.3 0 1 0 7 12.2A5.3 5.3 0 1 0 7 1.6Z M7 3.3A3.6 3.6 0 1 1 7 10.5A3.6 3.6 0 1 1 7 3.3Z M10.3 11.5L11.5 10.3L15.4 14.2L14.2 15.4Z");
 }
@@ -354,7 +356,7 @@
 .track-head .t-main { flex: 1; }
 
 .track {
-  flex: 1;
+  flex: none;
   height: 56px;
   padding: 0 16px;
   gap: 16px;
@@ -556,5 +558,159 @@ slider {
 slider:hover, slider:focus-visible { accent-color: var(--accent); }
 #seek { flex: 1; width: auto; }
 
+/* A phone's (below). */
+#fold, #back, #played { display: none; }
+
 #side-controls { width: 30%; justify-content: flex-end; align-items: center; gap: 6px; padding-right: 8px; }
 #volume { width: 110px; }
+
+/* ---- Touch ---------------------------------------------------------- */
+
+/* Nothing hovers: the play buttons on covers stay. */
+@media (hover: none) {
+  .cover-play { opacity: 1; translate: 0 0; width: 40px; height: 40px; }
+  .cover-play .icon { width: 16px; height: 16px; }
+}
+
+/* ---- Small tablets, a phone on its side: a strip of icons ------------ */
+
+@media (min-width: 641px) and (max-width: 860px) {
+  #sidebar { width: 68px; padding: 12px 6px; }
+  #brand { padding: 0 0 12px; justify-content: center; }
+  .nav-item { padding: 0; justify-content: center; }
+  .side-list { justify-content: center; }
+  #brand-name, .nav-item > text, .side-head, .side-list-text { display: none; }
+  #playlists { margin-top: 10px; scrollbar-width: none; }
+  #np { width: 26%; }
+  #side-controls { width: 20%; }
+  #volume { flex: 1; width: auto; min-width: 0; }
+}
+@media (min-width: 641px) and (max-height: 480px) {
+  #brand { display: none; }
+  .page { padding: 16px 20px 24px; }
+  #hero { padding: 20px 20px 16px; }
+  .cover.big { width: 130px; height: 130px; }
+  .cover.big .mark { font-size: 16px; letter-spacing: 1px; }
+  #view-title { font-size: 34px; }
+  #view-actions { padding: 12px 20px; }
+}
+
+/* ---- Phones ---------------------------------------------------------- */
+
+/* The sidebar is tabs at the bottom, the player a small bar above them.
+   Icons grow by `scale`: their paths are in px.
+   (main.odin's PHONE_WIDTH is this width.) */
+@media (max-width: 640px) {
+  #app { padding: 0 0 60px; gap: 0; position: relative; }
+  #content { border-radius: 0; }
+
+  #sidebar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: 60px;
+    padding: 0;
+    border-radius: 0;
+    background: var(--bg);
+  }
+  #brand, .side-head, #playlists { display: none; }
+  #nav { flex: 1; flex-direction: row; }
+  .nav-item {
+    flex: 1;
+    height: auto;
+    padding: 0;
+    gap: 4px;
+    flex-direction: column;
+    justify-content: center;
+    font-size: 11px;
+  }
+  .nav-item.active { background: transparent; }
+  .nav-item .icon { scale: 1.15; }
+
+  .page { padding: 20px 16px 24px; }
+  .page-title { font-size: 26px; }
+  .section-title { font-size: 20px; }
+  .page-head { justify-content: space-between; }
+  #quick-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .quick { gap: 10px; }
+  .quick-title { font-size: 13px; }
+  .album-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  .card { padding: 10px 10px 14px; }
+  #tags { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .tag { height: 96px; padding: 12px; }
+  .tag-title { font-size: 18px; }
+  .tag-cover { width: 68px; height: 68px; }
+  #search-box { width: auto; }
+
+  /* Rows: the title has the room that the album's name took. */
+  .track-head { display: none; }
+  .track { padding: 0 8px; gap: 12px; }
+  .t-album { display: none; }
+  .t-time { width: 44px; }
+  .num-cell { width: 24px; }
+  #library { padding: 20px 4px 0 8px; }
+  #library .track { padding-right: 16px; }
+  #library .page-head { padding: 0 8px; }
+  #library .num-cell { display: none; }
+
+  /* An album or playlist: its cover above its title. */
+  #view { padding: 0 0 24px; }
+  #hero { position: relative; flex-direction: column; align-items: center; gap: 18px; padding: 28px 16px 8px; }
+  #hero-text { flex: none; align-self: stretch; gap: 6px; }
+  .cover.big { width: 184px; height: 184px; }
+  #view-title { font-size: 28px; letter-spacing: -0.5px; white-space: pre-wrap; line-clamp: 2; }
+  #view-actions { padding: 8px 16px 16px; align-items: flex-end; }
+  #view-tracks { padding: 0 8px; }
+  #back { display: flex; position: absolute; left: 6px; top: 10px; width: 44px; height: 44px; color: var(--fg); }
+
+  /* The small player: what plays, Play and Next; a line shows how far it is. */
+  #player { position: relative; height: 60px; padding: 0 8px; gap: 4px; background: var(--raised); }
+  #np { flex: 1; width: auto; gap: 12px; }
+  #np-cover { width: 44px; height: 44px; }
+  #transport { flex: none; max-width: none; }
+  #controls { gap: 4px; }
+  #controls .ctl { width: 44px; height: 44px; }
+  #app:not(.expanded) :is(#shuffle, #prev, #repeat, #progress, #side-controls) { display: none; }
+  #app:not(.expanded) #play { color: var(--fg); background: transparent; }
+  #app:not(.expanded) #play .icon { scale: 1.25; }
+  #app:not(.expanded) #played { display: flex; position: absolute; left: 0; bottom: 0; width: var(--played, 0%); height: 2px; background: var(--accent); }
+
+  /* The player over the whole screen. */
+  .expanded :is(#content, #sidebar) { visibility: hidden; }
+  .expanded #player {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    padding: 64px 28px 32px;
+    gap: 28px;
+    flex-direction: column;
+    justify-content: center;
+    background: linear-gradient(to bottom, #2b2358 0, var(--panel) 70%);
+    animation: rise 240ms ease-out;
+  }
+  .expanded #fold { display: flex; position: absolute; left: 12px; top: 10px; width: 44px; height: 44px; color: var(--fg); }
+  .expanded #fold .icon { scale: 1.25; }
+  .expanded #np { flex: 0 1 auto; align-self: stretch; min-height: 0; flex-direction: column; gap: 28px; }
+  .expanded #np-cover { width: auto; height: auto; flex: 0 1 340px; min-height: 0; aspect-ratio: 1; border-radius: 10px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); }
+  .expanded #np-text { flex: none; align-self: stretch; gap: 6px; }
+  .expanded #np-title { font-size: 24px; font-weight: 700; }
+  .expanded #np-artist { font-size: 16px; }
+  .expanded #transport { align-self: stretch; align-items: stretch; flex-direction: column-reverse; gap: 16px; }
+  .expanded #controls { justify-content: space-between; }
+  .expanded #controls .icon { scale: 1.25; }
+  .expanded .ctl.on::after { left: 20px; bottom: 4px; }
+  .expanded .ctl.one::before { right: 6px; top: 6px; }
+  .expanded #play { width: 64px; height: 64px; }
+  .expanded #play .icon { scale: 1.5; }
+  .expanded #progress { flex-wrap: wrap; justify-content: space-between; }
+  .expanded #seek { flex: 1 1 100%; height: 32px; font-size: 14px; order: -1; }
+  .expanded #elapsed { text-align: left; }
+  .expanded #remaining { text-align: right; }
+  .expanded #side-controls { width: auto; align-self: stretch; padding: 0; }
+  .expanded #volume { flex: 1; width: auto; height: 32px; font-size: 14px; }
+}
+@keyframes rise {
+  from { translate: 0 100%; }
+}
