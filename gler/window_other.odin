@@ -10,26 +10,6 @@ import raster "raster"
 @(private)
 Decor_Setup :: struct {}
 
-// (window_shell_linux.odin)
-@(private)
-Shell_Window :: struct {}
-
-@(private)
-shell_open :: proc(ui: ^UI) -> string {
-	return "a shell surface needs a Wayland compositor"
-}
-
-@(private)
-shell_told :: proc(ui: ^UI) {}
-
-@(private)
-shell_resize :: proc(ui: ^UI, size: [2]f32) -> bool {
-	return false
-}
-
-@(private)
-shell_close :: proc(ui: ^UI) {}
-
 @(private)
 window_decor_begin :: proc(borderless: bool) -> Decor_Setup {
 	return {}
