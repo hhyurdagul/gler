@@ -218,8 +218,10 @@ may_be_altgr :: proc(key: Key, mods: Mods) -> bool {
 @(private)
 press_key :: proc(ui: ^UI, key: Key, mods: Mods) {
 	ch := key_char(key, .Shift in mods)
+	into := focused_input(ui)
 	key_down(ui, key, mods, char = rune(ch[0]) if ch != "" else 0)
 	ui.altgr = false
+	if focused_input(ui) != into do return // the key moved the focus (Space on a menu's item, back to the field)
 	if mods & TYPING_BLOCKERS != {} || focused_input(ui) == 0 do return
 	if ch != "" do text_input(ui, ch)
 }

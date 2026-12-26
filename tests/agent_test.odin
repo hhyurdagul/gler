@@ -240,3 +240,13 @@ agent_commands_in_a_file :: proc(t: ^testing.T) {
 		gler.destroy(one)
 	}
 }
+
+// Space on an item of a field's menu chooses it, and types nothing into the
+// field that gets the focus back.
+@(test)
+agent_space_in_a_fields_menu :: proc(t: ^testing.T) {
+	q := []string{"fill #name hello", "key primary+a", "key menu", "key down", "key down", "key space", `expect #name "hello"`}
+	r := ask(t, "space", q)
+	defer done(r)
+	for a, k in r do testing.expectf(t, strings.contains(a, `"ok":true`), "%s: %s", q[k], a)
+}

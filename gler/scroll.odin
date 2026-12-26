@@ -332,6 +332,7 @@ scroll_limit :: proc(ui: ^UI, i: u32, shown: bool) {
 	limit := [2]f32{overflow(far.x, pb.x + pb.w), overflow(far.y, pb.y + pb.h)}
 	if sign.x < 0 do limit.x = overflow(pb.x, near.x)
 	if sign.y < 0 do limit.y = overflow(pb.y, near.y)
+	if follows do follows = limit != ui.nodes[i].scroll_max // (within a px of an end that stays, the user put it there)
 	ui.nodes[i].scroll_max = limit
 	if follows do ui.nodes[i].scroll[list_axis(ui, i)] = limit[list_axis(ui, i)]
 	for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
@@ -1003,7 +1004,8 @@ reveal_editor :: proc(ui: ^UI) {
 	if f := live(ui, ui.focused); f != 0 && is_editor(ui, f) do bring_into_view(ui, f, caret = true)
 }
 
-// The next update brings the caret of field `i`, which was typed in, into view:
+// The next update brings the caret of field `i`, which was typed in, into view (or
+// all of `i`, when it is no field):
 // the field may have been scrolled away. (Not at once: the app has yet to answer
 // what was typed, and one layout does for both.)
 @(private)

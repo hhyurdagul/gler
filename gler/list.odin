@@ -158,6 +158,13 @@ list_splice :: proc(ui: ^UI, i: u32, st: ^List_State, at, removed, added: int) {
 		ui.nodes[c].row_index = i32(after(k, at, removed, added))
 		if st.action.type != nil do ui.nodes[c].action.data = int(ui.nodes[c].row_index)
 	}
+	// What was raised about a row and the app has yet to handle names it by its index.
+	for events in ([2][]Event{ui.events[:], ui.batch[:]}) do for &ev in events {
+		r := live(ui, ev.node)
+		if r == 0 || ui.nodes[r].parent != i || .List_Row not_in ui.nodes[r].flags do continue
+		if ev.kind == .Fill do ev.index = int(ui.nodes[r].row_index)
+		if ev.kind == .Action && ev.action.type == st.action.type do ev.action.data = int(ui.nodes[r].row_index)
+	}
 	st.count += added - removed
 	if .Variable in st.options {
 		measured := make([]f32, st.count, ui.allocator)
@@ -198,6 +205,7 @@ list_hold :: proc(ui: ^UI, i: u32, st: ^List_State, k: int, into: f64) {
 	was := ui.nodes[i].scroll[axis]
 	to := f32(list_offset(st, k) + into)
 	ui.nodes[i].scroll[axis] = to
+	ui.nodes[i].scroll_max[axis] = max(ui.nodes[i].scroll_max[axis] + to - was, 0) // until the next layout: as far from the end as before (list_follows, a glide)
 	for &m in ui.smooth do if live(ui, m.node) == i {
 		m.from[axis] += to - was
 		m.to[axis] += to - was
@@ -593,6 +601,7 @@ recycle_row :: proc(ui: ^UI, st: ^List_State, row: u32, k: int) {
 	if forget(ui, row, ui.selected) || forget(ui, row, ui.spread.to) do clear_text_selection(ui)
 	if forget(ui, row, ui.open_dropdown) do close_dropdown(ui)
 	if forget(ui, row, ui.tip_owner) do hide_tooltip(ui)
+	if forget(ui, row, ui.focused) do blur(ui)
 	drop_stale_events(ui, row)
 	for &x in ui.exts do if live(ui, x.a11y.active) == row do x.a11y.active = {}
 	ui.nodes[row].row_index = i32(k)
@@ -628,6 +637,7 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 	}
 	if want := list_offset(st, anchor) + inside; any && !seeking && abs(want - scroll) > 0.001 {
 		ui.nodes[i].scroll[saxis] = f32(want)
+		ui.nodes[i].scroll_max[saxis] = max(ui.nodes[i].scroll_max[saxis] + f32(want - scroll), 0) // (as in list_hold)
 		for &m in ui.smooth do if m.node.index == i {
 			m.from[saxis] += f32(want - scroll)
 			m.to[saxis] += f32(want - scroll)

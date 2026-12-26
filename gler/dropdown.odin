@@ -192,7 +192,7 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods, repeat: bool, char: 
 		// other keys act without modifiers only (type-ahead letters also
 		// with Shift).
 		if key == .Tab && mods - {.Shift} == {} do close_dropdown(ui)
-		if typeahead_takes(ui, mods, char) {
+		if typeahead_takes(ui, i, mods, char) {
 			if k, used := typeahead_find(ui, option_labels(ui, i), ui.dropdown_highlight, char); used {
 				if k >= 0 do highlight_option(ui, k)
 				return true
@@ -222,7 +222,7 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods, repeat: bool, char: 
 		}
 		return false
 	}
-	if typeahead_takes(ui, mods, char) {
+	if typeahead_takes(ui, i, mods, char) {
 		if k, used := typeahead_find(ui, option_labels(ui, i), int(node_ext(ui, i).selected), char); used {
 			if k >= 0 do choose_option(ui, i, k)
 			return true

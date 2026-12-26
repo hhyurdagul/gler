@@ -1154,6 +1154,7 @@ page_keys_move_through_a_textarea :: proc(t: ^testing.T) {
 	b := strings.builder_make(context.temp_allocator)
 	for _ in 0 ..< 40 do strings.write_string(&b, "line\n")
 	area := gler.mount(ui, gler.textarea(strings.to_string(b)))
+	ui.edit_system = .Linux
 	gler.focus(ui, area)
 	gler.set_selection(ui, area, 2, 2)
 	line :: proc(ui: ^gler.UI, area: gler.Node) -> (anchor, caret: int) {
@@ -1334,4 +1335,46 @@ typing_brings_the_field_into_view :: proc(t: ^testing.T) {
 		gler.update(ui)
 		testing.expect_value(t, gler.scroll_offset(ui, page).y, 0)
 	}
+}
+
+// Enter brings the caret into view as a letter does; a composition stays in its
+// field as a dialog opens; a press outside a field's menu closes the menu alone.
+@(test)
+fields_with_menus_dialogs_and_enter :: proc(t: ^testing.T) {
+	ui := new_ui("#page { height: 100px; overflow: auto } textarea { field-sizing: content; flex-shrink: 0 }")
+	defer gler.destroy(ui)
+	page, area, dialog, field: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "page", ref = &page, children = {gler.textarea(ref = &area)}),
+		gler.dialog(ref = &dialog, light_dismiss = true, children = {gler.input("hello", ref = &field)}),
+	}))
+	gler.focus(ui, area)
+	for _ in 0 ..< 10 do gler.key_down(ui, .Enter)
+	gler.update(ui)
+	testing.expect(t, gler.scroll_offset(ui, page).y > gler.scroll_range(ui, page).y - 10, "the caret's line is in view")
+
+	gler.set_text(ui, area, "ab")
+	gler.set_preedit(ui, "xy")
+	gler.open_dialog(ui, dialog)
+	gler.update(ui)
+	testing.expect_value(t, gler.get_text(ui, area), "abxy")
+
+	gler.focus(ui, field)
+	r := gler.rect(ui, field)
+	menu :: proc(ui: ^gler.UI, r: gler.Rect) -> int {
+		gler.pointer_down(ui, {r.x + 10, r.y + 5}, .Right)
+		gler.pointer_up(ui, {r.x + 10, r.y + 5}, .Right)
+		for _ in 0 ..< 2 { // the app has the event, then it handled it
+			gler.post(ui, Msg.Inc)
+			gler.wait(ui)
+		}
+		nodes, _ := gler.find_all(ui, "#window-edit menu-item")
+		return len(nodes)
+	}
+	testing.expect(t, menu(ui, r) > 0)
+	testing.expect(t, menu(ui, {r.x + 15, r.y, r.w, r.h}) > 0, "again, elsewhere in the field")
+	gler.pointer_down(ui, {2, 2})
+	gler.pointer_up(ui, {2, 2})
+	gler.update(ui)
+	testing.expect(t, gler.is_dialog_open(ui, dialog), "only the menu closes")
 }

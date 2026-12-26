@@ -76,7 +76,7 @@ focus_fixup :: proc(ui: ^UI) -> bool {
 	i := live(ui, ui.focused)
 	if i == 0 do return false
 	if .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i) do return false
-	end_preedit(ui) // it goes with the field
+	if hidden(ui, i) do end_preedit(ui) // it goes with the field; behind a dialog the field keeps it (set_focus)
 	focus_lost(ui)
 	return true
 }

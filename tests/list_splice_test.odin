@@ -78,7 +78,7 @@ check_rows :: proc(t: ^testing.T, r: ^Rows, what: string) {
 list_rows_come_and_go_in_place :: proc(t: ^testing.T) {
 	heights := strings.builder_make(context.temp_allocator)
 	for h in 14 ..< 74 do fmt.sbprintf(&heights, ".h%d {{ height: %dpx }}\n", h, h)
-	for options in ([]gler.List_Options{{}, {.Recycle}, {.Variable}, {.Variable, .Recycle}}) do for seed in 0 ..< 12 {
+	for options in ([]gler.List_Options{{}, {.Recycle}, {.Variable}, {.Variable, .Recycle}, {.Follow_End}, {.Follow_End, .Variable}}) do for seed in 0 ..< 12 {
 		context.random_generator = rand.default_random_generator()
 		rand.reset(u64(seed) + 1)
 		variable := .Variable in options
@@ -93,6 +93,7 @@ list_rows_come_and_go_in_place :: proc(t: ^testing.T) {
 				settle(&r, variable)
 			}
 			id, y := first_shown(&r)
+			was_end := gler.scroll_offset(r.ui, r.list).y >= gler.scroll_range(r.ui, r.list).y - 1
 			what: string
 			gone := false
 			switch at := rand.int_max(len(r.data) + 1); rand.int_max(4) {
@@ -120,6 +121,7 @@ list_rows_come_and_go_in_place :: proc(t: ^testing.T) {
 			// content ends before that.
 			now, y_now := first_shown(&r)
 			at_end := gler.scroll_offset(r.ui, r.list).y >= gler.scroll_range(r.ui, r.list).y - 1
+			if .Follow_End in options do testing.expectf(t, !was_end || at_end, "%s: it does not follow its end", what)
 			if gone || at_end || len(r.data) == 0 do continue
 			if now != id || abs(y_now - y) > 1 {
 				testing.expectf(t, false, "%s: %d was first in view at %v, now %d at %v", what, id, y, now, y_now)
@@ -219,4 +221,97 @@ list_keyboard_row_moves_with_its_content :: proc(t: ^testing.T) {
 	gler.remove_rows(ui, list, 1, 3)
 	gler.update(ui)
 	testing.expect_value(t, at(ui), 5)
+}
+
+// A turn of a pixel or less at the end is the user's, not the list's.
+@(test)
+list_near_its_end_stays :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 200px }")
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.list(100, 20, id = "list", options = {.Follow_End}))
+	list := gler.find(ui, "list")
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, list).y, 1800)
+	gler.pointer_wheel(ui, {50, 50}, {0, -0.5}, true)
+	gler.update(ui) // CHECKED: as the whole pass has it
+	testing.expect_value(t, gler.scroll_offset(ui, list).y, 1799.5)
+}
+
+// Events raised before rows came in are about the rows they were raised for, by
+// their index now.
+@(test)
+list_events_move_with_their_rows :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 100px }")
+	defer gler.destroy(ui)
+	Go :: enum {
+		Row,
+	}
+	gler.mount(ui, gler.clickable(gler.list(50, 20, id = "list"), Go.Row))
+	list := gler.find(ui, "list")
+	gler.update(ui)
+	clear(&ui.events)
+	gler.pointer_wheel(ui, {50, 50}, {0, 200}, true)
+	gler.update(ui)
+	gler.pointer_down(ui, {50, 50})
+	gler.pointer_up(ui, {50, 50})
+	gler.insert_rows(ui, list, 0, 5)
+	seen := 0
+	for ev in gler.poll(ui) {
+		k, _ := gler.list_row(ui, ev.node)
+		#partial switch ev.kind {
+		case .Fill:   testing.expect_value(t, ev.index, k)
+		case .Action: testing.expect_value(t, ev.action.data, k)
+		case:         continue
+		}
+		seen += 1
+	}
+	testing.expect(t, seen > 1)
+}
+
+// A dialog in a row has the keyboard to itself.
+@(test)
+dialog_in_a_list_row_takes_the_keys :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 100px }")
+	defer gler.destroy(ui)
+	Go :: enum {
+		Row,
+		Ok,
+	}
+	gler.mount(ui, gler.clickable(gler.list(50, 20, id = "list"), Go.Row))
+	list := gler.find(ui, "list")
+	gler.update(ui)
+	row := gler.children(ui, list)[2]
+	dialog := gler.add(ui, row, gler.dialog(children = {gler.button("OK", Go.Ok, id = "ok")}))
+	gler.open_dialog(ui, dialog)
+	gler.update(ui)
+	n, _ := gler.focused(ui)
+	testing.expect_value(t, n, gler.find(ui, "ok"))
+	gler.key_down(ui, .Down)
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, list).y, 0)
+}
+
+// End goes to a row the app disables as it fills it: the one before has the focus.
+@(test)
+disabled_row_yields_the_focus :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 100px }")
+	defer gler.destroy(ui)
+	Go :: enum {
+		Row,
+	}
+	gler.mount(ui, gler.clickable(gler.list(50, 20, id = "list"), Go.Row))
+	fill :: proc(ui: ^gler.UI) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Fill && ev.index % 7 == 0 do gler.set_disabled(ui, ev.node, true)
+		clear(&ui.events)
+		gler.update(ui)
+	}
+	fill(ui)
+	gler.key_down(ui, .Tab)
+	gler.key_down(ui, .End)
+	fill(ui)
+	n, ok := gler.focused(ui)
+	testing.expect(t, ok)
+	k, _ := gler.list_row(ui, n)
+	testing.expect_value(t, k, 48)
 }

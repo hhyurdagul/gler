@@ -264,8 +264,8 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 	// An editable paragraph's span or link is its text: the press is the
 	// paragraph's.
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
-	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && !is_ancestor_or_self(ui, m, target) do edit_menu_close(ui) // (its anchor, the field, does not hold it)
 	if backdrop_press(ui, target, pos) do return
+	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && !is_ancestor_or_self(ui, m, target) do edit_menu_close(ui)
 	defer if ui.pressed != {} do ui.focus_place = {node = ui.pressed} // after the focus moved, which forgets it
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
@@ -357,6 +357,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	hit := hit_test(ui, pos)
 	if hit == 0 || in_chrome(ui, hit) do return // window chrome
 	if backdrop_press(ui, hit, pos) do return
+	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && !is_ancestor_or_self(ui, m, hit) do edit_menu_close(ui)
 	// Any button outside an open dropdown, popover or menu (and its anchor)
 	// closes it, as a left press does.
 	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, hit) do close_dropdown(ui)
@@ -565,7 +566,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	if focused_input(ui) == f && f != 0 {
 		node := handle(ui, f)
 		if edit_key(ui, f, key, mods) {
-			if command != .None && is_valid(ui, node) do reveal_caret(ui, f)
+			if (command != .None || key == .Enter) && is_valid(ui, node) do reveal_caret(ui, f)
 			if command == .Select_All || command <= .Text_End && .Shift in mods do set_primary_selection(ui)
 			return
 		}

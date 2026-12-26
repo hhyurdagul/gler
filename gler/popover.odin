@@ -435,7 +435,7 @@ menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods, repeat := false, char: r
 		return true
 	}
 	item := f if ui.nodes[f].kind == .Menu_Item else 0
-	if typeahead_takes(ui, mods, char) {
+	if typeahead_takes(ui, m, mods, char) {
 		items := menu_items(ui, m)
 		labels := make([]string, len(items), context.temp_allocator)
 		at := -1
@@ -639,6 +639,7 @@ TYPEAHEAD_MS :: 1000
 
 @(private)
 Typeahead :: struct {
+	owner: Node, // the dropdown or menu it is typed in
 	text: [32]rune, // lowercase
 	len:  int,
 	at:   i64, // clock ms of the last one
@@ -647,8 +648,9 @@ Typeahead :: struct {
 // Whether `char`, typed with `mods`, may be type-ahead: a letter or digit of
 // any script, or anything after one.
 @(private)
-typeahead_takes :: proc(ui: ^UI, mods: Mods, char: rune) -> bool {
+typeahead_takes :: proc(ui: ^UI, owner: u32, mods: Mods, char: rune) -> bool {
 	if mods & TYPING_BLOCKERS != {} || char < ' ' do return false
+	if ui.typeahead.owner != handle(ui, owner) do ui.typeahead = {owner = handle(ui, owner)}
 	if ui.typeahead.len > 0 && clock_ms(ui) - ui.typeahead.at <= TYPEAHEAD_MS do return true
 	switch char {
 	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9': return true

@@ -287,7 +287,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 // text's mapped from its frame to the window), all of an input.
 @(private)
 caret_rect :: proc(ui: ^UI, i: u32) -> Rect {
-	if ui.nodes[i].kind == .Input do return ui.nodes[i].rect
+	if ui.nodes[i].kind == .Input || !is_editor(ui, i) do return ui.nodes[i].rect
 	_, caret := display_text(ui, i)
 	at := caret + gen_shift(ui, i)
 	lines, line_h := text_lines(ui, i)

@@ -12,6 +12,7 @@ package gler
 @(private = "file")
 clickable_row_of :: proc(ui: ^UI, i: u32) -> u32 {
 	for n := i; n != 0; n = ui.nodes[n].parent {
+		if is_overlay_kind(ui.nodes[n].kind) do return 0
 		if .List_Row in ui.nodes[n].flags do return n if ui.nodes[n].action.type != nil else 0
 	}
 	return 0
@@ -115,4 +116,20 @@ list_focus_row :: proc(ui: ^UI, li: u32, k: int) -> bool {
 		return true
 	}
 	return false
+}
+
+// Row `i` of a clickable list had the focus and was disabled (by the app as it
+// filled it, after End went there): the nearest row that takes the focus gets it.
+@(private)
+list_row_yields :: proc(ui: ^UI, i: u32) -> bool {
+	if .List_Row not_in ui.nodes[i].flags || ui.nodes[i].action.type == nil do return false
+	next: u32
+	for c := ui.nodes[ui.nodes[i].parent].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if .List_Row not_in ui.nodes[c].flags || !focusable(ui, c) do continue
+		if next == 0 || abs(ui.nodes[c].row_index - ui.nodes[i].row_index) < abs(ui.nodes[next].row_index - ui.nodes[i].row_index) do next = c
+	}
+	if next == 0 do return false
+	set_focus(ui, next, true)
+	reveal_caret(ui, next)
+	return true
 }

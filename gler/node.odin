@@ -835,7 +835,7 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
-		if i == live(ui, ui.focused) do focus_lost(ui)
+		if i == live(ui, ui.focused) && !list_row_yields(ui, i) do focus_lost(ui)
 		// What it was doing with the pointer or its popup ends with it.
 		if i == live(ui, ui.selecting) do ui.selecting = {}
 		if i == live(ui, ui.sliding) do ui.sliding = {}
