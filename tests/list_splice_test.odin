@@ -190,3 +190,33 @@ list_rows_are_definite_and_scrolls_are_told :: proc(t: ^testing.T) {
 	gler.update(ui)
 	for ev in gler.poll(ui) do testing.expect(t, ev.kind != .Scroll)
 }
+
+// The row the keyboard is on stays the current one as rows come before it.
+@(test)
+list_keyboard_row_moves_with_its_content :: proc(t: ^testing.T) {
+	ui := new_ui("list { height: 200px }")
+	defer gler.destroy(ui)
+	Go :: enum {
+		Row,
+	}
+	gler.mount(ui, gler.clickable(gler.list(50, 20, id = "list"), Go.Row))
+	list := gler.find(ui, "list")
+	gler.update(ui)
+	gler.key_down(ui, .Tab)
+	gler.key_down(ui, .Down)
+	gler.key_down(ui, .Down)
+	at :: proc(ui: ^gler.UI) -> int {
+		n, _ := gler.focused(ui)
+		k, _ := gler.list_row(ui, n)
+		return k
+	}
+	testing.expect_value(t, at(ui), 2)
+	gler.insert_rows(ui, list, 0, 5)
+	gler.update(ui)
+	testing.expect_value(t, at(ui), 7)
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, at(ui), 8)
+	gler.remove_rows(ui, list, 1, 3)
+	gler.update(ui)
+	testing.expect_value(t, at(ui), 5)
+}

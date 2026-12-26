@@ -173,6 +173,7 @@ list_splice :: proc(ui: ^UI, i: u32, st: ^List_State, at, removed, added: int) {
 	if st.goto_row != 0 do st.goto_row = min(1 + after(st.goto_row - 1, at, removed, added), st.count)
 	for &m in ui.smooth do if m.row != 0 && live(ui, m.node) == i do m.row = min(1 + after(m.row - 1, at, removed, added), st.count)
 	st.moved = true
+	list_current_moved(ui, i, at, added - removed)
 	if held && st.count > 0 do list_hold(ui, i, st, min(after(place, at, removed, added), st.count - 1), into)
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}

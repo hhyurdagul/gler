@@ -104,7 +104,7 @@ list_focus_row :: proc(ui: ^UI, li: u32, k: int) -> bool {
 		glide, st := ui.smooth[m], &ui.lists[li]
 		cancel_smooth(ui, li)
 		ui.nodes[li].scroll = glide.to
-		if glide.row > 0 do st.goto_row, st.goto_edge, st.goto_at = glide.row, glide.edge, f64(glide.to[list_axis(ui, li)])
+		if glide.row > 0 do st.goto_row, st.goto_edge, st.goto_into, st.goto_at = glide.row, glide.edge, 0, f64(glide.to[list_axis(ui, li)])
 		scroll_moved(ui, li)
 		update(ui)
 	}
