@@ -99,7 +99,7 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 
 | | |
 |---|---|
-| App binary | 6.9 MB (the music player 7.5 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
+| App binary | 7.0 MB (the music player 7.6 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
 | Web example | 3.7 MB of wasm, 1.1 MB with brotli |
 | Android package | 6 MB for one kind of processor |
 | Start | about 60 ms from `main` to the first frame on screen |
@@ -124,7 +124,7 @@ Two build flags leave out what an app may not need (sizes of `counter`):
 | `-define:GLER_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
 | `-define:GLER_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
 
-With both, `counter` is 5.8 MB. The image and font formats beyond PNG and
+With both, `counter` is 5.9 MB. The image and font formats beyond PNG and
 TrueType/OpenType cost nothing until imported (`gler/formats/`).
 
 ## Make targets
@@ -135,7 +135,7 @@ TrueType/OpenType cost nothing until imported (`gler/formats/`).
 | `make test` | Run `tests/` (leaks fail; hot reload compiled in). `GLER_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
 | `make counter`, `todo`, `widgets`, `music`, `cube` | Debug builds of the examples in `build/` |
-| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (6.9–7.7 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
+| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (7.0–7.8 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
 | `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
 | `make budget` | The gate: release and web sizes, the three benches' counters and peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |
