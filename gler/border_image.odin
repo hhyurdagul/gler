@@ -247,7 +247,7 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 		case sizes.width.number[k]: w[k] = l.value * border[k]
 		case l.unit == .Auto:       w[k] = slice[k] / px * scale
 		case l.unit == .Percent:    w[k] = l.value / 100 * (area.h if k % 2 == 0 else area.w)
-		case l.unit == .Calc:       w[k] = calc_px(ui, l, area.h if k % 2 == 0 else area.w)
+		case l.unit == .Calc:       w[k] = calc_px(ui, l, (area.h if k % 2 == 0 else area.w) / scale) * scale
 		case:                       w[k] = l.value * scale
 		}
 	}
