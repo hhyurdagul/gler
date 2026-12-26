@@ -65,6 +65,8 @@ class App:
         self.wait(lambda: self.frames() > 0, 'no frame was drawn')
 
     def forward(self):
+        # (adb keeps a forward it has, and does not make the socket's file again.)
+        adb('forward', '--remove', f'localfilesystem:{self.sock}', check=False)
         if os.path.exists(self.sock):
             os.remove(self.sock)
         adb('forward', f'localfilesystem:{self.sock}', f'localabstract:gler-{self.id}')
