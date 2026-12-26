@@ -422,7 +422,7 @@ window_room :: proc(ui: ^UI, surface: [2]u32, density: [2]f32) -> (size, place: 
 window_min_size :: proc(ui: ^UI, units: f32) {
 	m := ui.config.min_size
 	if m.x <= 0 && m.y <= 0 do return
-	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(f32(max(m.x, 0)) * units)), i32(math.round(f32(max(m.y, 0)) * units)))
+	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(max(m.x, 0) * units)), i32(math.round(max(m.y, 0) * units)))
 }
 
 // What a wheel event holds down beside the keyboard's keys: a Windows touchpad's
@@ -868,7 +868,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		button, known := sdl_button(e.button.button)
 		if !known do break
 		if button == .Left do w.os.pressed = true
-		pointer_down(ui, window_point(ui, e.button.x, e.button.y), int(e.button.clicks), button, sdl_mods(SDL.GetModState()))
+		pointer_down(ui, window_point(ui, e.button.x, e.button.y), button, sdl_mods(SDL.GetModState()), int(e.button.clicks))
 	case .MOUSE_BUTTON_UP:
 		if e.button.which == SDL.TOUCH_MOUSEID do break
 		button, known := sdl_button(e.button.button)

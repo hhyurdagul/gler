@@ -80,7 +80,7 @@ word_moves_know_the_words_of_a_list :: proc(t: ^testing.T) {
 	for want in ([]string{"ภาษา", "ภาษาไทย", "ภาษาไทยเป็น", TEXT}) do testing.expect_value(t, at(ui, n, .Right), want)
 	for want in ([]string{"ภาษาไทยเป็น ", "ภาษาไทย", "ภาษา", ""}) do testing.expect_value(t, at(ui, n, .Left), want)
 	r := gler.rect(ui, n)
-	gler.pointer_down(ui, {r.x + 15, r.y + r.h / 2}, 2)
+	gler.pointer_down(ui, {r.x + 15, r.y + r.h / 2}, clicks = 2)
 	gler.pointer_up(ui, {r.x + 15, r.y + r.h / 2})
 	from, to := gler.selection(ui, n)
 	testing.expect_value(t, gler.get_text(ui, n)[from:to], "ภาษา")
@@ -97,7 +97,7 @@ double_clicks_take_the_word_under_them :: proc(t: ^testing.T) {
 	gler.update(ui)
 	r := gler.rect(ui, n)
 	press :: proc(ui: ^gler.UI, n: gler.Node, x, y: f32, clicks: int) -> (from, to: int) {
-		gler.pointer_down(ui, {x, y}, clicks)
+		gler.pointer_down(ui, {x, y}, clicks = clicks)
 		gler.pointer_up(ui, {x, y})
 		return gler.selection(ui, n)
 	}

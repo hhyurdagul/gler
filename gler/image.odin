@@ -104,10 +104,24 @@ image_size :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]int {
 	return image_natural(p) if p != nil else {}
 }
 
-// The image named `src`, loaded from that file the first time.
+// Frees the image `name`, a file's or one the app added (`add_image`,
+// `add_rgba_image`): Gler keeps every image it was shown until then, as one shown
+// again is there at once. What still shows it shows nothing. A file is loaded
+// again when an `image` node of it is built or gets it as its source; a canvas
+// takes no more drawing. False when there is no such image.
+remove_image :: proc(ui: ^UI, name: string) -> bool {
+	p, ok := ui.images[name]
+	if !ok || p.w == 0 do return false
+	image_set(ui, p, {})
+	ui.dirty += {.Layout, .Paint}
+	return true
+}
+
+// The image named `src`, loaded from that file the first time; with `retry`
+// also when it is not there yet or was removed (a download that has come).
 @(private)
-lookup_image :: proc(ui: ^UI, src: string) -> ^raster.Image {
-	if p, ok := ui.images[src]; ok do return p
+lookup_image :: proc(ui: ^UI, src: string, retry := false) -> ^raster.Image {
+	if p, ok := ui.images[src]; ok && (!retry || p.w > 0 || src == "") do return p
 	slot := image_slot(ui, src)
 	data, err := sys_read_file(src, context.temp_allocator)
 	if err == "" {

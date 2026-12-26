@@ -1,12 +1,12 @@
-package gler_svg
+package gler_raster
 
-// CSS's named colors (SVG takes the same), lowercase: a name is matched
-// ignoring case.
-@(private)
-NAMED_COLORS := [?]struct {
+Named_Color :: struct {
 	name:  string,
 	color: [4]u8,
-}{
+}
+
+// CSS's named colors, lowercase: a name is matched ignoring case.
+NAMED_COLORS := []Named_Color {
 	{"transparent", {0, 0, 0, 0}},
 	{"aliceblue", {240, 248, 255, 255}},
 	{"antiquewhite", {250, 235, 215, 255}},

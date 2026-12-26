@@ -38,6 +38,7 @@ start_winsock :: proc() {
 	})
 }
 
+// Internal: may change in any release.
 poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	events: c.short
 	if read do events |= win.POLLIN
@@ -55,11 +56,13 @@ Ready :: struct {
 	failed:      bool,
 }
 
+// Internal: may change in any release.
 poll_ready :: proc(p: Poll_Fd) -> Ready {
 	r := p.revents
 	return {r & win.POLLIN != 0, r & win.POLLOUT != 0, r & win.POLLHUP != 0, r & (win.POLLERR | win.POLLNVAL) != 0}
 }
 
+// Internal: may change in any release.
 socket_poll :: proc(fds: []Poll_Fd, timeout_ms: int) -> int {
 	return int(win.WSAPoll(raw_data(fds), c.ulong(len(fds)), c.int(clamp(timeout_ms, -1, int(max(c.int))))))
 }
@@ -79,22 +82,27 @@ would_block :: proc() -> bool {
 	return socket_error() == win.WSAEWOULDBLOCK
 }
 
+// Internal: may change in any release.
 socket_send :: proc(s: Socket, data: []u8) -> int {
 	return int(win.send(s, raw_data(data), c.int(min(len(data), int(max(c.int)))), 0))
 }
 
+// Internal: may change in any release.
 socket_recv :: proc(s: Socket, buf: []u8) -> int {
 	return int(win.recv(s, raw_data(buf), c.int(min(len(buf), int(max(c.int)))), 0))
 }
 
+// Internal: may change in any release.
 socket_end :: proc(s: Socket) {
 	win.shutdown(s, win.SD_SEND)
 }
 
+// Internal: may change in any release.
 socket_close :: proc(s: Socket) {
 	win.closesocket(s)
 }
 
+// Internal: may change in any release.
 socket_open :: proc() -> Socket {
 	start_winsock()
 	s := win.socket(AF_UNIX, win.SOCK_STREAM, 0)
@@ -123,11 +131,13 @@ socket_path_fits :: proc(path: string) -> bool {
 	return ok
 }
 
+// Internal: may change in any release.
 socket_bind :: proc(s: Socket, path: string) -> bool {
 	addr, ok := socket_address(path)
 	return ok && win.bind(s, (^win.SOCKADDR_STORAGE_LH)(&addr), size_of(addr)) == 0
 }
 
+// Internal: may change in any release.
 socket_listen :: proc(s: Socket, backlog: int) -> bool {
 	return win.listen(s, c.int(backlog)) == 0
 }
@@ -183,6 +193,7 @@ connect_result :: proc(e: Socket_Error, path: string) -> Connect_Result {
 
 // WSAPoll takes sockets only, so the pair is one UDP socket on the loopback
 // address connected to itself: it takes datagrams from no one else.
+// Internal: may change in any release.
 socket_pair :: proc() -> (pair: [2]Socket, ok: bool) {
 	start_winsock()
 	s := win.socket(win.AF_INET, win.SOCK_DGRAM, win.IPPROTO_UDP)
@@ -199,11 +210,13 @@ socket_pair :: proc() -> (pair: [2]Socket, ok: bool) {
 	return {s, NO_SOCKET}, true
 }
 
+// Internal: may change in any release.
 pair_poke :: proc "contextless" (pair: [2]Socket) {
 	poke := [1]u8{1}
 	win.send(pair[0], &poke[0], 1, 0)
 }
 
+// Internal: may change in any release.
 pair_drain :: proc(pair: [2]Socket) {
 	buf: [64]u8
 	for win.recv(pair[0], raw_data(buf[:]), len(buf), 0) > 0 {}
@@ -229,6 +242,7 @@ wide :: proc(s: string) -> win.wstring {
 	return win.utf8_to_wstring(s, context.temp_allocator)
 }
 
+// Internal: may change in any release.
 socket_file :: proc(path: string) -> (id: File_Id, kind: Path_Kind) {
 	IO_REPARSE_TAG_AF_UNIX :: 0x80000023
 	h := win.CreateFileW(wide(path), 0, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_FLAG_OPEN_REPARSE_POINT | win.FILE_FLAG_BACKUP_SEMANTICS, nil)
@@ -260,6 +274,7 @@ control_dir :: proc() -> string {
 
 // `dir` exists and is a real directory; "" when it is, else why not. With
 // `create` a missing one is made, as private as the directory it is in.
+// Internal: may change in any release.
 private_dir :: proc(dir: string, create: bool) -> string {
 	if create && !win.CreateDirectoryW(wide(dir), nil) && win.GetLastError() != win.ERROR_ALREADY_EXISTS {
 		return fmt.tprintf("cannot create %s: Windows error %d", dir, win.GetLastError())

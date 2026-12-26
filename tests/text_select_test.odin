@@ -225,7 +225,7 @@ double_click_drags_by_words :: proc(t: ^testing.T) {
 	}
 	go :: proc(ui: ^gler.UI, from, to: [2]f32, clicks: int) -> string {
 		for n in 1 ..= clicks {
-			gler.pointer_down(ui, from, n)
+			gler.pointer_down(ui, from, clicks = n)
 			if n < clicks do gler.pointer_up(ui, from)
 		}
 		gler.pointer_move(ui, to)
@@ -256,7 +256,7 @@ cut_lines_are_selected_where_they_show :: proc(t: ^testing.T) {
 		r := gler.rect(ui, n)
 		p := [2]f32{r.x + 20, r.y + 8}
 		for k in 1 ..= 3 {
-			gler.pointer_down(ui, p, k)
+			gler.pointer_down(ui, p, clicks = k)
 			gler.pointer_up(ui, p)
 		}
 		gler.update(ui)

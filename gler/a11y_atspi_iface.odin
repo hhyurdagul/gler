@@ -814,7 +814,7 @@ a11y_property :: proc(ui: ^UI, k: i32, f: A11y_Iface, name: string, w: ^Dbus_Wri
 	case .Application:
 		switch name {
 		case "ToolkitName":  str(w, "Gler")
-		case "Version":      str(w, ODIN_VERSION) // Gler has no releases; the compiler it was built with
+		case "Version":      str(w, VERSION)
 		case "AtspiVersion": str(w, "2.1")
 		case "Id":           int32(w, b.app_id)
 		case:                return false

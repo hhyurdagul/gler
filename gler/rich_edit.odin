@@ -160,7 +160,7 @@ rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc
 // step once it has had focus). At a collapsed range, sets what typing there
 // takes next instead (until the caret moves). A toolbar's bold button:
 //
-//	caret, anchor := gler.selection(ui, para)
+//	anchor, caret := gler.selection(ui, para)
 //	lo, hi := min(caret, anchor), max(caret, anchor)
 //	gler.rich_set_class(ui, para, lo, hi, "b", !gler.rich_has_class(ui, para, lo, hi, "b"))
 rich_set_class :: proc(ui: ^UI, node: Node, from, to: int, class: string, on: bool, loc := #caller_location) {

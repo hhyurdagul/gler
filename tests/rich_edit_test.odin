@@ -338,7 +338,7 @@ rich_editable_paragraph_basics :: proc(t: ^testing.T) {
 	gler.set_editable(ui, p, true)
 	gler.update(ui)
 	testing.expect_value(t, spans_of(ui, p), "Own text")
-	testing.expect_value(t, gler.get_text(ui, p), "")
+	testing.expect_value(t, gler.get_text(ui, p), "Own text")
 	testing.expect_value(t, gler.rich_text(ui, p), "Own text")
 	testing.expect_value(t, gler.computed_style(ui, p).color, gler.Color{255, 0, 0, 255})
 	r := gler.rect(ui, p)

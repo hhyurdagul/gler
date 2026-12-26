@@ -124,7 +124,7 @@ text_selection_survives_random_use :: proc(t: ^testing.T) {
 			pos := [2]f32{f32(rand.int_max(400)), f32(rand.int_max(500))}
 			op := rand.int_max(19)
 			switch op {
-			case 0, 1, 2: gler.pointer_down(ui, pos, 1 + rand.int_max(3), .Left, {.Shift} if rand.int_max(3) == 0 else {})
+			case 0, 1, 2: gler.pointer_down(ui, pos, .Left, {.Shift} if rand.int_max(3) == 0 else {}, clicks = 1 + rand.int_max(3))
 			case 3 ..= 9: gler.pointer_move(ui, pos)
 			case 10: gler.pointer_up(ui, pos)
 			case 11: if ui.nodes[i].kind == .Text do gler.set_text(ui, n, rand.choice([]string{"changed", "é", "", "alpha"}))

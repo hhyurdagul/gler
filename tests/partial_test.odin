@@ -31,7 +31,7 @@ Step :: struct {
 Scene :: struct {
 	name:  string,
 	css:   string,
-	size:  [2]int,
+	size:  [2]f32,
 	build: proc(ui: ^gler.UI),
 	steps: []Step,
 }

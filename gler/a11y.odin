@@ -298,15 +298,18 @@ set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_loc
 // Gives a progress bar (set_role `.Progress_Bar`), a spin button
 // (`.Spin_Button`: a number field) or a splitter its `value` between `min`
 // and `max` (clamped to them), as assistive technology reads a slider's; nil:
-// indeterminate (how far it is is not known), as it is until set.
-set_range_value :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: f64 = 0, max: f64 = 100, loc := #caller_location) {
+// indeterminate (how far it is is not known), as it is until set. A `min` or
+// `max` not given stays as it was, at first 0 and 100.
+set_range_value :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: Maybe(f64) = nil, max: Maybe(f64) = nil, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(ui.nodes[i].kind != .Slider, "gler: set_range_value takes a progress bar, not a slider (set_slider_value)", loc)
+	x := node_ext(ui, i)
+	range := x.range if x.range != {} else {0, 100}
+	min, max := min.? or_else range[0], max.? or_else range[1]
 	assert(min <= max && !math.is_nan(min) && !math.is_nan(max), "gler: set_range_value takes min <= max", loc)
 	v, known := value.?
 	assert(!known || !math.is_nan(v), "gler: set_range_value takes a number or nil", loc)
 	v = clamp(v, min, max) if known else 0
-	x := node_ext(ui, i)
 	if x.a11y.determinate == known && x.value == v && x.range == {min, max} do return
 	x = make_ext(ui, i)
 	x.a11y.determinate = known

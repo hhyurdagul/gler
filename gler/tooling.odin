@@ -209,7 +209,7 @@ parse_gler_args :: proc(args: []string, cfg: ^Config, own: ^[dynamic]string) -> 
 			if err != "" do return {}, err
 			size, ok := parse_size(value)
 			if !ok do return {}, fmt.tprintf("bad --size '%s' (expected WxH)", value)
-			cfg.size = size
+			cfg.size = {f32(size.x), f32(size.y)}
 			i += 1
 		case "--no-control":
 			if parsed.mode == .Headless do return {}, "--headless needs its control socket: it is the only way to drive a windowless app (use run FILE for commands without one)"

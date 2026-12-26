@@ -6,11 +6,11 @@ import raster "raster"
 
 Event_Kind :: enum u8 {
 	Action, // a button with an action was clicked (or pressed with Enter/Space), a timer fired (`every`, `after`), a thread reported (`post`)
-	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
+	Key,    // a key press nothing in the UI used: `key`, `mods`, `char`, `repeat`; `node` is the focused node or the root
 	Change, // the user changed a control's value; read it with `get_text`, `rich_text` (an editable para), `is_checked`, `selected_index` or `slider_value`
 	Submit, // Enter in an input or an editable para, Primary+Enter in a textarea
 	Close,  // the user closed a dialog (Escape), or a popover or menu (Escape, a press outside it, focus leaving it); `node` is it
-	Fill,   // a virtual list built row `index`: `node` is the empty row (a recycling list's may hold the content of the row it took over: update it), add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
+	Fill,   // a virtual list built row `index`: `node` is the empty row (a recycling list's may hold the content of the row it took over: update it), add its content (stale if the app's own calls earlier in the same batch removed the row: check `is_valid`)
 	Focus,  // `node` took keyboard focus (a press, Tab, `focus`, assistive technology)
 	Blur,   // `node` lost keyboard focus (before the Focus event of the node that took it, if any)
 	Double_Click, // the left button pressed twice in a row at one place and released on `node` (after the second click's own events); `pos`, `mods`
@@ -31,7 +31,7 @@ Event_Kind :: enum u8 {
 	Pointer_Down,   // the left button (or one finger) went down on `node`; `mods`, `index`: the clicks in a row (2: a double click)
 	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
 	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
-	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
+	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `is_valid`), `pos` the last point reported
 	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
@@ -95,6 +95,8 @@ Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
 	action: Action, // Action events; Change, Submit and Drag_Start: its `data` is what the node was built with
+	char:   rune,   // Key events: the character the key types, for what takes text but is no field (0: none, or with Ctrl, Alt or Super held); `key` is .None for one that has no name
+	repeat: bool,   // Key events, and Action events from the keyboard: the key is held down, and this is not its first
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
 	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click, Pointer_Down, Pointer_Up: the modifiers held
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
@@ -108,7 +110,7 @@ Event :: struct {
 	moved:  [2]f32,       // Zoom: how far the middle between two fingers on a screen came since the last one, to `pos`
 	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
 	text:   string,         // Drop: the text dropped ("" for files); a file dialog's answer: why it could not show; Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
-	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)
+	prop:   Prop,           // Transition_End: the longhand that finished (`prop_name`)
 }
 
 // The contents of dropped file `f`: its `data` in a browser, else read from
@@ -241,7 +243,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // then holds the pointer until the release (Pointer_Move, Pointer_Up) and
 // nothing clicks (no Action, Double_Click, not the clickable box it is in).
 // A disabled one takes the press and reports nothing.
-pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.Left, mods: Mods = {}) {
+pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods = {}, clicks := 1) {
 	if button != .Left {
 		aux_down(ui, pos, button, mods)
 		return
@@ -531,8 +533,10 @@ clear_events :: proc(ui: ^UI, events: ^[dynamic]Event) {
 // A key press from the keyboard or the `key` command. The focused input uses
 // editing keys, Tab and Shift+Tab move focus, Enter and Space press the
 // focused button or clickable box, PageUp and the like scroll (key_scroll);
-// any other key becomes a Key event for the app.
-key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
+// any other key becomes a Key event for the app. `repeat`: the key is held
+// down, and this is not its first press; `char`: the character it types (0:
+// none).
+key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune = 0) {
 	update(ui)
 	ui.altgr = false
 	record_key(ui, key, mods)
@@ -584,7 +588,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		append(&ui.events, Event{kind = .Context_Menu, node = handle(ui, n), button = .Right, pos = pos})
 		return
 	}
-	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
+	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods, char = char if mods & TYPING_BLOCKERS == {} else 0, repeat = repeat})
 	ui.altgr = f != 0 && focused_input(ui) == f && may_be_altgr(key, mods)
 }
 
@@ -650,7 +654,7 @@ click :: proc(ui: ^UI, node: Node, button := Mouse_Button.Left, mods: Mods = {},
 @(private)
 click_at :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods, clicks: int) {
 	for k in 1 ..= max(clicks, 1) {
-		pointer_down(ui, pos, k, button, mods)
+		pointer_down(ui, pos, button, mods, k)
 		pointer_up(ui, pos, button, mods)
 	}
 }

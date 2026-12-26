@@ -158,7 +158,7 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	gler.set_selection(ui, field, 30, 34)
 	// A selected label (highlight under glyphs); triple click selects it all.
 	label := gler.rect(ui, gler.find(ui, "label"))
-	gler.pointer_down(ui, {label.x + 4, label.y + 4}, 3)
+	gler.pointer_down(ui, {label.x + 4, label.y + 4}, clicks = 3)
 	gler.pointer_up(ui, {label.x + 4, label.y + 4})
 	gler.focus(ui, field)
 	gpu_matches_cpu(t, ui)
@@ -678,7 +678,7 @@ render_gpu_deep_groups_match_cpu :: proc(t: ^testing.T) {
 @(test)
 render_huge_glyph_matches_the_whole_mask :: proc(t: ^testing.T) {
 	render :: proc(size: int, margin: [2]int, window: int, extra: string) -> raster.Canvas {
-		ui := new_ui(fmt.tprintf(":root {{ background: #fff; color: #000 }} #root {{ align-items: flex-start }} #t {{ font-size: %dpx; line-height: 1; margin: %dpx 0 0 %dpx; %s }}", size, margin.y, margin.x, extra), {window, window})
+		ui := new_ui(fmt.tprintf(":root {{ background: #fff; color: #000 }} #root {{ align-items: flex-start }} #t {{ font-size: %dpx; line-height: 1; margin: %dpx 0 0 %dpx; %s }}", size, margin.y, margin.x, extra), {f32(window), f32(window)})
 		defer gler.destroy(ui)
 		gler.mount(ui, gler.col(id = "root", children = {gler.text("W", id = "t")}))
 		return gler.render(ui)

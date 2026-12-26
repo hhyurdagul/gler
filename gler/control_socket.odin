@@ -33,7 +33,7 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		}
 		if lock, locked = lock_path(path, LOCK_MS); !locked {
 			if path_locked(path) do fmt.eprintfln("gler: %s belongs to an app that does not answer; not replacing it (pass --control PATH)", path)
-			else do fmt.eprintfln("gler: cannot lock %s.lock (is the directory writable?)", path)
+			else do fmt.eprintfln("gler: cannot lock %s.lock (is the directory writable? is it another program's file?)", path)
 			return false
 		}
 	}

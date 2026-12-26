@@ -340,11 +340,30 @@ clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 }
 
 // Replaces the children of `node` with `children`, built in order: what
-// `clear_children` and an `add` of each do.
+// `clear_children` and an `add` of each do. `children` may use the texts and
+// ids of those it replaces (`get_text`, `node_id`).
 replace_children :: proc(ui: ^UI, node: Node, children: []Desc, loc := #caller_location) {
+	index_of(ui, node, loc)
+	kept := make([]Desc, len(children), context.temp_allocator)
+	for d, k in children do kept[k] = desc_kept(d)
 	clear_children(ui, node, loc)
-	i := node.index
-	for d in children do build_desc(ui, i, d, 0, loc)
+	for d in kept do build_desc(ui, node.index, d, 0, loc)
+}
+
+// `d` with its strings copied to temp memory: they may be of nodes about to go.
+@(private)
+desc_kept :: proc(d: Desc) -> Desc {
+	d := d
+	for s in ([]^string{&d.id, &d.class, &d.text, &d.placeholder, &d.tooltip, &d.label, &d.labelled_by, &d.described_by, &d.lang}) do if s^ != "" do s^ = clone(s^, context.temp_allocator)
+	if len(d.options) > 0 {
+		d.options = desc_slice(d.options)
+		for &o in d.options do o = clone(o, context.temp_allocator)
+	}
+	if len(d.children) > 0 {
+		d.children = desc_slice(d.children)
+		for &c in d.children do c = desc_kept(c)
+	}
+	return d
 }
 
 // Moves `node` with its subtree to be child `index` of `parent` (-1, or the
@@ -673,7 +692,8 @@ mark_above :: proc(ui: ^UI, i: u32) {
 // checkbox's ... content, an image's source. Asserts on a node whose text
 // Gler keeps from its options or value: a dropdown, a radio group, tabs,
 // their options, radios and tabs (`set_options`, `set_selected_index`), a slider
-// (`set_slider_value`). A field's undo history starts over; `replace_text`
+// (`set_slider_value`). A paragraph's spans go: the text takes their place. A
+// field's undo history starts over; `replace_text`
 // edits a part of it as a step the user can undo.
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
@@ -681,6 +701,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	case .Dropdown, .Radio_Group, .Tabs, .Option, .Radio, .Tab, .Slider:
 		fmt.panicf("gler: set_text: a %s's text comes from its options or value (set_options, set_selected_index, set_slider_value)", KIND_NAMES[ui.nodes[i].kind], loc = loc)
 	}
+	if ui.nodes[i].kind == .Text && ui.nodes[i].first_child != 0 && !is_rich(ui, i) do clear_children(ui, node, loc)
 	set_node_text(ui, i, text)
 }
 
@@ -703,7 +724,7 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	if is_span(ui.nodes[i].kind) do spans_changed(ui, ui.nodes[i].parent)
 	ui.dirty += {.Paint}
 	if was_empty != (next == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
-	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
+	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next, retry = true) // the text is its source
 	if ui.nodes[i].kind == .Text do history_free(ui, i) // of a paragraph that was editable before
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts
@@ -721,9 +742,11 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 // option of a dropdown or radio group, a slider's formatted value. The string
 // is borrowed from the node: it stays valid until the node's text next
 // changes (`set_text`, typing, undo, a choice, `remove`), so `strings.clone`
-// it to keep it past the event being handled.
+// it to keep it past the event being handled. (A paragraph's is its spans',
+// put together in temp memory.)
 get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
-	return ui.nodes[index_of(ui, node, loc)].text
+	i := index_of(ui, node, loc)
+	return content_text(ui, i) if ui.nodes[i].kind == .Text else ui.nodes[i].text
 }
 
 // Whether a checkbox or toggle is checked.
@@ -1299,7 +1322,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	field_opts_init(ui, i, desc)
 	a11y_init(ui, i, desc)
 	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
-	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
+	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text, retry = true)
 	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {
 		options := make([]string, len(desc.options), ui.allocator)
 		for o, k in desc.options do options[k] = clone(o, ui.allocator)

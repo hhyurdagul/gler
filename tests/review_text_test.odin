@@ -257,7 +257,7 @@ shift_press_in_an_editable_paragraph :: proc(t: ^testing.T) {
 	gler.mount(ui, gler.col(children = {gler.text("one", id = "a"), gler.para(id = "p", editable = true, children = {gler.span("edit me")})}))
 	gler.update(ui)
 	r, p := gler.rect(ui, gler.find(ui, "a")), gler.rect(ui, gler.find(ui, "p"))
-	gler.pointer_down(ui, {r.x + 1, r.y + 5}, 3)
+	gler.pointer_down(ui, {r.x + 1, r.y + 5}, clicks = 3)
 	gler.pointer_up(ui, {r.x + 1, r.y + 5})
 	testing.expect_value(t, gler.selected_text(ui), "one")
 	gler.pointer_down(ui, {p.x + 3, p.y + 5}, mods = {.Shift})

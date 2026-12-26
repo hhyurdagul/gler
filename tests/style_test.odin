@@ -16,7 +16,7 @@ Msg :: enum {
 // same on every machine instead of taking a width from whatever fonts are
 // installed.
 @(private)
-new_ui :: proc(css: string = "", size := [2]int{400, 300}) -> ^gler.UI {
+new_ui :: proc(css: string = "", size := [2]f32{400, 300}) -> ^gler.UI {
 	ui := gler.create({size = size, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	if css != "" do gler.add_stylesheet(ui, "test.css", css)
 	return ui

@@ -277,7 +277,7 @@ spans_select_across :: proc(t: ^testing.T) {
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "Some bold text")
 	w1 := r_of(ui, "w1")
-	gler.pointer_down(ui, center(w1), 2)
+	gler.pointer_down(ui, center(w1), clicks = 2)
 	gler.pointer_up(ui, center(w1))
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
 	testing.expect_value(t, ui.clipboard, "halfway")
@@ -355,7 +355,7 @@ hiding_a_span_drops_the_selection :: proc(t: ^testing.T) {
 	p := gler.mount(ui, gler.para(id = "p", children = {gler.span("a", id = "a"), gler.span("é", id = "e")}))
 	gler.update(ui)
 	r := gler.rect(ui, p)
-	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3) // select all
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, clicks = 3) // select all
 	gler.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
 	ui.nodes[p.index].anchor, ui.nodes[p.index].caret = 0, 1 // just "a"
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
@@ -379,7 +379,7 @@ selection_recolors_every_span :: proc(t: ^testing.T) {
 	p := gler.mount(ui, gler.para(id = "p", children = kids[:]))
 	gler.update(ui)
 	r := gler.rect(ui, p)
-	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3)
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, clicks = 3)
 	gler.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
 	canvas := gler.render(ui)
 	defer raster.destroy_canvas(&canvas)

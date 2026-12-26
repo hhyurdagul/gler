@@ -94,7 +94,7 @@ Check_Walk :: struct {
 	leads_to_modal: []bool,   // the modal and its ancestors (while one is open)
 	xf:             []Affine, // a node's box to window coordinates (full_xf)
 	clip:           [][4]f32, // what a node and its clipping ancestors cut its clip children to (left, top, right, bottom; layout space)
-	scroller:       []bool,   // the node or one of its clipping ancestors clips (inside_scroller of its clip children)
+	scroller:       []bool,   // the node or one of its clipping ancestors clips (what its clip children go by)
 	memo:           Tree_Memo, // the boxes of the paragraph looked at
 }
 

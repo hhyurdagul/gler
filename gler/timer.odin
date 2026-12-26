@@ -97,9 +97,9 @@ saturating_add :: proc(a, b: i64) -> i64 {
 @(private)
 start_timer :: proc(ui: ^UI, delay, interval: i64, action: Action, owner: Node) -> Timer {
 	if ui.timers == nil do ui.timers = make([dynamic]Running_Timer, ui.allocator)
-	ui.last_timer += 1
-	append(&ui.timers, Running_Timer{id = ui.last_timer, due = saturating_add(clock_ms(ui), delay), interval = interval, action = action, owner = owner})
-	return ui.last_timer
+	ui.main.last_timer += 1 // of all windows: one's id is no other's
+	append(&ui.timers, Running_Timer{id = ui.main.last_timer, due = saturating_add(clock_ms(ui), delay), interval = interval, action = action, owner = owner})
+	return ui.main.last_timer
 }
 
 // Called by `update`: an Action event for every timer that is due, in the

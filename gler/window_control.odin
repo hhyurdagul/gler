@@ -1,6 +1,7 @@
 package gler
 
 import "core:fmt"
+import "core:math"
 
 // What an app does with its window besides drawing in it: fullscreen,
 // maximized, minimized, hidden, its icon, and where it was last time. The
@@ -11,7 +12,7 @@ import "core:fmt"
 // Where a window is and how, to open it there again: save it (its fields are
 // plain numbers) as the app ends and give it to `Config.placement` next time.
 Placement :: struct {
-	size:       [2]int, // logical px, as it is neither maximized nor fullscreen; {0, 0} for none
+	size:       [2]f32, // logical px, as it is neither maximized nor fullscreen; {0, 0} for none
 	position:   [2]int, // the top left corner on the screen, in the system's coordinates...
 	positioned: bool,   // ...where the system tells (not on Wayland)
 	maximized:  bool,
@@ -26,7 +27,7 @@ window_placement :: proc(ui: ^UI) -> Placement {
 	if is_window_open(ui) do size, position, positioned = window_normal(ui)
 	else if n := ui.window.normal_size; n != {} && (ui.window.maximized || ui.window.fullscreen) do size = n
 	return {
-		size = {int(size.x + 0.5), int(size.y + 0.5)},
+		size = {math.round(size.x), math.round(size.y)},
 		position = position,
 		positioned = positioned,
 		maximized = ui.window.maximized,

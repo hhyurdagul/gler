@@ -307,7 +307,7 @@ review_render_svg_in_many_colors_at_once :: proc(t: ^testing.T) {
 review_render_drop_shadow_at_the_window_edge :: proc(t: ^testing.T) {
 	for shadow in ([]string{"10px 12px 3px #f00", "9px 14px 8px #f00", "-8px -9px 4px #00f", "-12px -8px 9px #00f", "6px 5px 0px #0a0"}) {
 		crop :: proc(shadow: string, window, at: int) -> (ui: ^gler.UI) {
-			ui = new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ position: absolute; left: %dpx; top: %dpx; width: 24px; height: 20px; background: #888; filter: drop-shadow(%s) }}`, at, at + 2, shadow), {window, window})
+			ui = new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ position: absolute; left: %dpx; top: %dpx; width: 24px; height: 20px; background: #888; filter: drop-shadow(%s) }}`, at, at + 2, shadow), {f32(window), f32(window)})
 			gler.mount(ui, gler.col(id = "a"))
 			return
 		}
@@ -618,7 +618,7 @@ review_render_ridges_of_odd_widths :: proc(t: ^testing.T) {
 @(test)
 review_render_svg_keeps_its_shape_at_any_size :: proc(t: ^testing.T) {
 	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="red"/></svg>`
-	for size in ([][2]int{{120, 90}, {90, 120}, {200, 150}, {1000, 750}}) {
+	for size in ([][2]f32{{120, 90}, {90, 120}, {200, 150}, {1000, 750}}) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: %dpx; height: %dpx }}", size.x, size.y), size)
 		defer gler.destroy(ui)
 		svg := SVG if size.x > size.y else `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 4"><rect width="3" height="4" fill="red"/></svg>`

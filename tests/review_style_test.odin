@@ -369,7 +369,7 @@ review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
 // through them.
 @(test)
 review_grid_tracks_follow_the_window_and_the_root_font :: proc(t: ^testing.T) {
-	build :: proc(size: [2]int, class: string) -> ^gler.UI {
+	build :: proc(size: [2]f32, class: string) -> ^gler.UI {
 		ui := new_ui(`
 :root.big { font-size: 20px }
 #o { width: 300px; height: 100px; font-size: 10px }

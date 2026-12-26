@@ -8,6 +8,9 @@ import "core:time"
 import css "css"
 import raster "raster"
 
+// Gler's version, as a screen reader's driver and `APP help` see it.
+VERSION :: "0.9.0"
+
 // Compile everything that drives an app from outside in (default) or out:
 // -define:GLER_TOOLING=false leaves no control socket (and no thread
 // watching it), no `APP run` / `ctl` / `--headless` / `--control` command-line
@@ -37,8 +40,8 @@ CHECKED :: ODIN_DEBUG || ODIN_TEST
 
 Config :: struct {
 	title:         string,
-	size:          [2]int, // logical pixels; zero means 800x600
-	min_size:      [2]int, // logical pixels the window cannot shrink below, by the user or the `size` command (an axis at 0: no minimum); `size` grows to it. Web: the canvas's CSS min-width and min-height
+	size:          [2]f32, // logical pixels; zero means 800x600
+	min_size:      [2]f32, // logical pixels the window cannot shrink below, by the user or the `size` command (an axis at 0: no minimum); `size` grows to it. Web: the canvas's CSS min-width and min-height
 	placement:     Placement, // where the window was (window_placement) and opens again: its size wins over `size`; {}: where the system puts it. Not used by `run FILE` and `--headless`
 	app_id:        string, // Linux: the name of the app's .desktop file without its ending ("org.example.Notes"): the desktop shows that entry's name and icon; "" = none
 	fixed_size:    bool,   // the user cannot resize the window (no resize edges, no maximize); the `size` command still does. Ignored on the web: the page sizes the canvas
@@ -440,7 +443,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 	if p := cfg.placement; p.size.x > 0 && p.size.y > 0 && !cfg.fixed_size do w, h = p.size.x, p.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
-	ui.size = {f32(clamp(max(w, cfg.min_size.x), 1, MAX_WINDOW_SIDE)), f32(clamp(max(h, cfg.min_size.y), 1, MAX_WINDOW_SIDE))}
+	ui.size = {clamp(max(w, cfg.min_size.x), 1, MAX_WINDOW_SIDE), clamp(max(h, cfg.min_size.y), 1, MAX_WINDOW_SIDE)}
 	ui.media_system = DEFAULT_MEDIA_PREFS
 	if opener != nil do ui.media_system, ui.media_override, ui.media_overridden = opener.media_system, opener.media_override, opener.media_overridden
 	ui.perf.since = time.tick_now()

@@ -18,7 +18,7 @@ BUDGET :: 10 * time.Second // minutes when nothing bounds it; a slow machine in 
 BIG :: "1000000000000000000000000000000000000000000000"
 
 @(private = "file")
-render_css :: proc(css: string, build: proc(ui: ^gler.UI), size := [2]int{320, 240}) -> (c: raster.Canvas, took: time.Duration) {
+render_css :: proc(css: string, build: proc(ui: ^gler.UI), size := [2]f32{320, 240}) -> (c: raster.Canvas, took: time.Duration) {
 	ui := new_ui(css, size)
 	defer gler.destroy(ui)
 	build(ui)

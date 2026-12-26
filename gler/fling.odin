@@ -234,7 +234,7 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 		t.taps = 1
 	}
 	t.tap_ms, t.tap_at = now, at
-	pointer_down(ui, at, t.taps)
+	pointer_down(ui, at, clicks = t.taps)
 	pointer_up(ui, at)
 	when MOBILE do window_keyboard_again(ui)
 }

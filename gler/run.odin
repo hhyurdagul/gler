@@ -64,13 +64,20 @@ run_step :: proc(ui: ^UI) -> bool {
 	return false
 }
 
+// `Config.quiet` is for the app's own runs: who asked for `APP run` reads what
+// it says.
+@(private)
+run_is_quiet :: proc(ui: ^UI) -> bool {
+	return ui.config.quiet && !ui.main.exit_on_failure
+}
+
 // The commands are over (the file ended or `quit` ran): the app stops.
 @(private)
 run_finish :: proc(ui: ^UI) {
 	r := &ui.main.run
 	r.active = false
 	ui.quit = true
-	if !ui.config.quiet {
+	if !run_is_quiet(ui) {
 		fmt.eprintfln("gler: %s: %d commands, %d screenshots in %s", r.name, r.commands, r.screenshots, absolute(out_dir(ui)))
 	}
 }
@@ -102,13 +109,13 @@ run_ready :: proc(ui: ^UI) -> bool {
 	return ui.main.run.active && !ui.main.run.waiting
 }
 
-// Every reply goes to stdout as one JSON line (unless quiet), so a pipe
+// Every reply goes to stdout as one JSON line (unless `run_is_quiet`), so a pipe
 // reads them like a socket client does; the first failure stops the run.
 @(private)
 run_reply :: proc(ui: ^UI, reply: Reply) {
 	r := &ui.main.run
 	r.waiting = false
-	if !ui.config.quiet {
+	if !run_is_quiet(ui) {
 		sys_stdout(format_reply(reply))
 		sys_stdout("\n")
 	}
@@ -117,7 +124,7 @@ run_reply :: proc(ui: ^UI, reply: Reply) {
 	r.active = false
 	r.message = fmt.aprintf("%s:%d: %s: %s", r.name, r.line_no, r.current, reply.error, allocator = ui.allocator)
 	ui.quit = true
-	if !ui.config.quiet do fmt.eprintfln("gler: %s", r.message)
+	if !run_is_quiet(ui) do fmt.eprintfln("gler: %s", r.message)
 }
 
 @(private)

@@ -31,7 +31,7 @@ tool_args_run_stdin_and_size :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Run)
 	testing.expect_value(t, parsed.file, "")
-	testing.expect_value(t, cfg.size, [2]int{320, 200})
+	testing.expect_value(t, cfg.size, [2]f32{320, 200})
 }
 
 @(test)
@@ -40,7 +40,7 @@ tool_args_headless :: proc(t: ^testing.T) {
 	parsed, err := gler.parse_tool_args({"--headless", "--size", "800x600", "--control", "/tmp/x.sock", "--out", "o"}, &cfg)
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, parsed.mode, gler.Tool_Mode.Headless)
-	testing.expect_value(t, cfg.size, [2]int{800, 600})
+	testing.expect_value(t, cfg.size, [2]f32{800, 600})
 	testing.expect_value(t, cfg.control, "/tmp/x.sock")
 	testing.expect_value(t, cfg.out_dir, "o")
 	testing.expect(t, cfg.headless)

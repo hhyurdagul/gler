@@ -167,6 +167,12 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 	if len(words) == 0 do return failed("empty command"), false
 	cmd, args := words[0], words[1:]
 	rest := strings.trim_space(trimmed[first_word_end(trimmed):]) // raw remainder, for selector commands
+	if c := app_command_for(ui, cmd); c != nil {
+		p := begin_pending(ui, origin, "done")
+		p.app = true
+		append(&ui.events, Event{kind = .Action, node = c.owner, action = c.action, source = .Command, text = clone(rest, ui.allocator)})
+		return {}, true
+	}
 	b := strings.builder_make(context.temp_allocator)
 
 	switch cmd {
@@ -986,12 +992,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		ui.main.quit = true
 
 	case:
-		c := app_command_for(ui, cmd)
-		if c == nil do return failed("%s", unknown_command(ui, cmd)), false
-		p := begin_pending(ui, origin, "done")
-		p.app = true
-		append(&ui.events, Event{kind = .Action, node = c.owner, action = c.action, source = .Command, text = clone(rest, ui.allocator)})
-		return {}, true
+		return failed("%s", unknown_command(ui, cmd)), false
 	}
 	return Reply{ok = true, body = strings.to_string(b)}, false
 }

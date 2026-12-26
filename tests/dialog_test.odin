@@ -280,7 +280,7 @@ opening_a_dialog_ends_a_selection_and_a_press_behind_it :: proc(t: ^testing.T) {
 	d, note, go := gler.find(ui, "d"), gler.find(ui, "note"), gler.find(ui, "go")
 	gler.update(ui)
 	n := gler.rect(ui, note)
-	gler.pointer_down(ui, {n.x + 1, n.y + n.h / 2}, 3)
+	gler.pointer_down(ui, {n.x + 1, n.y + n.h / 2}, clicks = 3)
 	gler.pointer_up(ui, {n.x + 1, n.y + n.h / 2})
 	gler.open_dialog(ui, d)
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})

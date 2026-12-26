@@ -366,8 +366,8 @@ been run.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Gler inside an open dropdown), `Slider`,
-  `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  Gler), `List`, `Span` and `Link` (runs of a paragraph's text, below),
+  `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab`s and
+  `Tab_Panel`s, `Dialog`, `Tooltip` (built by Gler), `List`, `Span` and `Link` (runs of a paragraph's text, below),
   `Popover`, `Menu` with its `Menu_Item`s, and `Separator`.
   CSS type selectors use the lowercase kind name, with `-`
   for `_` (`radio-group`, `tab-panel`).
@@ -445,7 +445,7 @@ been run.
   `context.allocator` and take an `allocator`; views for the handler at
   hand (`children`, `find_all`, `style_errors`, `a11y_tree`,
   `key_string`) default to the temp allocator. Strings the getters
-  `get_text`, `node_id` and `tooltip` return are borrowed from the node and
+  `get_text`, `node_id` and `get_tooltip` return are borrowed from the node and
   valid until it next changes (`strings.clone` to keep one).
 - **Public surface**: what apps call (constructors, node and input
   procedures, events) and what hosts and tests drive (`update`, `step_clock`,
@@ -782,7 +782,7 @@ been run.
   rests on one for MENU_AIM_MS (250) on the UI clock; a press inside a menu on what takes no focus leaves focus
   alone. The submenu's arrow is painted in the item's end padding, as the
   dropdown's chevron.
-- **Tooltips** (`tooltip.odin`): `set_tooltip`/`tooltip`, or the `tooltip`
+- **Tooltips** (`tooltip.odin`): `set_tooltip`/`get_tooltip`, or the `tooltip`
   parameter of `text` and the control builders. Hover tracking (the end of
   `set_state_chain` for `Hover`) picks the nearest node with a tooltip at
   or above the hovered one and notes the clock; `update` builds a
@@ -1476,7 +1476,7 @@ property: `docs/CSS.md`.
   `Node_Data.pseudo`: one entry per pseudo-element some rule styled there
   (`pseudo_els`), so an input styled through `::placeholder` holds one style,
   not six; paint reads them with `pseudo_style`.
-- Style storage: a `Style` (620 bytes) keeps its fields ordered by
+- Style storage: a `Style` (632 bytes) keeps its fields ordered by
   alignment, without padding. The values that take many bytes and that most
   nodes leave at their initial value (filters, transforms with
   translate/rotate/scale/origin, box and text shadows, border-image
@@ -3207,7 +3207,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
   makes of a list or a shape is a record flagged `transient` in `bg_lists`
   or `clip_shapes` (found again by their content, like parsed ones); after
   `update`, once there are twice as many as the last sweep left (at least
-  64), `transient_sweep` frees those no style, stored cascaded style or
+  64), `lists_collect` frees those no style, stored cascaded style or
   pseudo-element style holds (they go on a free list) and rebuilds the
   indexes, so a running transition keeps both bounded.
 - A color function that reads `currentcolor` (`color-mix()`, `rgb(from
@@ -3215,8 +3215,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
   keeps it as CSS text (`Deferred_Color`, a Value variant held by pointer,
   checked against black) in the color properties that read their value
   through `color_value`, and compute_style parses it again against the
-  element's color (`eval_deferred_color`, with the color in
-  `context.user_index`). `Exact_Color.wide` keeps the out-of-range hsl and hwb
+  element's color (`eval_deferred_color`). `Exact_Color.wide` keeps the out-of-range hsl and hwb
   values of a relative color's origin.
 - Animations (`animation.odin`) run in the same pass, after transitions:
   `@keyframes` blocks are compiled with their sheet (declarations through

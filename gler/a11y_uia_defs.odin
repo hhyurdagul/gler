@@ -18,8 +18,6 @@ foreign uia_oleaut32 {
 }
 
 @(private)
-VT_EMPTY :: 0
-@(private)
 VT_I4 :: 3
 @(private)
 VT_R8 :: 5

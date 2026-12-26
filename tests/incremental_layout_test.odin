@@ -218,8 +218,9 @@ describe :: proc(ui: ^gler.UI, n: gler.Node) -> gler.Desc {
 	#partial switch gler.node_kind(ui, n) {
 	case .Text:
 		// Its spans after its own text.
-		d := gler.text(text, id = id, class = class)
 		kids := gler.children(ui, n)
+		for c in kids do if !gler.has_class(ui, c, "hide") do text = text[:len(text) - len(gler.get_text(ui, c))]
+		d := gler.text(text, id = id, class = class)
 		d.children = make([]gler.Desc, len(kids), context.temp_allocator)
 		for c, k in kids do d.children[k] = describe(ui, c)
 		return d
@@ -277,7 +278,7 @@ incremental_layout_matches_whole :: proc(t: ^testing.T) {
 			gler.update(ui) // CHECKED: compared with a whole layout here
 		}
 		// A fresh UI built from what the tree has become lays out the same.
-		fresh := new_ui(CSS, {int(gler.window_size(ui).x), int(gler.window_size(ui).y)})
+		fresh := new_ui(CSS, {gler.window_size(ui).x, gler.window_size(ui).y})
 		gler.set_window_size(fresh, gler.window_size(ui))
 		page := gler.children(ui, gler.root(ui))
 		for p in page do gler.mount(fresh, describe(ui, p))

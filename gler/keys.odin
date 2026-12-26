@@ -149,10 +149,11 @@ may_be_altgr :: proc(key: Key, mods: Mods) -> bool {
 // the window. The press ends here: text typed after it is not its own.
 @(private)
 press_key :: proc(ui: ^UI, key: Key, mods: Mods) {
-	key_down(ui, key, mods)
+	ch := key_char(key, .Shift in mods)
+	key_down(ui, key, mods, char = rune(ch[0]) if ch != "" else 0)
 	ui.altgr = false
 	if mods & TYPING_BLOCKERS != {} || focused_input(ui) == 0 do return
-	if ch := key_char(key, .Shift in mods); ch != "" do text_input(ui, ch)
+	if ch != "" do text_input(ui, ch)
 }
 
 @(private)

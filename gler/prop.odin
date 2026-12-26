@@ -303,8 +303,14 @@ OVERFLOW_OPTIONS :: []Keyword_Option {
 	{"scroll", u8(Overflow.Scroll)},
 }
 
+// The CSS name of a longhand (a Transition_End event's `prop`).
+prop_name :: proc(p: Prop) -> string {
+	return PROP_INFO[p].name
+}
+
 // Every longhand (the parts of `scrollbar-color` have its name). A
 // constant-initialized table: it is data in the binary, not code run at start.
+// Internal: may change in any release.
 PROP_INFO := [Prop]Prop_Info {
 	.Display = {name = "display", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
 		{"flex", u8(Display.Flex)}, {"inline-flex", u8(Display.Flex)}, {"grid", u8(Display.Grid)}, {"inline-grid", u8(Display.Grid)}, {"none", u8(Display.None)},

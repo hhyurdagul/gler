@@ -152,7 +152,7 @@ parse_color :: proc(v: string) -> (c: [4]u8, current: bool, ok: bool) {
 	if lower == "currentcolor" do return {}, true, true
 	open := strings.index_byte(lower, '(')
 	if open < 0 {
-		for n in NAMED_COLORS do if n.name == lower do return n.color, false, true
+		for n in raster.NAMED_COLORS do if n.name == lower do return n.color, false, true
 		return
 	}
 	fn := strings.trim_space(lower[:open])

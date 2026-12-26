@@ -28,12 +28,12 @@ App_Command :: struct {
 
 // Every built-in command (execute).
 COMMAND_NAMES := [?]string {
-	"blur", "check", "choose", "click", "clipboard", "clock", "css", "down", "drag", "drop", "dump", "errors", "expect", "explain", "files", "fill", "focus", "help", "hover", "key", "matches", "media", "move", "perf",
+	"blur", "check", "choose", "click", "clipboard", "clock", "css", "diff", "down", "drag", "drop", "dump", "errors", "expect", "explain", "files", "fill", "focus", "help", "hover", "key", "matches", "media", "move", "perf",
 	"pick", "popover", "quit", "record", "screenshot", "scroll", "select", "selection", "size", "slide", "tree", "type", "up", "wait", "wheel", "window", "windows", "zoom",
 }
 
-// Adds the command `name` (one word, not a built-in's), which `help` lists
-// as `name help`. Running it reports `msg` as an Action event with `data`,
+// Adds the command `name` (one word), which `help` lists as `name help`. It takes the place of a built-in one of that
+// name, so that a new one of Gler's never stands in an app's way. Running it reports `msg` as an Action event with `data`,
 // about `owner` (a widget's own command, gone with it) or no node. One the main
 // window has works in every window (`@NAME ...`): the event is that window's.
 add_command :: proc(ui: ^UI, name, help: string, msg: $T, data := 0, owner := Node{}, loc := #caller_location) where intrinsics.type_is_enum(T) {
@@ -67,7 +67,6 @@ fail_command :: proc(ui: ^UI, error: string) {
 add_app_command :: proc(ui: ^UI, c: App_Command, loc := #caller_location) {
 	words, err := split_words(c.name)
 	if err != "" || len(words) != 1 || words[0] != c.name do fmt.panicf("gler: a command's name is one word, not %q", c.name, loc = loc)
-	for n in COMMAND_NAMES do if n == c.name do fmt.panicf("gler: '%s' is a built-in command", c.name, loc = loc)
 	if app_command(ui, c.name) != nil do fmt.panicf("gler: the app has a command '%s' already", c.name, loc = loc)
 	if ui.commands == nil do ui.commands = make([dynamic]App_Command, ui.allocator)
 	for k := len(ui.commands) - 1; k >= 0; k -= 1 do if o := ui.commands[k].owner; o != {} && !is_valid(ui, o) {

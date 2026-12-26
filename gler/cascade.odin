@@ -1587,7 +1587,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 }
 
 // Restyles what `restyle` and its kin marked (node.odin): a `restyle` node
-// with its subtree; a `restyle_self` node alone, then those of its children
+// with its subtree; a `Restyle_Self` node alone, then those of its children
 // its new style reaches (`restyle_walk`). Ancestors on the way are cascaded
 // again only for the custom properties they declare, which they pass down;
 // their styles stay.

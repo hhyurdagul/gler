@@ -59,13 +59,13 @@ hold_tick :: proc(ui: ^UI) {
 	plain := owner != 0 && selectable(ui, owner) && clickable_box_of(ui, hit) == 0 && !focusable(ui, target) && draggable_of(ui, hit) == 0
 	if plain || target != 0 && is_editor(ui, target) {
 		t.held = .Text
-		pointer_down(ui, t.start, 2)
+		pointer_down(ui, t.start, clicks = 2)
 		// (Recorded as the selection it makes.)
 		when GLER_TOOLING do if r := live_recording(ui); r != nil do r.dragged = true
 		return
 	}
 	t.held = .Pressed
-	pointer_down(ui, t.start, 1, .Right)
+	pointer_down(ui, t.start, .Right)
 	pointer_up(ui, t.start, .Right)
 }
 

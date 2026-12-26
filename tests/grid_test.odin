@@ -18,7 +18,7 @@ expect_rect :: proc(t: ^testing.T, ui: ^gler.UI, id: string, want: [4]f32, loc :
 
 // #g at the window's top-left, with children c1..cN.
 @(private = "file")
-grid_ui :: proc(css: string, n: int, size := [2]int{400, 300}) -> ^gler.UI {
+grid_ui :: proc(css: string, n: int, size := [2]f32{400, 300}) -> ^gler.UI {
 	ui := new_ui(fmt.tprintf("#root {{ align-items: flex-start }} #g {{ display: grid }} %s", css), size)
 	root := gler.mount(ui, gler.col(id = "root"))
 	g := gler.add(ui, root, gler.col(id = "g"))

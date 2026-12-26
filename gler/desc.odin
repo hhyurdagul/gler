@@ -201,7 +201,7 @@ textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled
 
 // A checkbox with its text beside it, which names it unless `label` or
 // `labelled_by` does. A click or Space flips it and reports a Change event;
-// read it with `checked`.
+// read it with `is_checked`.
 checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
 	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }

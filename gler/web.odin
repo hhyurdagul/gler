@@ -199,8 +199,8 @@ window_open :: proc(ui: ^UI) -> string {
 	// The page sizes the canvas (CSS): Config.min_size keeps it from
 	// getting smaller (fixed_size and maximized are the page's to decide).
 	if m := ui.config.min_size; m.x > 0 || m.y > 0 {
-		if m.x > 0 do js.set_element_style(w.os.canvas, "min-width", fmt.tprintf("%dpx", m.x))
-		if m.y > 0 do js.set_element_style(w.os.canvas, "min-height", fmt.tprintf("%dpx", m.y))
+		if m.x > 0 do js.set_element_style(w.os.canvas, "min-width", fmt.tprintf("%vpx", m.x))
+		if m.y > 0 do js.set_element_style(w.os.canvas, "min-height", fmt.tprintf("%vpx", m.y))
 	}
 	window_sync_size(ui)
 	web_sync_media(ui)
@@ -594,7 +594,7 @@ gler_pointer_down :: proc "c" (x, y, timestamp: f64, button, mods: i32) {
 	w := &ui.window.os
 	p := web_point(ui, {x, y})
 	if b != .Left {
-		pointer_down(ui, p, 1, b, web_mods(mods))
+		pointer_down(ui, p, b, web_mods(mods))
 		web_handle_events(ui)
 		return
 	}
@@ -606,7 +606,7 @@ gler_pointer_down :: proc "c" (x, y, timestamp: f64, button, mods: i32) {
 	}
 	w.last_press, w.last_press_at = timestamp, p
 	w.pressed = true
-	pointer_down(ui, p, w.clicks, .Left, web_mods(mods))
+	pointer_down(ui, p, .Left, web_mods(mods), w.clicks)
 	web_handle_events(ui)
 }
 

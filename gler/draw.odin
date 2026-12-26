@@ -464,8 +464,10 @@ screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, 
 }
 
 // Writes a PNG of the whole window, or of `node` when valid, to `path`.
-screenshot :: proc(ui: ^UI, path: string, node := Node{}) -> bool {
+// Returns why it could not, "" when it did.
+@(require_results)
+screenshot :: proc(ui: ^UI, path: string, node := Node{}) -> string {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	data, ok := screenshot_png(ui, node, context.temp_allocator)
-	return ok && sys_write_file(path, data) == ""
+	return sys_write_file(path, data) if ok else "no memory for its pixels"
 }

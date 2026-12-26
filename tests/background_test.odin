@@ -12,7 +12,7 @@ close :: proc(a, b: [4]u8, tol := 2) -> bool {
 }
 
 @(private = "file")
-scene :: proc(css: string, size: [2]int = {200, 60}) -> ^gler.UI {
+scene :: proc(css: string, size: [2]f32 = {200, 60}) -> ^gler.UI {
 	ui := new_ui(fmt.tprintf(":root {{ background: #ffffff }} #root {{ align-items: flex-start }} %s", css), size)
 	root := gler.mount(ui, gler.col(id = "root"))
 	gler.add(ui, root, gler.col(id = "b"))

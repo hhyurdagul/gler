@@ -21,6 +21,7 @@ Socket_Error :: posix.Errno
 Poll_Fd :: posix.pollfd
 
 // Waits for `s` to be readable and/or writable; for neither, `s` is ignored.
+// Internal: may change in any release.
 poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	events: posix.Poll_Event
 	if read do events += {.IN}
@@ -40,6 +41,7 @@ Ready :: struct {
 	failed:      bool,
 }
 
+// Internal: may change in any release.
 poll_ready :: proc(p: Poll_Fd) -> Ready {
 	r := p.revents
 	return {.IN in r, .OUT in r, .HUP in r, .ERR in r || .NVAL in r}
@@ -47,6 +49,7 @@ poll_ready :: proc(p: Poll_Fd) -> Ready {
 
 // The number of ready entries, 0 after `timeout_ms` (-1 = forever), below 0
 // when it failed or was interrupted.
+// Internal: may change in any release.
 socket_poll :: proc(fds: []Poll_Fd, timeout_ms: int) -> int {
 	return int(posix.poll(raw_data(fds), posix.nfds_t(len(fds)), c.int(clamp(timeout_ms, -1, int(max(c.int))))))
 }
@@ -71,24 +74,29 @@ would_block :: proc() -> bool {
 
 // Bytes sent or received; 0 (receiving) when the peer is done sending, below
 // 0 when it failed (`would_block`, `socket_error`).
+// Internal: may change in any release.
 socket_send :: proc(s: Socket, data: []u8) -> int {
 	return int(posix.send(s, raw_data(data), c.size_t(len(data)), {.NOSIGNAL}))
 }
 
+// Internal: may change in any release.
 socket_recv :: proc(s: Socket, buf: []u8) -> int {
 	return int(posix.recv(s, raw_data(buf), len(buf), {}))
 }
 
 // Says that nothing more will be sent.
+// Internal: may change in any release.
 socket_end :: proc(s: Socket) {
 	posix.shutdown(s, .WR)
 }
 
+// Internal: may change in any release.
 socket_close :: proc(s: Socket) {
 	posix.close(s)
 }
 
 // A new local stream socket, NO_SOCKET when it failed.
+// Internal: may change in any release.
 socket_open :: proc() -> Socket {
 	s := posix.socket(.UNIX, .STREAM)
 	if s < 0 do return NO_SOCKET
@@ -105,6 +113,7 @@ socket_path_fits :: proc(path: string) -> bool {
 }
 
 // Makes the socket file at `path` (which must not exist yet).
+// Internal: may change in any release.
 socket_bind :: proc(s: Socket, path: string) -> bool {
 	addr, ok := socket_address(path)
 	// The mode of the file bind makes is the socket's on Linux: closed to
@@ -113,6 +122,7 @@ socket_bind :: proc(s: Socket, path: string) -> bool {
 	return ok && posix.bind(s, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK
 }
 
+// Internal: may change in any release.
 socket_listen :: proc(s: Socket, backlog: int) -> bool {
 	return posix.listen(s, c.int(backlog)) == .OK
 }
@@ -169,6 +179,7 @@ connect_result :: proc(e: posix.Errno) -> Connect_Result {
 }
 
 // Two connected ends: a byte sent to the second makes the first readable.
+// Internal: may change in any release.
 socket_pair :: proc() -> (pair: [2]Socket, ok: bool) {
 	if posix.pipe(&pair) != .OK do return {}, false
 	for end in pair do set_nonblocking(end)
@@ -177,11 +188,13 @@ socket_pair :: proc() -> (pair: [2]Socket, ok: bool) {
 
 // Makes the first end of `pair` readable, from any thread. A pair too full
 // for another byte is readable already.
+// Internal: may change in any release.
 pair_poke :: proc "contextless" (pair: [2]Socket) {
 	poke := [1]u8{1}
 	posix.write(pair[1], &poke[0], 1)
 }
 
+// Internal: may change in any release.
 pair_drain :: proc(pair: [2]Socket) {
 	buf: [64]u8
 	for posix.read(pair[0], raw_data(buf[:]), len(buf)) > 0 {}
@@ -233,6 +246,7 @@ Path_Kind :: enum u8 {
 }
 
 // What is at `path`; no links are followed.
+// Internal: may change in any release.
 socket_file :: proc(path: string) -> (id: File_Id, kind: Path_Kind) {
 	st: posix.stat_t
 	if posix.lstat(cstr(path), &st) != .OK do return {}, .None if posix.errno() == .ENOENT else .Unknown
@@ -267,6 +281,7 @@ cstr :: proc(s: string) -> cstring {
 // made 0700 first. Nothing is trusted that another account could have put
 // there: the socket's own mode protects the socket, but a directory someone
 // else owns could swap, hide or fake it.
+// Internal: may change in any release.
 private_dir :: proc(dir: string, create: bool) -> string {
 	cdir := cstr(dir)
 	if create && posix.mkdir(cdir, {.IRUSR, .IWUSR, .IXUSR}) == .OK {

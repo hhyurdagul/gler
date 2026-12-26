@@ -42,7 +42,8 @@ names are not.
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog`, `tooltip`, `list` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog`, `popover`, `menu`, `menu-item`, `separator`, `tooltip`, `list`, `span`, `link` | Element kinds (type selectors) |
+| `h1` to `h6` | A text that is a heading (`gler.heading`, `set_role`) of that level; deeper ones are `h6`. `text` selects it too |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -54,6 +55,7 @@ names are not.
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`gler.clickable`) |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `gler.set_read_only`); every other node, read-only and disabled fields included |
+| `:invalid` | A field or other control the app said is not acceptable (`invalid = true`, `gler.set_invalid`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child`, `:only-child` | Position among siblings (the window is an only child) |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
@@ -416,7 +418,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   the same type on both sides and whitespace around them (`1px + 2` is
   invalid, as is `1px+2px`), `*` needs a number on one side and `/` on the
   right, and a length-percentage needs a property that takes a percentage
-  (`gap: calc(100% - 1px)` is invalid). What ends in one unit folds when the
+  (`border-width: calc(100% - 1px)` is invalid). What ends in one unit folds when the
   stylesheet is compiled (`calc(2 * (3px + 1px))` is `8px`, `calc(100% / 4)`
   is `25%`), so every property that takes the value takes the expression,
   and `em`, `rem`, the viewport and the container units resolve when styles
@@ -563,7 +565,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `font-variant-position` | `normal` \| `sub` \| `super` | Inherited. OpenType `subs`/`sups` (Inter has both); no synthesized smaller glyphs for fonts without them |
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
 | `font-feature-settings` | `normal` \| `"tag" [on \| off \| integer]`, comma-separated (8 at most) | Inherited. OpenType features by tag, applied after (and overriding) the ones `font-variant-*` turns on. Inter's include `ss01`–`ss08`, `cv01`–`cv14`, `case`, `dlig` |
-| `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do (in right-to-left text on its left, a ligature's for all its graphemes); carets, selection and wrapping follow it. Turns optional ligatures off. Not animated |
+| `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do (in right-to-left text on its left, a ligature's for all its graphemes); carets, selection and wrapping follow it. Turns optional ligatures off |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
 | `text-align` | `left` `start` `center` `right` `end` `justify` | `start` and `end` follow `direction`; `left` and `right` do not. `justify` widens a wrapped line's spaces and no-break spaces (not the hanging ones) to fill it, as does line-clamp's last line with its "…" (CSS Overflow 4); a paragraph's last line aligns by `text-align-last`. Carets, selections and hit testing follow the widened spaces. Inherited |
 | `text-align-last` | `auto` \| `start` `center` `end` `left` `right` `justify` | The alignment of a paragraph's last line (before a `\n` or the end); `auto` is `text-align`, `start` for `justify`. Inherited |
@@ -598,6 +600,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `outline-offset` | length, may be negative | Gap between the border box and the outline |
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
+| `color-scheme` | `normal` \| `light` \| `dark` \| `light dark` | Inherited. Which schemes the element is made for: `light dark` takes the user's (`prefers-color-scheme`), `normal` is light. `light-dark()` follows it, and with it Gler's built-in styles: `:root { color-scheme: light dark }` gives an app that sets no colors of its own a dark theme. `only` is accepted and does nothing |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
 | `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Layers (positioned boxes, opacity, transform, z-index, filter) are cut like the flow, by every clipping ancestor in their clip chain. Nested rounded or rotated clips cut by all their shapes (their intersection), in painting and hit testing |
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls). Of `overflow: auto` it shows while the box is hovered and for 0.7s after the pointer left or the box last scrolled, fading out over 0.25s; a press on it is grabbed up to 12px from the box's edge; holding the track keeps paging |
@@ -812,7 +815,7 @@ shows `pointer` (a field inside keeps `text`).
 
 ## Spans and links
 
-A paragraph (`gler.para`, or `gler.text` with children) shows its own text and
+A paragraph (`gler.para`) shows its own text and
 then its `span` and `link` children's (`gler.span`, `gler.link`) as one inline
 text: lines break across span boundaries, every span sits on one baseline
 and a line is as tall as its tallest span's line box. A paragraph paints a
@@ -977,7 +980,7 @@ is the UI clock: headless it is paused, so transitions wait at their start
 until `clock step MS` or `clock settle` (see DRIVING.md). While a transition
 waits out its delay nothing moves and no frame is drawn until it starts;
 once it runs, a frame comes every display refresh. A `Transition_End` event
-(`node`, `prop`: the longhand, `PROP_INFO[prop].name`) reaches the app once per
+(`node`, `prop`: the longhand, `gler.prop_name(ev.prop)`) reaches the app once per
 property and node when a transition has run to its end, in the update that
 shows the end value; a transition that was cancelled (its target changed
 again and a new transition started, an animation took the property,

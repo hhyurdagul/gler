@@ -150,7 +150,7 @@ clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 	r := gler.rect(ui, field)
 
 	// Double click selects the word under the pointer, triple click everything.
-	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 2)
+	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, clicks = 2)
 	gler.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
 	anchor, caret := gler.selection(ui, field)
 	testing.expect_value(t, [2]int{min(caret, anchor), max(caret, anchor)}, [2]int{0, 4})
@@ -160,7 +160,7 @@ clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
 	testing.expect_value(t, gler.get_text(ui, field), "copy mecopy")
 
-	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 3)
+	gler.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, clicks = 3)
 	gler.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
 	gler.key_down(ui, .X, {gler.PRIMARY_MOD})
 	testing.expect_value(t, gler.get_text(ui, field), "")
@@ -254,7 +254,7 @@ text_nodes_can_be_selected_and_copied :: proc(t: ^testing.T) {
 	}
 
 	// Double click selects the word, primary+c copies it.
-	gler.pointer_down(ui, {r.x + 3, r.y + line_h / 2}, 2)
+	gler.pointer_down(ui, {r.x + 3, r.y + line_h / 2}, clicks = 2)
 	gler.pointer_up(ui, {r.x + 3, r.y + line_h / 2})
 	testing.expect(t, strings.contains(tree(ui), `text #label "hello world\nsecond line" hover selection=0-5`))
 	gler.key_down(ui, .C, {gler.PRIMARY_MOD})
@@ -1009,7 +1009,7 @@ word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
 	gler.update(ui)
 	r := gler.rect(ui, field)
 	double_click :: proc(ui: ^gler.UI, at: [2]f32) {
-		gler.pointer_down(ui, at, 2)
+		gler.pointer_down(ui, at, clicks = 2)
 		gler.pointer_up(ui, at)
 	}
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})

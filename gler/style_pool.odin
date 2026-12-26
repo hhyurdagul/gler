@@ -453,7 +453,7 @@ pools_sweep :: proc(ui: ^UI) {
 }
 
 // Marks the computed expressions in the UI's lists: those with container
-// units (cq_bg_list and the like) hold what they came to. Every list's, in
+// units hold what they came to. Every list's, in
 // use or not: one not swept yet is found again by its contents.
 @(private)
 calcs_mark_lists :: proc(ui: ^UI, calcs: []bool) {

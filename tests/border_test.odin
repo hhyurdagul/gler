@@ -7,7 +7,7 @@ import raster "../gler/raster"
 
 // Boxes at the window's top-left (each its own UI), rendered on white.
 @(private = "file")
-render_box :: proc(css: string, size := [2]int{200, 100}) -> (^gler.UI, raster.Canvas) {
+render_box :: proc(css: string, size := [2]f32{200, 100}) -> (^gler.UI, raster.Canvas) {
 	ui := new_ui(strings.concatenate({"#root { align-items: flex-start; background: #ffffff } ", css}, context.temp_allocator), size)
 	root := gler.mount(ui, gler.col(id = "root"))
 	gler.add(ui, root, gler.col(id = "b"))
