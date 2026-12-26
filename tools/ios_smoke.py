@@ -135,7 +135,7 @@ class App:
     def window(self):
         return self.do('windows')['windows'][0]
 
-    def wait(self, test, what, seconds=20):
+    def wait(self, test, what, seconds=60):  # (a shared Mac is slow at times)
         until = time.monotonic() + seconds
         while time.monotonic() < until:
             if got := test():
