@@ -406,6 +406,8 @@ handle :: proc(ui: ^gler.UI, app: ^App, events: []gler.Event) {
 			gler.set_class(ui, ev.node, "current", ev.index == app.track)
 			gler.set_label(ui, ev.node, track_label(ev.index))
 			for cell in track_cells(ev.index + 1, ev.index, true) do gler.add(ui, ev.node, cell)
+		case .Focus, .Blur:
+			if ev.node == app.search do gler.set_class(ui, app.root, "typing", ev.kind == .Focus)
 		case .Submit, .Close:
 		}
 	}

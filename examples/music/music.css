@@ -713,8 +713,8 @@ slider:hover, slider:focus-visible { accent-color: var(--accent); }
 }
 /* Typing, with a phone's keyboard over half of the screen: the room is the results'. */
 @media (max-width: 640px) and (max-height: 600px) {
-  #app:has(#search-input:focus):not(.expanded) { padding-bottom: 0; }
-  #app:has(#search-input:focus) #sidebar { display: none; }
+  #app.typing:not(.expanded) { padding-bottom: 0; }
+  .typing #sidebar { display: none; }
 }
 @keyframes rise {
   from { translate: 0 100%; }

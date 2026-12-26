@@ -202,6 +202,7 @@ click #nav-search
 expect "#search-input:focus"
 # With the keyboard up the tabs make room.
 size 411 500
+clock settle
 screenshot phone-typing
 check
 size 411 840
