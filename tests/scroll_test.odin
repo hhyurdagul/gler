@@ -1,6 +1,7 @@
 package gler_tests
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -629,4 +630,42 @@ keys_scroll_a_page_without_controls :: proc(t: ^testing.T) {
 	gler.open_dialog(ui, dialog)
 	gler.key_down(ui, .Down)
 	testing.expect_value(t, at(ui, page), 40)
+}
+
+// A touchpad's steps are fractions of a pixel. What scrolls moves by whole
+// ones, all of it alike: rows whose heights are fractions keep the heights
+// they are drawn with, instead of trading a pixel at each step.
+@(test)
+scrolled_content_moves_as_one :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#list { height: 100px; overflow: auto }
+.row { height: 16.94px; flex-shrink: 0 }
+#area { height: 60px; font-size: 14px; line-height: 16.94px }
+`, {200, 160})
+	defer gler.destroy(ui)
+	rows := make([]gler.Desc, 20, context.temp_allocator)
+	for &r, k in rows do r = gler.col(id = fmt.tprintf("r%d", k), class = "row")
+	gler.mount(ui, gler.col(children = {gler.col(id = "list", children = rows), gler.textarea(value = strings.repeat("line\n", 20, context.temp_allocator), id = "area")}))
+	gler.update(ui)
+	list := gler.find(ui, "list")
+	tops: [20]f32
+	for &y, k in tops do y = gler.rect(ui, gler.find(ui, fmt.tprintf("r%d", k))).y
+	for step in 1 ..= 12 {
+		gler.pointer_wheel(ui, {20, 20}, {0, 0.7}, precise = true)
+		gler.update(ui)
+		moved := math.round(gler.scroll_offset(ui, list).y)
+		for y, k in tops {
+			at := gler.rect(ui, gler.find(ui, fmt.tprintf("r%d", k))).y
+			testing.expectf(t, abs(y - moved - at) < 1e-3, "step %d: row %d is at %v, not %v", step, k, at, y - moved)
+		}
+	}
+	// The text of a textarea likewise: a step of less than half a pixel shows
+	// nothing new.
+	before := gler.render(ui, context.temp_allocator)
+	area := gler.rect(ui, gler.find(ui, "area"))
+	gler.pointer_wheel(ui, {area.x + 20, area.y + 20}, {0, 0.4}, precise = true)
+	after := gler.render(ui, context.temp_allocator)
+	same := true
+	for y in int(area.y) + 2 ..< int(area.y + area.h) - 2 do for x in int(area.x) + 2 ..< int(area.x) + 100 do same &&= raster.pixel(&before, x, y) == raster.pixel(&after, x, y)
+	testing.expect(t, same, "a textarea scrolled by 0.4px draws its lines elsewhere")
 }

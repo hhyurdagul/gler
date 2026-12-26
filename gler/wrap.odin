@@ -485,7 +485,7 @@ text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> (lin
 	top := content.y
 	#partial switch ui.nodes[i].kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab, .Menu_Item: top += (content.h - frame_text_size(ui, i).y) / 2
-	case .Textarea:                   top -= node_ext(ui, i).text_scroll.y
+	case .Textarea:                   top -= scroll_px(ui, node_ext(ui, i).text_scroll).y
 	}
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)

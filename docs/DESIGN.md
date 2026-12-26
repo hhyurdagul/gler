@@ -269,7 +269,10 @@ Each stage runs only when it is dirty (`UI.dirty`):
   for, least recently used first, never the last layout's working set.
 - **Scroll** alone (`.Scroll`: wheel, scrollbars, scroll-into-view, smooth
   scrolls) skips measure and arrange, which never read offsets. Every
-  offset change goes through `scroll_moved`, which notes the container;
+  offset change goes through `scroll_moved`, which notes the container (the
+  offset is kept as it is, and moves the content by whole px of the window,
+  `scroll_px`: by a fraction each edge would round by itself, and rows trade a
+  px of height as they scroll);
   `rescroll` then walks only the content of the containers noted: each box
   whose shift changed goes to where arrange left it (`box`) less its new
   shift (its ink is kept in the space of `box`: `shown_ink`), and a

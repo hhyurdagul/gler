@@ -916,7 +916,7 @@ fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
 		gler.step_clock(ui, 80)
 		gler.update(ui)
 		testing.expect_value(t, gler.rect(ui, gler.find(ui, "in")), was)
-		testing.expect_value(t, gler.rect(ui, gler.find(ui, "f")).y, 60 - gler.scroll_offset(ui, gler.find(ui, "s")).y)
+		testing.expect_value(t, gler.rect(ui, gler.find(ui, "f")).y, 60 - math.round(gler.scroll_offset(ui, gler.find(ui, "s")).y))
 	}
 	testing.expect_value(t, gler.scroll_offset(ui, gler.find(ui, "s")).y, 100)
 }

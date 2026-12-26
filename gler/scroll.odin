@@ -531,12 +531,29 @@ sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rec
 	return
 }
 
+// Scroll offset `offset` as it moves content: to a whole px of the window, so
+// that all of it moves alike. By a fraction, each edge would round by itself,
+// and heights and gaps change by a px from frame to frame.
+@(private)
+scroll_px :: #force_inline proc(ui: ^UI, offset: [$N]$T) -> (out: [N]T) {
+	scale := T(window_scale(ui))
+	for v, k in offset {
+		px := math.round(v * scale)
+		// At 1.25 or 1.5 many edges lie halfway between two px, and the px of a
+		// long scroll are no exact logical ones: held a hair past halfway, all
+		// of them round as they do unscrolled.
+		if px != 0 && scale != math.floor(scale) do px -= 1.0 / 128
+		out[k] = px / scale
+	}
+	return
+}
+
 // How far node `i`'s scroll moves the children in its flow: its own shift
 // (`scrolled`, set) and its offset.
 @(private)
 content_shift :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
 	if ui.nodes[i].scroll == {} do return ui.nodes[i].scrolled // (its style need not be read)
-	return ui.nodes[i].scrolled + ui.nodes[i].scroll * scroll_sign(ui, i)
+	return ui.nodes[i].scrolled + scroll_px(ui, ui.nodes[i].scroll) * scroll_sign(ui, i)
 }
 
 // The shift of node `i`'s child `c`: `flow` (content_shift) for one in the
@@ -730,7 +747,7 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	if p == 0 do return {}
 	above := scroll_shift(ui, p)
 	shift := above
-	if clips(ui, p) && !is_span(ui.nodes[i].kind) do shift += ui.nodes[p].scroll * scroll_sign(ui, p) // (not a paragraph's text: child_shift)
+	if clips(ui, p) && !is_span(ui.nodes[i].kind) do shift += scroll_px(ui, ui.nodes[p].scroll) * scroll_sign(ui, p) // (not a paragraph's text: child_shift)
 	if in_flow && .List_Row in ui.nodes[i].flags && ui.nodes[p].kind == .List {
 		// Rows move relative to the first one built, as in the pass.
 		axis := list_axis(ui, p)

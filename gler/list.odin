@@ -703,7 +703,7 @@ arrange_list :: proc(ui: ^UI, i: u32, origin: f32) {
 list_row_shift :: proc(ui: ^UI, i: u32) -> f32 {
 	st := &ui.lists[i]
 	axis := list_axis(ui, i)
-	return scroll_sign(ui, i)[axis] * f32(f64(ui.nodes[i].scroll[axis]) - list_offset(st, st.first))
+	return scroll_sign(ui, i)[axis] * f32(scroll_px(ui, [1]f64{f64(ui.nodes[i].scroll[axis])})[0] - list_offset(st, st.first))
 }
 
 // Snapshot detail: a list's count and the rows it holds, a row's index.
