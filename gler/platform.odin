@@ -314,6 +314,10 @@ close_settle :: proc(ui: ^UI) {
 @(private)
 window_focus_moved :: proc(ui: ^UI, has: bool) {
 	ui.window.blurred = !has
+	if !has {
+		close_dropdown(ui)
+		dismiss_menus(ui)
+	}
 	append(&ui.events, Event{kind = .Window_Focus if has else .Window_Blur, node = handle(ui, ui.root)})
 }
 

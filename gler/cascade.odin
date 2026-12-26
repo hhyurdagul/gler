@@ -85,7 +85,7 @@ dropdown .options {
   box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 option { padding: 6px 10px; border-radius: 4px; }
-option.highlight, option:hover { background-color: light-dark(#e9ebef, #373b44); }
+option.highlight { background-color: light-dark(#e9ebef, #373b44); }
 option.selected { font-weight: 600; }
 /* Dialogs (dialog.odin): hidden until opened; Gler centers an open one in
    the window, over a backdrop. */
@@ -126,7 +126,7 @@ menu:open { min-width: 160px; padding: 4px; }
 /* The end padding holds a submenu's arrow (the right one, the left in
    right-to-left text). */
 menu-item { padding: 6px 24px; border-radius: 4px; }
-menu-item:hover, menu-item:focus, menu-item:open { background-color: light-dark(#e9ebef, #373b44); }
+menu-item:focus, menu-item:open { background-color: light-dark(#e9ebef, #373b44); }
 menu-item:disabled { opacity: 0.5; background-color: transparent; }
 separator { flex-shrink: 0; min-width: 1px; min-height: 1px; background-color: light-dark(#e2e4e9, #3c4049); }
 menu separator { margin: 4px 0; }

@@ -369,3 +369,84 @@ dialog_light_dismiss :: proc(t: ^testing.T) {
 	testing.expect(t, gler.is_dialog_open(ui, plain) && gler.is_dialog_open(ui, d))
 	testing.expect_value(t, closes(ui), 0)
 }
+
+// A popover the app mounted anywhere works over an open dialog when it opened
+// after it: an app's one context menu. It closes with the dialog.
+@(test)
+popovers_open_over_a_dialog :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	dialog, field, menu, item, behind: gler.Node
+	gler.mount(ui, gler.button("Behind", Msg.Inc, ref = &behind))
+	gler.mount(ui, gler.dialog(ref = &dialog, children = {gler.input(ref = &field)}))
+	gler.mount(ui, gler.menu({gler.menu_item("Paste", Msg.Inc, ref = &item)}, ref = &menu))
+	gler.open_dialog(ui, dialog)
+	gler.open_popover_at(ui, menu, {200, 150})
+	gler.key_down(ui, .Down)
+	f, _ := gler.focused(ui)
+	testing.expect(t, f == item, "the keys reach it")
+	gler.key_down(ui, .Escape)
+	f, _ = gler.focused(ui)
+	testing.expect(t, f == field && gler.is_dialog_open(ui, dialog), "the focus comes back")
+	gler.open_popover_at(ui, menu, {200, 150})
+	testing.expect_value(t, gler.click(ui, item), gler.Click_Result.Clicked)
+	testing.expect(t, !gler.focus(ui, behind), "what is behind the dialog stays out of reach")
+	gler.open_popover_at(ui, menu, {200, 150})
+	gler.close_dialog(ui, dialog)
+	testing.expect(t, !gler.is_popover_open(ui, menu))
+}
+
+// Opened from a button in a popover (which closes: it is behind), a dialog
+// gives the focus back to where the popover would have.
+@(test)
+dialog_opened_from_a_popover_gives_focus_back :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	dialog, open, pop: gler.Node
+	gler.mount(ui, gler.button("Open", Msg.Inc, ref = &open))
+	gler.mount(ui, gler.dialog(ref = &dialog, children = {gler.button("Ok", Msg.Inc)}))
+	gler.mount(ui, gler.popover(ref = &pop, children = {gler.button("Ask", Msg.Inc)}))
+	gler.focus(ui, open)
+	gler.open_popover(ui, pop, open)
+	gler.open_dialog(ui, dialog)
+	testing.expect(t, !gler.is_popover_open(ui, pop))
+	gler.key_down(ui, .Escape)
+	f, _ := gler.focused(ui)
+	testing.expect(t, f == open)
+}
+
+// Opened with the mouse, a dialog's first control has the focus without its
+// ring (and its tooltip stays away); opened with a key, with it. Either way it
+// is scrolled into view.
+@(test)
+dialog_focus_ring_follows_the_input :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 200})
+	defer gler.destroy(ui)
+	dialog, open, ok: gler.Node
+	lines := make([]gler.Desc, 31, context.temp_allocator)
+	for &l in lines[:30] do l = gler.text("A line of the license")
+	lines[30] = gler.button("Ok", Msg.Inc, tooltip = "Agree", ref = &ok)
+	gler.mount(ui, gler.button("Open", Msg.Inc, ref = &open))
+	gler.mount(ui, gler.dialog(ref = &dialog, children = lines))
+	ring :: proc(ui: ^gler.UI) -> int {
+		found, _ := gler.find_all(ui, ":focus-visible")
+		return len(found)
+	}
+	gler.click(ui, open)
+	gler.open_dialog(ui, dialog)
+	f, _ := gler.focused(ui)
+	testing.expect(t, f == ok)
+	testing.expect_value(t, ring(ui), 0)
+	r := gler.rect(ui, ok)
+	testing.expectf(t, r.y + r.h <= 200, "it shows: %v", r)
+	gler.step_clock(ui, 600)
+	gler.update(ui)
+	testing.expect(t, !strings.contains(gler.snapshot_text(ui, context.temp_allocator), "tooltip \"Agree\""))
+	gler.key_down(ui, .Escape)
+	testing.expect(t, !gler.is_dialog_open(ui, dialog))
+
+	gler.focus(ui, open)
+	gler.key_down(ui, .Enter)
+	gler.open_dialog(ui, dialog)
+	testing.expect_value(t, ring(ui), 1)
+}

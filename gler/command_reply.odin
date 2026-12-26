@@ -42,6 +42,7 @@ Key_Press :: struct {
 @(private)
 begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 	p := Pending{origin = origin, result = result}
+	ui.by_pointer = false // a command acts as the keyboard, but for its presses
 	update(ui)
 	if ui.told.arena != nil && ui.told.frame == ui.frame {
 		p.before, p.arena = ui.told.nodes, ui.told.arena

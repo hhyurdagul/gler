@@ -470,11 +470,11 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   the focused one. On a focused tab: `left`/`right` do the same,
   `home`/`end` go to the first or last tab, `enter`/`space` choose. A
   group is one `tab` stop: its chosen item.
-- Typing letters or digits on a focused dropdown (or in an open menu)
+- Typing on a focused dropdown (or in an open menu)
   finds an option (an item) by type-ahead: the next one starting with what
   was typed, case ignored; the same letter again goes on to the next one
-  starting with it. Letters typed within a second of clock time make one
-  prefix (`key d e` finds "Deutsch"); without a window the clock is paused,
+  starting with it. What is typed within a second of clock time makes one
+  prefix (`key d e` finds "Deutsch", `key n e w space y` "New York"); without a window the clock is paused,
   so `clock step 1000` starts a new search. Closed, the dropdown chooses
   the option (a Change event); open, its highlight moves there.
   `pageup`/`pagedown` move an open dropdown's highlight by the options its
@@ -489,10 +489,13 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   submenu, `escape` closes the top menu, `tab` closes the menus and moves
   focus on. `hover` on an item focuses it and opens its submenu; `click`
   chooses it.
-- In an open popover, `tab` moves through its controls; `escape` closes it
+- In an open popover, `tab` moves through its controls, then on to what follows
+  the node it opened against (`shift+tab` back to that node); `escape` closes it
   and gives focus back to where it was, while a `click` outside it (but
   not on its anchor) or focus moving out of it closes it and leaves focus
   where it went. Each of these is a Close event for the app.
+- With nothing focused, `tab` goes on from where the focus was (its node went,
+  was hidden or disabled), or from what was pressed last.
 - While a dialog is open (`dialog #confirm open` in `tree`), `escape`
   closes it (the app gets a Close event) and focus returns to where it was;
   `tab` cycles through the dialog's controls only. Clicks on anything
@@ -500,8 +503,8 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
 - `menu` or `shift+f10` asks for the focused node's context menu (the
   window's with nothing focused): a Context_Menu event at its middle.
 - `pageup`/`pagedown` scroll the container around the focused node; with
-  nothing focused (or when it is in none that scrolls) the one around what was
-  pressed last, else the largest one that shows. With nothing focused `up`,
+  nothing focused (or when it is in none that scrolls) the one around where the
+  focus was or the last press, else the largest one that shows. With nothing focused `up`,
   `down`, `home` and `end` scroll it too.
 - Anything else, and a scrolling key with nothing left to scroll, reaches
   the app as a Key event (shortcuts, `escape`).

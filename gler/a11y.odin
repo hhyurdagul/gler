@@ -836,6 +836,7 @@ a11y_actions_of :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bit_set
 a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	if action not_in a11y_actions(ui, i) do return false
+	defer ui.by_pointer = false // (Activate may click)
 	switch action {
 	case .Focus:
 		return focus(ui, node)

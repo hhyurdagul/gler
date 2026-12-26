@@ -763,8 +763,8 @@ positioned children use the container's padding box, not a grid area;
 
 An open dropdown's popup is its child `col.options`, holding one `option`
 node per option (its own kind, like HTML's `<option>`, so `button` rules do
-not reach it); the current one has class `selected`, the keyboard's one
-`highlight`. Style them like any nodes (`#lang option.highlight { ... }`).
+not reach it); the current one has class `selected`, the one the pointer or
+the keys went to last `highlight`. Style them like any nodes (`#lang option.highlight { ... }`).
 Gler places the popup below the
 dropdown (above when it fits only there or has more room there, then as tall as that room), at least as wide, in the window;
 its `max-height` bounds it and the UA sheet makes it `position: fixed`
@@ -878,7 +878,8 @@ apply (percentages of the window); insets are not used.
 
 A `menu-item` is a control (`:hover`, `:focus`, `:disabled`, and `:open`
 while its submenu is open) with `padding: 6px 24px` and a 4px radius; the
-UA sheet highlights it in `#e9ebef` on `:hover`, `:focus` and `:open` and
+UA sheet highlights it in `#e9ebef` on `:focus` (the pointer moving on an
+item focuses it) and `:open` and
 shows a disabled one at 50% opacity. (The UA sheet uses no `:focus-within`:
 a sheet that does restyles the focused node's ancestors at every focus
 change.) An item with a submenu holds it

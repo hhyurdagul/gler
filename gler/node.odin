@@ -525,7 +525,14 @@ remove_node :: proc(ui: ^UI, i: u32) {
 // children; closing it restyles what :open reaches).
 @(private)
 drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
-	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
+	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do focus_lost(ui, i)
+	if p := live(ui, ui.focus_place.node); p != 0 && is_ancestor_or_self(ui, i, p) {
+		if prev := ui.nodes[i].prev_sibling; prev != 0 {
+			ui.focus_place = {handle(ui, prev), true}
+		} else {
+			ui.focus_place = {handle(ui, ui.nodes[i].parent), false}
+		}
+	}
 	if t := live(ui, ui.tracking); t != 0 && is_ancestor_or_self(ui, i, t) do track_cancel(ui) // its Pointer_Cancel stays (drop_stale_events)
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
@@ -789,7 +796,7 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
-		if i == live(ui, ui.focused) do blur(ui)
+		if i == live(ui, ui.focused) do focus_lost(ui)
 		// What it was doing with the pointer or its popup ends with it.
 		if i == live(ui, ui.selecting) do ui.selecting = {}
 		if i == live(ui, ui.sliding) do ui.sliding = {}

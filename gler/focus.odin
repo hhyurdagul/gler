@@ -3,12 +3,23 @@ package gler
 // Keyboard focus. Enabled, visible buttons, clickable boxes and inputs can
 // take focus; Tab and Shift+Tab move through them in tree order, wrapping
 // around (menu items are no Tab stops: arrows move through a menu). Focus
-// from the keyboard (Tab, `focus`) matches :focus-visible; a mouse click
-// focuses a button without it. A focused input always matches
+// from the keyboard (Tab) matches :focus-visible; a mouse click focuses a
+// button without it, and so does what the app does in answer to one (`focus`,
+// opening a dialog or popover). A focused input always matches
 // :focus-visible, as in browsers. Each move raises a Blur event for the node
 // that had focus and a Focus event for the one that takes it. An app takes
 // a node out of the Tab order with `set_tab_stop` (roving focus in a
-// toolbar, tree or grid: Tab reaches one item, arrows the rest).
+// toolbar, tree or grid: Tab reaches one item, arrows the rest). While
+// nothing has it Tab goes on from where it was, or from what was pressed
+// (Focus_Place).
+
+// Where Tab goes on from while nothing has the focus: the node that had it
+// last or was pressed since; when that is removed, where it was.
+@(private)
+Focus_Place :: struct {
+	node: Node,
+	past: bool, // after `node` and all in it (what followed it was removed), else at it
+}
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
 // button, clickable box or input, disabled, or hidden), or when the update
@@ -17,7 +28,7 @@ focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui)
 	if !is_valid(ui, node) || !focusable(ui, i) do return false
-	set_focus(ui, i, true)
+	set_focus(ui, i, !ui.by_pointer)
 	bring_into_view(ui, i)
 	return true
 }
@@ -34,7 +45,6 @@ set_tab_stop :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 
 // Removes keyboard focus.
 blur :: proc(ui: ^UI) {
-	ui.pressed_last = {}
 	set_focus(ui, 0, false)
 }
 
@@ -63,8 +73,23 @@ focus_fixup :: proc(ui: ^UI) -> bool {
 	i := live(ui, ui.focused)
 	if i == 0 do return false
 	if .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i) do return false
-	set_focus(ui, 0, false)
+	focus_lost(ui)
 	return true
+}
+
+// The focused node cannot keep the focus: it was disabled or hidden, or goes
+// with node `gone`. Of a menu's item its open menu takes it, so that the
+// arrow keys go on there; else nothing has it.
+@(private)
+focus_lost :: proc(ui: ^UI, gone: u32 = 0) {
+	f := live(ui, ui.focused)
+	if ui.nodes[f].kind == .Menu_Item {
+		if m := open_menu_of(ui, f); m != 0 && !is_ancestor_or_self(ui, gone, m) {
+			set_focus(ui, m, .Focus_Visible in ui.nodes[f].flags)
+			return
+		}
+	}
+	set_focus(ui, 0, false)
 }
 
 @(private)
@@ -82,10 +107,10 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == live(ui, ui.focused) do return
-	ui.pressed_last = {}
 	ui.menu_aim = {} // whatever moved it is newer than the pointer resting there
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
+	ui.focus_place = {node = handle(ui, old)} if i == 0 else {}
 	if old != 0 {
 		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 		list_blurred(ui, old)
@@ -129,49 +154,28 @@ restyle_moved :: proc(ui: ^UI, old, new: u32) {
 }
 
 // Moves focus to the next (or previous) focusable node in tree order.
-// Tabbing into an input selects its whole value, as browsers do. The
-// focused node counts where it is even when it is not a tab stop (a radio
-// the app chose another item of the group over), and Tab from it leaves
-// its group, as from the group's tab stop.
+// Tabbing into an input selects its whole value, as browsers do. Out of a
+// popover it goes on from what the popover opened against, wherever the app
+// put the popover in the tree: forwards after it, backwards to it.
 @(private)
 focus_step :: proc(ui: ^UI, backwards: bool) {
 	update(ui)
-	order := make([dynamic]u32, context.temp_allocator)
 	f := live(ui, ui.focused)
-	collect :: proc(ui: ^UI, i, f: u32, out: ^[dynamic]u32) {
-		if ui.nodes[i].style.display == .None do return
-		if focusable(ui, i) && (is_tab_stop(ui, i) || i == f) do append(out, i)
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, f, out)
-	}
-	collect(ui, ui.root, f, &order)
-	if len(order) == 0 do return
-	if f != 0 && !is_tab_stop(ui, f) {
-		// The group's own tab stop is not a step away from inside it.
-		if g := choice_group(ui, f); g != 0 {
-			kept := 0
-			for n in order do if n == f || choice_group(ui, n) != g {
-				order[kept] = n
-				kept += 1
-			}
-			resize(&order, kept)
-		}
-	}
-
-	at := -1
-	for n, k in order {
-		if n == f {
-			at = k
+	n := tab_target(ui, f, ui.focus_place, backwards)
+	from := f
+	#reverse for p in ui.popovers {
+		pop := live(ui, p.node)
+		if from == 0 || n == 0 || !is_ancestor_or_self(ui, pop, from) || is_ancestor_or_self(ui, pop, n) do continue
+		opener := p.anchor if is_valid(ui, p.anchor) else p.return_focus
+		from = live(ui, opener)
+		if from == 0 do break
+		if backwards && focusable(ui, from) {
+			n = from
 			break
 		}
+		n = tab_target(ui, 0, {node = opener}, backwards, leaving = pop)
 	}
-	next: int
-	switch {
-	case at < 0 && backwards: next = len(order) - 1
-	case at < 0:              next = 0
-	case backwards:           next = (at + len(order) - 1) % len(order)
-	case:                     next = (at + 1) % len(order)
-	}
-	n := order[next]
+	if n == 0 do return
 	set_focus(ui, n, true)
 	if ui.nodes[n].kind == .Input {
 		// As set_selection: also when Tab comes back to the field that has
@@ -184,4 +188,54 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 		ui.dirty += {.Paint}
 	}
 	bring_into_view(ui, n)
+}
+
+// The Tab stop after (or before) the focused node `f`, or `place` while
+// nothing has the focus (0), wrapping around; not one in `leaving`. 0 when
+// there is none. The focused node counts where it is even when it is not a
+// tab stop (a radio the app chose another item of the group over), and Tab
+// from it leaves its group, as from the group's tab stop.
+@(private = "file")
+tab_target :: proc(ui: ^UI, f: u32, place: Focus_Place, backwards: bool, leaving: u32 = 0) -> u32 {
+	Walk :: struct {
+		f, place, leaving: u32,
+		past:              bool,
+		order:             [dynamic]u32,
+		at:                int, // how many come before `place`, -1: not met
+	}
+	walk :: proc(ui: ^UI, i: u32, w: ^Walk) {
+		if ui.nodes[i].style.display == .None || i == w.leaving {
+			if w.at < 0 && w.place != 0 && is_ancestor_or_self(ui, i, w.place) do w.at = len(w.order)
+			return
+		}
+		if i == w.place && !w.past do w.at = len(w.order)
+		if focusable(ui, i) && (is_tab_stop(ui, i) || i == w.f) do append(&w.order, i)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do walk(ui, c, w)
+		if i == w.place && w.past do w.at = len(w.order)
+	}
+	w := Walk{f = f, place = f if f != 0 else live(ui, place.node), past = f == 0 && place.past, leaving = leaving, at = -1}
+	w.order.allocator = context.temp_allocator
+	walk(ui, ui.root, &w)
+	if f != 0 && !is_tab_stop(ui, f) {
+		// The group's own tab stop is not a step away from inside it.
+		if g := choice_group(ui, f); g != 0 {
+			kept := 0
+			at := w.at
+			for n, k in w.order {
+				if n != f && choice_group(ui, n) == g {
+					if k < at do w.at -= 1
+					continue
+				}
+				w.order[kept] = n
+				kept += 1
+			}
+			resize(&w.order, kept)
+		}
+	}
+	count := len(w.order)
+	if count == 0 do return 0
+	if backwards do return w.order[(max(w.at, 0) + count - 1) % count]
+	next := max(w.at, 0)
+	if next < count && w.at >= 0 && w.order[next] == w.place do next += 1 // on from it, not to it
+	return w.order[next % count]
 }

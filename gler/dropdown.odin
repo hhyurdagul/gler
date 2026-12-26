@@ -15,9 +15,10 @@ import "core:math"
 // Keys: Space, Enter or Alt+Down opens; while open Up/Down move the
 // highlight (PageUp/PageDown by a popup's height of options), Enter or
 // Space chooses, Escape or Tab closes; while closed Up/Down/Home/End change
-// the value directly. Typing letters or digits goes to the next option that
-// starts with them (type-ahead, typeahead_find): the highlight while open,
-// the value while closed, as native selects do.
+// the value directly. Typing goes to the next option that starts with what
+// was typed (type-ahead, typeahead_find): the highlight while open, the value
+// while closed, as native selects do. The pointer on an option moves the
+// highlight there. The popup closes when the window loses the focus.
 
 @(private)
 Dropdown_Choice :: distinct i64 // action type of the popup's options
@@ -87,6 +88,8 @@ open_dropdown :: proc(ui: ^UI, i: u32) {
 	ui.open_dropdown = handle(ui, i)
 	ui.dropdown_highlight = sel
 	restyle_state(ui, i, {.Open})
+	update(ui) // laid out: the current option scrolls into view
+	if live(ui, ui.open_dropdown) == i do highlight_option(ui, sel)
 }
 
 @(private)
@@ -102,9 +105,10 @@ close_dropdown :: proc(ui: ^UI) {
 	ui.dirty += {.Layout, .Paint}
 }
 
-// Moves the open popup's keyboard highlight to option `k`.
+// Moves the open popup's highlight to option `k`, scrolled into view
+// (`reveal`; not one the pointer is on).
 @(private)
-highlight_option :: proc(ui: ^UI, to: int) {
+highlight_option :: proc(ui: ^UI, to: int, reveal := true) {
 	i := live(ui, ui.open_dropdown)
 	n := len(node_ext(ui, i).options)
 	if n == 0 do return
@@ -114,7 +118,7 @@ highlight_option :: proc(ui: ^UI, to: int) {
 	for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // `.options::before` is no option
 		set_class(ui, handle(ui, c), "highlight", idx == k)
-		if idx == k do bring_into_view(ui, c)
+		if idx == k && reveal do bring_into_view(ui, c)
 		idx += 1
 	}
 	ui.dropdown_highlight = k
@@ -129,17 +133,20 @@ in_popup :: proc(ui: ^UI, n: u32) -> bool {
 
 // Keys on a focused dropdown. Returns true when used.
 @(private)
-dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
+dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods, repeat: bool, char: rune) -> bool {
 	if .Disabled in ui.nodes[i].flags do return false
+	if repeat && key == .Enter && mods == {} do return true // held, it does not open and choose in turns
 	n := len(node_ext(ui, i).options)
 	if live(ui, ui.open_dropdown) == i {
 		// Tab (with or without Shift) closes it and moves focus as usual; the
 		// other keys act without modifiers only (type-ahead letters also
 		// with Shift).
 		if key == .Tab && mods - {.Shift} == {} do close_dropdown(ui)
-		if c, ok := typeahead_char(key, mods); ok {
-			if k := typeahead_find(ui, node_ext(ui, i).options, ui.dropdown_highlight, c); k >= 0 do highlight_option(ui, k)
-			return true
+		if typeahead_takes(ui, mods, char) {
+			if k, used := typeahead_find(ui, node_ext(ui, i).options, ui.dropdown_highlight, char); used {
+				if k >= 0 do highlight_option(ui, k)
+				return true
+			}
 		}
 		if mods != {} do return false
 		#partial switch key {
@@ -162,9 +169,11 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		}
 		return false
 	}
-	if c, ok := typeahead_char(key, mods); ok {
-		if k := typeahead_find(ui, node_ext(ui, i).options, int(node_ext(ui, i).selected), c); k >= 0 do choose_option(ui, i, k)
-		return true
+	if typeahead_takes(ui, mods, char) {
+		if k, used := typeahead_find(ui, node_ext(ui, i).options, int(node_ext(ui, i).selected), char); used {
+			if k >= 0 do choose_option(ui, i, k)
+			return true
+		}
 	}
 	if mods != {} && !(mods == {.Alt} && key == .Down) do return false
 	#partial switch key {

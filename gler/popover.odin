@@ -1,6 +1,8 @@
 package gler
 
 import "core:fmt"
+import "core:strings"
+import "core:unicode"
 
 // Popovers and menus. A `popover` or `menu` node is hidden (UA sheet:
 // `display: none`) until the app opens it: `open_popover` against a node
@@ -33,9 +35,9 @@ import "core:fmt"
 // move focus through its items that can take it (wrapping), Home/End to
 // the first and last, Left (Right in right-to-left text) closes a submenu,
 // Tab closes the menus and moves focus on from where they opened, and
-// typing letters or digits goes to the next item that starts with them.
+// typing goes to the next item that starts with what was typed.
 // The pointer on an item focuses it (without :focus-visible), so keys go
-// on from there.
+// on from there. The menus close when the window loses the focus.
 
 // The side of its anchor a popover opens on (`open_popover`).
 Popover_Side :: enum u8 {
@@ -148,9 +150,10 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	update(ui) // laid out: what can take focus is known
 	if !is_valid(ui, node) do return // the update removed it (a refreshed list's row)
 	if ui.nodes[i].kind == .Menu {
-		set_focus(ui, i, true)
+		set_focus(ui, i, !ui.by_pointer)
 	} else if f := first_focusable(ui, i); f != 0 {
-		set_focus(ui, f, true)
+		set_focus(ui, f, !ui.by_pointer)
+		bring_into_view(ui, f)
 	}
 	refresh_hover(ui) // it may be under the pointer now
 }
@@ -180,6 +183,7 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 		set_focus(ui, base.return_focus.index, base.return_visible)
 	} else {
 		blur(ui)
+		ui.focus_place = {node = base.anchor if is_valid(ui, base.anchor) else base.return_focus}
 	}
 }
 
@@ -195,9 +199,25 @@ focusable_or_menu :: proc(ui: ^UI, i: u32) -> bool {
 // it nor their anchor does close (`user`: with Close events).
 @(private)
 close_popovers_outside :: proc(ui: ^UI, n: u32, user: bool) {
+	close_popovers(ui, popovers_holding(ui, n), false, user)
+}
+
+// How many of the open popovers, from the bottom of the stack, stay open for
+// node `n`: those up to the last that holds it or whose anchor does.
+@(private)
+popovers_holding :: proc(ui: ^UI, n: u32) -> int {
 	keep := len(ui.popovers)
 	for keep > 0 && !popover_holds(ui, ui.popovers[keep - 1], n) do keep -= 1
-	close_popovers(ui, keep, false, user)
+	return keep
+}
+
+// The open menus close, with a Close event: the user went to another window.
+@(private)
+dismiss_menus :: proc(ui: ^UI) {
+	for p, k in ui.popovers do if ui.nodes[live(ui, p.node)].kind == .Menu {
+		close_popovers(ui, k, true, true)
+		return
+	}
 }
 
 // Escape: the top popover closes, a Close event for the app.
@@ -365,6 +385,18 @@ menu_enter :: proc(ui: ^UI, item: u32) {
 	open_submenu(ui, item, false)
 }
 
+// The pointer moved to `target` (or the wheel moved `target` under it): the
+// option or menu item there is the one the keys go on from, and the only one
+// that shows so. Content that comes under a pointer at rest, as the arrow
+// keys scroll it, does not take the highlight.
+@(private)
+highlight_hovered :: proc(ui: ^UI, target: u32) {
+	if len(ui.popovers) > 0 do menu_hover(ui, target)
+	if ui.open_dropdown != {} && target != 0 && ui.nodes[target].kind == .Option && .Disabled not_in ui.nodes[target].flags {
+		if k := int(ui.nodes[target].action.value); k != ui.dropdown_highlight do highlight_option(ui, k, reveal = false)
+	}
+}
+
 // The pointer came to `target`, or moved on it: an item of an open menu
 // that can take focus takes it (as the keyboard's would, without
 // :focus-visible), and its submenu opens.
@@ -394,7 +426,7 @@ menu_hover :: proc(ui: ^UI, target: u32) {
 // Keys on the focused node `f` when it is an open menu or in one. Returns
 // true when used.
 @(private)
-menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods) -> bool {
+menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods, repeat := false, char: rune = 0) -> bool {
 	m := open_menu_of(ui, f)
 	if m == 0 do return false
 	if key == .Tab && mods - {.Shift} == {} {
@@ -403,7 +435,7 @@ menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods) -> bool {
 		return true
 	}
 	item := f if ui.nodes[f].kind == .Menu_Item else 0
-	if c, ok := typeahead_char(key, mods); ok {
+	if typeahead_takes(ui, mods, char) {
 		items := menu_items(ui, m)
 		labels := make([]string, len(items), context.temp_allocator)
 		at := -1
@@ -411,8 +443,13 @@ menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods) -> bool {
 			labels[k] = ui.nodes[it].text
 			if it == item do at = k
 		}
-		if k := typeahead_find(ui, labels, at, c); k >= 0 do set_focus(ui, items[k], true)
-		return true
+		if k, used := typeahead_find(ui, labels, at, char); used {
+			if k >= 0 {
+				set_focus(ui, items[k], true)
+				bring_into_view(ui, items[k])
+			}
+			return true
+		}
 	}
 	if mods != {} do return false
 	rtl := ui.nodes[m].style.text_dir == .Rtl
@@ -431,13 +468,14 @@ menu_key :: proc(ui: ^UI, f: u32, key: Key, mods: Mods) -> bool {
 		case .End:  next = n - 1
 		}
 		set_focus(ui, items[next], true)
+		bring_into_view(ui, items[next])
 		return true
 	case .Enter, .Space:
 		if item == 0 || .Disabled in ui.nodes[item].flags do return true
 		if submenu_of(ui, item) != 0 {
 			open_submenu(ui, item, true)
 		} else if ui.nodes[item].action.type != nil {
-			emit_action(ui, item, key)
+			emit_action(ui, item, key, repeat = repeat)
 		}
 		return true
 	case .Left, .Right:
@@ -589,72 +627,79 @@ popovers_stale :: proc(ui: ^UI, slack: f32) -> bool {
 	return false
 }
 
-// Type-ahead: letters and digits typed into a focused dropdown or menu
-// within TYPEAHEAD_MS of each other on the UI clock make a prefix; the
-// next option or item (after the current one) that starts with it, ASCII
-// case ignored, becomes current. The same letter again goes on to the next
-// one starting with it, as native selects and menus do.
+// Type-ahead: characters typed into a focused dropdown or menu within
+// TYPEAHEAD_MS of each other on the UI clock make a prefix; the next option
+// or item (after the current one) that starts with it, case ignored, becomes
+// current. The same one again goes on to the next one starting with it, as
+// native selects and menus do. Space goes on with a prefix that some label
+// goes on with ("New York"); else it is the key.
 
 @(private)
 TYPEAHEAD_MS :: 1000
 
 @(private)
 Typeahead :: struct {
-	text: [32]u8,
+	text: [32]rune, // lowercase
 	len:  int,
-	at:   i64, // clock ms of the last letter
+	at:   i64, // clock ms of the last one
 }
 
-// The character key `key` types for type-ahead (no modifiers but Shift):
-// a letter (lowercase) or a digit.
+// Whether `char`, typed with `mods`, may be type-ahead: a letter or digit of
+// any script, or anything after one.
 @(private)
-typeahead_char :: proc(key: Key, mods: Mods) -> (u8, bool) {
-	if mods - {.Shift} != {} do return 0, false
-	#partial switch key {
-	case .A ..= .Z:         return 'a' + (u8(key) - u8(Key.A)), true
-	case .Num_0 ..= .Num_9: return '0' + (u8(key) - u8(Key.Num_0)), true
+typeahead_takes :: proc(ui: ^UI, mods: Mods, char: rune) -> bool {
+	if mods & TYPING_BLOCKERS != {} || char < ' ' do return false
+	if ui.typeahead.len > 0 && clock_ms(ui) - ui.typeahead.at <= TYPEAHEAD_MS do return true
+	switch char {
+	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9': return true
 	}
-	return 0, false
+	return char >= 0x80
 }
 
-// Adds `c` to the typed prefix and finds the entry of `labels` it goes to
-// from entry `current` (-1: none), -1 when none matches.
+// Adds `char` to the typed prefix and finds the entry of `labels` it goes to
+// from entry `current` (-1: none), -1 when none matches. Not `used`: a space
+// that no label has there.
 @(private)
-typeahead_find :: proc(ui: ^UI, labels: []string, current: int, c: u8) -> int {
+typeahead_find :: proc(ui: ^UI, labels: []string, current: int, char: rune) -> (at: int, used: bool) {
 	t := &ui.typeahead
 	now := clock_ms(ui)
 	if now - t.at > TYPEAHEAD_MS do t.len = 0
-	t.at = now
 	if t.len < len(t.text) {
-		t.text[t.len] = c
+		t.text[t.len] = unicode.to_lower(char)
 		t.len += 1
 	}
 	typed := t.text[:t.len]
 	same := true
-	for b in typed do same &&= b == typed[0]
+	for c in typed do same &&= c == typed[0]
 	// One letter (or the same one again) moves on from the current entry;
 	// a longer prefix may still be the current one.
 	prefix := typed[:1] if same else typed
 	start := current + 1 if same else max(current, 0)
 	n := len(labels)
 	for k in 0 ..< n {
-		at := (start + k) %% n
-		if starts_folded(labels[at], prefix) do return at
+		at = (start + k) %% n
+		if starts_folded(labels[at], prefix) {
+			t.at = now
+			return at, true
+		}
 	}
-	return -1
+	if char == ' ' {
+		t.len -= 1
+		return -1, false
+	}
+	t.at = now
+	return -1, true
 }
 
 // Whether `s` (its leading spaces left out) starts with `prefix`, which is
-// lowercase ASCII, ignoring ASCII case.
+// lowercase, ignoring case.
 @(private = "file")
-starts_folded :: proc(s: string, prefix: []u8) -> bool {
+starts_folded :: proc(s: string, prefix: []rune) -> bool {
 	k := 0
-	for k < len(s) && (s[k] == ' ' || s[k] == '\t') do k += 1
-	if len(s) - k < len(prefix) do return false
-	for b, j in prefix {
-		ch := s[k + j]
-		if ch >= 'A' && ch <= 'Z' do ch += 'a' - 'A'
-		if ch != b do return false
+	for c in strings.trim_left_space(s) {
+		if k == len(prefix) do break
+		if unicode.to_lower(c) != prefix[k] do return false
+		k += 1
 	}
-	return true
+	return k == len(prefix)
 }

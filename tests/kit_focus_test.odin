@@ -188,3 +188,38 @@ clipboard_round_trip_windowless :: proc(t: ^testing.T) {
 	gler.key_down(ui, .V, {gler.PRIMARY_MOD})
 	testing.expect_value(t, gler.get_text(ui, field), "hello there")
 }
+
+// Tab goes on from where the focus was when its node goes or is disabled, and
+// from a press on what takes none; not from the window's first control.
+@(test)
+tab_goes_on_from_where_the_focus_was :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	row :: proc(k: int) -> gler.Desc {
+		return gler.row(id = fmt.tprintf("r%d", k), children = {gler.button("Delete", Kit.Other, id = fmt.tprintf("d%d", k))})
+	}
+	list, text: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.button("First", Kit.Other, id = "first"),
+		gler.col(ref = &list, children = {row(0), row(1), row(2)}),
+		gler.text("Between", ref = &text),
+		gler.button("Last", Kit.Other, id = "last"),
+	}))
+	after :: proc(ui: ^gler.UI, mods: gler.Mods = {}) -> string {
+		gler.key_down(ui, .Tab, mods)
+		return focused_id(ui)
+	}
+	gler.focus(ui, gler.find(ui, "d1"))
+	gler.remove(ui, gler.find(ui, "r1"))
+	testing.expect_value(t, after(ui), "d2")
+	gler.remove(ui, gler.find(ui, "r2"))
+	testing.expect_value(t, after(ui, {.Shift}), "d0")
+	gler.replace_children(ui, list, {row(3), row(4)}) // built again: from its start
+	testing.expect_value(t, after(ui), "d3")
+	gler.set_disabled(ui, gler.find(ui, "d3"), true)
+	testing.expect_value(t, after(ui), "d4")
+	r := gler.rect(ui, text)
+	gler.pointer_down(ui, {r.x + 2, r.y + 2})
+	gler.pointer_up(ui, {r.x + 2, r.y + 2})
+	testing.expect_value(t, after(ui), "last")
+}

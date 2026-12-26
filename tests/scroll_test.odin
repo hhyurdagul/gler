@@ -606,12 +606,14 @@ keys_scroll_a_page_without_controls :: proc(t: ^testing.T) {
 	testing.expect_value(t, at(ui, page), 0)
 	testing.expect_value(t, at(ui, side), 0)
 
-	// A press in the side pane makes it the one, until the focus moves.
+	// A press in the side pane makes it the one, until the focus moves or
+	// another press.
 	gler.pointer_down(ui, {50, 200})
 	gler.pointer_up(ui, {50, 200})
 	gler.key_down(ui, .Down)
 	testing.expect_value(t, at(ui, side), 40)
-	gler.blur(ui)
+	gler.pointer_down(ui, {250, 200})
+	gler.pointer_up(ui, {250, 200})
 	gler.key_down(ui, .Down)
 	testing.expect_value(t, at(ui, page), 40)
 	testing.expect_value(t, at(ui, side), 40)

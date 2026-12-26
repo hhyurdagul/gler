@@ -886,7 +886,10 @@ wheel_input :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32, precise, pad: bool) -> 
 		ui.scroll_input.pad.on = false // a notch or a finger: no touchpad scroll is going on
 	}
 	moved := wheel_chain(ui, pos, delta, precise)
-	if moved do update(ui) // moves the hover along with the content
+	if moved {
+		update(ui) // moves the hover along with the content
+		highlight_hovered(ui, hit_test(ui, ui.pointer))
+	}
 	return moved
 }
 
@@ -1053,7 +1056,7 @@ bring_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) 
 // the container's height; with nothing focused also Up and Down by a wheel's
 // notch, Home and End to the ends (a focused control's are the app's: arrows
 // that move through its rows). It scrolls the container around the focused
-// node, or around what was pressed last, that can still go that way; when
+// node, or around where the focus was or the last press (focus_place), that can still go that way; when
 // neither is in one, the largest that shows: the page. Returns true when it
 // scrolled; else the key is the app's.
 @(private)
@@ -1077,7 +1080,7 @@ key_scroll :: proc(ui: ^UI, focused: u32, key: Key) -> bool {
 		return scroll_by(ui, n, {0, clamp(step, -ui.nodes[n].scroll_max.y, ui.nodes[n].scroll_max.y)})
 	}
 	in_one, moved := false, false
-	start := focused if focused != 0 else live(ui, ui.pressed_last)
+	start := focused if focused != 0 else live(ui, ui.focus_place.node)
 	for n := start; n != 0 && reachable(ui, n) && !moved; n = scroll_parent(ui, n) { // not past an open dialog
 		if !clips(ui, n) || !user_scrollable(ui, n, 1) || hidden(ui, n) do continue
 		in_one = true

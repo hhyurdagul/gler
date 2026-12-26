@@ -235,7 +235,7 @@ UI :: struct {
 Input_State :: struct {
 	pointer:      [2]f32,
 	pressed:      Node,         // node under the pointer when the button went down
-	pressed_last: Node,         // ...the same, until the focus moves: the keys scroll what holds it (key_scroll)
+	by_pointer:   bool,         // the last input was a press, not a key: focus the app gives shows no ring (focus)
 	left_field:   Node,         // the field the focus went from to the control that has it now (selected_text)
 	drag_out:     Drag_Out,     // something dragged out of the window (drag_out.odin)
 	drags_out:    bool,         // some node was made draggable
@@ -260,6 +260,7 @@ Input_State :: struct {
 @(private)
 Edit_State :: struct {
 	focused:        Node,      // node with keyboard focus, {} = none
+	focus_place:    Focus_Place, // where Tab, and the keys that scroll, go on from while nothing has it
 	preedit:        string,    // IME composition shown in the focused input, not yet in its value
 	preedit_laid:   struct {field: Node, caret: i32}, // where it was when its field was last laid out
 	preedit_cursor: i32,       // byte offset of the IME cursor in `preedit`

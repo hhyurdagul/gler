@@ -180,7 +180,12 @@ popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Tab)
 	testing.expect_value(t, focused_id(ui), "done")
 	testing.expect(t, gler.is_popover_open(ui, pop))
-	gler.key_down(ui, .Tab) // round to its anchor (where a press would not close it either)
+	gler.key_down(ui, .Tab) // on from its anchor, wherever the popover is in the tree
+	testing.expect_value(t, focused_id(ui), "name")
+	testing.expect(t, !gler.is_popover_open(ui, pop))
+	testing.expect_value(t, take_events(ui), "Close:pop")
+	gler.open_popover(ui, pop, open)
+	gler.key_down(ui, .Tab, {.Shift}) // back to its anchor (where a press would not close it either)
 	testing.expect_value(t, focused_id(ui), "open")
 	testing.expect(t, gler.is_popover_open(ui, pop))
 	gler.key_down(ui, .Tab)
@@ -259,27 +264,27 @@ menu_by_keyboard :: proc(t: ^testing.T) {
 	// Type-ahead: the next item starting with the letter, the same letter
 	// again the one after; a longer prefix stays while it matches; a pause
 	// of a second starts over.
-	gler.key_down(ui, .C)
+	gler.key_down(ui, .C, char = 'c')
 	testing.expect_value(t, focused_id(ui), "copy-link")
-	gler.key_down(ui, .C)
+	gler.key_down(ui, .C, char = 'c')
 	testing.expect_value(t, focused_id(ui), "copy")
-	gler.key_down(ui, .O)
+	gler.key_down(ui, .O, char = 'o')
 	testing.expect_value(t, focused_id(ui), "copy")
-	gler.key_down(ui, .P)
-	gler.key_down(ui, .Y, {.Shift})
-	gler.key_down(ui, .Space)
+	gler.key_down(ui, .P, char = 'p')
+	gler.key_down(ui, .Y, {.Shift}, char = 'Y')
+	gler.key_down(ui, .Space, char = ' ')
 	testing.expect(t, !gler.is_popover_open(ui, ctx), "Space chose Copy")
 	testing.expect_value(t, take_events(ui), "Action:Copy")
 	testing.expect_value(t, focused_id(ui), "name")
 
 	gler.open_popover_at(ui, ctx, {50, 50})
 	gler.step_clock(ui, 1001) // "ccopy" was typed a moment ago: a pause starts over
-	gler.key_down(ui, .M)
+	gler.key_down(ui, .M, char = 'm')
 	testing.expect_value(t, focused_id(ui), "more")
 	gler.step_clock(ui, 1001)
-	gler.key_down(ui, .P)
+	gler.key_down(ui, .P, char = 'p')
 	testing.expect_value(t, focused_id(ui), "paste")
-	gler.key_down(ui, .X) // nothing starts with "px": focus stays
+	gler.key_down(ui, .X, char = 'x') // nothing starts with "px": focus stays
 	testing.expect_value(t, focused_id(ui), "paste")
 	gler.key_down(ui, .Enter)
 	testing.expect_value(t, take_events(ui), "Action:Paste")
@@ -580,19 +585,20 @@ dropdown_type_ahead_and_pages :: proc(t: ^testing.T) {
 	gler.focus(ui, lang)
 	steps := []struct {
 		key:  gler.Key,
+		char: rune,
 		want: string,
-	}{{.D, "Deutsch"}, {.D, "Dansk"}, {.D, "Deutsch"}, {.A, "Deutsch"}}
+	}{{.D, 'd', "Deutsch"}, {.D, 'd', "Dansk"}, {.D, 'd', "Deutsch"}, {.A, 'a', "Deutsch"}}
 	for s in steps {
-		gler.key_down(ui, s.key)
+		gler.key_down(ui, s.key, char = s.char)
 		testing.expectf(t, gler.get_text(ui, lang) == s.want, "%v: %q, want %q", s.key, gler.get_text(ui, lang), s.want)
 	}
 	testing.expect_value(t, take_events(ui), "Change Change Change")
 	gler.step_clock(ui, 1001)
-	gler.key_down(ui, .T)
+	gler.key_down(ui, .T, char = 't')
 	testing.expect_value(t, gler.get_text(ui, lang), "Türkçe")
 	gler.step_clock(ui, 1001)
-	gler.key_down(ui, .E)
-	gler.key_down(ui, .E)
+	gler.key_down(ui, .E, char = 'e')
+	gler.key_down(ui, .E, char = 'e')
 	testing.expect_value(t, gler.get_text(ui, lang), "English")
 	clear(&ui.events)
 
@@ -603,7 +609,7 @@ dropdown_type_ahead_and_pages :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Space)
 	gler.update(ui)
 	gler.step_clock(ui, 1001)
-	gler.key_down(ui, .F)
+	gler.key_down(ui, .F, char = 'f')
 	testing.expect_value(t, highlight(ui), "Français")
 	testing.expect_value(t, gler.get_text(ui, lang), "English") // open: only the highlight moves
 	// The popup shows two options (66px less its edges): a page is two.
@@ -662,4 +668,164 @@ tooltip_on_keyboard_focus :: proc(t: ^testing.T) {
 	gler.click(ui, gler.find(ui, "save"))
 	gler.step_clock(ui, 500)
 	testing.expect_value(t, shown(ui), "")
+}
+
+// Type-ahead goes by the characters typed: across spaces while a label goes on
+// so, in any script, whatever the case; a space no label has is the key.
+@(test)
+type_ahead_takes_any_script_and_spaces :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 300})
+	defer gler.destroy(ui)
+	pick := gler.mount(ui, gler.dropdown({"Apple", "New Mexico", "New York", "New Zealand", "Österreich", "Россия"}))
+	gler.focus(ui, pick)
+	type :: proc(ui: ^gler.UI, text: string) {
+		gler.step_clock(ui, 1001)
+		for c in text do gler.key_down(ui, .Space if c == ' ' else .None, char = c)
+	}
+	for want in ([]string{"New Zealand", "New York", "Österreich", "Россия"}) {
+		type(ui, strings.to_lower(want, context.temp_allocator)[:len(want) - 1 if want[0] == 'N' else len(want)])
+		testing.expect_value(t, gler.get_text(ui, pick), want)
+	}
+	type(ui, "a ") // opens it
+	testing.expect_value(t, gler.get_text(ui, pick), "Apple")
+	testing.expect(t, strings.contains(gler.snapshot_text(ui, context.temp_allocator), "open"))
+}
+
+// A menu longer than the window scrolls with the keys, and the pointer that
+// rests over it takes nothing; the same for a long dropdown, which opens at
+// its choice.
+@(test)
+long_menus_and_popups_scroll_with_the_keys :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 200})
+	defer gler.destroy(ui)
+	items := make([]gler.Desc, 30, context.temp_allocator)
+	names := make([]string, 30, context.temp_allocator)
+	for k in 0 ..< 30 {
+		items[k] = gler.menu_item(fmt.tprintf("Item %d", k), Act.Copy, id = fmt.tprintf("i%d", k))
+		names[k] = fmt.tprintf("Name %d", k)
+	}
+	pick := gler.mount(ui, gler.dropdown(names, 25))
+	menu := gler.mount(ui, gler.menu(items, id = "menu"))
+	shown :: proc(ui: ^gler.UI, sel, within: string) -> bool {
+		a, _ := gler.find_all(ui, sel)
+		b, _ := gler.find_all(ui, within)
+		if len(a) != 1 || len(b) != 1 do return false
+		r, box := gler.rect(ui, a[0]), gler.rect(ui, b[0])
+		return r.y >= box.y && r.y + r.h <= box.y + box.h
+	}
+	gler.open_popover_at(ui, menu, {10, 10})
+	gler.pointer_move(ui, {40, 100})
+	for _ in 0 ..< 12 do gler.key_down(ui, .Down)
+	f := focused_id(ui)
+	testing.expectf(t, f != "" && shown(ui, fmt.tprintf("#%s", f), "#menu"), "%q shows", f)
+	gler.key_down(ui, .End)
+	testing.expect_value(t, focused_id(ui), "i29")
+	testing.expect(t, shown(ui, "#i29", "#menu"), "the last item shows")
+	gler.close_popover(ui, menu)
+
+	gler.click(ui, pick)
+	testing.expect(t, shown(ui, "option.selected", ".options"), "it opens at its choice")
+	gler.key_down(ui, .Escape)
+}
+
+// The one highlight of a menu or an open dropdown is where the pointer went
+// last or the keys, whichever was later; Enter takes it.
+@(test)
+one_highlight_for_pointer_and_keys :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 300})
+	defer gler.destroy(ui)
+	pick := gler.mount(ui, gler.dropdown({"A", "B", "C", "D"}))
+	gler.click(ui, pick)
+	options, _ := gler.find_all(ui, "option")
+	r := gler.rect(ui, options[2])
+	gler.pointer_move(ui, {r.x + 5, r.y + 5})
+	gler.update(ui)
+	lit, _ := gler.find_all(ui, ".highlight")
+	testing.expect(t, len(lit) == 1 && lit[0] == options[2], "the pointer's option")
+	testing.expect_value(t, gler.computed_style(ui, options[0]).background[3], 0)
+	gler.key_down(ui, .Down)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, options[2]).background[3], 0) // the pointer is still there
+	gler.key_down(ui, .Enter)
+	testing.expect_value(t, gler.get_text(ui, pick), "D")
+}
+
+// Held, Space presses a button, flips a checkbox and opens a dropdown once;
+// Enter presses again and again, and says so.
+@(test)
+held_space_presses_once :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 300})
+	defer gler.destroy(ui)
+	button, check, pick: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.button("Go", Act.Other, ref = &button),
+		gler.checkbox("On", ref = &check),
+		gler.dropdown({"A", "B"}, ref = &pick),
+	}))
+	hold :: proc(ui: ^gler.UI, n: gler.Node, key: gler.Key) -> string {
+		gler.focus(ui, n)
+		clear(&ui.events)
+		gler.key_down(ui, key)
+		for _ in 0 ..< 2 do gler.key_down(ui, key, repeat = true)
+		return take_events(ui)
+	}
+	testing.expect_value(t, hold(ui, button, .Space), "Action:Other")
+	testing.expect_value(t, hold(ui, check, .Space), "Change")
+	testing.expect(t, gler.is_checked(ui, check))
+	hold(ui, pick, .Space)
+	testing.expect(t, strings.contains(gler.snapshot_text(ui, context.temp_allocator), "open"), "open")
+	gler.key_down(ui, .Escape)
+	hold(ui, pick, .Enter)
+	testing.expect(t, strings.contains(gler.snapshot_text(ui, context.temp_allocator), "open"), "open")
+	gler.key_down(ui, .Escape)
+	gler.focus(ui, button)
+	clear(&ui.events)
+	gler.key_down(ui, .Enter)
+	gler.key_down(ui, .Enter, repeat = true)
+	evs := gler.poll(ui)
+	testing.expect(t, len(evs) == 2 && !evs[0].repeat && evs[1].repeat, "Enter repeats")
+}
+
+// The window losing the focus closes menus (with a Close event) and
+// dropdowns, not popovers.
+@(test)
+menus_close_with_the_windows_focus :: proc(t: ^testing.T) {
+	ui := gler.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "blur.txt", commands = `
+focus #name
+popover #ctx 40 30
+window blur
+expect #ctx:not(:open)
+expect #name:focus
+popover #pop #open
+click #pick
+expect #pick:open
+window blur
+expect #pick:not(:open)
+expect #pop:open
+`})
+	defer gler.destroy(ui)
+	mount_popover(ui)
+	gler.mount(ui, menu_desc())
+	gler.add(ui, gler.find(ui, "pop"), gler.dropdown({"A", "B"}, id = "pick"))
+	closed := 0
+	for gler.wait(ui) do for ev in gler.poll(ui) do if ev.kind == .Close do closed += 1
+	testing.expect_value(t, gler.run_failure(ui), "")
+	testing.expect_value(t, closed, 1)
+}
+
+// An item that goes, or is disabled, while it has the focus leaves it to its
+// menu: the arrow keys go on.
+@(test)
+menu_keeps_the_focus_of_an_item_that_goes :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	mount_menu(ui)
+	gler.open_popover_at(ui, gler.find(ui, "ctx"), {50, 50})
+	gler.key_down(ui, .Down)
+	gler.set_disabled(ui, gler.find(ui, "copy"), true)
+	testing.expect_value(t, focused_id(ui), "ctx")
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, focused_id(ui), "paste")
+	gler.remove(ui, gler.find(ui, "paste"))
+	testing.expect_value(t, focused_id(ui), "ctx")
 }

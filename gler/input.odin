@@ -204,7 +204,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	ui.pointer = pos
 	over := hit_test(ui, pos)
 	set_state_chain(ui, .Hover, over)
-	if moved && len(ui.popovers) > 0 do menu_hover(ui, over)
+	if moved do highlight_hovered(ui, over)
 	if t := live(ui, ui.tracking); t != 0 {
 		if moved do track_event(ui, .Pointer_Move, t, pos)
 		return
@@ -250,6 +250,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 		return
 	}
 	record_press(ui, pos, clicks, mods)
+	ui.by_pointer = true
 	track_cancel(ui) // a press with no release before it (the `down` command)
 	pointer_move(ui, pos)
 	dismiss_tooltip(ui)
@@ -264,7 +265,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
 	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && !is_ancestor_or_self(ui, m, target) do edit_menu_close(ui) // (its anchor, the field, does not hold it)
 	if backdrop_press(ui, target, pos) do return
-	defer ui.pressed_last = ui.pressed // after the focus moved, which forgets it
+	defer if ui.pressed != {} do ui.focus_place = {node = ui.pressed} // after the focus moved, which forgets it
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
@@ -348,6 +349,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 @(private)
 aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	record_aux(ui, pos, button, mods)
+	ui.by_pointer = true
 	pointer_move(ui, pos)
 	dismiss_tooltip(ui)
 	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return
@@ -540,6 +542,7 @@ clear_events :: proc(ui: ^UI, events: ^[dynamic]Event) {
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune = 0) {
 	update(ui)
 	ui.altgr = false
+	ui.by_pointer = false
 	record_key(ui, key, mods)
 	shown := live(ui, ui.tooltip) != 0
 	dismiss_tooltip(ui)
@@ -557,10 +560,13 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		copy_selection(ui)
 		return
 	}
-	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
+	// Held, Space presses once, as it does at its release in browsers (Enter
+	// presses again and again).
+	if repeat && key == .Space && mods == {} && f != 0 && space_presses(ui, f) do return
+	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods, repeat, char) do return
 	if f != 0 && ui.nodes[f].kind == .Slider && slider_key(ui, f, key, mods) do return
 	if f != 0 && choice_group(ui, f) != 0 && choice_key(ui, f, key, mods) do return
-	if f != 0 && len(ui.popovers) > 0 && menu_key(ui, f, key, mods) do return
+	if f != 0 && len(ui.popovers) > 0 && menu_key(ui, f, key, mods, repeat, char) do return
 	if key == .Escape && mods == {} && dismiss_top_popover(ui) do return
 	if key == .Escape && mods == {} && dismiss_top_modal(ui) do return
 	if key == .Tab && mods - {.Shift} == {} {
@@ -572,11 +578,11 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		return
 	}
 	if f != 0 && acts_as_button(ui, f) && mods == {} && (key == .Enter || key == .Space) {
-		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f, key)
+		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f, key, repeat = repeat)
 		return
 	}
 	if f != 0 && ui.nodes[f].kind == .Link && mods == {} && key == .Enter {
-		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key)
+		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key, repeat = repeat)
 		return
 	}
 	if mods == {} && key_scroll(ui, f, key) do return
@@ -591,6 +597,13 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	}
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods, char = char if mods & TYPING_BLOCKERS == {} else 0, repeat = repeat})
 	ui.altgr = f != 0 && focused_input(ui) == f && may_be_altgr(key, mods)
+}
+
+// Space presses, flips, chooses or opens node `f`.
+@(private = "file")
+space_presses :: proc(ui: ^UI, f: u32) -> bool {
+	k := ui.nodes[f].kind
+	return acts_as_button(ui, f) || is_checkable(k) || k == .Dropdown || k == .Radio || k == .Tab || k == .Menu_Item
 }
 
 // Text typed right after a printable key pressed with Ctrl+Alt into a field
@@ -610,10 +623,10 @@ take_back_altgr :: proc(ui: ^UI) {
 }
 
 // A button's (or clickable box's) action: an Action event for the app
-// (`key`: the key that pressed it, .None for a click), except the title
+// (`key`: the key that pressed it, .None for a click; `repeat`: held down), except the title
 // bar's buttons, which Gler handles itself.
 @(private)
-emit_action :: proc(ui: ^UI, i: u32, key := Key.None, mods: Mods = {}) {
+emit_action :: proc(ui: ^UI, i: u32, key := Key.None, mods: Mods = {}, repeat := false) {
 	a := ui.nodes[i].action
 	if a.type == Dropdown_Choice {
 		// An option of the open popup: its dropdown is the popup's parent.
@@ -629,7 +642,7 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None, mods: Mods = {}) {
 		edit_menu_do(ui, Edit_Action(a.value))
 		return
 	}
-	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key, mods = mods})
+	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key, mods = mods, repeat = repeat})
 }
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if
@@ -1097,6 +1110,5 @@ set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 	}
 	if flag == .Hover {
 		tooltip_hover(ui, target)
-		if len(ui.popovers) > 0 do menu_hover(ui, target)
 	}
 }

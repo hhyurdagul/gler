@@ -24,13 +24,20 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	assert(ui.nodes[i].kind == .Dialog, "gler: open_dialog needs a dialog node", loc)
 	if .Open in ui.nodes[i].flags do return
 	close_dropdown(ui)
-	close_popovers_outside(ui, i, false) // what it does not hold is behind it now
 	back: Node
 	visible: bool
 	if f := live(ui, ui.focused); f != 0 {
 		back = ui.focused
 		visible = .Focus_Visible in ui.nodes[f].flags
 	}
+	// What it does not hold is behind it now, and closes; focus in one of
+	// those comes back to where that would have given it.
+	keep := popovers_holding(ui, i)
+	#reverse for p, k in ui.popovers {
+		if k < keep do break
+		if is_valid(ui, back) && is_ancestor_or_self(ui, live(ui, p.node), back.index) do back, visible = p.return_focus, p.return_visible
+	}
+	close_popovers(ui, keep, false, false)
 	// A drag, press or selection begun behind the dialog ends (without a
 	// release: nothing acts): the pointer and the keys now act on the dialog.
 	track_cancel(ui)
@@ -80,7 +87,8 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	}
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	for p, k in ui.popovers {
-		if !is_ancestor_or_self(ui, i, live(ui, p.node)) do continue
+		n := live(ui, p.node)
+		if !is_ancestor_or_self(ui, i, n) && (!top || is_ancestor_or_self(ui, n, i)) do continue // (over the top dialog: opened from it)
 		close_popovers(ui, k, false, false) // and those above it
 		break
 	}
@@ -89,7 +97,10 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	node := handle(ui, i) // the update can remove it (a refreshed list's row), and its focus with it
 	update(ui)
 	if f := live(ui, ui.focused); f != 0 && is_valid(ui, node) && is_ancestor_or_self(ui, i, f) do blur(ui)
-	if top && is_valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
+	if top && is_valid(ui, back) {
+		if focusable(ui, back.index) do set_focus(ui, back.index, visible)
+		else do ui.focus_place = {node = back}
+	}
 	refresh_hover(ui)
 }
 
@@ -112,12 +123,15 @@ top_modal :: proc(ui: ^UI) -> u32 {
 	return 0
 }
 
-// Node `i` can be reached while a dialog is open: inside the top dialog,
-// or window chrome.
+// Node `i` can be reached while a dialog is open: inside the top dialog, or
+// a popover opened over it (wherever it is in the tree: an app's one context
+// menu; those that were open closed when the dialog opened), or window chrome.
 @(private)
 reachable :: proc(ui: ^UI, i: u32) -> bool {
 	m := top_modal(ui)
-	return m == 0 || is_ancestor_or_self(ui, m, i) || in_chrome(ui, i)
+	if m == 0 || is_ancestor_or_self(ui, m, i) || in_chrome(ui, i) do return true
+	for p in ui.popovers do if n := live(ui, p.node); is_ancestor_or_self(ui, n, i) && !is_ancestor_or_self(ui, n, m) do return true
+	return false
 }
 
 // Gives focus to the first node in `i`'s subtree that can take it (by Tab
@@ -125,7 +139,8 @@ reachable :: proc(ui: ^UI, i: u32) -> bool {
 @(private)
 focus_first_in :: proc(ui: ^UI, i: u32) {
 	if f := first_focusable(ui, i); f != 0 {
-		set_focus(ui, f, true)
+		set_focus(ui, f, !ui.by_pointer)
+		bring_into_view(ui, f)
 		return
 	}
 	blur(ui)

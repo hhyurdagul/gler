@@ -685,15 +685,18 @@ been run.
   A dropdown without options has no popup to open. While open it acts on
   plain keys only (Tab, with or without Shift, closes it). Popup nodes take
   no focus: the dropdown keeps it, and moving focus or
-  pressing outside closes the popup. Leaf nodes measure and place their
+  pressing outside closes the popup, as does the window losing the focus. It
+  opens scrolled to the current option, and the pointer on an option moves the
+  highlight there. Leaf nodes measure and place their
   out-of-flow children for this (a displayed one that nothing else places (not
   a popup, absolute or fixed), such as a closed submenu an app sheet shows,
   sits at the leaf's content start at its own size; one that is not
-  displayed collapses to that point). Letters and digits typed on it (Shift
-  allowed) find an option by type-ahead (`typeahead_find`, shared with
+  displayed collapses to that point). What is typed on it (the
+  `char` of its keys: any script) finds an option by type-ahead
+  (`typeahead_find`, shared with
   menus): the typed prefix (reset after TYPEAHEAD_MS, 1000, of clock time
-  between letters) goes to the next option starting with it, ASCII case
-  ignored, the same letter again to the one after; closed that chooses it
+  between characters) goes to the next option starting with it, case
+  ignored (a space only where an option goes on with it: else it is the key), the same letter again to the one after; closed that chooses it
   (a Change event), open it moves the highlight. PageUp/PageDown move the
   open popup's highlight by as many options as its box shows.
 - **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
@@ -731,8 +734,12 @@ been run.
   hovers and wheels behind it go nowhere and `click` reports `covered`, and
   scrolling (the wheel, PageUp/PageDown, scrollbars) is not handed on past
   the dialog to what is behind it;
-  `focusable` refuses nodes outside it, so Tab cycles inside. Opening
-  focuses its first control and remembers the focused node (and whether it
+  `focusable` refuses nodes outside it, so Tab cycles inside (a popover opened
+  over it is within reach too, wherever it is in the tree, and closes with it:
+  an app's one context menu). Opening
+  focuses its first control (with its focus ring unless a press led to it, as
+  for all the focus an app gives: `by_pointer`) and remembers the focused node
+  (that of a popover it closes: what that would have given the focus back to; and whether it
   showed its focus ring) and ends a drag, press or text selection begun
   behind it, without acting on it;
   closing gives focus back as it was, and closing a dialog under the top one
@@ -776,7 +783,8 @@ been run.
   neither it nor its anchor (the app's doing: no events), as a dialog
   opening closes those outside it. The user closes them: Escape the top
   one (focus goes back), a press outside one and its anchor, or focus
-  moving out of both (focus stays where the user put it), each with a
+  moving out of both (focus stays where the user put it; Tab goes on from the
+  anchor, wherever the popover is in the tree), each with a
   `Close` event on what the app opened (not on submenus). A press on the
   anchor leaves it open, so the button that opened it can close it. A
   removed anchor leaves it where the anchor was.
@@ -787,7 +795,8 @@ been run.
   Home/End and type-ahead move focus through the items that can take it;
   Right (Left in right-to-left text) or Enter opens a submenu with focus on
   its first item, Left closes it, Tab closes the menus and moves on from
-  where they opened. The pointer on an item focuses it (without
+  where they opened; the window losing the focus closes them too. An item that
+  goes or is disabled leaves the focus to its menu. The pointer moving on an item focuses it (without
   `:focus-visible`) and opens its submenu at once, so runs stay
   deterministic. Only on the straight way from an item to its open submenu
   (between the lines to the corners of the submenu's near side, `menu_aims`)
