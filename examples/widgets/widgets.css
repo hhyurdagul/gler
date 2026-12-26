@@ -1,22 +1,28 @@
+:root {
+  color-scheme: light dark;
+  --muted: light-dark(#5b616e, #a2a8b4);
+  --line: light-dark(#c9ccd3, #4a4e58);
+  --accent: light-dark(#2f6fed, #6f9fff);
+}
 #root { flex: 1; padding: 20px; }
 #tabs { flex: 1; }
 #controls, #about { gap: 16px; }
 .field { gap: 12px; align-items: center; }
-.label { width: 64px; color: #5b616e; }
+.label { width: 64px; color: var(--muted); }
 #size { flex-direction: row; gap: 16px; }
-#summary, #saved { color: #5b616e; }
+#summary, #saved { color: var(--muted); }
 #name { width: 200px; }
 .actions { gap: 8px; }
-#rows { flex: 1; border: 1px solid #c9ccd3; border-radius: 8px; }
-#rows .list-row { padding: 0 12px; justify-content: space-between; border-bottom-width: 1px; border-style: solid; border-color: #eceef2; }
-#rows .size { color: #5b616e; }
+#rows { flex: 1; border: 1px solid var(--line); border-radius: 8px; }
+#rows .list-row { padding: 0 12px; justify-content: space-between; border-bottom-width: 1px; border-style: solid; border-color: light-dark(#eceef2, #2f323a); }
+#rows .size { color: var(--muted); }
 #editor { gap: 12px; }
-#doc { padding: 8px 10px; border: 1px solid #c9ccd3; border-radius: 6px; line-height: 1.5; }
-#doc:focus-visible { border-color: #2f6fed; }
+#doc { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; line-height: 1.5; }
+#doc:focus-visible { border-color: var(--accent); }
 #doc .b { font-weight: 700; }
 #doc .i { font-style: italic; }
-#doc link { color: #2f6fed; text-decoration: underline; }
-#doc-text { color: #5b616e; }
+#doc link { color: var(--accent); text-decoration: underline; }
+#doc-text { color: var(--muted); }
 
 #confirm, #save { width: 320px; }
 dialog .title { font-size: 16px; font-weight: 600; }
@@ -29,5 +35,5 @@ popover .title { font-weight: 600; }
 popover .actions { justify-content: flex-end; }
 #meter { width: 240px; height: 60px; }
 #icons { gap: 12px; align-items: flex-end; }
-#quill { width: 64px; color: #2f6fed; }
-#quill-small { width: 24px; color: #5b616e; }
+#quill { width: 64px; color: var(--accent); }
+#quill-small { width: 24px; color: var(--muted); }
