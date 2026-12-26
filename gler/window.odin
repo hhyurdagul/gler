@@ -731,13 +731,12 @@ wheel_is_fine :: proc(s: ^Wheel_Stream, step: [2]f32, ms: i64, parts: f32) -> bo
 @(private = "file")
 wheel_px :: proc(step: [2]f32, fine: bool) -> [2]f32 {
 	when ODIN_OS == .Darwin {
-		if fine do return step * 10 // (SDL divides AppKit's points by ten)
+		return step * 10 if fine else step * WHEEL_STEP // (SDL divides a trackpad's points by ten; a wheel counts faster the faster it turns)
 	} else when ODIN_OS == .Windows {
 		return step * {WHEEL_NOTCH, WHEEL_NOTCH * window_wheel_lines() / 3} // (three lines a notch unless the user set another number)
 	} else {
-		if fine do return step * WHEEL_STEP
+		return step * WHEEL_STEP if fine else step * WHEEL_NOTCH
 	}
-	return step * WHEEL_NOTCH
 }
 
 // The pointer motion or wheel input `window_wait` holds back to merge with
