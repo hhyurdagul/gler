@@ -1004,7 +1004,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		}
 		if kind == .Dropdown {
 			// As wide as its widest option, so choosing one does not move things.
-			w: f32
+			w, _ := text_widths(ui, node_ext(ui, i).placeholder, s)
 			for o in node_ext(ui, i).options {
 				ow, _ := text_widths(ui, o, s)
 				w = max(w, ow)

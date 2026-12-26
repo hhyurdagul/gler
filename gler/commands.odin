@@ -530,6 +530,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		target := i if kind == .Dropdown else choice_item(ui, i, k)
 		if target == 0 do return failed("%s has no item for %q", node_key(ui, i), args[1]), false
 		if !focusable(ui, target) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, target)), false
+		if kind == .Dropdown && option_off(node_ext(ui, i), k) do return failed("%s: option %q is disabled", node_key(ui, i), args[1]), false
 		begin_pending(ui, origin, "chosen")
 		focus(ui, handle(ui, target))
 		if kind == .Dropdown {

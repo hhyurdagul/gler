@@ -17,12 +17,13 @@ Node :: struct {
 @(private)
 Node_Flag :: enum u8 {
 	Alive,
-	Disabled,
+	Disabled,      // it, or something it is in (Disabled_Self)
 	Hover,
 	Active,
 	Focus,
 	Focus_Visible, // focused from the keyboard (or any focused input), like :focus-visible
 	Checked,       // checkboxes and toggles
+	Indeterminate, // a checkbox neither checked nor not (set_indeterminate)
 	Popup,         // an open dropdown's popup
 	Open,          // an open dialog (:open)
 	List_Row,      // a row a virtual list built (row_index is its index)
@@ -124,6 +125,7 @@ Node_Bit :: enum u8 {
 	Ink_Queued,     // ink_noted is to compute its ink
 	Selected,       // the text selection runs over it and others (text_select.odin)
 	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
+	Disabled_Self,  // the app disabled it, not only something it is in (set_disabled)
 }
 @(private)
 Node_Bits :: bit_set[Node_Bit; u16]
@@ -155,11 +157,12 @@ Node_Ext :: struct {
 	step:         f64,      // 0 = any value
 	// Dropdowns, radio groups, tabs.
 	options:      []string,
-	selected:     i32,      // index of the current option
+	options_off:  []bool,   // a dropdown's: which are disabled, nil for none (set_option_disabled)
+	selected:     i32,      // index of the current option, -1 for none; a list: its current row (list_keys.odin)
 	light_dismiss: bool,    // a dialog that a press outside closes (backdrop_press)
 	// What the app says about its accessibility (a11y.odin).
 	a11y:         A11y_Props,
-	// Fields (inputs, textareas).
+	// Fields (inputs, textareas); a dropdown has a placeholder too.
 	placeholder:  string,
 	text_scroll:  [2]f32,   // logical px the text is scrolled by (inputs: x, textareas: y)
 	// Grid containers (grid.odin).
@@ -220,6 +223,7 @@ free_ext :: proc(ui: ^UI, i: u32) {
 	x := &ui.exts[e]
 	for o in x.options do delete(o, ui.allocator)
 	delete(x.options, ui.allocator)
+	delete(x.options_off, ui.allocator)
 	delete(x.placeholder, ui.allocator)
 	for t in x.gen_text do delete(t, ui.allocator)
 	delete(x.lang, ui.allocator)
@@ -402,6 +406,7 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	detach(ui, i)
 	link_child(ui, p, i, nth_child(ui, p, index) if index >= 0 else 0)
 	mark_layout(ui, p)
+	disabled_sync(ui, i)
 	unnest(ui, i)
 	mark_layout_subtree(ui, i) // what it inherits and is laid out in changed
 	spans_changed(ui, old)
@@ -592,6 +597,7 @@ restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
 	case .Focus:         restyle_state(ui, i, {.Focus})
 	case .Focus_Visible: restyle_state(ui, i, {.Focus_Visible})
 	case .Checked:       restyle_state(ui, i, {.Checked})
+	case .Indeterminate: restyle_state(ui, i, {.Indeterminate})
 	case .Open:          restyle_state(ui, i, {.Open})
 	case .Disabled:      restyle_state(ui, i, {.Disabled, .Enabled, .Read_Only, .Read_Write})
 	case:                restyle(ui, i)
@@ -769,30 +775,61 @@ is_checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_checkable(ui.nodes[i].kind), "gler: set_checked takes a checkbox or a toggle", loc)
-	if (.Checked in ui.nodes[i].flags) == on do return
-	if on {
-		ui.nodes[i].flags += {.Checked}
-	} else {
-		ui.nodes[i].flags -= {.Checked}
-	}
-	restyle_state(ui, i, {.Checked})
+	set_flag(ui, i, .Indeterminate, false)
+	set_flag(ui, i, .Checked, on)
 }
 
-// Disables or enables a node. A radio group's radios and a tabs' tabs go
-// with it, as when it is built `disabled`.
+// Whether a checkbox is neither checked nor not (set_indeterminate).
+is_indeterminate :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	return .Indeterminate in ui.nodes[index_of(ui, node, loc)].flags
+}
+
+// Shows a checkbox as neither checked nor not: some of what it stands for is
+// (a "select all" over a part). It is not checked then; the user's click or
+// Space checks it, as does `set_checked`. Off, it is not checked either.
+set_indeterminate :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Checkbox, "gler: set_indeterminate takes a checkbox", loc)
+	if on do set_flag(ui, i, .Checked, false)
+	set_flag(ui, i, .Indeterminate, on)
+}
+
+// Disables or enables a node with all that is in it: a form while it is
+// saved, a section a checkbox turns off. What the app disabled itself in
+// there stays so when the node is enabled again.
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	set_bit(ui, i, .Disabled_Self, disabled)
+	disabled_sync(ui, i)
+}
+
+// Disables or enables node `i`, and what is in it, as its own state and the
+// box it is in say. (The window's title bar works in a disabled window.)
+@(private)
+disabled_sync :: proc(ui: ^UI, i: u32) {
+	inside := ui.nodes[i].parent != 0 && .Disabled in ui.nodes[ui.nodes[i].parent].flags && i != live(ui, ui.titlebar)
+	disabled := inside || .Disabled_Self in ui.nodes[i].bits
+	if (.Disabled in ui.nodes[i].flags) == disabled do return
 	disable_node(ui, i, disabled)
-	if is_choice_group(ui.nodes[i].kind) {
-		for c := ui.nodes[items_parent(ui, i)].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if choice_group(ui, c) == i do disable_node(ui, c, disabled)
-		}
+	for c := ui.nodes[i].first_child; c != 0; {
+		next := ui.nodes[c].next_sibling // (its popup can go)
+		disabled_sync(ui, c)
+		c = next
 	}
 }
 
+// Whether node `i` is disabled for all to see (:disabled, the tree,
+// assistive technology): a control that is, or a box the app disabled, not a
+// text or box in it.
 @(private)
+shows_disabled :: proc(ui: ^UI, i: u32) -> bool {
+	if .Disabled not_in ui.nodes[i].flags do return false
+	k := ui.nodes[i].kind
+	return .Disabled_Self in ui.nodes[i].bits || k == .Option || is_choice_group(k) || is_operable(ui, i)
+}
+
+@(private = "file")
 disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
-	if (.Disabled in ui.nodes[i].flags) == disabled do return
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
@@ -823,6 +860,7 @@ set_track_pointer :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location
 	set_bit(ui, i, .Tracks_Pointer, on)
 }
 
+// Whether `node` is disabled, by itself or with something it is in.
 is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	return .Disabled in ui.nodes[index_of(ui, node, loc)].flags
 }
@@ -987,11 +1025,13 @@ node_var_tokens :: proc(value: string) -> ([]css.Token, string) {
 	return toks, ""
 }
 
-// Sets a text field's placeholder ("" for none): the hint shown while it is
-// empty, its accessible name when it has no label.
+// Sets a text field's or a dropdown's placeholder ("" for none): the hint shown
+// while it is empty, or none of its options is chosen; its accessible name when
+// it has no label.
 set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	assert(is_field(ui.nodes[i].kind), "gler: set_placeholder takes an input or a textarea", loc)
+	dropdown := ui.nodes[i].kind == .Dropdown
+	assert(is_field(ui.nodes[i].kind) || dropdown, "gler: set_placeholder takes an input, a textarea or a dropdown", loc)
 	if node_ext(ui, i).placeholder == text do return
 	had := node_ext(ui, i).placeholder != ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
@@ -999,6 +1039,7 @@ set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_locati
 	delete(x.placeholder, ui.allocator)
 	x.placeholder = next
 	if had != (next != "") do restyle_state(ui, i, {.Placeholder_Shown})
+	if dropdown do mark_layout(ui, i) // it is laid out as its text
 	ui.dirty += {.Paint}
 	if ui.has_generated do ui.dirty += {.Nodes} // content: attr(placeholder) reads it
 }
@@ -1019,7 +1060,7 @@ set_action :: proc(ui: ^UI, node: Node, on_click: $T, data := 0, loc := #caller_
 			was_clickable := ui.nodes[c].action.type != nil
 			ui.nodes[c].action = action
 			ui.nodes[c].action.data = int(ui.nodes[c].row_index)
-			if !was_clickable do restyle_state(ui, c, {.Enabled})
+			if !was_clickable do restyle_state(ui, c, {.Enabled, .Disabled})
 		}
 		ui.dirty += {.Paint}
 		return
@@ -1028,14 +1069,14 @@ set_action :: proc(ui: ^UI, node: Node, on_click: $T, data := 0, loc := #caller_
 	ui.nodes[i].action = action
 	// A col or row that becomes clickable is a control now (:enabled, a
 	// button to assistive technology, the pointer cursor).
-	if !was_clickable do restyle_state(ui, i, {.Enabled})
+	if !was_clickable do restyle_state(ui, i, {.Enabled, .Disabled})
 	ui.dirty += {.Paint}
 }
 
 // Replaces the options of a dropdown, a radio group or tabs and makes
-// option `selected` current (clamped to the options; -1 leaves a radio
-// group with none chosen). No Change event: the app did it. An open
-// dropdown closes. A group keeps the radios or tabs it has as far as the
+// option `selected` current (clamped to the options; -1 leaves a dropdown or a
+// radio group with none chosen). No Change event: the app did it. An open
+// dropdown closes, and all its options are enabled. A group keeps the radios or tabs it has as far as the
 // new options go (focus on one stays) and builds or removes the rest; tabs
 // with panels keep them, so they take as many labels as they have panels.
 set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc := #caller_location) {
@@ -1054,11 +1095,12 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 	for o in x.options do delete(o, ui.allocator)
 	delete(x.options, ui.allocator)
 	x.options = next
-	lowest := -1 if kind == .Radio_Group else 0
+	delete(x.options_off, ui.allocator)
+	x.options_off = nil
+	lowest := lowest_choice(kind)
 	if is_choice_group(kind) {
 		items := items_parent(ui, i)
 		item_kind := Kind.Radio if kind == .Radio_Group else .Tab
-		disabled := .Disabled in ui.nodes[i].flags
 		k := 0
 		for c := ui.nodes[items].first_child; c != 0; {
 			after := ui.nodes[c].next_sibling
@@ -1072,7 +1114,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 			}
 			c = after
 		}
-		for ; k < len(next); k += 1 do build(ui, items, Desc{kind = item_kind, text = next[k], disabled = disabled})
+		for ; k < len(next); k += 1 do build(ui, items, Desc{kind = item_kind, text = next[k]})
 		restyle_children(ui, items)
 	}
 	if len(next) == 0 {
@@ -1082,7 +1124,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 	} else if is_choice_group(kind) {
 		set_choice(ui, i, clamp(selected, lowest, len(next) - 1)) // the chosen item's flag, the group's text
 	} else {
-		set_option(ui, i, clamp(selected, 0, len(next) - 1))
+		set_option(ui, i, clamp(selected, lowest, len(next) - 1))
 	}
 	ui.dirty += {.Paint}
 }
@@ -1274,6 +1316,7 @@ unnest :: proc(ui: ^UI, i: u32) {
 			mark_layout(ui, ui.nodes[n].parent)
 			detach(ui, n)
 			append_child(ui, p, n)
+			disabled_sync(ui, n)
 			mark_layout(ui, p)
 			mark_layout_subtree(ui, n) // (it may be beside `i`, not in it)
 			mark_restyle(ui, n)
@@ -1327,7 +1370,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0, loc := #caller_
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	if desc.kind != .List do ui.nodes[i].action = desc.action // a list's belongs to its rows
-	if desc.disabled do ui.nodes[i].flags += {.Disabled}
+	set_bit(ui, i, .Disabled_Self, desc.disabled)
+	if desc.disabled || .Disabled in ui.nodes[parent].flags do ui.nodes[i].flags += {.Disabled}
 	field_opts_init(ui, i, desc)
 	a11y_init(ui, i, desc)
 	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
@@ -1335,13 +1379,13 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0, loc := #caller_
 	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {
 		options := make([]string, len(desc.options), ui.allocator)
 		for o, k in desc.options do options[k] = clone(o, ui.allocator)
-		sel := clamp(desc.selected, -1 if desc.kind == .Radio_Group else 0, len(options) - 1)
+		sel := clamp(desc.selected, lowest_choice(desc.kind), len(options) - 1)
 		x := make_ext(ui, i)
 		x.options = options
 		x.selected = i32(sel)
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
-	} else if desc.kind == .Radio_Group {
+	} else if desc.kind == .Radio_Group || desc.kind == .Dropdown {
 		make_ext(ui, i).selected = -1 // no options: none chosen
 	}
 	if desc.light_dismiss {

@@ -387,7 +387,7 @@ uia_property :: proc(ui: ^UI, k: i32, id: Uia_Property) -> Uia_Variant {
 	case .Selection_Item_Selected:
 		return uia_v_bool(uia_picked(a))
 	case .Toggle_State:
-		return uia_v_i32(i32(.Checked in a.states))
+		return uia_v_i32(uia_toggle_state(a))
 	case .Is_Data_Valid_For_Form:
 		return uia_v_bool(.Invalid not_in a.states)
 	case .Live_Setting:
@@ -436,6 +436,12 @@ uia_place :: proc(ui: ^UI, k: i32) -> (at, of: int, ok: bool) {
 		if kid <= k do at += 1
 	}
 	return at, of, true
+}
+
+// ToggleState: off, on, indeterminate.
+@(private)
+uia_toggle_state :: proc(a: ^Accessible) -> i32 {
+	return 2 if .Indeterminate in a.states else i32(.Checked in a.states)
 }
 
 @(private)
@@ -500,7 +506,7 @@ uia_toggle := struct {
 		context = uia_call_context(this)
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		c, r := uia_enter(this)
-		if r >= 0 do out^ = i32(.Checked in c.a.states)
+		if r >= 0 do out^ = uia_toggle_state(c.a)
 		return r
 	},
 }

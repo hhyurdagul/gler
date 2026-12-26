@@ -670,13 +670,27 @@ been run.
   this (`gpu_offscreen`, about 100 ms once), and reads the pixels back; not in a
   browser, which gives them only later: there a screenshot leaves the canvas
   out. `examples/cube` is one.
+- **Disabling** (`set_disabled`, a constructor's `disabled`): a node and all
+  that is in it, as an HTML `<fieldset>` does: a form while it is saved, a
+  radio group's items, a list's rows, tabs with their panels. The
+  `Disabled` flag is what holds; `Disabled_Self` is what the app said of a node itself,
+  so enabling the box again leaves what it disabled in there (`disabled_sync`,
+  also for what is built in or moved into the box). `:disabled`, `tree` and
+  assistive technology show it on the controls and on the box, not on the texts
+  between.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `is_checked`/`set_checked`; `:checked` in CSS, `checked` in
-  the tree. The indicator is drawn before the label (in its reading order: at the
+  the tree. A checkbox over several things some of which are checked is neither
+  (`set_indeterminate`, `:indeterminate`, "mixed" to assistive technology), until
+  a click checks it. The indicator is drawn before the label (in its reading order: at the
   right in right-to-left text, where an on toggle's knob is at the left), filled with an opaque
   `accent-color` when checked.
 - **Dropdowns** (`dropdown.odin`): `dropdown(options, selected)`;
-  `selected_index`/`set_selected_index`, `get_text` for the option. Opening one
+  `selected_index`/`set_selected_index`, `get_text` for the option. With
+  `selected` -1 none is chosen and it shows its `placeholder`
+  (`:placeholder-shown`), until the user, who cannot go back to none, chooses.
+  `set_option_disabled` takes an option from the user (also of a radio group or
+  tabs, whose items have the state themselves): keys and type-ahead pass it by. Opening one
   builds its popup as real child nodes (flagged `Popup`): `option` nodes,
   their own kind so an app's `button` rules cannot restyle them. CSS styles
   them, `tree` shows them and clicks reach them; layout places the popup
@@ -715,9 +729,7 @@ been run.
 - **Radio groups and tabs** (`choice.odin`): `radio_group(options,
   selected)` builds a `radio` per option; `tabs(labels, panels, selected)`
   a `tab-list` of `tab`s and a `tab-panel` around each panel. Both take
-  `disabled`, `tooltip` and `label` like the other controls; a disabled
-  group's items are disabled with it, built that way or by `set_disabled`
-  on the group (they match `:disabled` and take no focus). The group
+  `disabled`, `tooltip` and `label` like the other controls. The group
   node holds the options and the choice (its text is the chosen option, so
   `expect #size Large` works); the chosen item and panel carry the
   `Checked` flag, which the UA sheet uses to show the panel. A click on an
@@ -834,7 +846,11 @@ been run.
   exact in f32, the offset from the rows in view is), and measures the list
   as all its rows; the scroll range covers them all. `clickable(list(...), msg)`
   makes every row a clickable box: its Action event has the row as `ev.node`
-  and its index as `ev.action.data` (the list node itself carries no action).
+  and its index as `ev.action.data` (the list node itself carries no action),
+  and the list one Tab stop (`list_keys.odin`): its current row (the one that
+  had the focus last, or that the app selected: `set_row_selected`), from which
+  the arrow, Home, End and page keys move the focus to other rows, built as they
+  scroll in, and Tab to the row's own controls.
   `set_list_count`, `refresh_list` (rebuild the rows in view, which stay where
   they are), `list_row`, `scroll_to_row`. `insert_rows` and `remove_rows` say
   that rows came or went at an index: the built ones move to their new index with
@@ -886,7 +902,7 @@ been run.
   Any node can carry one; a `col` or `row` that does (`clickable`) acts as
   a button (`is_clickable_box`): it is operable (`is_operable`: focus,
   `:enabled`, `check`, labeled screenshots, recording by key), Enter and
-  Space press it, it is a Button to accessibility, and `auto` resolves to
+  Space press it (Space once, however long it is held), it is a Button to accessibility, and `auto` resolves to
   the pointer cursor over it. Clicks go to `actionable`: the nearest node
   with an action at or above the one hit, stopping at a control without
   one, so a button or input inside a clickable box keeps its own clicks. A

@@ -48,7 +48,7 @@ Invalidation :: struct {
 // `restyle_state` invalidates (the structural pseudo-classes change only
 // with the tree, `restyle_children`).
 @(private)
-STATE_PSEUDOS :: css.Pseudo_Set{.Hover, .Active, .Focus, .Focus_Visible, .Focus_Within, .Disabled, .Enabled, .Placeholder_Shown, .Checked, .Empty, .Open, .Read_Only, .Read_Write, .Invalid}
+STATE_PSEUDOS :: css.Pseudo_Set{.Hover, .Active, .Focus, .Focus_Visible, .Focus_Within, .Disabled, .Enabled, .Placeholder_Shown, .Checked, .Indeterminate, .Empty, .Open, .Read_Only, .Read_Write, .Invalid}
 
 // The most `var()` declaration parses kept (`var_parse_get`); past it the
 // store starts over.

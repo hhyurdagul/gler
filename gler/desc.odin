@@ -22,7 +22,7 @@ Desc :: struct {
 	id:          string,
 	class:       string, // space-separated
 	text:        string, // inputs: the initial value
-	placeholder: string,
+	placeholder: string, // fields, dropdowns
 	tooltip:     string, // shown when the pointer rests on it
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
@@ -42,7 +42,7 @@ Desc :: struct {
 	required:    bool, // it must be filled in or chosen (set_required)
 	checked:     bool, // checkboxes and toggles
 	options:     []string, // dropdowns
-	selected:    int,      // dropdowns: index of the current option
+	selected:    int,      // dropdowns, radio groups, tabs: index of the current option
 	value:       f64,      // sliders
 	min, max:    f64,      // sliders: the range
 	step:        f64,      // sliders: values are min + a multiple of step; 0 = any value
@@ -213,10 +213,11 @@ toggle :: proc(text: string, on := false, id := "", class := "", disabled := fal
 	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
-// A dropdown (a select) over `options`, showing option `selected`. Choosing
+// A dropdown (a select) over `options`, showing option `selected`, or with -1
+// `placeholder`, until the user chooses one. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
-dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0, placeholder := "") -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}, placeholder = placeholder}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from

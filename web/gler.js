@@ -728,7 +728,7 @@ async function runGler(wasm, options = {}) {
 		attr(el, "aria-label", !(e.flags & TEXT_NAME) && e.name ? e.name : null);
 		attr(el, "aria-description", e.description || null);
 		attr(el, "aria-disabled", s & DISABLED ? "true" : null);
-		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? String(!!(s & CHECKED)) : null);
+		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? (s & INDETERMINATE ? "mixed" : String(!!(s & CHECKED))) : null);
 		attr(el, "aria-selected", role === TAB || role === OPTION || role === TREE_ITEM ? String(!!(s & SELECTED)) : role === TABLE_ROW && s & SELECTED ? "true" : null);
 		attr(el, "aria-expanded", s & EXPANDABLE ? String(!!(s & EXPANDED)) : null);
 		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : role === MENU_ITEM && s & EXPANDABLE ? "menu" : null);

@@ -314,3 +314,40 @@ resized_box_follows_its_parents_axis :: proc(t: ^testing.T) {
 		testing.expectf(t, got_rect == want_rect, "%s %v: %v, %v after a full restyle", step.class, step.on, got_rect, want_rect)
 	}
 }
+
+// Disabling a box disables what is in it, now and what comes in later, and
+// enabling it again leaves what the app disabled in there itself. The texts in
+// it do not say so.
+@(test)
+disabling_a_box_disables_what_is_in_it :: proc(t: ^testing.T) {
+	ui := new_ui("button:disabled, input:disabled { opacity: 0.5 } text:disabled { opacity: 0.1 }", {300, 300})
+	defer gler.destroy(ui)
+	form, save, off, field, label, other, moved: gler.Node
+	gler.mount(ui, gler.col(ref = &form, children = {
+		gler.text("Name", ref = &label),
+		gler.row(children = {gler.input(ref = &field), gler.button("Save", Msg.Inc, ref = &save)}),
+		gler.button("Off", Msg.Inc, disabled = true, ref = &off),
+	}))
+	gler.mount(ui, gler.row(ref = &other, children = {gler.button("Moved", Msg.Inc, ref = &moved)}))
+	gler.focus(ui, field)
+	gler.set_disabled(ui, form, true)
+	added := gler.add(ui, form, gler.button("Added", Msg.Inc))
+	gler.move_node(ui, moved, form)
+	gler.update(ui)
+	_, focused := gler.focused(ui)
+	testing.expect(t, !focused, "the field loses the focus")
+	for n in ([]gler.Node{save, off, field, added, moved}) {
+		testing.expect(t, gler.is_disabled(ui, n) && !gler.focus(ui, n))
+		testing.expect_value(t, gler.computed_style(ui, n).opacity, 0.5)
+	}
+	testing.expect_value(t, gler.computed_style(ui, label).opacity, 1)
+	testing.expect_value(t, gler.click(ui, save), gler.Click_Result.Disabled)
+	testing.expect_value(t, strings.count(gler.snapshot_text(ui, context.temp_allocator), " disabled"), 6)
+	gler.move_node(ui, moved, other)
+	testing.expect(t, !gler.is_disabled(ui, moved), "out of it, it is enabled")
+	gler.set_disabled(ui, save, true)
+	gler.set_disabled(ui, form, false)
+	gler.update(ui)
+	testing.expect(t, gler.is_disabled(ui, off) && gler.is_disabled(ui, save) && !gler.is_disabled(ui, field) && !gler.is_disabled(ui, added))
+	testing.expect_value(t, gler.computed_style(ui, field).opacity, 1)
+}

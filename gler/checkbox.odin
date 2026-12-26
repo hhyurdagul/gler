@@ -6,7 +6,8 @@ import "core:math"
 // the label. Checked, it is filled with `accent-color` (opaque), as browsers
 // do for native checkboxes; unchecked, a box outlined (toggle: a track
 // tinted) in the text color. A click or Space flips it and reports a Change
-// event.
+// event. A checkbox may be neither (set_indeterminate: filled, with a dash); a
+// click checks it then.
 
 @(private)
 CHECK_GAP :: 8 // px between the indicator and the label
@@ -39,12 +40,8 @@ label_shift :: proc(ui: ^UI, i: u32) -> f32 {
 @(private)
 toggle_checked :: proc(ui: ^UI, i: u32) {
 	if .Disabled in ui.nodes[i].flags do return
-	if .Checked in ui.nodes[i].flags {
-		ui.nodes[i].flags -= {.Checked}
-	} else {
-		ui.nodes[i].flags += {.Checked}
-	}
-	restyle_state(ui, i, {.Checked})
+	set_flag(ui, i, .Indeterminate, false) // (not checked: it is now)
+	set_flag(ui, i, .Checked, .Checked not_in ui.nodes[i].flags)
 	field_event(ui, .Change, i)
 }
 
@@ -54,7 +51,8 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 	size := indicator_size(ui, i)
 	rtl := s.text_dir == .Rtl // mirrored: the indicator at the right, a toggle's knob on at the left
 	box := Rect{c.x + c.w - size.x if rtl else c.x, c.y + (c.h - size.y) / 2, size.x, size.y}
-	on := .Checked in ui.nodes[i].flags
+	mixed := .Indeterminate in ui.nodes[i].flags
+	on := mixed || .Checked in ui.nodes[i].flags
 	accent := s.accent_color
 	accent[3] = 255
 	ink := s.color
@@ -92,6 +90,12 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 		return
 	}
 	append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = radius, fill = accent, opacity = opacity})
+	if mixed { // a dash
+		w, h := math.round(size.x * 0.5), max(2, math.round(size.y * 0.14))
+		dash := Rect{box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h}
+		append(out, Draw_Rect{rect = snap(scaled(dash, scale)), fill = {255, 255, 255, 255}, opacity = opacity})
+		return
+	}
 	// The check mark: Inter's ✓, white, centered in the box.
 	face_index := face_for(ui, s.font, 700)
 	face := ui.fonts.faces[face_index]

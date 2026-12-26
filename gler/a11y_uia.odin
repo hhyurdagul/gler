@@ -371,7 +371,7 @@ uia_note :: proc(ui: ^UI, cur: []Accessible, changes: []A11y_Change) {
 		flipped := a.states ~ p.states
 		if flipped & {.Disabled, .Inert} != {} do news += {.Enabled}
 		if .Invalid in flipped do news += {.Valid}
-		if .Checked in flipped && (a.role == .Check_Box || a.role == .Switch) do news += {.Toggled}
+		if flipped & {.Checked, .Indeterminate} != {} && (a.role == .Check_Box || a.role == .Switch) do news += {.Toggled}
 		if flipped & {.Expanded, .Expandable} != {} do news += {.Expanded}
 		if on := uia_picked(a); on != uia_picked(p) do news += {.Picked, .Selected} if on else {.Picked}
 		if uia_shows(a) != uia_shows(p) do news += {.Offscreen}

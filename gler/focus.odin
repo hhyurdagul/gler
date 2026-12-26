@@ -9,7 +9,8 @@ package gler
 // :focus-visible, as in browsers. Each move raises a Blur event for the node
 // that had focus and a Focus event for the one that takes it. An app takes
 // a node out of the Tab order with `set_tab_stop` (roving focus in a
-// toolbar, tree or grid: Tab reaches one item, arrows the rest). While
+// toolbar, tree or grid: Tab reaches one item, arrows the rest; a clickable
+// list has it by itself: list_keys.odin). While
 // nothing has it Tab goes on from where it was, or from what was pressed
 // (Focus_Place).
 
@@ -129,6 +130,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		ui.nodes[i].flags += {.Focus}
 		if visible || is_editor(ui, i) do ui.nodes[i].flags += {.Focus_Visible}
 	}
+	if i != 0 do list_row_current(ui, i)
 	restyle_moved(ui, old, i)
 	tooltip_focus(ui, i, visible)
 	if old != 0 do append(&ui.events, Event{kind = .Blur, node = handle(ui, old)})

@@ -343,7 +343,7 @@ record_meaning :: proc(ui: ^UI, r: ^Recording, hit: u32) {
 		r.press_choose_target = owned(ui, quote_arg(node_key(ui, dd)))
 	case kind == .Radio || kind == .Tab:
 		g := choice_group(ui, hit)
-		if g == 0 || .Disabled in ui.nodes[g].flags || !focusable(ui, hit) do return
+		if g == 0 || !focusable(ui, hit) do return
 		k := item_index(ui, hit)
 		if !recordable_option(ui, g, k) do return
 		r.press_choose = owned(ui, fmt.tprintf("choose %s %s", quote_arg(node_key(ui, g)), quote_arg(node_ext(ui, g).options[k])))

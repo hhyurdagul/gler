@@ -192,7 +192,7 @@ ns_value :: proc(ui: ^UI, k: i32, attr: Ns_Attr) -> Ns_Id {
 		#partial switch a.role {
 		case .Label:                             return ns_string(a.name)
 		case .Combo_Box:                         return ns_string(a.value)
-		case .Check_Box, .Switch, .Radio_Button: return ns_int(int(.Checked in a.states))
+		case .Check_Box, .Switch, .Radio_Button: return ns_int(2 if .Indeterminate in a.states else int(.Checked in a.states))
 		case .Tab:                               return ns_int(int(.Selected in a.states))
 		case .Heading:                           return ns_int(int(a.level))
 		case .Tab_List:

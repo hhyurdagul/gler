@@ -3,6 +3,7 @@ package gler_tests
 import "core:strings"
 import "core:testing"
 import "../gler"
+import raster "../gler/raster"
 
 @(private = "file")
 LANGS := []string{"English", "Deutsch", "Français", "Türkçe"}
@@ -206,7 +207,7 @@ dropdown_keys_while_open_and_with_no_options :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(gler.children(ui, none)), 0)
 	testing.expect_value(t, gler.click(ui, none), gler.Click_Result.Clicked)
 	testing.expect_value(t, len(gler.children(ui, none)), 0)
-	testing.expect_value(t, gler.selected_index(ui, none), 0)
+	testing.expect_value(t, gler.selected_index(ui, none), -1)
 }
 
 // Generated content around radios and tabs does not shift which one a click
@@ -249,4 +250,56 @@ closed_dropdown_empty_follows_set_selected :: proc(t: ^testing.T) {
 		testing.expectf(t, gler.computed_style(ui, d).color == gler.computed_style(twin, td).color, "selected %d: %v, %v in a fresh dropdown", index, gler.computed_style(ui, d).color, gler.computed_style(twin, td).color)
 		gler.destroy(twin)
 	}
+}
+
+// With none chosen a dropdown shows its placeholder; disabled options are
+// passed by, by the keys, type-ahead and the pointer.
+@(test)
+dropdown_placeholder_and_disabled_options :: proc(t: ^testing.T) {
+	ui := new_ui("dropdown:placeholder-shown { opacity: 0.5 }", {300, 300})
+	defer gler.destroy(ui)
+	pick := gler.mount(ui, gler.dropdown({"Ada", "Bob", "Bea", "Cyd"}, -1, placeholder = "Choose someone nice"))
+	gler.update(ui)
+	testing.expect_value(t, gler.selected_index(ui, pick), -1)
+	testing.expect_value(t, gler.get_text(ui, pick), "")
+	testing.expect_value(t, gler.computed_style(ui, pick).opacity, 0.5)
+	testing.expect_value(t, gler.a11y_tree(ui)[1].name, "Choose someone nice")
+	wide := gler.rect(ui, pick).w
+	canvas := gler.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	ink := 0
+	for p in canvas.pixels[:300 * int(gler.rect(ui, pick).h)] do if p[0] < 200 do ink += 1
+	testing.expectf(t, ink > 100, "it is drawn: %d dark px", ink)
+
+	gler.set_option_disabled(ui, pick, 0, true)
+	gler.set_option_disabled(ui, pick, 2, true)
+	gler.focus(ui, pick)
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, gler.get_text(ui, pick), "Bob")
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, pick).opacity, 1)
+	testing.expect_value(t, gler.rect(ui, pick).w, wide)
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, gler.get_text(ui, pick), "Cyd")
+	gler.key_down(ui, .Home)
+	testing.expect_value(t, gler.get_text(ui, pick), "Bob")
+	gler.key_down(ui, .B, char = 'b')
+	testing.expect_value(t, gler.get_text(ui, pick), "Bob")
+	gler.key_down(ui, .Space)
+	options, _ := gler.find_all(ui, "option")
+	testing.expect_value(t, gler.click(ui, options[2]), gler.Click_Result.Disabled)
+	testing.expect_value(t, gler.get_text(ui, pick), "Bob")
+	gler.key_down(ui, .Escape)
+	gler.set_selected_index(ui, pick, -1)
+	testing.expect_value(t, gler.get_text(ui, pick), "")
+	gler.set_options(ui, pick, {"X", "Y"}, 0)
+	gler.key_down(ui, .End)
+	testing.expect_value(t, gler.get_text(ui, pick), "Y")
+
+	group := gler.mount(ui, gler.radio_group({"A", "B", "C"}))
+	gler.set_option_disabled(ui, group, 1, true)
+	gler.update(ui)
+	gler.focus(ui, gler.children(ui, group)[0])
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, gler.get_text(ui, group), "C")
 }

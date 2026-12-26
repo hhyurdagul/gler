@@ -98,3 +98,24 @@ indicators_mirror_in_right_to_left_text :: proc(t: ^testing.T) {
 		gler.destroy(ui)
 	}
 }
+
+// A checkbox may be neither checked nor not: CSS, the tree and assistive
+// technology say so, and a click checks it.
+@(test)
+checkbox_indeterminate :: proc(t: ^testing.T) {
+	ui := new_ui("checkbox:indeterminate { opacity: 0.5 }", {200, 100})
+	defer gler.destroy(ui)
+	all := gler.mount(ui, gler.checkbox("All", true))
+	gler.set_indeterminate(ui, all, true)
+	gler.update(ui)
+	testing.expect(t, gler.is_indeterminate(ui, all) && !gler.is_checked(ui, all))
+	testing.expect_value(t, gler.computed_style(ui, all).opacity, 0.5)
+	testing.expect(t, strings.contains(gler.snapshot_text(ui, context.temp_allocator), `"All" indeterminate`))
+	testing.expect(t, .Indeterminate in gler.a11y_tree(ui)[1].states && .Checked not_in gler.a11y_tree(ui)[1].states)
+	clear(&ui.events)
+	gler.click(ui, all)
+	testing.expect(t, gler.is_checked(ui, all) && !gler.is_indeterminate(ui, all))
+	gler.set_indeterminate(ui, all, true)
+	gler.set_checked(ui, all, false)
+	testing.expect(t, !gler.is_checked(ui, all) && !gler.is_indeterminate(ui, all))
+}

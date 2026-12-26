@@ -281,7 +281,7 @@ field_text :: proc(ui: ^UI, i: u32) -> string {
 		text, _ := display_text(ui, i)
 		return text
 	}
-	own := transform_text(ui.nodes[i].text, ui.nodes[i].style.text_transform)
+	own := transform_text(ui.nodes[i].text if ui.nodes[i].text != "" else dropdown_hint(ui, i), ui.nodes[i].style.text_transform)
 	if has_runs(ui, i) do return run_text(ui, i, own)
 	// An editable paragraph without spans shows an IME composition as its
 	// own text (its own text is "": rich_edit.odin).

@@ -54,7 +54,7 @@ textarea { height: 80px; resize: both; }
 input:focus, textarea:focus { border-color: light-dark(#2f6fed, #6f9fff); outline: 1px solid light-dark(#2f6fed, #6f9fff); }
 /* After :focus: the ring is around the red border. */
 input:invalid, textarea:invalid, dropdown:invalid { border-color: light-dark(#d22f27, #ff7a70); }
-input::placeholder, textarea::placeholder { color: light-dark(#6b7079, #9298a3); }
+input::placeholder, textarea::placeholder, dropdown:placeholder-shown { color: light-dark(#6b7079, #9298a3); }
 input:disabled, textarea:disabled { opacity: 0.5; }
 /* At least a 24px target, as a radio. */
 checkbox, toggle { min-height: 24px; }
@@ -85,6 +85,7 @@ dropdown .options {
   box-shadow: 0 6px 16px light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.5));
 }
 option { padding: 6px 10px; border-radius: 4px; }
+option:disabled { opacity: 0.5; }
 option.highlight { background-color: light-dark(#e9ebef, #373b44); }
 option.selected { font-weight: 600; }
 /* Dialogs (dialog.odin): hidden until opened; Gler centers an open one in
@@ -551,10 +552,11 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Focus_Within:
 			f := live(ui, ui.focused)
 			ok = f != 0 && is_ancestor_or_self(ui, i, f)
-		case .Disabled:          ok = .Disabled in flags
+		case .Disabled:          ok = shows_disabled(ui, i)
 		case .Enabled:           ok = is_operable(ui, i) && .Disabled not_in flags
-		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != ""
+		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != "" || dropdown_hint(ui, i) != ""
 		case .Checked:           ok = .Checked in flags
+		case .Indeterminate:     ok = .Indeterminate in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
 			if note do note_siblings_read(ui, i, positions = true)
 			#partial switch p {

@@ -612,7 +612,7 @@ variable_list_scroll_to_row_lands_right :: proc(t: ^testing.T) {
 // then.
 @(test)
 variable_list_smooth_scroll_to_row_ends_at_the_row :: proc(t: ^testing.T) {
-	ui := new_ui(VAR_CSS + " #log { scroll-behavior: smooth }", {300, 300})
+	ui := new_ui(VAR_CSS + " #log { scroll-behavior: smooth } .list-row { height: 30px }", {300, 300})
 	defer gler.destroy(ui)
 	log := gler.mount(ui, gler.list(5000, 20, id = "log", options = {.Variable}))
 	settle(ui)
@@ -731,5 +731,79 @@ scroll_to_row_in_a_hidden_list :: proc(t: ^testing.T) {
 		gler.set_class(ui, box, "off", false)
 		gler.update(ui)
 		testing.expect_value(t, gler.scroll_offset(ui, list).y, want.y)
+	}
+}
+
+// A clickable list is one Tab stop: its keys move the focus from row to row,
+// built as they come into view, past disabled ones; Tab goes to the row's own
+// controls, then out, and comes back to the row.
+@(test)
+clickable_list_is_one_tab_stop :: proc(t: ^testing.T) {
+	for options in ([]gler.List_Options{{}, {.Recycle}, {.Variable}}) {
+		ui := new_ui("#log { height: 150px; flex: none; scroll-behavior: smooth } .list-row { height: 30px }", {300, 300})
+		defer gler.destroy(ui)
+		log: gler.Node
+		gler.mount(ui, gler.col(children = {
+			gler.button("Before", Pick.Row, id = "before"),
+			gler.clickable(gler.list(1000, 30, id = "log", options = options, ref = &log), Pick.Row),
+			gler.button("After", Pick.Row, id = "after"),
+		}))
+		fill :: proc(ui: ^gler.UI) {
+			for _ in 0 ..< 3 {
+				gler.update(ui)
+				for ev in gler.poll(ui) do if ev.kind == .Fill && gler.is_valid(ui, ev.node) {
+					gler.replace_children(ui, ev.node, {gler.text(fmt.tprintf("Row %d", ev.index)), gler.button("Like", Pick.Row, class = "like")})
+				}
+				clear(&ui.events)
+			}
+		}
+		// "7" on row 7, "7 like" on its button, else the node's id.
+		at :: proc(ui: ^gler.UI) -> string {
+			fill(ui)
+			f, ok := gler.focused(ui)
+			if !ok do return ""
+			k, in_row := gler.list_row(ui, f)
+			if !in_row do return gler.node_id(ui, f)
+			r, box := gler.rect(ui, f), gler.rect(ui, gler.find(ui, "log"))
+			if r.y < box.y - 0.5 || r.y + r.h > box.y + box.h + 0.5 do return "out of view"
+			return fmt.tprintf("%d like" if gler.has_class(ui, f, "like") else "%d", k)
+		}
+		fill(ui)
+		gler.focus(ui, gler.find(ui, "before"))
+		steps := []struct {
+			key:  gler.Key,
+			mods: gler.Mods,
+			want: string,
+		}{
+			{.Tab, {}, "0"}, {.Tab, {}, "0 like"}, {.Tab, {}, "after"}, {.Tab, {.Shift}, "0 like"}, {.Down, {}, "1"},
+			{.Page_Down, {}, "5"}, {.Page_Down, {}, "9"}, {.Page_Up, {}, "5"}, {.End, {}, "999"}, {.Up, {}, "998"},
+			{.Tab, {}, "998 like"}, {.Tab, {}, "after"}, {.Tab, {}, "before"}, {.Tab, {}, "998"}, {.Home, {}, "0"},
+		}
+		for s in steps {
+			gler.key_down(ui, s.key, s.mods)
+			got := at(ui)
+			testing.expectf(t, got == s.want, "%v: %v: %q, want %q", options, s.key, got, s.want)
+		}
+		gler.key_down(ui, .Up) // no row there: the app's
+		evs := gler.poll(ui)
+		testing.expect(t, len(evs) > 0 && evs[len(evs) - 1].kind == .Key)
+		gler.set_disabled(ui, gler.children(ui, log)[1], true)
+		gler.key_down(ui, .Down)
+		testing.expect_value(t, at(ui), "2")
+
+		// Scrolled away from while the focus is elsewhere: Tab enters where the
+		// user looks; at the selected row when the app says one is.
+		gler.key_down(ui, .Tab)
+		gler.key_down(ui, .Tab)
+		gler.scroll_to(ui, log, {0, 3000})
+		gler.step_clock(ui, 1000)
+		fill(ui)
+		gler.key_down(ui, .Tab, {.Shift})
+		testing.expect_value(t, at(ui), "100 like")
+		gler.focus(ui, gler.find(ui, "after"))
+		for r in gler.children(ui, log) do if k, _ := gler.list_row(ui, r); k == 102 do gler.set_row_selected(ui, r, true)
+		gler.focus(ui, gler.find(ui, "before"))
+		gler.key_down(ui, .Tab)
+		testing.expect_value(t, at(ui), "102")
 	}
 }

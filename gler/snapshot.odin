@@ -41,6 +41,7 @@ Snap_State :: enum u8 {
 	Animating, // CSS transitions are running on it
 	Open,      // an open dialog or dropdown
 	Read_Only, // a read-only field (set_read_only)
+	Indeterminate, // a checkbox neither checked nor not (set_indeterminate)
 }
 Snap_States :: bit_set[Snap_State; u16]
 
@@ -57,6 +58,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Animating = "animating",
 	.Open      = "open",
 	.Read_Only = "read-only",
+	.Indeterminate = "indeterminate",
 }
 
 // Captures the tree after bringing it up to date. The nodes (and every
@@ -153,7 +155,7 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, memo: ^Tree_Memo = nil) ->
 	flags := ui.nodes[i].flags
 	states: Snap_States
 	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
-	if .Disabled in flags do states += {.Disabled}
+	if shows_disabled(ui, i) do states += {.Disabled}
 	// :hover and :active apply to ancestors too (CSS); report only the deepest node to keep diffs readable.
 	child_flags: Node_Flags
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do child_flags += ui.nodes[c].flags
@@ -161,6 +163,7 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool, memo: ^Tree_Memo = nil) ->
 	if .Active in flags && .Active not_in child_flags do states += {.Active}
 	if .Focus in flags do states += {.Focus}
 	if .Checked in flags do states += {.Checked}
+	if .Indeterminate in flags do states += {.Indeterminate}
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
 	if .Open in flags || live(ui, ui.open_dropdown) == i || (ui.nodes[i].kind == .Menu_Item && submenu_open(ui, i)) do states += {.Open}

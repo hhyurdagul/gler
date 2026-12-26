@@ -169,7 +169,7 @@ A11y_State :: enum u8 {
 	Invalid,    // its value is not acceptable (set_invalid)
 	Required,   // it must be filled in or chosen (set_required)
 	Busy,       // its content is being updated (set_busy)
-	Indeterminate, // a progress bar, spin button or splitter without a value (set_range_value)
+	Indeterminate, // a check box neither checked nor not (set_indeterminate), a progress bar, spin button or splitter without a value (set_range_value)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -330,13 +330,15 @@ set_expanded :: proc(ui: ^UI, node: Node, expanded: Maybe(bool), loc := #caller_
 	a11y_props_set(ui, i, next)
 }
 
-// Says that the tree item or table row `node` is selected, or is not (the
-// app keeps which are: aria-selected).
+// Says that the tree item or row `node` is selected, or is not (the
+// app keeps which are: aria-selected). A clickable list whose rows do not have
+// the focus is entered with Tab at the row selected last.
 set_row_selected :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	next := node_ext(ui, i).a11y
 	next.selected = on
 	a11y_props_set(ui, i, next)
+	if on do list_row_current(ui, i, selected = true)
 }
 
 // Makes `node` a live region, or not (`.Off`): when its text, or that of a
@@ -576,7 +578,7 @@ a11y_name :: proc(ui: ^UI, i: u32) -> string {
 	case n.label != "":            return n.label
 	case is_valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             return ui.config.title if ui.config.title != "" || !is_window_open(ui) else "Gler" // as the window shows it
-	case is_field(n.kind):         return node_ext(ui, i).placeholder // the hint, without a label
+	case is_field(n.kind), n.kind == .Dropdown: return node_ext(ui, i).placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  return a11y_shown_text(ui, i) // as a button's: its content's text
 	// The tab list is what assistive technology moves through: the tabs'
 	// label (`tabs(label = ...)`, set_label on the tabs) names it.
@@ -584,7 +586,7 @@ a11y_name :: proc(ui: ^UI, i: u32) -> string {
 	// A heading, tree item, row or cell that holds other nodes is named by
 	// what they show.
 	case (n.kind == .Col || n.kind == .Row) && a11y_role(ui, i) in CONTENT_NAMED_ROLES: return a11y_shown_text(ui, i)
-	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind): return ""
+	case n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind): return ""
 	}
 	return strings.trim_space(field_text(ui, i))
 }
@@ -657,7 +659,8 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		case .Checkbox, .Toggle, .Radio:   a.states += {.Checked}
 		}
 	}
-	if a11y_disabled(ui, i) do a.states += {.Disabled}
+	if .Indeterminate in n.flags do a.states += {.Indeterminate}
+	if shows_disabled(ui, i) do a.states += {.Disabled}
 	if focusable(ui, i) do a.states += {.Focusable}
 	if live(ui, ui.focused) == i do a.states += {.Focused}
 	// Behind an open dialog: everything but the dialog's ancestors (and
@@ -711,15 +714,6 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		a.bounds = intersect(xf_bounds(xf, n.rect), r)
 	}
 	return a
-}
-
-// A node is disabled, or is an item of a disabled radio group or tabs
-// (which cannot be chosen: choose_choice).
-@(private)
-a11y_disabled :: proc(ui: ^UI, i: u32) -> bool {
-	if .Disabled in ui.nodes[i].flags do return true
-	g := choice_group(ui, i)
-	return g != 0 && .Disabled in ui.nodes[g].flags
 }
 
 // What the app said about node `i` for assistive technology, as `tree`
@@ -827,7 +821,7 @@ a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	n := &ui.nodes[i]
 	if !a11y_operable(ui, i) do return out
 	if focusable(ui, i) do out += {.Focus}
-	if a11y_disabled(ui, i) do return out // focus still reaches a disabled group's items
+	if .Disabled in n.flags do return out
 	#partial switch n.kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option, .Link, .Menu_Item: out += {.Activate}
 	case .Dropdown:                                          out += {.Activate, .Expand, .Collapse}

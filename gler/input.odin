@@ -585,6 +585,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key, repeat = repeat)
 		return
 	}
+	if f != 0 && mods == {} && len(ui.lists) > 0 && list_key(ui, f, key) do return
 	if mods == {} && key_scroll(ui, f, key) do return
 	if (key == .Menu && mods == {}) || (key == .F10 && mods == {.Shift}) {
 		// The keyboard's context menu: for the focused node, shown at the

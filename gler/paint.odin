@@ -595,7 +595,7 @@ inks_in_order :: proc(ui: ^UI, kids: []u32, axis: int, scale: f32) -> bool {
 // of an empty editable paragraph.
 @(private)
 shows_own_text :: proc(ui: ^UI, i: u32) -> bool {
-	return ui.nodes[i].text != "" || has_runs(ui, i) || ui.preedit != "" && i == live(ui, ui.focused)
+	return ui.nodes[i].text != "" || dropdown_hint(ui, i) != "" || has_runs(ui, i) || ui.preedit != "" && i == live(ui, ui.focused)
 }
 
 // Whether a border covers its whole ring with opaque paint, so the box's

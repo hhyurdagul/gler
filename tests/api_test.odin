@@ -67,7 +67,7 @@ choices_past_the_options_are_the_nearest :: proc(t: ^testing.T) {
 	gler.set_selected_index(ui, d, 9)
 	testing.expect_value(t, gler.selected_index(ui, d), 2)
 	gler.set_selected_index(ui, d, -4)
-	testing.expect_value(t, gler.selected_index(ui, d), 0)
+	testing.expect_value(t, gler.selected_index(ui, d), -1)
 	gler.set_selected_index(ui, r, -1)
 	testing.expect_value(t, gler.selected_index(ui, r), -1)
 }

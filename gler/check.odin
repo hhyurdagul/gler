@@ -201,7 +201,7 @@ check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach:
 		}
 		ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
 		labelled := kind == .Checkbox || kind == .Toggle || kind == .Radio || kind == .Dropdown
-		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab || kind == .Menu_Item || labelled) && (ui.nodes[i].text != "" || has_spans(ui, i)) && !ellipsized {
+		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab || kind == .Menu_Item || labelled) && (ui.nodes[i].text != "" || dropdown_hint(ui, i) != "" || has_spans(ui, i)) && !ellipsized {
 			c := input_content(ui, i)
 			c.w -= label_offset(ui, i) // a checkbox's, toggle's or radio's label sits after its indicator
 			need := frame_text_size(ui, i)
@@ -228,7 +228,7 @@ check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach:
 		// ::placeholder style), else a node's own text.
 		ts := s
 		extra_opacity: f32 = 1
-		has_text := paints_text(kind) && ui.nodes[i].text != ""
+		has_text := paints_text(kind) && (ui.nodes[i].text != "" || dropdown_hint(ui, i) != "")
 		if !has_text && is_field(kind) && node_ext(ui, i).placeholder != "" {
 			has_text = true
 			if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, extra_opacity = ph, ph.opacity

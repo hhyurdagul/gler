@@ -14,7 +14,7 @@ import "core:fmt"
 @(private)
 build_radios :: proc(ui: ^UI, g: u32, desc: Desc) {
 	sel := int(node_ext(ui, g).selected)
-	for o, k in desc.options do build(ui, g, Desc{kind = .Radio, text = o, checked = k == sel, disabled = desc.disabled})
+	for o, k in desc.options do build(ui, g, Desc{kind = .Radio, text = o, checked = k == sel})
 }
 
 @(private)
@@ -22,7 +22,7 @@ build_tabs :: proc(ui: ^UI, g: u32, desc: Desc) {
 	fmt.assertf(len(desc.children) == 0 || len(desc.children) == len(desc.options), "gler: tabs need one panel per label (%d labels, %d panels)", len(desc.options), len(desc.children))
 	sel := int(node_ext(ui, g).selected)
 	list := build(ui, g, Desc{kind = .Tab_List})
-	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel, disabled = desc.disabled})
+	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel})
 	for p, k in desc.children do build(ui, g, Desc{kind = .Tab_Panel, checked = k == sel, children = []Desc{p}})
 }
 
@@ -105,7 +105,7 @@ set_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag, on: bool) {
 @(private)
 choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 	item := choice_item(ui, g, k)
-	if item == 0 || .Disabled in ui.nodes[g].flags || .Disabled in ui.nodes[item].flags do return
+	if item == 0 || .Disabled in ui.nodes[item].flags do return
 	if int(node_ext(ui, g).selected) == k do return
 	set_choice(ui, g, k)
 	field_event(ui, .Change, g)
@@ -113,11 +113,13 @@ choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 
 // Whether item `i` is its group's Tab stop: the chosen item, else the first
 // one that can take focus. Nodes outside groups always are, unless the app
-// took them out (set_tab_stop).
+// took them out (set_tab_stop) or they are in a row of a clickable list that
+// is not its current one (list_keys.odin).
 @(private)
 is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
 	if .No_Tab_Stop in ui.nodes[i].bits do return false
 	if ui.nodes[i].kind == .Menu_Item do return false // arrows move through a menu
+	if in_other_row(ui, i) do return false // ...and through a list
 	g := choice_group(ui, i)
 	if g == 0 do return true
 	if sel := choice_item(ui, g, int(node_ext(ui, g).selected)); sel != 0 && focusable(ui, sel) do return sel == i

@@ -354,7 +354,7 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `selection` | `frame`, `selection` | What is selected: `{"node": KEY, "from": N, "to": N, "text": ...}` (with `"to_node": KEY` when it ends in another text) for the focused input (a caret alone has `from` = `to` and an empty `text`) or else the node with selected text; `null` when nothing is. `from` is where the selection started and `to` where it ends; a password field's text is its mask |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks). The failure reply has `error` (the text, one problem per line) and `issues`: one object per problem with `rule` (the name in the table below), `node` (its tree line), `selector` (its key, which `click` and `expect` take), `message` and `rect` (`[x, y, w, h]`); success replies `"issues":[]` |
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
-| `expect [FLAGS] SEL [TEXT]` | `frame`, `node` (`count` with `--count`) | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT (a password field shows a `•` per character; a paragraph its spans' text too). Flags, before SEL: `--not` (the opposite: fails when everything given holds; no match at all passes), `--count N` (SEL matches exactly N nodes, N may be 0; takes no TEXT or `--state`), `--state STATE` (the first match has the state: `focus` (or `focused`), `hover`, `active`, `checked`, `disabled`, `open`, `hidden`, `clipped`, `read-only`, `broken`, `animating`: the names `tree` and diffs use). Failures say what was found: `'.item' matches 3 nodes, expected 2`, `#save is not focus (states: hover)`, `#in shows "a", expected "b"`, `expected not: #off is disabled` |
+| `expect [FLAGS] SEL [TEXT]` | `frame`, `node` (`count` with `--count`) | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT (a password field shows a `•` per character; a paragraph its spans' text too). Flags, before SEL: `--not` (the opposite: fails when everything given holds; no match at all passes), `--count N` (SEL matches exactly N nodes, N may be 0; takes no TEXT or `--state`), `--state STATE` (the first match has the state: `focus` (or `focused`), `hover`, `active`, `checked`, `indeterminate`, `disabled`, `open`, `hidden`, `clipped`, `read-only`, `broken`, `animating`: the names `tree` and diffs use). Failures say what was found: `'.item' matches 3 nodes, expected 2`, `#save is not focus (states: hover)`, `#in shows "a", expected "b"`, `expected not: #off is disabled` |
 | `wait [--timeout SECONDS] [FLAGS] SEL [TEXT]` | `frame`, `result`, `diff`, `node` (`count` with `--count`) | Replies once what `expect` with the same arguments checks holds: `met`, with what changed since the command came. For what the app finishes later on its own (a thread that reports with `gler.post`, a timer). Fails after SECONDS of real time (default 5, at most 3600) saying what was found instead, with the `diff` so far; an invalid selector fails at once. See Waiting |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
@@ -575,7 +575,10 @@ descendants' text; its Activate action presses the box itself.
 `gler.clickable(gler.list(...), Msg.Pick)` makes every row of a virtual list a
 clickable box: the Action event's node is the row (`ev.node`, as for Fill)
 and `ev.action.data` its index, so the app needs no clickable inside the
-rows it fills. (To assistive technology the row stays a list item.)
+rows it fills. The list is one Tab stop: on a row `up`, `down`, `home`, `end`,
+`pageup` and `pagedown` move the focus to another one (a Focus event, whose
+node `gler.list_row` gives the index of), `tab` goes to the row's own controls,
+then out of the list. (To assistive technology the row stays a list item.)
 
 ### The app's own commands
 
@@ -714,7 +717,7 @@ takes. One line for each node that changed, all of it on that line:
 ```
 
 - `+state` / `-state`: `hidden`, `clipped`, `disabled`, `hover`, `active`,
-  `focus`, `checked`, `broken`, `animating`, `open`. `+.name` / `-.name` are
+  `focus`, `checked`, `indeterminate`, `broken`, `animating`, `open`. `+.name` / `-.name` are
   classes. `hover` and `active` are on the deepest node only.
 - `text "a" → "b"`; of a text over 80 bytes only the part that differs, with
   both lengths. An image's source is its `text` here.

@@ -52,11 +52,12 @@ names are not.
 | `:focus` | The node with keyboard focus |
 | `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `gler.focus`) or it is an input; a clicked button is focused but not focus-visible |
 | `:focus-within` | The focused node and its ancestors |
-| `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`gler.clickable`) |
-| `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
+| `:disabled`, `:enabled` | Disabled controls (also in a box the app disabled, as in a `<fieldset>`) and such boxes; enabled buttons, inputs and clickable boxes (`gler.clickable`) |
+| `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`), a dropdown with no option chosen showing its own (it is its text) |
 | `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `gler.set_read_only`); every other node, read-only and disabled fields included |
 | `:invalid` | A field or other control the app said is not acceptable (`invalid = true`, `gler.set_invalid`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
+| `:indeterminate` | A checkbox neither checked nor not (`gler.set_indeterminate`) |
 | `:first-child`, `:last-child`, `:only-child` | Position among siblings (the window is an only child) |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
 | `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |

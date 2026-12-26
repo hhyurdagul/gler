@@ -872,7 +872,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	if .Invalid in a.states do out += {.Invalid_Entry}
 	if .Required in a.states do out += {.Required}
 	if .Busy in a.states do out += {.Busy}
-	if .Indeterminate in a.states && a.role == .Progress_Bar do out += {.Indeterminate}
+	if .Indeterminate in a.states && (a.role == .Progress_Bar || a.role == .Check_Box) do out += {.Indeterminate}
 	if a.description != "" && !a.described do out += {.Has_Tooltip}
 	#partial switch a.role {
 	case .Window:                               if a11y_active(ui) do out += {.Active}

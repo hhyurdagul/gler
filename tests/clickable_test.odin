@@ -148,7 +148,7 @@ clickable_disabled :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.cursor_at(ui, center(ui, gler.find(ui, "title"))), gler.Cursor.Default)
 	gler.key_down(ui, .Tab)
 	focused, _ := gler.focused(ui)
-	testing.expect(t, focused == gler.find(ui, "like"), "tab skips it")
+	testing.expect(t, focused != track && focused != gler.find(ui, "like"), "tab skips it and what is in it")
 	gler.set_disabled(ui, track, false)
 	testing.expect_value(t, gler.click(ui, track), gler.Click_Result.Clicked)
 	testing.expect_value(t, len(actions(ui)), 1)
