@@ -1083,8 +1083,8 @@ hit_node :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 
 @(private = "file")
 hits_self :: proc(ui: ^UI, i: u32, q: [2]f32) -> bool {
-	s := ui.nodes[i].style
-	return inside(ui.nodes[i].rect, q) && s.visibility == .Visible && s.pointer_events == .Auto
+	s, r := ui.nodes[i].style, ui.nodes[i].rect
+	return inside(r, q) && s.visibility == .Visible && s.pointer_events == .Auto && (s.radius == 0 || inside_rounded(r, box_radii(ui, s, r.w, r.h), q))
 }
 
 // Nearest ancestor-or-self that carries an action, 0 when a control without

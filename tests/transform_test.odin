@@ -47,7 +47,7 @@ rounded_clip_cuts_paint_and_hits :: proc(t: ^testing.T) {
 	// The corner is outside the circle: neither painted nor hit.
 	testing.expect_value(t, raster.pixel(&canvas, 24, 24), [4]u8{255, 255, 255, 255})
 	corner, _ := gler.node_at(ui, {24, 24})
-	testing.expect_value(t, corner, clip)
+	testing.expect_value(t, corner, root)
 	testing.expect_value(t, raster.pixel(&canvas, 70, 70), [4]u8{0, 0, 255, 255})
 	center, _ := gler.node_at(ui, {70, 70})
 	testing.expect_value(t, center, fill)

@@ -325,11 +325,11 @@ layer_in_nested_rounded_clips :: proc(t: ^testing.T) {
 	expect_pixel(t, &c, 163, 23, {0, 0, 0}, "rounded box behind a plain clip")
 	expect_pixel(t, &c, 210, 70, {255, 255, 255}, "rounded box behind a plain clip, center")
 	n, _ := gler.node_at(ui, {120, 120})
-	testing.expect_value(t, gler.node_id(ui, n), "inner")
+	testing.expect_value(t, gler.node_id(ui, n), "outer")
 	n, _ = gler.node_at(ui, {100, 100})
 	testing.expect_value(t, gler.node_id(ui, n), "f1")
 	n, _ = gler.node_at(ui, {163, 23})
-	testing.expect_value(t, gler.node_id(ui, n), "plain")
+	testing.expect_value(t, gler.node_id(ui, n), "root")
 }
 
 // A layer in a rotated clipping box is cut to the turned box.
