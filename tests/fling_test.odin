@@ -392,3 +392,50 @@ wheel_parts_are_no_touchpad :: proc(t: ^testing.T) {
 	testing.expect(t, !gler.wheel_is_fine(&s, {0, 2}, 0, 1))
 	testing.expect(t, gler.wheel_is_fine(&s, {0, 0.5}, 10, 1))
 }
+
+// A finger presses no scrollbar: a tap near a list's edge, where a pointer
+// grabs its bar, reaches the row, and a drag from there scrolls the content.
+@(test)
+a_finger_presses_no_scrollbar :: proc(t: ^testing.T) {
+	ui := bar_ui_fade()
+	defer gler.destroy(ui)
+	s := gler.find(ui, "list")
+	for x in ([]f32{100, 192, 197}) {
+		clear(&ui.events)
+		gler.touch_down(ui, {x, 75})
+		gler.touch_up(ui, {x, 75})
+		gler.update(ui)
+		n := 0
+		for ev in gler.poll(ui) do if _, ok := gler.action(ev, Msg); ok do n += 1
+		testing.expectf(t, n == 1 && gler.scroll_offset(ui, s).y == 0, "a tap at x %v: %d actions, scrolled to %v", x, n, gler.scroll_offset(ui, s).y)
+	}
+	gler.touch_down(ui, {197, 75})
+	gler.touch_move(ui, {197, 45})
+	gler.step_clock(ui, 300)
+	gler.touch_up(ui, {197, 45})
+	testing.expect_value(t, gler.scroll_offset(ui, s).y, 30)
+
+	// The pointer still does.
+	gler.pointer_down(ui, {197, 95})
+	gler.pointer_up(ui, {197, 95})
+	gler.update(ui)
+	testing.expect(t, gler.scroll_offset(ui, s).y > 30, "a click on the track pages")
+}
+
+// What a finger tapped is not hovered by a pointer: no scrollbar stays for it.
+@(test)
+a_tap_shows_no_scrollbar :: proc(t: ^testing.T) {
+	ui := bar_ui_fade()
+	defer gler.destroy(ui)
+	gler.touch_down(ui, {100, 50})
+	gler.touch_up(ui, {100, 50})
+	gler.pointer_move(ui, {100, 50}) // a pointer's move there does show it
+	gler.update(ui)
+	testing.expect(t, thumb_pixel_fade(ui, 10) != WHITE)
+	gler.touch_down(ui, {100, 50})
+	gler.touch_up(ui, {100, 50})
+	gler.update(ui)
+	gler.step_clock(ui, 5000)
+	gler.update(ui)
+	testing.expect_value(t, thumb_pixel_fade(ui, 10), WHITE)
+}

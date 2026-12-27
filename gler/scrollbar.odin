@@ -77,7 +77,7 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 	offset, limit, view, box, has := scroll_state(ui, i, axis)
 	if !has do return
 	dragging := live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis
-	if !(s.overflow[axis] == .Scroll || .Hover in ui.nodes[i].flags || dragging || bar_level(ui, i) > 0) do return
+	if !(s.overflow[axis] == .Scroll || bar_hovered(ui, i) || dragging || bar_level(ui, i) > 0) do return
 
 	w := f32(SCROLLBAR_THIN if s.scrollbar_width == .Thin else SCROLLBAR_AUTO)
 	_, _, _, _, other := scroll_state(ui, i, 1 - axis)
@@ -110,12 +110,14 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 
 // The bar under window point `pos`, if any: its node, axis and whether the
 // point is on the thumb. Bars overlay content, so the node under the point is
-// the content; its ancestors own the bars.
+// the content; its ancestors own the bars. None for a finger, which scrolls the
+// content itself.
 @(private)
 scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, ok: bool) {
 	inside :: proc(r: Rect, p: [2]f32) -> bool {
 		return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
 	}
+	if ui.scroll_input.by_finger do return
 	for n := hit_test(ui, pos); n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
 		p := to_local(ui, n, pos)
 		for ax in 0 ..< 2 {
@@ -248,7 +250,7 @@ paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Dr
 		if !ok do continue
 		opacity := opacity
 		// An auto bar the pointer left or scrolling stopped fades out.
-		if s.overflow[axis] != .Scroll && .Hover not_in ui.nodes[i].flags && !(live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis) {
+		if s.overflow[axis] != .Scroll && !bar_hovered(ui, i) && !(live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis) {
 			opacity *= bar_level(ui, i)
 		}
 		radius := (track.w if axis == 1 else track.h) * scale / 2

@@ -209,6 +209,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	ui.pointer = pos
 	over := hit_test(ui, pos)
 	set_state_chain(ui, .Hover, over)
+	ui.scroll_input.finger = ui.scroll_input.by_finger
 	if moved do highlight_hovered(ui, over)
 	if t := live(ui, ui.tracking); t != 0 {
 		if moved do track_event(ui, .Pointer_Move, t, pos)
