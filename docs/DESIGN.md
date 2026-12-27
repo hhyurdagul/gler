@@ -3389,8 +3389,7 @@ Turkish), smooth scrolling
 command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
-nothing visible changed. Only the left
-mouse button is used. A double click on Gler's title bar does not maximize the
+nothing visible changed. A double click on Gler's title bar does not maximize the
 window on Linux, nor does the right button open the system's menu there: a press
 on the bar is the window manager's from the start (it moves the window), and SDL
 does not tell of it. A second finger pinches (`set_zoomable`); there is no
