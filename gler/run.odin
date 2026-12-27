@@ -5,9 +5,13 @@ import "core:fmt"
 import "core:strings"
 
 // Commands from a file or a pipe (`APP run [FILE]`, Config.commands). Lines
-// run in order inside `wait`; blank lines and lines starting with '#' are
-// skipped. Each command runs after the previous one's reply; input commands
-// wait until the app handled their events.
+// run in order inside `wait`; blank lines, lines starting with '#' and a
+// leading byte order mark are skipped. Each command runs after the previous
+// one's reply; input commands wait until the app handled their events.
+
+// What some editors write at the start of a UTF-8 file.
+@(private)
+BYTE_ORDER_MARK :: "\uFEFF"
 
 @(private)
 Run :: struct {
@@ -34,7 +38,7 @@ run_begin :: proc(ui: ^UI) {
 	ui.main.run = Run {
 		active = true,
 		name   = ui.config.commands_name if ui.config.commands_name != "" else "commands",
-		source = ui.config.commands,
+		source = strings.trim_prefix(ui.config.commands, BYTE_ORDER_MARK),
 	}
 }
 

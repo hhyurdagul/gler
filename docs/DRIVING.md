@@ -21,7 +21,9 @@ Without options the app opens its window and its socket. `gler.create` reads
 these options from the command line and `gler.app_args(ui)` has the rest, the
 app's own: `notes ~/notes`. After `--` everything is the app's, which is
 also how the other ways to run it take arguments for the app: `notes run
-check.txt -- ~/notes`, `notes --headless -- ~/notes`. Set
+check.txt -- ~/notes`, `notes --headless -- ~/notes`. `run` and `--headless`
+come before everything else, `--size` and `--out` after one of them; elsewhere
+they are a usage error, for the window would open instead. Set
 `Config.ignore_args` to keep the whole command line to yourself. Programs and tests can set `Config.headless`,
 `Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`,
 `Config.gpu`, `Config.titlebar` or `Config.no_system_fonts` (text with characters

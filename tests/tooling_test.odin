@@ -76,6 +76,8 @@ tool_args_leave_the_apps_own :: proc(t: ^testing.T) {
 		{{"a", "--gpu", "high", "b", "--no-control", "c"}, "a b c", .None},
 		{{"--control", "/tmp/s", "notes"}, "notes", .Control},
 		{{"--", "run", "--help"}, "run --help", .None},
+		{{"tests", "run"}, "tests run", .None},
+		{{"--gpu", "off", "--", "run", "--size", "3"}, "run --size 3", .None},
 		{{"x", "--", "--gpu", "--", "y"}, "x --gpu -- y", .None},
 		{{"run", "f.txt", "--", "notes"}, "notes", .Run},
 		{{"run", "--", "notes"}, "notes", .Run},
@@ -173,6 +175,12 @@ tool_args_unknown_and_conflicting :: proc(t: ^testing.T) {
 		{"run", "--control", "/tmp/z.sock"},
 		{"--control", "/tmp/z.sock", "--no-control"}, // opened anyway before: the two options contradict
 		{"--no-control", "--control", "/tmp/z.sock"},
+		// What comes first or not at all: the window would open.
+		{"--gpu", "off", "run", "a.txt"},
+		{"--size", "800x600", "run", "a.txt"},
+		{"--no-control", "--headless"},
+		{"notes", "--headless"},
+		{"--out", "shots"},
 	}
 	for args in cases {
 		cfg: gler.Config
