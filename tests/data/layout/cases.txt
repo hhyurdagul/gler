@@ -1076,7 +1076,7 @@
 
 :root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::before{content:"";line-height:30px;letter-spacing:2px} #x::after{content:"note";margin:0 5px} #x{width:130px}
 | r(x"dd oooo it’s world. cccccc it’s")
-= r 0 0 400 60, x 0 0 130 60
+= r 0 0 400 50, x 0 0 130 50
 
 :root{line-height:20px;} #r{align-items:flex-start;width:400px;position:relative} #m0,#m1{align-self:center} #x::after{content:"a" "b";display:none;font-size:20px} #x{width:min-content}
 | r(x"bb")
@@ -1192,3 +1192,45 @@
 #n1{margin:auto;position:fixed;justify-self:center;inset-inline:0}
 | n1
 = n1 390 0 0 0
+
+// Lines of a paragraph as tall as what is on each
+:root{line-height:20px} #x{width:200px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0.big@span"One¶" s1@span"two¶three") y@text"after")
+= r 0 0 780 110, x 0 0 200 90, s0 0 0 77.55 49, s1 0 51 34.23 37, y 0 90 780 20
+
+:root{line-height:20px} #x{width:90px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"aaa bbb ccc ddd " s1.big@span"E" s2@span" fff ggg hhh iii jjj") y@text"after")
+= r 0 0 780 110, x 0 0 90 90, s0 0 1 85.11 61, s1 29.66 20 24.05 49, s2 0 45 82.75 43, y 0 90 780 20
+
+:root{line-height:30px} #x{width:200px} span{font-size:10px;line-height:12px}
+| r(x@para(s0@span"small spans¶" s1@span"in a tall line") y@text"after")
+= r 0 0 780 90, x 0 0 200 60, s0 0 10 55.62 12, s1 0 40 52.75 12, y 0 60 780 30
+
+:root{line-height:20px} #x{width:200px;writing-mode:vertical-rl;height:120px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"one¶" s1.big@span"Two¶" s2@span"three¶four"))
+= r 0 0 780 120, x 0 0 200 120, s0 182 0 17 24.83, s1 131 0 49 79.33, s2 92 0 37 34.23
+
+:root{line-height:20px} #x{width:200px;writing-mode:vertical-lr;height:120px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"one¶" s1.big@span"Two¶" s2@span"three¶four"))
+= r 0 0 780 120, x 0 0 200 120, s0 2 0 17 24.83, s1 21 0 49 79.33, s2 72 0 37 34.23
+
+:root{line-height:20px} #x{width:200px;direction:rtl} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"one¶" s1.big@span"Two¶" s2@span"three¶four"))
+= r 0 0 780 110, x 0 0 200 110, s0 175.17 1 24.83 17, s1 120.67 20 79.33 49, s2 165.77 71 34.23 37
+
+:root{line-height:20px} #r{align-items:baseline} .big{font-size:40px;line-height:50px}
+| r@row(a@text"base" x@para(s0@span"one¶" s1.big@span"Two") y@para(s2.big@span"One¶" s3@span"two"))
+= r 0 0 780 94, a 0 24 32.12 20, x 32.12 24 79.33 70, s0 32.12 25 24.83 17, s1 32.12 44 79.33 49, y 111.45 0 77.55 70, s2 111.45 0 77.55 49, s3 111.45 51 24.39 17
+
+// Runs of two sizes on one vertical line share the middle of their fonts, but where all are turned
+:root{line-height:20px} #x{width:200px;writing-mode:vertical-rl;height:150px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"aa" s1.big@span"B" s2@span"cc¶dd"))
+= r 0 0 780 150, x 0 0 200 150, s0 167 0 17 15.73, s1 151 15.73 49 26.17, s2 132 0 52 57.91
+
+:root{line-height:20px} #x{width:200px;writing-mode:vertical-lr;text-orientation:sideways;height:150px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"aa" s1.big@span"B" s2@span"cc¶dd"))
+= r 0 0 780 150, x 0 0 200 150, s0 8 0 17 15.73, s1 1 15.73 49 26.17, s2 8 0 61 57.91
+
+:root{line-height:20px} #x{width:200px;writing-mode:sideways-lr;height:150px} .big{font-size:40px;line-height:50px}
+| r(x@para(s0@span"aa" s1.big@span"B" s2@span"cc¶dd"))
+= r 0 0 780 150, x 0 0 200 150, s0 25 134.27 17 15.73, s1 0 108.09 49 26.17, s2 25 92.09 43 57.91

@@ -48,7 +48,7 @@ add_nodes :: proc(ui: ^gler.UI, parent: Maybe(gler.Node), src: string, pos: ^int
 		}
 		if pos^ < len(src) && src[pos^] == '"' {
 			pos^ += 1
-			text = until(src, pos, "\"")
+			text, _ = strings.replace_all(until(src, pos, "\""), "¶", "\n", context.temp_allocator)
 			pos^ += 1
 			if kind == "col" do kind = "text"
 		}

@@ -150,18 +150,17 @@ a11y_text_rects :: proc(ui: ^UI, a: ^Accessible, from, to: int) -> []Rect {
 		x := content.x + input_shift(ui, i, text) - node_ext(ui, i).text_scroll.x
 		for sp in text_spans(ui, i, text, lo, hi) do append(&out, Rect{x + sp[0], content.y + (content.h - line_h) / 2, sp[1] - sp[0], line_h})
 	} else {
-		lines, line_h := text_lines(ui, i)
 		runs := node_runs(ui, i)
-		for l in lines {
+		for l in text_lines(ui, i) {
 			start, end := max(lo, l.start), min(hi, l.end)
 			if start >= end do continue
 			if runs != nil {
 				pieces, _ := run_pieces(ui, i, text, l, runs)
 				for &p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, start - p.lo, end - p.lo, opts = &p.opts) {
-					append(&out, Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h})
+					append(&out, Rect{p.x + sp[0], l.y, sp[1] - sp[0], l.h})
 				}
 			} else {
-				for sp in text_spans(ui, i, text[l.start:l.end], start - l.start, end - l.start, l.justify, l.hyphen) do append(&out, Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h})
+				for sp in text_spans(ui, i, text[l.start:l.end], start - l.start, end - l.start, l.justify, l.hyphen) do append(&out, Rect{l.x + sp[0], l.y, sp[1] - sp[0], l.h})
 			}
 		}
 	}

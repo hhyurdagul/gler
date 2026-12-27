@@ -250,8 +250,9 @@ document_key :: proc(ui: ^UI, i: u32, key, pressed: Key, command: Edit_Command, 
 		if command == .Up || command == .Down { // its nearest line, at the caret's x
 			x = ui.caret_goal if ui.caret_goal >= 0 else caret_rect(ui, c).x
 			if ui.nodes[k].kind != .Input {
-				lines, line_h := text_lines(ui, k)
-				if !vertical_text(ui, k) do to, line_end = offset_at(ui, k, to_screen(ui, k, {x, lines[0 if by > 0 else len(lines) - 1].y + line_h / 2}))
+				lines := text_lines(ui, k)
+				l := lines[0 if by > 0 else len(lines) - 1]
+				if !vertical_text(ui, k) do to, line_end = offset_at(ui, k, to_screen(ui, k, {x, l.y + l.h / 2}))
 			}
 		}
 		document_select(ui, i, int(ui.nodes[i].anchor), k, to, line_end)

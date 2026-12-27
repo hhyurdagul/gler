@@ -234,7 +234,7 @@ extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
 		// they paint.
 		rect := n.rect
 		n.rect = r
-		lines, _ := text_lines(ui, i)
+		lines := text_lines(ui, i)
 		n.rect = rect
 		for l in lines do near, far = min(near, l.x), max(far, l.x + l.width)
 	} else {

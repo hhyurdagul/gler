@@ -11,8 +11,9 @@ import raster "raster"
 // inline-end margin, border and padding take room on the line where the
 // box starts and ends (the inline sides follow the writing mode and
 // direction); its background and borders paint around its text (block-side
-// padding and borders do not move lines). Lines are as tall as the tallest
-// run's line box, aligned on one baseline. Bidi reorders the line whole, across
+// padding and borders do not move lines). A line is as tall as the tallest
+// line box of the runs on it, and the node's own, aligned on one baseline
+// (line_boxes). Bidi reorders the line whole, across
 // runs: one with text of both directions shows as a piece for each stretch of
 // one direction (run_pieces). The node's caret and selection stay in its content
 // (offsets shift by the ::before text).
@@ -303,33 +304,67 @@ para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text
 	return
 }
 
-// The line box of node `i`'s runs (logical px): its height and the
-// baseline's distance from its top. Each run's line box (its line height
-// around its font's rounded ascent and descent, half-leading floored, with
-// the fallback faces the node's runs use) sits on the shared baseline.
-// Vertical text centers on each run's primary font (as baseline_of). `runs`:
-// node_runs, when the caller has them.
-@(private)
-run_line_box :: proc(ui: ^UI, i: u32, runs: []Text_Run = nil) -> (lh, above: f32) {
-	below: f32
-	extra := ui.nodes[i].text_faces[:]
-	vertical := vertical_text(ui, i)
-	for r in runs if runs != nil else node_runs(ui, i) {
-		face := ui.fonts.faces[r.face]
-		s := run_style(ui, r)
-		size := s.font_size
-		asc, desc := math.round(face.ascent * face.em_scale * size), math.round(-face.descent * face.em_scale * size)
-		if !vertical do for e in extra {
-			if e == 0 do break
-			f := ui.fonts.faces[e - 1]
-			asc, desc = max(asc, math.round(f.ascent * f.em_scale * size)), max(desc, math.round(-f.descent * f.em_scale * size))
-		}
-		rl := line_height_px(ui, face, s, extra)
-		half := math.floor((rl - asc - desc) / 2)
-		above = max(above, half + asc)
-		below = max(below, rl - half - asc)
+// How far a run's line box reaches above and below the baseline its line
+// shares (logical px): its line height around its font's rounded ascent and
+// descent, half-leading floored, with the fallback faces `extra`. Vertical text
+// centers on the run's primary font (as baseline_of).
+@(private = "file")
+run_box :: proc(ui: ^UI, i: u32, s: ^Style, face_index: int, extra: []u16) -> (box: [2]f32) {
+	face := ui.fonts.faces[face_index]
+	size := s.font_size
+	asc, desc := math.round(face.ascent * face.em_scale * size), math.round(-face.descent * face.em_scale * size)
+	if !vertical_text(ui, i) do for e in extra {
+		if e == 0 do break
+		f := ui.fonts.faces[e - 1]
+		asc, desc = max(asc, math.round(f.ascent * f.em_scale * size)), max(desc, math.round(-f.descent * f.em_scale * size))
 	}
-	return above + below, above
+	lh := line_height_px(ui, face, s, extra)
+	above := math.floor((lh - asc - desc) / 2) + asc - run_drop(ui, i, face, s)
+	return {above, lh - above}
+}
+
+// How far a run's own baseline is under the one the runs on its line share
+// (logical px): 0, but in vertical text that is not all turned they share the
+// middle of their fonts (CSS's central baseline, as in Chromium).
+@(private)
+run_drop :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style) -> f32 {
+	n := ui.nodes[i].style
+	if n.writing_mode != .Vertical_Rl && n.writing_mode != .Vertical_Lr || n.text_orientation == .Sideways || !vertical_text(ui, i) do return 0
+	asc, desc := math.round(face.ascent * face.em_scale * s.font_size), math.round(-face.descent * face.em_scale * s.font_size)
+	return asc - math.ceil((asc + desc) / 2)
+}
+
+// Sets the line boxes of `lines`, node `i`'s (its displayed `text` with `runs`),
+// one under the other, and returns their height together. A line holds the
+// line boxes of the runs on it (run_on_line) and, as in CSS, one of the node's
+// own font and line height (the strut). An empty last line, after a '\n', is as
+// tall as the run that ends there: what is typed on it goes on in its style.
+@(private)
+line_boxes :: proc(ui: ^UI, i: u32, text: string, runs: []Text_Run, lines: []Line) -> f32 {
+	strut := run_box(ui, i, ui.nodes[i].style, style_face(ui, ui.nodes[i].style), nil)
+	boxes := make([][2]f32, len(runs), context.temp_allocator)
+	for r, k in runs do boxes[k] = run_box(ui, i, run_style(ui, r), r.face, ui.nodes[i].text_faces[:])
+	// Lines of one height in a row count from the first of them: no sum of
+	// roundings.
+	from, height: f32
+	same := 0
+	for &l in lines {
+		box := strut
+		holds := false
+		first := first_run_at(runs, int(l.start))
+		for r, k in runs[first:] {
+			if r.start > int(l.end) + 1 do break
+			_, _, _, _, on := run_on_line(text, r, int(l.start), int(l.end))
+			if !on do continue
+			box = {max(box[0], boxes[first + k][0]), max(box[1], boxes[first + k][1])}
+			holds = true
+		}
+		if !holds && first < len(runs) do box = {max(box[0], boxes[first][0]), max(box[1], boxes[first][1])}
+		if h := box[0] + box[1]; h != height do from, height, same = from + f32(same) * height, h, 0
+		l.top, l.height, l.above = from + f32(same) * height, height, box[0]
+		same += 1
+	}
+	return from + f32(same) * height
 }
 
 // One run's part of a line as it shows: its range of the displayed text,
@@ -503,11 +538,11 @@ Runs_Part :: enum u8 {
 // and glyphs (in `color` instead of the runs' own when given, without
 // shadows; only its content's runs, its own text and its spans', then), or
 // the `parts` asked, with the content's highlights `marks` (in offsets of the
-// node's displayed text). `above`: run_line_box's, the same for every line. A span with `visibility: hidden` paints nothing and
+// node's displayed text). A span with `visibility: hidden` paints nothing and
 // keeps its room.
 @(private)
-paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}, marks: []Highlight_Seg = nil) {
-	baseline := math.round(l.y * scale) + above * scale
+paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}, marks: []Highlight_Seg = nil) {
+	shared := math.round(l.y * scale) + l.above * scale
 	own_only := color != nil
 	sides := run_sides(ui, i)
 	rtl := ui.nodes[i].style.text_dir == .Rtl
@@ -521,6 +556,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run
 			if s.visibility == .Hidden && !own do continue
 			face := ui.fonts.faces[r.face]
 			size := s.font_size * scale
+			baseline := shared + run_drop(ui, i, face, s) * scale
 			grun := style_run(ui, r.face, s)
 			grun.opts = p.opts
 			x0, x1 := p.x, p.x + p.w
@@ -583,9 +619,8 @@ content_pieces :: proc(pieces: []Run_Piece, runs: []Text_Run) -> []Run_Piece {
 piece_at :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, x: f32) -> ^Run_Piece {
 	best: ^Run_Piece
 	best_d := max(f32)
-	_, above := run_line_box(ui, i)
 	for &p in pieces {
-		b := piece_box(ui, i, l, p, runs[p.run], above)
+		b := piece_box(ui, i, l, p, runs[p.run])
 		d := max(b.x - x, x - (b.x + b.w), 0)
 		if d < best_d do best, best_d = &p, d
 	}
@@ -593,12 +628,12 @@ piece_at :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Tex
 }
 
 // The border box piece `p` of line `l` paints (paint_runs_line, at scale 1:
-// logical px in node `i`'s text frame; `above`: run_line_box's): its
+// logical px in node `i`'s text frame): its
 // content area, its font's ascent and descent about the baseline, with its
 // padding and borders; its inline-start and inline-end sides only where it
 // starts and ends.
 @(private)
-piece_box :: proc(ui: ^UI, i: u32, l: Text_Line, p: Run_Piece, r: Text_Run, above: f32) -> Rect {
+piece_box :: proc(ui: ^UI, i: u32, l: Text_Line, p: Run_Piece, r: Text_Run) -> Rect {
 	s := run_style(ui, r)
 	sides := run_sides(ui, i)
 	rtl := ui.nodes[i].style.text_dir == .Rtl
@@ -608,7 +643,7 @@ piece_box :: proc(ui: ^UI, i: u32, l: Text_Line, p: Run_Piece, r: Text_Run, abov
 	left_shown, right_shown := p.ends if rtl else p.starts, p.starts if rtl else p.ends
 	if !left_shown do pad[3], bw[3] = 0, 0
 	if !right_shown do pad[1], bw[1] = 0, 0
-	baseline := math.round(l.y) + above
+	baseline := math.round(l.y) + l.above + run_drop(ui, i, face, s)
 	asc, desc := math.round(face.ascent * face.em_scale * s.font_size), math.round(-face.descent * face.em_scale * s.font_size)
 	left, right := p.x - pad[3] - bw[3], p.x + p.w + pad[1] + bw[1]
 	top, bottom := baseline - asc - pad[0] - bw[0], baseline + desc + pad[2] + bw[2]
@@ -630,15 +665,14 @@ span_boxes :: proc(ui: ^UI, i: u32) -> []Span_Box {
 	runs := node_runs(ui, i)
 	if len(runs) == 0 do return out[:]
 	text := field_text(ui, i)
-	lines, _ := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	f, vertical := frame_of(ui, i, 1)
-	_, above := run_line_box(ui, i)
 	for l in lines {
 		pieces, _ := run_pieces(ui, i, text, l, runs)
 		for p in pieces {
 			r := runs[p.run]
 			if r.kind != .Span do continue
-			b := piece_box(ui, i, l, p, r, above)
+			b := piece_box(ui, i, l, p, r)
 			if vertical do b = vmap_rect(&f, b)
 			append(&out, Span_Box{r.node, b})
 		}
@@ -690,19 +724,16 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	if f, vertical := frame_of(ui, i, 1); vertical do pos = vunmap(&f, pos)
 	runs := node_runs(ui, i)
 	if len(runs) == 0 do return 0
-	lines, line_h := text_lines(ui, i)
-	if line_h <= 0 do return 0
+	lines := text_lines(ui, i)
+	l := lines[line_at_y(lines, pos.y)]
 	// Stated so that a point that is not a number (a transform that
 	// flattens the box) hits no line.
-	dy := (pos.y - lines[0].y) / line_h
-	if !(dy >= 0 && dy < f32(len(lines))) do return 0
-	l := lines[int(dy)]
+	if !(pos.y >= l.y && pos.y < l.y + l.h) do return 0
 	pieces, _ := run_pieces(ui, i, field_text(ui, i), l, runs)
-	_, above := run_line_box(ui, i)
 	for q in pieces {
 		r := runs[q.run]
 		if r.kind != .Span do continue
-		b := piece_box(ui, i, l, q, r, above)
+		b := piece_box(ui, i, l, q, r)
 		if pos.x < b.x || pos.x >= b.x + b.w do continue
 		s := ui.nodes[r.node].style
 		return r.node if s.visibility == .Visible && s.pointer_events == .Auto else 0
@@ -712,7 +743,7 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 
 // The fallback faces a node's runs use (other than each run's own face),
 // for its fallback faces (they grow each run's line-height: normal and
-// line box, run_line_box).
+// line box, run_box).
 @(private)
 add_run_faces :: proc(ui: ^UI, text: string, runs: []Text_Run, faces: ^[MAX_FONT_LIST - 1]u16) {
 	for r in runs {

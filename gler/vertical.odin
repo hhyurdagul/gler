@@ -556,15 +556,14 @@ frame_text_size :: proc(ui: ^UI, i: u32) -> [2]f32 {
 
 // Maps a vertical text node's logical frame to the window: `c` is its
 // physical content box, the logical frame's content box is {c.x, c.y, c.h,
-// c.w}; lines start at `band0` (logical y) every `lh`. `shift` moves what
+// c.w}, its lines in it `lines` (text_lines). `shift` moves what
 // paint_line places by a window offset (physical px; a text shadow's).
 @(private)
 V_Frame :: struct {
 	mode:   Writing_Mode,
 	orient: Text_Orientation,
 	c:      Rect,
-	band0:  f32,
-	lh:     f32,
+	lines:  []Text_Line,
 	scale:  f32, // physical px per logical px (paint)
 	shift:  [2]f32,
 }
@@ -582,11 +581,21 @@ frame_of :: proc(ui: ^UI, i: u32, scale: f32) -> (f: V_Frame, ok: bool) {
 		r.w - b[1] - b[3] - p[1] - p[3],
 		r.h - b[0] - b[2] - p[0] - p[2],
 	}
-	lines, lh := text_lines(ui, i)
-	f.band0, f.lh = lines[0].y, max(lh, 1)
+	f.lines = text_lines(ui, i)
 	// An input's line is centered in its content box (paint_input).
-	if ui.nodes[i].kind == .Input do f.band0 = f.c.y + (f.c.w - lh) / 2
+	if ui.nodes[i].kind == .Input do f.lines[0].y = f.c.y + (f.c.w - f.lines[0].h) / 2
 	return f, true
+}
+
+// Logical y `y` turned over within the line it is in, as vertical-lr's lines
+// are: they stack from the left, each with its over side on the right. (Its own
+// inverse.) Above the first line and below the last go on lines as tall as
+// those.
+@(private = "file")
+turn_in_line :: proc(f: ^V_Frame, y, at: f32) -> f32 {
+	l := f.lines[line_at_y(f.lines, at)]
+	h := max(l.h, 1)
+	return 2 * (l.y + math.floor((at - l.y) / h) * h) + h - y
 }
 
 // A logical frame point (logical px) in the window.
@@ -597,11 +606,7 @@ vmap :: proc(f: ^V_Frame, lx, ly: f32) -> [2]f32 {
 	switch f.mode {
 	case .Horizontal_Tb:             return {lx, ly}
 	case .Vertical_Rl, .Sideways_Rl: return {c.x + c.w - b, c.y + u}
-	case .Vertical_Lr:
-		// Lines stack from the left, each with its over side on the right.
-		k := math.floor((ly - f.band0) / f.lh)
-		t := ly - (f.band0 + k * f.lh)
-		return {c.x + (f.band0 - c.y) + (k + 1) * f.lh - t, c.y + u}
+	case .Vertical_Lr:               return {c.x + (turn_in_line(f, ly, ly) - c.y), c.y + u}
 	case .Sideways_Lr:               return {c.x + b, c.y + c.h - u}
 	}
 	return {lx, ly}
@@ -611,11 +616,8 @@ vmap :: proc(f: ^V_Frame, lx, ly: f32) -> [2]f32 {
 @(private)
 vmap_rect :: proc(f: ^V_Frame, r: Rect) -> Rect {
 	if f.mode == .Vertical_Lr {
-		// Its line from its middle, then flipped within that line.
-		k := math.floor((r.y + r.h / 2 - f.band0) / f.lh)
-		top := f.band0 + k * f.lh
-		col := f.c.x + (f.band0 - f.c.y) + k * f.lh
-		return {col + f.lh - (r.y - top) - r.h, f.c.y + (r.x - f.c.x), r.h, r.w}
+		// (Its line from its middle.)
+		return {f.c.x + (turn_in_line(f, r.y + r.h, r.y + r.h / 2) - f.c.y), f.c.y + (r.x - f.c.x), r.h, r.w}
 	}
 	a, b := vmap(f, r.x, r.y), vmap(f, r.x + r.w, r.y + r.h)
 	return {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}
@@ -629,9 +631,8 @@ vunmap :: proc(f: ^V_Frame, p: [2]f32) -> [2]f32 {
 	case .Horizontal_Tb:             return p
 	case .Vertical_Rl, .Sideways_Rl: return {c.x + (p.y - c.y), c.y + (c.x + c.w - p.x)}
 	case .Vertical_Lr:
-		d := p.x - (c.x + (f.band0 - c.y))
-		k := math.floor(d / f.lh)
-		return {c.x + (p.y - c.y), f.band0 + k * f.lh + ((k + 1) * f.lh - d)}
+		y := c.y + (p.x - c.x)
+		return {c.x + (p.y - c.y), turn_in_line(f, y, y)}
 	case .Sideways_Lr:               return {c.x + (c.y + c.h - p.y), c.y + (p.x - c.x)}
 	}
 	return p
@@ -642,10 +643,8 @@ vunmap :: proc(f: ^V_Frame, p: [2]f32) -> [2]f32 {
 vunmap_rect :: proc(f: ^V_Frame, w: Rect) -> Rect {
 	if f.mode == .Vertical_Lr {
 		// Its line from its middle, as vmap_rect.
-		col := f.c.x + (f.band0 - f.c.y)
-		k := math.floor((w.x + w.w / 2 - col) / f.lh)
-		top := f.band0 + k * f.lh
-		return {f.c.x + (w.y - f.c.y), top + f.lh - w.w - (w.x - col - k * f.lh), w.h, w.w}
+		y := f.c.y + (w.x - f.c.x)
+		return {f.c.x + (w.y - f.c.y), turn_in_line(f, y + w.w, y + w.w / 2), w.h, w.w}
 	}
 	a, b := vunmap(f, {w.x, w.y}), vunmap(f, {w.x + w.w, w.y + w.h})
 	return {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}

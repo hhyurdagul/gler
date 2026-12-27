@@ -1,6 +1,5 @@
 package gler
 
-import "core:math"
 import raster "raster"
 import "core:strings"
 import "core:unicode"
@@ -295,9 +294,9 @@ caret_rect :: proc(ui: ^UI, i: u32) -> Rect {
 	if ui.nodes[i].kind == .Input || !is_editor(ui, i) do return ui.nodes[i].rect
 	_, caret := display_text(ui, i)
 	at := caret + gen_shift(ui, i)
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	l := lines[caret_line(ui, lines, at)]
-	r := Rect{shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, line_h}
+	r := Rect{shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, l.h}
 	if f, vertical := frame_of(ui, i, 1); vertical do r = vmap_rect(&f, r)
 	return r
 }
@@ -474,25 +473,25 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	text, caret := display_text(ui, i)
 	x: f32
 	if ui.nodes[i].kind == .Textarea {
-		lines, line_h := text_lines(ui, i)
+		lines := text_lines(ui, i)
 		l := lines[caret_line(ui, lines, caret)]
-		line.y, line.h = l.y, line_h
+		line.y, line.h = l.y, l.h
 		x = caret_shown_at(ui, i, text, l, caret, line_x(ui, i, text, l, caret))
 	} else if ui.nodes[i].kind == .Text {
 		// An editable paragraph: its caret's line.
 		shown := field_text(ui, i)
 		at := caret + gen_shift(ui, i)
-		lines, line_h := text_lines(ui, i)
+		lines := text_lines(ui, i)
 		l := lines[caret_line(ui, lines, at)]
-		line.y, line.h = l.y, line_h
+		line.y, line.h = l.y, l.h
 		x = caret_shown_at(ui, i, shown, l, at, shown_caret_x(ui, i, shown, l, at))
 	} else {
 		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - node_ext(ui, i).text_scroll.x
 	}
 	m := full_xf(ui, i, 1)
 	if f, vertical := frame_of(ui, i, 1); vertical {
-		top := line.y if ui.nodes[i].kind == .Textarea || ui.nodes[i].kind == .Text else f.band0 // a paragraph's line too
-		r := vmap_rect(&f, {x, top, 1, f.lh})
+		if ui.nodes[i].kind == .Input do line.y, line.h = f.lines[0].y, f.lines[0].h
+		r := vmap_rect(&f, {x, line.y, 1, max(line.h, 1)})
 		if m != raster.IDENTITY do r = xf_bounds(m, r)
 		return {i32(r.x), i32(r.y), i32(r.w), i32(r.h), 0}, true
 	}
@@ -711,7 +710,7 @@ field_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		if rich do return rich_vertical(ui, i, -1 if command == .Up else 1, shift)
 		if kind != .Textarea do return false
 		if opts.document != {} {
-			lines, _ := text_lines(ui, i)
+			lines := text_lines(ui, i)
 			if caret_line(ui, lines, caret) == (0 if command == .Up else len(lines) - 1) do return false
 		}
 		move_caret_vertical(ui, i, -1 if command == .Up else 1, shift)
@@ -865,7 +864,7 @@ move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool, line_end := false) {
 move_caret_vertical :: proc(ui: ^UI, i: u32, by: int, extend: bool) {
 	text := ui.nodes[i].text
 	caret := int(ui.nodes[i].caret)
-	lines, _ := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	k := caret_line(ui, lines, caret)
 	x := ui.caret_goal if ui.caret_goal >= 0 else line_x(ui, i, text, lines[k], caret)
 	to := clamp(k + by, 0, len(lines) - 1)
@@ -1256,7 +1255,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> (offse
 	if ui.nodes[i].kind == .Input {
 		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + node_ext(ui, i).text_scroll.x, under = under)
 	} else {
-		lines, line_h := text_lines(ui, i)
+		lines := text_lines(ui, i)
 		// The lines are from the last layout; the text may have changed since
 		// (an IME composition ended with no layout in between): keep them
 		// inside it.
@@ -1264,8 +1263,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32, under := false) -> (offse
 			ln.start = clamp(ln.start, 0, len(text))
 			ln.end = clamp(ln.end, ln.start, len(text))
 		}
-		k := 0
-		if line_h > 0 do k = clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
+		k := line_at_y(lines, pos.y)
 		l := lines[k]
 		if runs := node_runs(ui, i); runs != nil {
 			at = runs_offset_at_x(ui, i, text, lines, k, runs, pos.x, under)
@@ -1356,7 +1354,7 @@ rich_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) -> bool {
 	caret := int(ui.nodes[i].caret)
 	text := field_text(ui, i)
 	gen := gen_shift(ui, i)
-	lines, _ := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	k := caret_line(ui, lines, caret + gen)
 	if k + dir < 0 || k + dir >= len(lines) do return false
 	x := ui.caret_goal if ui.caret_goal >= 0 else shown_caret_x(ui, i, text, lines[k], caret + gen)
@@ -1501,7 +1499,7 @@ set_text_scroll :: proc(ui: ^UI, i: u32, axis: int, v: f32) {
 value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 	if ui.nodes[i].kind == .Text {
 		// An editable paragraph: its ::before text left out too.
-		lines, _ := text_lines(ui, i)
+		lines := text_lines(ui, i)
 		gen := gen_shift(ui, i)
 		for &l in lines {
 			l.start = value_offset(ui, i, max(l.start - gen, 0))
@@ -1514,7 +1512,7 @@ value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 		one[0] = {start = 0, end = len(ui.nodes[i].text)}
 		return one
 	}
-	lines, _ := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	if i == live(ui, ui.focused) && ui.preedit != "" {
 		for &l in lines {
 			l.start = value_offset(ui, i, l.start)

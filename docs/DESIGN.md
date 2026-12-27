@@ -1650,7 +1650,8 @@ property: `docs/CSS.md`.
   displayed text (`Node_Ext.gen_text`; `field_text` = before + own + after):
   `runs.odin` shapes each run in its style (`run_edges`, logical px with
   each inline box's edges), wraps and measures through `para_edges`, lays
-  lines out on the runs' shared line box (`run_line_box`), places a line's
+  each line out in a box as tall as the runs on it (`line_boxes`, kept in its
+  `Line`), places a line's
   runs in visual order with its hyphen or "…" (`run_pieces`, which paint,
   highlights and hit testing share) and paints run by run
   (`paint_runs_line`); carets and selections offset by the ::before text
@@ -1660,7 +1661,7 @@ property: `docs/CSS.md`.
   ::after runs from three to N: `node_runs` lists before, own, each
   displayed span, after (`Text_Run.node` and `.kind` name whose text and
   style each is, never a pointer into the node store: `run_style`), so
-  wrapping, measuring, the shared line box, painting and hit testing are
+  wrapping, measuring, the line boxes, painting and hit testing are
   the same code; breaks fall anywhere in the paragraph's text, across span
   boundaries. Spans are real nodes (styled, matched, focused, in `tree` and
   the accessibility tree as links) but never boxes of the flow: measure and

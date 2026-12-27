@@ -335,8 +335,8 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		if .Selected in ui.nodes[i].bits && is_rich(ui, i) && is_blank(ui, i) {
 			paint_blank_selection(ui, i, s, opacity, scale, out)
 		} else if node_ext(ui, i).placeholder != "" && is_blank(ui, i) && (ui.preedit == "" || i != live(ui, ui.focused)) {
-			lines, line_h := text_lines(ui, i)
-			paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, line_h * scale, opacity, scale, out)
+			l := text_lines(ui, i)[0]
+			paint_placeholder(ui, i, s, l.x * scale, l.y * scale, l.h * scale, opacity, scale, out)
 		}
 		if i == live(ui, ui.focused) do paint_rich_caret(ui, i, s, opacity, scale, out)
 	case .Input:
