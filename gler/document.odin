@@ -290,10 +290,10 @@ document_key :: proc(ui: ^UI, i: u32, key, pressed: Key, command: Edit_Command, 
 		if command == .Up || command == .Down { // its nearest line, at the caret's x
 			x = ui.caret_goal if ui.caret_goal >= 0 else caret_x(ui, c)
 			if from, vertical := frame_of(ui, c, 1); vertical { // along its lines in the window, then along the other's
-				if f, both := frame_of(ui, k, 1); both do x = vunmap(&f, vmap(&from, x, from.band0)).x
+				if f, both := frame_of(ui, k, 1); both do x = vunmap(&f, vmap(&from, x, from.lines[0].y)).x
 			}
 			if ui.nodes[k].kind != .Input {
-				lines, _ := text_lines(ui, k)
+				lines := text_lines(ui, k)
 				to, line_end = offset_on_line(ui, k, lines, 0 if by > 0 else len(lines) - 1, x)
 			}
 		}

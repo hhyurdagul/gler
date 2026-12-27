@@ -114,27 +114,27 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	} else if .Selected in ui.nodes[i].bits {
 		paint_blank_selection(ui, i, s, opacity, scale, out)
 	} else if node_ext(ui, i).placeholder != "" {
-		lines, _ := text_lines(ui, i)
-		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, node_line_height(ui, i) * scale, opacity, scale, out)
+		l := text_lines(ui, i)[0]
+		paint_placeholder(ui, i, s, l.x * scale, l.y * scale, l.h * scale, opacity, scale, out)
 	}
 	if !focused do return
 
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	thin := max(1, math.floor(scale))
 	if ui.preedit != "" {
-		paint_preedit_lines(ui, i, s, text, int(ui.nodes[i].caret), lines, line_h, opacity, scale, out)
+		paint_preedit_lines(ui, i, s, text, int(ui.nodes[i].caret), lines, opacity, scale, out)
 	}
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) && .Selected not_in ui.nodes[i].bits {
 		l := lines[caret_line(ui, lines, caret)]
 		cx := math.round(caret_shown_at(ui, i, text, l, caret, line_x(ui, i, text, l, caret)) * scale)
-		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
+		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(l.h * scale)}, fill = s.caret_color, opacity = opacity})
 	}
 }
 
 // The underline of the IME composition at offset `at` of field `i`'s displayed
 // `text`, line by line: twice as thick under the clause being converted.
 @(private = "file")
-paint_preedit_lines :: proc(ui: ^UI, i: u32, s: ^Style, text: string, at: int, lines: []Text_Line, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_preedit_lines :: proc(ui: ^UI, i: u32, s: ^Style, text: string, at: int, lines: []Text_Line, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	thin := max(1, math.floor(scale))
 	_, face, _, _ := text_face(ui, s)
 	for part, k in ([2][2]int{{0, len(ui.preedit)}, {int(ui.preedit_clause[0]), int(ui.preedit_clause[1])}}) {
@@ -142,24 +142,20 @@ paint_preedit_lines :: proc(ui: ^UI, i: u32, s: ^Style, text: string, at: int, l
 			a, b := max(at + part[0], l.start), min(at + part[1], l.end)
 			if a >= b do continue
 			x0, x1 := shown_caret_x(ui, i, text, l, a), shown_caret_x(ui, i, text, l, b)
-			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
+			y := baseline_of(ui, i, face, s, l, scale) + thin
 			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin * f32(k + 1)}), fill = s.color, opacity = opacity})
 		}
 	}
 }
 
-// Physical-px baseline of a line of node `i`'s text whose top is `top`
-// (logical px); `line_h` is the node's line height (text_lines).
+// Physical-px baseline of line `l` (text_lines) of node `i`'s text.
 @(private)
-baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, line_h, scale: f32) -> f32 {
-	if has_runs(ui, i) {
-		_, above := run_line_box(ui, i)
-		return math.round(top * scale) + above * scale
-	}
+baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, l: Text_Line, scale: f32) -> f32 {
+	if has_runs(ui, i) do return math.round(l.y * scale) + (l.above + run_drop(ui, i, face, s)) * scale
 	// Vertical text centers on its primary font (CSS's central baseline,
 	// as Chromium): fallback faces leave it be.
 	extra := ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil
-	return line_baseline(ui, face, extra, s.font_size * scale, top * scale, line_h * scale)
+	return line_baseline(ui, face, extra, s.font_size * scale, l.y * scale, l.h * scale)
 }
 
 // The baseline of a line `lh` tall whose top is `top` (physical px), as
@@ -189,14 +185,14 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	bg, _, _ := selection_colors(ui, i, s)
 	if lo == hi || bg[3] == 0 do return
 	text := field_text(ui, i)
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	cut := line_cut(ui, i)
 	for l, k in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		line, kept, x, _ := cut_line(ui, i, text, l, k, len(lines), cut)
 		for sp in text_spans(ui, i, line, cut_offset(from - l.start, kept, len(line)), cut_offset(to - l.start, kept, len(line)), l.justify) {
-			append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
+			append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], l.h}, scale)), fill = bg, opacity = opacity})
 		}
 	}
 }
@@ -207,10 +203,10 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 paint_blank_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	bg, _, _ := selection_colors(ui, i, s)
 	if bg[3] == 0 do return
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	w := s.font_size * 0.35
 	x := lines[0].x - (w if s.text_dir == .Rtl else 0)
-	append(out, Draw_Rect{rect = snap(scaled(Rect{x, lines[0].y, w, line_h}, scale)), fill = bg, opacity = opacity})
+	append(out, Draw_Rect{rect = snap(scaled(Rect{x, lines[0].y, w, lines[0].h}, scale)), fill = bg, opacity = opacity})
 }
 
 // Byte `at` of a line of the text in what shows of it (cut_line): past the
@@ -224,14 +220,14 @@ cut_offset :: proc(at, kept, shown: int) -> int {
 // room) of selected node `i` with `runs`: over the content's pieces (its own text,
 // its spans), between their boxes and their text (paint_text).
 @(private)
-paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	shift := gen_shift(ui, i) // the selection is in the node's content
 	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
 	from, to := max(min(a, b), l.start), min(max(a, b), l.end)
 	bg, _, _ := selection_colors(ui, i, s)
 	if from >= to || bg[3] == 0 do return
 	for &p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, cut_offset(from - p.lo, p.hi - p.lo, len(p.str)), cut_offset(to - p.lo, p.hi - p.lo, len(p.str)), opts = &p.opts) {
-		append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
+		append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], l.h}, scale)), fill = bg, opacity = opacity})
 	}
 }
 
@@ -259,10 +255,8 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 	face_index, face, _, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	text := field_text(ui, i)
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	runs := node_runs(ui, i)
-	above: f32
-	if runs != nil do _, above = run_line_box(ui, i, runs)
 	cut := line_cut(ui, i)
 	for l, k in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
@@ -289,8 +283,8 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 				}
 			}
 			for sp in spans[:merged] {
-				push_clip(out, ps, vclip(ui, snap(scaled(Rect{sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
-				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, fg)
+				push_clip(out, ps, vclip(ui, snap(scaled(Rect{sp[0], l.y, sp[1] - sp[0], l.h}, scale))))
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, fg)
 				pop_clip(out, ps)
 			}
 			continue
@@ -299,8 +293,8 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		lrun := run
 		lrun.opts = line_opts(ui, face, s, l.justify)
 		for sp in text_spans(ui, i, line, cut_offset(from - l.start, kept, len(line)), cut_offset(to - l.start, kept, len(line)), l.justify) {
-			push_clip(out, ps, vclip(ui, snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
-			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline_of(ui, i, face, s, l.y, line_h, scale), fg, opacity, out, lrun)
+			push_clip(out, ps, vclip(ui, snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], l.h}, scale))))
+			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline_of(ui, i, face, s, l, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
 		}
 	}
@@ -358,7 +352,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
 	tops := [2]f32{-max(f32), max(f32)}
 	if cull do tops = {view.y / scale - reach - 1, (view.y + view.h) / scale + reach + 1}
-	lines, _ := text_lines(ui, i, tops)
+	lines := text_lines(ui, i, tops)
 	culled :: #force_inline proc(cull: bool, l: Text_Line, reach, scale: f32, view: Rect) -> bool {
 		return cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h)
 	}
@@ -372,7 +366,6 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		// backgrounds and borders, a selection's highlight, its text's
 		// shadows, its text (a line's box or shadow can cover an earlier
 		// line's text).
-		_, above := run_line_box(ui, i, runs)
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
@@ -383,14 +376,14 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			for &p in pieces do p.x += dx
 			marks := highlight_segs(ui, i, l.start, l.end)
 			if selected := text_selection_shown(ui, i); selected || marks != nil {
-				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Boxes})
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
 				if marks != nil do for &p in content_pieces(pieces, runs) do for m in highlight_line(clone_slice(marks, context.temp_allocator), p.lo, p.hi - p.lo, len(p.str)) do if m.background[3] > 0 do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from), int(m.to), opts = &p.opts) {
-					append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = m.background, opacity = opacity})
+					append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], l.h}, scale)), fill = m.background, opacity = opacity})
 				}
-				if selected do paint_runs_selection(ui, i, s, l, pieces, runs, line_h, opacity, scale, out)
-				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text}, marks = marks)
+				if selected do paint_runs_selection(ui, i, s, l, pieces, runs, opacity, scale, out)
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text}, marks = marks)
 			} else {
-				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out)
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
 			}
 		}
 		return
@@ -402,7 +395,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			line, kept, x, w := cut_line(ui, i, text, l, k, len(lines), cut)
 			lrun := run
 			if l.justify != 0 do lrun.opts = line_opts(ui, face, s, l.justify)
-			baseline := baseline_of(ui, i, face, s, l.y, line_h, scale)
+			baseline := baseline_of(ui, i, face, s, l, scale)
 			if pass == 0 {
 				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
@@ -810,16 +803,16 @@ glyph_transform :: proc(ui: ^UI) -> (Affine, bool) {
 paint_rich_caret :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if !is_rich(ui, i) do return
 	text := field_text(ui, i)
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	gen := gen_shift(ui, i)
 	caret := int(ui.nodes[i].caret) + gen
 	anchor := int(ui.nodes[i].anchor) + gen
 	thin := max(1, math.floor(scale))
-	if ui.preedit != "" do paint_preedit_lines(ui, i, s, text, caret, lines, line_h, opacity, scale, out)
+	if ui.preedit != "" do paint_preedit_lines(ui, i, s, text, caret, lines, opacity, scale, out)
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) && .Selected not_in ui.nodes[i].bits {
 		at := caret + int(ui.preedit_cursor)
 		l := lines[caret_line(ui, lines, at)]
 		cx := math.round(caret_shown_at(ui, i, text, l, at, shown_caret_x(ui, i, text, l, at)) * scale)
-		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
+		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(l.h * scale)}, fill = s.caret_color, opacity = opacity})
 	}
 }

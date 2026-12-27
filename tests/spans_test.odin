@@ -497,3 +497,103 @@ spans_paint_line_by_line :: proc(t: ^testing.T) {
 	nf, np := black(&c, first), black(&c, plain)
 	testing.expectf(t, np > 0 && abs(nf - np) * 50 <= np, "the first span's text over the second's shadow: %d vs %d black pixels", nf, np)
 }
+
+// Each line is as tall as what is on it, and all that asks where a line is goes
+// by that: the caret, the point under the mouse, a highlight, a selection; so
+// does a paragraph whose span changes its size later.
+@(test)
+spans_make_only_their_line_taller :: proc(t: ^testing.T) {
+	ui := new_ui(CSS + `
+#p { width: 200px }
+#p::highlight(find) { background: #0000ff }
+#p::selection { background: #ff00ff }
+`, {400, 300})
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "p", editable = true, ref = &p, children = {gler.span("One\n", id = "a", class = "big"), gler.span("two\nthree\nfour", id = "b")}),
+	}))
+	gler.update(ui)
+	rows :: proc(ui: ^gler.UI, color: [3]u8) -> [2]int { // the first and the last with a pixel of it
+		c := gler.render(ui)
+		defer raster.destroy_canvas(&c)
+		out := [2]int{-1, -1}
+		for y in 0 ..< c.h do for x in 0 ..< c.w do if p := raster.pixel(&c, x, y); p.r == color.r && p.g == color.g && p.b == color.b {
+			if out[0] < 0 do out[0] = y
+			out[1] = y
+		}
+		return out
+	}
+	testing.expect_value(t, r_of(ui, "p").h, 40 + 3 * 20)
+	gler.focus(ui, p)
+	starts := [?]int{0, 4, 8, 14}
+	for want, k in ([][3]int{{0, 0, 40}, {5, 40, 20}, {9, 60, 20}, {14, 80, 20}}) { // an offset, its line's top and height
+		gler.set_selection(ui, p, want[0], want[0])
+		area, _ := gler.ime_area(ui)
+		testing.expectf(t, int(area[1]) == want[1] && int(area[3]) == want[2], "the caret on line %d: %v", k, area)
+		for y in ([]int{want[1] + 1, want[1] + want[2] - 1}) {
+			at := gler.text_offset_at(ui, p, {1, f32(y)})
+			testing.expectf(t, at == starts[k], "the start of line %d at y %d: %d", k, y, at)
+		}
+	}
+	gler.set_highlights(ui, p, {{8, 13, "find"}}) // "three"
+	testing.expect_value(t, rows(ui, {0, 0, 255}), [2]int{60, 79})
+	gler.set_highlights(ui, p, nil)
+	gler.set_selection(ui, p, 4, 7) // "two"
+	testing.expect_value(t, rows(ui, {255, 0, 255}), [2]int{40, 59})
+
+	gler.set_class(ui, gler.find(ui, "a"), "big", false)
+	gler.update(ui)
+	testing.expect_value(t, r_of(ui, "p").h, 80)
+	gler.set_class(ui, gler.find(ui, "b"), "big", true)
+	gler.update(ui)
+	testing.expect_value(t, r_of(ui, "p").h, 20 + 3 * 40)
+}
+
+// A line without text keeps the paragraph's own line height, and after a line
+// break at the end the height of what is typed there.
+@(test)
+spans_empty_lines :: proc(t: ^testing.T) {
+	ui := new_ui(CSS + "#p { width: 200px }", {400, 300})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(id = "root", children = {
+		gler.para(id = "last", children = {gler.span("one\n"), gler.span("Two\n", class = "big")}),
+		gler.para(id = "none", editable = true),
+		gler.para(id = "small", children = {gler.span("one\ntwo", class = "tiny")}),
+	}))
+	gler.add_stylesheet(ui, "tiny.css", ".tiny { font-size: 8px; line-height: 10px }")
+	gler.update(ui)
+	testing.expect_value(t, r_of(ui, "last").h, 20 + 40 + 40)
+	testing.expect_value(t, r_of(ui, "none").h, 20)
+	testing.expect_value(t, r_of(ui, "small").h, 40)
+}
+
+// Vertical lines stand side by side, each as wide as what is on it: a point maps
+// to the text there in every writing mode.
+@(test)
+spans_of_lines_of_two_widths_in_vertical_text :: proc(t: ^testing.T) {
+	bands := [?][2]f32{{0, 20}, {20, 60}, {60, 80}}
+	ids := [?]string{"a", "b", "c"}
+	for mode in ([]string{"vertical-rl", "vertical-lr", "sideways-lr"}) {
+		ui := new_ui(strings.concatenate({CSS, "#p { width: 200px; height: 150px; writing-mode: ", mode, " }"}, context.temp_allocator), {400, 300})
+		defer gler.destroy(ui)
+		p: gler.Node
+		gler.mount(ui, gler.col(id = "root", children = {
+			gler.para(id = "p", ref = &p, children = {gler.span("one\n", id = "a"), gler.span("Two\n", id = "b", class = "big"), gler.span("three", id = "c")}),
+		}))
+		gler.update(ui)
+		box, a, b, c := r_of(ui, "p"), r_of(ui, "a"), r_of(ui, "b"), r_of(ui, "c")
+		// Along the lines' stack from where it starts.
+		along :: proc(box, r: gler.Rect, mode: string) -> [2]f32 {
+			return {box.x + box.w - r.x - r.w, r.w} if mode == "vertical-rl" else {r.x - box.x, r.w}
+		}
+		for r, k in ([]gler.Rect{a, b, c}) {
+			at := along(box, r, mode)
+			band := bands[k]
+			testing.expectf(t, at[0] >= band[0] && at[0] + at[1] <= band[1], "%s: span %d in %v: %v", mode, k, band, at)
+			testing.expectf(t, gler.text_offset_at(ui, p, center(r)) / 4 == k, "%s: the text at the middle of span %d: %d", mode, k, gler.text_offset_at(ui, p, center(r)))
+			hit, _ := gler.node_at(ui, center(r))
+			testing.expectf(t, hit == gler.find(ui, ids[k]), "%s: span %d is under its middle", mode, k)
+		}
+	}
+}

@@ -1453,7 +1453,8 @@ the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
 returns; gler.js calls back in on input and on the animation frames the UI
 asks for). An optional `on_quit` runs once as the app ends (the window
 closed, which the app can refuse in its Close_Request event, `quit`, the
-command of that name, the end of the commands), before
+command of that name, the end of the commands, SIGINT or SIGTERM to an app
+started with `--headless`: `end_on_signals`), before
 the UI is destroyed, so it can read the nodes and save the app's state; in
 a browser also when the page goes away (`pagehide`), where the page may
 come back from the back/forward cache and go on:
@@ -1657,7 +1658,8 @@ property: `docs/CSS.md`.
   displayed text (`Node_Ext.gen_text`; `field_text` = before + own + after):
   `runs.odin` shapes each run in its style (`run_edges`, logical px with
   each inline box's edges), wraps and measures through `para_edges`, lays
-  lines out on the runs' shared line box (`run_line_box`), places a line's
+  each line out in a box as tall as the runs on it (`line_boxes`, kept in its
+  `Line`), places a line's
   runs in visual order with its hyphen or "…" (`run_pieces`, which paint,
   highlights and hit testing share) and paints run by run
   (`paint_runs_line`); carets and selections offset by the ::before text
@@ -1667,7 +1669,7 @@ property: `docs/CSS.md`.
   ::after runs from three to N: `node_runs` lists before, own, each
   displayed span, after (`Text_Run.node` and `.kind` name whose text and
   style each is, never a pointer into the node store: `run_style`), so
-  wrapping, measuring, the shared line box, painting and hit testing are
+  wrapping, measuring, the line boxes, painting and hit testing are
   the same code; breaks fall anywhere in the paragraph's text, across span
   boundaries. Spans are real nodes (styled, matched, focused, in `tree` and
   the accessibility tree as links) but never boxes of the flow: measure and
@@ -2999,7 +3001,7 @@ its and its ancestors' CSS transforms, cut by its clip chain as hit testing
 cuts it (`layer_clip`). The items of a disabled radio group or tabs are
 disabled (they cannot be chosen). Inert: behind an open modal dialog
 (everything but the top dialog's subtree, its ancestors and window
-chrome). `set_labelled_by(ui, control, label)` is the relation HTML's
+chrome). `set_labelled_by(ui, control, label)` (a click on `label` focuses a field: `labelled_field`) is the relation HTML's
 `<label for>` and `aria-labelledby` give: for a control whose label is a
 separate node; the label's own `label` or its text and its shown
 descendants' text names it. `display: none` and `visibility: hidden` boxes
@@ -3395,8 +3397,7 @@ Turkish), smooth scrolling
 command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
-nothing visible changed. Only the left
-mouse button is used. A double click on Gler's title bar does not maximize the
+nothing visible changed. A double click on Gler's title bar does not maximize the
 window on Linux, nor does the right button open the system's menu there: a press
 on the bar is the window manager's from the start (it moves the window), and SDL
 does not tell of it. A second finger pinches (`set_zoomable`); there is no

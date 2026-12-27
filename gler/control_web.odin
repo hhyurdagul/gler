@@ -46,6 +46,9 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {}
 control_wake :: proc(ui: ^UI) {}
 
 @(private)
+end_on_signals :: proc(ui: ^UI) {}
+
+@(private)
 monotonic_ms :: proc() -> i64 {
 	return 0
 }

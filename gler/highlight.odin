@@ -336,19 +336,19 @@ highlight_line :: proc(segs: []Highlight_Seg, start, kept, shown: int) -> []High
 paint_highlight_backgrounds :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if len(ui.highlights) == 0 || i not_in ui.highlights do return
 	text := field_text(ui, i)
-	lines, line_h := text_lines(ui, i)
+	lines := text_lines(ui, i)
 	view, shown := paint_visible(ui)
 	cull := shown && !vertical_text(ui, i)
 	cut := line_cut(ui, i)
 	for l, k in lines {
-		if cull && ((l.y + line_h) * scale < view.y || l.y * scale > view.y + view.h) do continue
+		if cull && ((l.y + l.h) * scale < view.y || l.y * scale > view.y + view.h) do continue
 		segs := highlight_segs(ui, i, l.start, l.end)
 		if segs == nil do continue
 		line, kept, x, _ := cut_line(ui, i, text, l, k, len(lines), cut)
 		for s in highlight_line(segs, l.start, kept, len(line)) {
 			if s.background[3] == 0 do continue
 			for sp in text_spans(ui, i, line, int(s.from), int(s.to), l.justify) {
-				append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = s.background, opacity = opacity})
+				append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], l.h}, scale)), fill = s.background, opacity = opacity})
 			}
 		}
 	}

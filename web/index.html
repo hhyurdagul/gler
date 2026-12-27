@@ -13,12 +13,13 @@
 <body>
 <canvas id="gler"></canvas>
 <script>
-	// ?app=todo loads todo.wasm; counter by default. Only the built examples
-	// load: the name becomes a URL, and a module from anywhere else would run
+	// ?app=todo loads todo.wasm; the first by default. Only the apps built for this
+	// page load: the name becomes a URL, and a module from anywhere else would run
 	// in this page's origin. ?gpu=off draws on the CPU even with WebGPU.
+	// tools/build.sh writes the line of APPS for an app of yours.
 	const APPS = ["counter", "todo", "widgets", "music", "cube"];
 	const params = new URLSearchParams(location.search);
-	const app = params.get("app") || "counter";
+	const app = params.get("app") || APPS[0];
 	// The module starts downloading now, while the scripts below load.
 	const wasm = APPS.includes(app) ? fetch(app + ".wasm") : null;
 </script>

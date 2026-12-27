@@ -13,7 +13,8 @@ A case is lines without a blank one between them (`//` starts a comment):
 	! class a on                               (steps: class ID CLASSES, clock MS, scroll ID X Y)
 	= b 0 0 780 20, a 0 0 24.1 20              (Chromium's boxes: written here)
 
-Kinds are Gler's; a node with a text is a `text`, any other a `col`. The
+Kinds are Gler's; a node with a text is a `text`, any other a `col`; `¶` in a text
+is a line break. The
 window is 780 x 600. Gler's initial values stand in a sheet before the case's.
 """
 import base64, html, json, os, re, subprocess, sys, tempfile
@@ -24,7 +25,7 @@ CASES = os.path.join(ROOT, 'tests/data/layout/cases.txt')
 BASE = '''@layer ua {
 :root { white-space: pre-wrap; color: #1b1d22; font-family: Inter; font-size: 14px; width: 100%; height: 100% }
 *, *::before, *::after { box-sizing: border-box; display: flex; flex-direction: column; border: 0 none; margin: 0; padding: 0; scrollbar-width: none }
-row { flex-direction: row } text, para, canvas { display: block } span { display: inline }
+row { flex-direction: row } text, para, canvas { display: block } span, :is(text, para)::before, :is(text, para)::after { display: inline }
 }'''
 
 PAGE = '''<!doctype html><meta charset=utf-8><body><pre id=out></pre><script>
@@ -90,7 +91,7 @@ def parse(tree):
         if m[6]:
             stack.pop()
             continue
-        node = {'id': m[1], 'classes': ' '.join(m[2].split('.')[1:]), 'kind': m[3] or ('text' if m[4] is not None else 'col'), 'text': m[4] or '', 'children': []}
+        node = {'id': m[1], 'classes': ' '.join(m[2].split('.')[1:]), 'kind': m[3] or ('text' if m[4] is not None else 'col'), 'text': (m[4] or '').replace('¶', '\n'), 'children': []}
         stack[-1].append(node)
         if m[5]: stack.append(node['children'])
     return stack[0]

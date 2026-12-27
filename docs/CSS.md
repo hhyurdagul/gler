@@ -128,7 +128,8 @@ in no layer. Inherited properties: `color`,
 `white-space`, `overflow-wrap`, `word-break`, `hyphens`, `direction`,
 `writing-mode`, `text-orientation`, `quotes`, `accent-color`, `user-select`,
 `cursor`, `scrollbar-color`, `pointer-events`, `visibility`.
-Every property accepts `inherit` and `initial`. `initial` on `border-color`,
+Every property accepts `inherit`, `initial` and `unset` (`inherit` for the
+inherited ones, `initial` for the others). `initial` on `border-color`,
 `outline-color`, `caret-color` and `text-decoration-color` is `currentcolor`.
 Those colors (and current-colored text shadows), when `currentcolor`, follow
 `color` while it transitions or animates: they show what the text shows.
@@ -231,7 +232,7 @@ to 128 levels too.
   `overflow-block`/`-inline` (scroll), `scripting` (enabled), `scan`
   (progressive), `display-mode` (`fullscreen` while the window is, else `standalone`;
   `browser` on the web).
-  Lengths in queries: `px`, `em`/`rem` (16px), `pt`, `cm`, `mm`, `in`. An
+  Lengths in queries: `px`, `em`/`rem` (16px), `in`, `cm`, `mm`, `Q`, `pt`, `pc`. An
   unknown or invalid query is reported and counts as `not all`; the rest
   of its list still applies. An unknown feature or an unreadable value inside
   a condition is neither true nor false (as in CSS): `((unknown) or
@@ -357,7 +358,7 @@ to 128 levels too.
   (the container's font size), `rem` (the root's), `vw`, `vh`, `vmin`,
   `vmax`, the container units (of the size containers around the
   container, not of the container itself: `(width > 50cqw)` holds when the
-  container is wider than half its own container), `pt`, `cm`, `mm`, `in`.
+  container is wider than half its own container), `in`, `cm`, `mm`, `Q`, `pt`, `pc`.
   An unknown feature or an unreadable value is reported and is neither true
   nor false, as in `@media`.
   Style queries, `style(--name: value)`, test a custom property of the
@@ -390,6 +391,8 @@ to 128 levels too.
   ratio) keeps the styles of the last round until the next layout. A
   change of a container's custom properties restyles its whole subtree.
 
+`@charset "utf-8";` says what every sheet is; another one is an error.
+
 Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 `@namespace`, `@counter-style`, `@starting-style`.
 
@@ -405,7 +408,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   inline and block axes, `cqmin` and `cqmax` the smaller and the larger of
   the two; a pseudo-element's own element counts; without such a container,
   the window's along that axis; see `@container` for how they follow
-  layout), `%` where noted, unitless `0`. Container units resolve to px
+  layout), `in` (96px), `cm`, `mm`, `Q`, `pt`, `pc`, `%` where noted, unitless `0`. Container units resolve to px
   when the style is computed, in every property that takes a length, in
   backgrounds, masks, gradients, `clip-path`, `object-position` and grid
   tracks too; an inherited value is the parent's px.
@@ -582,7 +585,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `line-clamp` | `none` \| integer | Shows at most that many lines; the last one ends in "…" (after its hanging spaces), aligned by `text-align` within its box: justified, it is cut to leave room for the "…" and then justified with it (its spaces before the "…" all widen), as CSS Overflow 4 has alignment and justification measure the ellipsis with the line's content. The box is as tall as the lines shown. Not inherited |
 | `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right; margins keep their physical sides, and an overflowing box scrolls leftward from its right edge). An input's right-to-left text that fits sits at its right end; longer, it shows its start while it is not edited. In fields Left and Right go through the text in this direction, also over words of the other one, as in Chromium. Inherited |
 | `writing-mode` | `horizontal-tb` \| `vertical-rl` \| `vertical-lr` \| `sideways-rl` \| `sideways-lr` | Inherited. In a vertical mode lines run top to bottom (bottom to top in `sideways-lr`) and stack right to left (`-rl`) or left to right (`-lr`), and the box lays out its subtree with logical axes: `width`/`height`, margins, paddings, borders and insets stay physical, while flex rows, columns, grids, `text-align` and line wrapping follow the inline (vertical) and block (horizontal) axes. A vertical box of another direction inside a vertical one (`vertical-lr` or `sideways-lr` in `vertical-rl`, `vertical-rl` in `vertical-lr`) lays out its subtree in its own direction, in its parent's axes, as Chromium (`sideways-rl` in `vertical-rl` lays out as `vertical-rl`; only its glyphs turn). A box whose writing mode is orthogonal to its parent's, a vertical one in horizontal layout or a `horizontal-tb` one in a vertical box, nested to any depth (CSS Writing Modes 4 §7, orthogonal flows), lays out its subtree on its own, in its own mode, and sits in its parent's flow by its physical size: with an auto inline size (a vertical box's `height`, a horizontal one's `width`) it fits its content's inline size, up to its containing block's definite size along that axis (a definite or % size, or a flex line's definite size it stretches across); as an item of a flex column, it takes its max-content inline size (its flex base size, unless a `flex-basis` gives one); else it fits the window's size along that axis (as Chromium), capped by its parent's px max-size there, within its own min-/max- size. Laid out in the available space, its block size is its contribution to its parent's size along its parent's inline axis; at its own inline size, its minimum there. A parent that gives it another inline size than it fitted (a flex container shrinking, growing or stretching it) lays it out again at that size, as Chromium (up to two more layout runs), so its lines wrap within its final box; as a flex column's item it shrinks no smaller than its min-content inline size; its own % paddings and margins are of its parent's inline size; its % width and height of its containing block's. Images keep their natural width and height. Carets, selections, hit testing, decorations, text shadows (offsets in window directions) and the IME's caret area follow the text. In a vertical field Up/Down move the caret along the line and Left/Right across lines (`vertical-rl`: Left goes to the next line). Scroll containers whose content starts at the right (`-rl` blocks) or bottom (`sideways-lr` lines) scroll toward the left or top, a virtual `list` builds and scrolls its rows along the block axis (horizontally) and a textarea's text and scrollbar scroll across; the wheel's horizontal delta scrolls them. Limits: a box laying out its subtree on its own (orthogonal, or of another direction) contains its absolutely positioned descendants; content overflowing a vertical box's start side (the right of `vertical-rl`) does not scroll; PageUp/PageDown and selection autoscroll stay vertical outside textareas; dropdown popups, dialogs and tooltips inside a vertical box are placed as in horizontal layout; no `text-combine-upright` |
-| `text-orientation` | `mixed` \| `upright` \| `sideways` | Inherited. In `vertical-rl`/`-lr`: `mixed` stands CJK, kana, Hangul, fullwidth forms, emoji and other pictographs upright (Unicode Vertical_Orientation, by block) and turns the rest a quarter turn clockwise; `upright` stands every glyph up; `sideways` turns every glyph. Upright glyphs advance by the font's vertical metrics (`vmtx`, a variable font's at its instance through `VVAR` or `gvar`; else its ascent plus descent, a variable font's at its instance by `MVAR`, rounded to whole px, as browsers) and use its `vert` forms (vertical punctuation); they center on the primary font's central baseline. `sideways-*` modes turn every glyph |
+| `text-orientation` | `mixed` \| `upright` \| `sideways` | Inherited. In `vertical-rl`/`-lr`: `mixed` stands CJK, kana, Hangul, fullwidth forms, emoji and other pictographs upright (Unicode Vertical_Orientation, by block) and turns the rest a quarter turn clockwise; `upright` stands every glyph up; `sideways` turns every glyph. Upright glyphs advance by the font's vertical metrics (`vmtx`, a variable font's at its instance through `VVAR` or `gvar`; else its ascent plus descent, a variable font's at its instance by `MVAR`, rounded to whole px, as browsers) and use its `vert` forms (vertical punctuation); they center on the primary font's central baseline. Runs of different sizes on a line share that baseline too (with `sideways` the usual one). `sideways-*` modes turn every glyph |
 | `content` | `normal` \| `none` \| strings, `attr(name)`, `counter(name[, style])`, `counters(name, "sep"[, style])`, `open-quote`, `close-quote`, `no-open-quote`, `no-close-quote`, `url(...)`, in sequence | `::before`/`::after` only (see Pseudo-elements). `attr()` reads `id`, `class`, `placeholder`, `title` (the tooltip) and `value` (the text); others are empty. Counter styles: `decimal`, `decimal-leading-zero`, `lower-roman`, `upper-roman`, `lower-alpha`/`-latin`, `upper-alpha`/`-latin`, `lower-greek`, `disc`, `circle`, `square`, `none`. Alternative text after `/` is accepted and not shown. Not inherited |
 | `quotes` | `auto` \| `none` \| pairs of strings | The marks `open-quote`/`close-quote` write, by nesting depth (the last pair beyond it); `auto` is English (“ ” then ‘ ’). Inherited |
 | `counter-reset` | `none` \| names, each with an optional integer (0) | Starts a new counter for the box, its descendants and later siblings (CSS 2.1 scoping; a reset on a sibling replaces the counter). Counters run in document order: a box, its `::before`, its children, its `::after`; `display: none` boxes take no part |
@@ -621,7 +624,7 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `border-block-width`, `-style`, `-color`, `border-inline-width`, `-style`, `-color`, and each side's (`border-inline-start-color`...) | as `border-*-width`, `-style`, `-color`; shorthands 1–2 values | |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Gler's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter nor inside `C++`, `a||b` or `100%%`; Thai, Lao, Khmer and Myanmar between words once the app adds a list of them, `gler/words` or `add_word_list`, and only at spaces without; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. A `\n` that ends the text starts an empty last line (a browser shows none), and a tab after a space at a wrap does not hang. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
-| `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
+| `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited. `word-wrap` is its older name |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box. An SVG image (an app that imports `gler/formats/svg`) is drawn again at the size it fills, its viewBox placed by its own `preserveAspectRatio`, and paints `currentColor` in the element's `color`. A JPEG shows the way up its Exif orientation says (`image-orientation: from-image`, the only one) |
 | `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
 | `pointer-events` | `auto` \| `none` (the SVG values act as `auto`) | Inherited. `none`: the box is never hit (clicks, hover, cursor go to what is under it); a descendant with `auto` still is |
@@ -836,7 +839,8 @@ A paragraph (`gler.para`) shows its own text and
 then its `span` and `link` children's (`gler.span`, `gler.link`) as one inline
 text: lines break across span boundaries, bidi orders a line whole (a span
 that holds text of both directions can show in several places on it), every span sits on one baseline
-and a line is as tall as its tallest span's line box. A paragraph paints a
+and a line is as tall as the tallest line box on it, its spans' and one of the
+paragraph's own font and line height, as in CSS. A paragraph paints a
 line at a time, as browsers paint line boxes: the line's span boxes, then
 their text shadows, then their text. A span's shadow is under its line's
 text (not under other lines': a line's box or shadow can cover an earlier

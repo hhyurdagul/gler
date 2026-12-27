@@ -208,10 +208,8 @@ parse_grid :: proc(ui: ^UI, name: string, raw: []css.Token, out: ^[dynamic]Prop_
 	toks := make([dynamic]css.Token, context.temp_allocator)
 	for t in folded do if t.kind != .Whitespace do append(&toks, t)
 	if len(toks) == 0 do return fmt.tprintf("empty value for '%s'", name)
-	if len(toks) == 1 && toks[0].kind == .Ident && (toks[0].text == "inherit" || toks[0].text == "initial") {
-		g := Global.Inherit if toks[0].text == "inherit" else Global.Initial
-		for p in longhands_of(name) do append(out, Prop_Value{p, g})
-		return ""
+	if len(toks) == 1 && toks[0].kind == .Ident {
+		if taken, err := parse_css_wide(toks[0].text, longhands_of(name), out); taken do return err
 	}
 	t := toks[:]
 	switch name {

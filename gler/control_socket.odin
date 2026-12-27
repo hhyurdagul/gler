@@ -123,7 +123,10 @@ control_close :: proc(ui: ^UI) {
 	unlink_if_same(s.path, s.file) // only if it is still our file
 	socket_close(s.fd)
 	unlock_path(&s.lock, s.path)
-	if s.wakes do for end in s.wake_pair do if end != NO_SOCKET do socket_close(end)
+	if s.wakes {
+		signals_let_go(ui)
+		for end in s.wake_pair do if end != NO_SOCKET do socket_close(end)
+	}
 	delete(s.clients)
 	delete(s.path, ui.allocator)
 	s^ = {}
@@ -173,7 +176,9 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	}
 	wake_at := len(fds)
 	if s.wakes do append(&fds, poll_fd(s.wake_pair[0], true, false))
-	if socket_poll(fds[:], timeout_ms) <= 0 do return
+	ready := socket_poll(fds[:], timeout_ms)
+	if end_asked() do ui.main.quit = true
+	if ready <= 0 do return
 	if s.wakes && poll_ready(fds[wake_at]).read do pair_drain(s.wake_pair)
 
 	for &cl, k in s.clients {

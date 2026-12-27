@@ -65,19 +65,15 @@ first_baseline :: proc(ui: ^UI, i: u32, h: f32) -> (f32, bool) {
 		return flex_baseline(ui, i, top, content)
 	}
 	if !paints_text(kind) || is_span(kind) || (!is_field(kind) && n.line_count == 0) do return 0, false
-	lh := node_line_height(ui, i)
 	#partial switch kind {
 	case .Input:
-		top += (content - lh) / 2 // as paint_input centers its line
+		top += (content - node_line_height(ui, i)) / 2 // as paint_input centers its line
 	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab, .Menu_Item:
 		top += (content - frame_text_size(ui, i).y) / 2 // as text_lines centers the block
 	}
-	if has_runs(ui, i) {
-		_, above := run_line_box(ui, i)
-		return top + above, true
-	}
+	if has_runs(ui, i) do return top + node_lines(ui, i)[0].above, true
 	_, face, _, _ := text_face(ui, s)
-	return top + line_baseline(ui, face, n.text_faces[:], s.font_size, 0, lh), true
+	return top + line_baseline(ui, face, n.text_faces[:], s.font_size, 0, node_line_height(ui, i)), true
 }
 
 // A flex container's first baseline (`top`: its padding and border before
