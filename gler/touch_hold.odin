@@ -83,6 +83,7 @@ hold_up :: proc(ui: ^UI, pos: [2]f32) {
 @(private)
 Edit_Target :: struct {
 	node:          Node,
+	last:          Node, // the part of a document that the selection runs on to, `caret` being in it ({}: it is within `node`)
 	anchor, caret: i32,
 	rect:          Rect,
 	scroll:        [2]f32,
@@ -94,7 +95,10 @@ edit_target :: proc(ui: ^UI) -> Edit_Target {
 	if m := live(ui, ui.scroll_input.edit_menu); m != 0 && is_ancestor_or_self(ui, m, n) do n = live(ui, ui.left_field) // (opened with a key: the focus is in it)
 	if n == 0 || !is_editor(ui, n) do n = live(ui, ui.selected)
 	if n == 0 do return {}
-	return {handle(ui, n), ui.nodes[n].anchor, ui.nodes[n].caret, ui.nodes[n].rect, ui.nodes[n].scroll}
+	last: Node
+	caret := ui.nodes[n].caret
+	if first, j := document_spread(ui); j != 0 && n == first do last, caret = handle(ui, j), ui.nodes[j].caret
+	return {handle(ui, n), last, ui.nodes[n].anchor, caret, ui.nodes[n].rect, ui.nodes[n].scroll}
 }
 
 @(private)
@@ -106,12 +110,13 @@ edit_menu_close :: proc(ui: ^UI) {
 	drop_subtree(ui, m)
 }
 
-// A Context_Menu event of a field the app has not answered yet.
+// A Context_Menu event of a field the app has not answered yet, or the Select All of a
+// finger's menu that is the app's (set_document_part).
 @(private)
 Edit_Ask :: struct {
 	field:   Node, // {}: none
 	pos:     [2]f32,
-	key:     bool, // the keyboard asked: the focus goes into the menu
+	by:      Edit_Menu_By, // .Key: the focus goes into the menu
 	popover: Node, // the last popover then open, and the dialogs: the app that opened another answered
 	dialogs: int,
 }
@@ -124,8 +129,14 @@ EDIT_MENU_ON_PRESS :: ODIN_OS != .JS && !MOBILE
 // The user asks for a menu on node `i` (the Context_Menu event just raised).
 @(private)
 edit_menu_ask :: proc(ui: ^UI, i: u32, pos: [2]f32, key := false) {
-	if !EDIT_MENU_ON_PRESS || !is_editor(ui, i) || i != live(ui, ui.focused) do return
-	ui.scroll_input.edit_ask = {handle(ui, i), pos, key, ui.popovers[len(ui.popovers) - 1].node if len(ui.popovers) > 0 else {}, len(ui.modals)}
+	f := live(ui, ui.focused)
+	if !EDIT_MENU_ON_PRESS || !is_editor(ui, i) || i != f && !in_document_selection(ui, i) do return
+	edit_menu_wait(ui, f, pos, .Key if key else .Mouse)
+}
+
+@(private = "file")
+edit_menu_wait :: proc(ui: ^UI, field: u32, pos: [2]f32, by: Edit_Menu_By) {
+	ui.scroll_input.edit_ask = {handle(ui, field), pos, by, ui.popovers[len(ui.popovers) - 1].node if len(ui.popovers) > 0 else {}, len(ui.modals)}
 }
 
 // The app handled a field's Context_Menu event: when it opened no popover,
@@ -135,11 +146,16 @@ edit_menu_ask :: proc(ui: ^UI, i: u32, pos: [2]f32, key := false) {
 edit_menu_due :: proc(ui: ^UI) {
 	ask := ui.scroll_input.edit_ask
 	if ask.field == {} do return
-	for ev in ui.events do if ev.kind == .Context_Menu do return // not handled yet
+	for ev in ui.events do if ev.kind == .Context_Menu || ev.kind == .Key do return // not handled yet
 	ui.scroll_input.edit_ask = {}
 	top := ui.popovers[len(ui.popovers) - 1].node if len(ui.popovers) > 0 else Node{}
-	if live(ui, ask.field) == 0 || ask.field != ui.focused || top != ask.popover || len(ui.modals) != ask.dialogs do return
-	edit_menu_open(ui, ask.pos, .Key if ask.key else .Mouse)
+	if top != ask.popover || len(ui.modals) != ask.dialogs do return
+	if ask.by == .Finger { // (the app may have selected from another part)
+		if focused_input(ui) != 0 do edit_menu_open(ui, ask.pos)
+		return
+	}
+	if live(ui, ask.field) == 0 || ask.field != ui.focused do return
+	edit_menu_open(ui, ask.pos, ask.by)
 }
 
 // Keeps Gler's own menu (Cut, Copy, Paste, Select all) from opening for a field's
@@ -166,11 +182,12 @@ edit_menu_open :: proc(ui: ^UI, pos: [2]f32, by := Edit_Menu_By.Finger) {
 	items := make([dynamic]Desc, context.temp_allocator)
 	if f := live(ui, about.node); f != 0 && is_editor(ui, f) {
 		o := field_opts(ui, f)
-		some := about.anchor != about.caret && !o.password
+		some := about.last != {} || about.anchor != about.caret && !o.password
 		if some && !o.read_only do append(&items, menu_item("Cut", Edit_Action.Cut))
 		if some do append(&items, menu_item("Copy", Edit_Action.Copy))
 		if !o.read_only && clipboard(ui) != "" do append(&items, menu_item("Paste", Edit_Action.Paste))
-		if n := len(content_text(ui, f)); n > 0 && abs(int(about.anchor - about.caret)) != n do append(&items, menu_item("Select all", Edit_Action.Select_All))
+		// (All of a part is not all of its document.)
+		if n := len(content_text(ui, f)); o.document != {} || n > 0 && abs(int(about.anchor - about.caret)) != n do append(&items, menu_item("Select all", Edit_Action.Select_All))
 	} else if selected_text(ui) != "" {
 		append(&items, menu_item("Copy", Edit_Action.Copy))
 	}
@@ -193,6 +210,8 @@ edit_menu_do :: proc(ui: ^UI, a: Edit_Action) {
 	key_down(ui, KEYS[a], {PRIMARY_MOD})
 	if f := live(ui, ui.focused); again && f != 0 {
 		r := ui.nodes[f].rect
-		edit_menu_open(ui, {r.x + r.w / 2, r.y})
+		at := [2]f32{r.x + r.w / 2, r.y}
+		if n := len(ui.events); n > 0 && ui.events[n - 1].kind == .Key do edit_menu_wait(ui, f, at, .Finger)
+		else do edit_menu_open(ui, at)
 	}
 }

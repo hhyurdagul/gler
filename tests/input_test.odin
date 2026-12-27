@@ -1378,3 +1378,46 @@ fields_with_menus_dialogs_and_enter :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect(t, gler.is_dialog_open(ui, dialog), "only the menu closes")
 }
+
+// The text of a field gets shorter while a word of it is held: what the drag selects
+// then is in the text there is.
+@(test)
+input_shortened_under_a_word_drag :: proc(t: ^testing.T) {
+	for kind in 0 ..< 3 {
+		ui := new_ui("textarea { height: 40px; } text { line-height: 20px; }")
+		defer gler.destroy(ui)
+		n := gler.mount(ui, gler.input("wonderful") if kind == 0 else gler.textarea("wonderful") if kind == 1 else gler.para(editable = true, children = {gler.span("wonderful")}))
+		gler.update(ui)
+		r := gler.rect(ui, n)
+		gler.pointer_down(ui, {r.x + 10, r.y + 10}, clicks = 2)
+		gler.set_text(ui, n, "é")
+		gler.pointer_move(ui, {r.x + 12, r.y + 10})
+		a, c := gler.selection(ui, n)
+		testing.expect_value(t, [2]int{a, c}, [2]int{0, 2})
+		gler.text_input(ui, "x")
+		testing.expect_value(t, gler.get_text(ui, n), "x")
+		clear(&ui.events)
+	}
+}
+
+// A composition that begins while the button is held is typed where it is as the drag
+// goes on, as with any other move of the caret.
+@(test)
+input_composition_under_a_drag :: proc(t: ^testing.T) {
+	for para in ([]bool{false, true}) {
+		ui := new_ui("textarea { height: 40px; }")
+		defer gler.destroy(ui)
+		n := gler.mount(ui, gler.para(editable = true, children = {gler.span("one two")}) if para else gler.textarea("one two"))
+		gler.update(ui)
+		r := gler.rect(ui, n)
+		gler.pointer_down(ui, {r.x + 1, r.y + 8})
+		gler.set_preedit(ui, "ni")
+		gler.update(ui)
+		gler.pointer_move(ui, {r.x + 40, r.y + 8})
+		gler.update(ui)
+		testing.expect_value(t, ui.preedit, "")
+		text := gler.get_text(ui, n)
+		testing.expect(t, strings.contains(text, "ni") && len(text) == 9, text)
+		clear(&ui.events)
+	}
+}

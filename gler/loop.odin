@@ -247,6 +247,7 @@ app_events :: proc(w: ^UI) {
 		if ui.quit || w.quit || len(w.events) == 0 do break
 		if take_batch(w) do ui.app_handle(w, ui.app, w.batch[:])
 		close_settle(ui)
+		edit_menu_due(w)
 		clear_events(w, &w.batch)
 		update(w)
 	}

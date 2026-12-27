@@ -146,6 +146,16 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 		if ev.source == .Opener do strings.write_string(&b, " (its opener closes)")
 	case .Change, .Submit: if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
 	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
+	case .Replace:
+		s := ev.selection
+		from, to := live(ui, s.anchor), live(ui, s.caret)
+		if from == 0 || to == 0 do break
+		if !field_opts(ui, from).password do fmt.sbprintf(&b, " %q", ev.text)
+		at :: proc(ui: ^UI, i: u32, offset: int) -> int {
+			text := edit_value(ui, i)
+			return strings.rune_count(text[:min(offset, len(text))])
+		}
+		fmt.sbprintf(&b, " for %s %d to %s %d", node_key(ui, from), at(ui, from, s.anchor_at), node_key(ui, to), at(ui, to, s.caret_at))
 	case .Drag_End:       strings.write_string(&b, " (dropped)" if ev.dropped else " (not taken)")
 	case .Zoom:           fmt.sbprintf(&b, " %.3f", ev.zoom)
 	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)

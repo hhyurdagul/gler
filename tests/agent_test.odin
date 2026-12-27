@@ -61,7 +61,9 @@ app_ui :: proc(path: string) -> ^gler.UI {
 		gler.heading("Recent files", id = "title"),
 		gler.text("", id = "status"),
 		box,
+		gler.col(id = "doc", children = {gler.textarea("éa", id = "p1"), gler.textarea("two", id = "p2")}),
 	}))
+	for id in ([]string{"p1", "p2"}) do gler.set_document_part(ui, gler.find(ui, id), gler.find(ui, "doc"))
 	gler.add_command(ui, "export", "PATH [as FORMAT]: write the document", Msg_.Export)
 	gler.add_command(ui, "poke", "WORD...: the widget's", Msg_.Widget_Command, owner = widget)
 	return ui
@@ -119,7 +121,7 @@ agent_compact_tree :: proc(t: ^testing.T) {
 	r := ask(t, "tree", q)
 	defer done(r)
 	if len(r) != len(q) do return
-	testing.expectf(t, strings.contains(r[0], `"tree":"row #nav-home \"Home\" action=Home\nbutton #save \"Save\" action=Save\nbutton #bar/button[1] \"Save as (copy)\" action=Save_As\nbutton #ignored \"Ignored\" action=Ignored\nbutton #off \"Off\" disabled action=Save\ninput #pw \"Password\" value=\"••••••\"\ninput #name \"Your name\" value=\"Ada\"\ncheckbox #agree \"Agree\" checked\nbutton #swallow \"Swallow\" action=Swallowed\n"`), "%s", r[0])
+	testing.expectf(t, strings.contains(r[0], `"tree":"row #nav-home \"Home\" action=Home\nbutton #save \"Save\" action=Save\nbutton #bar/button[1] \"Save as (copy)\" action=Save_As\nbutton #ignored \"Ignored\" action=Ignored\nbutton #off \"Off\" disabled action=Save\ninput #pw \"Password\" value=\"••••••\"\ninput #name \"Your name\" value=\"Ada\"\ncheckbox #agree \"Agree\" checked\nbutton #swallow \"Swallow\" action=Swallowed\ntextarea #p1 value=\"éa\"\ntextarea #p2 value=\"two\"\n"`), "%s", r[0])
 	holds(t, q[1], r[1], `"tree":"button #save`)
 	testing.expect(t, !strings.contains(r[1], "#pw") && !strings.contains(r[1], "hidden-save"))
 	holds(t, q[2], r[2], `row #bar [`, ` (+5)\n`, `text #status`)
@@ -169,7 +171,7 @@ agent_targets_by_text_and_role :: proc(t: ^testing.T) {
 // With nothing changed, `events` tells what the app was told.
 @(test)
 agent_replies_list_events :: proc(t: ^testing.T) {
-	q := []string{"click #ignored", "click #title", "click #swallow", "key f5", "fill #name x", "click #off"}
+	q := []string{"click #ignored", "click #title", "click #swallow", "key f5", "fill #name x", "click #off", "select #p1 1 #p2 2", "type x", "blur", "select #p1 1 #p1 1"}
 	r := ask(t, "events", q)
 	defer done(r)
 	if len(r) != len(q) do return
@@ -179,6 +181,7 @@ agent_replies_list_events :: proc(t: ^testing.T) {
 	holds(t, q[3], r[3], `"events":["#swallow Key f5"]`)
 	holds(t, q[4], r[4], `"#name Change"`)
 	testing.expectf(t, !strings.contains(r[5], "Action"), "%s", r[5])
+	holds(t, q[7], r[7], `"events":["#p1 Replace \"x\" for #p1 1 to #p2 2"]`)
 }
 
 @(test)

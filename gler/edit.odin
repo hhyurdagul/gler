@@ -320,8 +320,9 @@ text_selection_shown :: proc(ui: ^UI, i: u32) -> bool {
 // textarea the user can edit, it takes focus and the text (as `text_input`
 // cleans it, cut to its max length) goes in at the grapheme boundary nearest
 // to the drop, selected, as browsers do: one undo step, a Change event.
-// Returns false when it did not take it (the drop is reported as a Drop
-// event then).
+// Several lines on an editable paragraph of a document are the app's, as pasting them
+// is: a Drop event, the caret where they fell. Returns false when it did not take it
+// (the drop is reported as a Drop event then).
 @(private)
 drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
 	i := text_owner(ui, hit) // an editable paragraph's span: the paragraph
@@ -329,8 +330,13 @@ drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
 	clean := field_value(ui, i, text)
 	if clean == "" do return false
 	set_focus(ui, i, false)
+	if in_document_selection(ui, i) do clear_text_selection(ui)
 	at := offset_at(ui, i, pos)
 	move_caret(ui, i, at, false)
+	if field_opts(ui, i).document != {} && ui.nodes[i].kind == .Text && strings.index_byte(clean, '\n') >= 0 {
+		append(&ui.events, Event{kind = .Drop, node = handle(ui, i), pos = pos, text = clone(text, ui.allocator)})
+		return true
+	}
 	replace_range(ui, i, at, at, clean, .Other)
 	ui.nodes[i].anchor = i32(at)
 	return true
@@ -932,6 +938,7 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	}
 	put := fit_max_length(ui, i, ui.nodes[i].text, from, to, insert)
 	if from == to && put == "" do return // it was full: nothing changes
+	selection_text_changed(ui, i)
 	splice_text(ui, i, from, to, put, kind)
 	ui.nodes[i].caret = i32(from + len(put))
 	ui.nodes[i].anchor = ui.nodes[i].caret
@@ -978,8 +985,34 @@ replace_text :: proc(ui: ^UI, node: Node, from, to: int, text: string, loc := #c
 	if lo > hi do lo, hi = hi, lo
 	if old[lo:hi] == text do return
 	caret, anchor, inserted := int(ui.nodes[i].caret), int(ui.nodes[i].anchor), len(text)
+	composed := composed_before(ui, i, lo)
 	splice_text(ui, i, lo, hi, text, .Other)
 	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, lo + inserted)
+	compose_on(ui, i, caret, composed)
+}
+
+// A composition, taken out while the app changes the text after it.
+@(private)
+Composed :: struct {
+	text:   string,
+	cursor: i32,
+	clause: [2]i32,
+}
+
+// What is being composed in field `i`, when that is before its byte `at` or right there:
+// the app may change what follows, and the composition goes on (compose_on).
+@(private)
+composed_before :: proc(ui: ^UI, i: u32, at: int) -> (c: Composed) {
+	if ui.preedit == "" || i != focused_input(ui) || ui.nodes[i].caret != ui.nodes[i].anchor || int(ui.nodes[i].caret) > at do return
+	return {strings.clone(ui.preedit, context.temp_allocator), ui.preedit_cursor, ui.preedit_clause}
+}
+
+@(private)
+compose_on :: proc(ui: ^UI, i: u32, caret: int, c: Composed) {
+	if c.text == "" do return
+	ui.nodes[i].caret, ui.nodes[i].anchor = i32(caret), i32(caret)
+	set_preedit(ui, c.text, int(c.cursor), {int(c.clause[0]), int(c.clause[1])})
+	ui.window.ime_place.length = len(ui.nodes[i].text) // (the input method's place is as it was)
 }
 
 // Where a caret and an anchor go when the app replaces text[from:to] with
@@ -1099,11 +1132,18 @@ select_unit :: proc(ui: ^UI, i: u32, text: string, at, clicks: int) -> [2]i32 {
 // whole words, the pressed one always in.
 @(private)
 drag_range :: proc(ui: ^UI, i: u32, text: string, at: int) -> (anchor, caret: i32) {
-	u := ui.press_unit
 	if ui.press_clicks < 2 do return ui.nodes[i].anchor, i32(at)
+	u := press_unit_in(ui, text)
 	here := select_unit(ui, i, text, at, ui.press_clicks)
 	if here[0] < u[0] do return u[1], here[0]
 	return u[0], max(u[1], here[1])
+}
+
+// What the last press selected in the node it was in, whose `text` may be another by now.
+@(private)
+press_unit_in :: proc(ui: ^UI, text: string) -> (u: [2]i32) {
+	for at, k in ui.press_unit do u[k] = i32(rune_start(text, min(int(at), len(text))))
+	return
 }
 
 // Mouse drag with the button held: moves the caret, keeping the anchor; a
@@ -1114,6 +1154,7 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		drag_text_selection(ui, i, pos)
 		return
 	}
+	commit_preedit(ui) // (one that began since the press)
 	if field_opts(ui, i).document != {} { // on into the other parts, and back
 		if j, _ := document_near(ui, i, pos); j != 0 && j != i {
 			if _, k := document_spread(ui); k == 0 do clear_text_selection(ui)
@@ -1360,16 +1401,32 @@ rich_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) -> bool {
 	k := caret_line(ui, lines, caret + gen)
 	if k + dir < 0 || k + dir >= len(lines) do return false
 	x := ui.caret_goal if ui.caret_goal >= 0 else shown_caret_x(ui, i, text, lines[k], caret + gen)
-	l := lines[k + dir]
-	target: int
-	if runs := node_runs(ui, i); runs != nil {
-		target = runs_offset_at_x(ui, i, text, lines, k + dir, runs, x)
-	} else {
-		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k + dir))
-	}
-	move_caret(ui, i, value_offset(ui, i, max(target - gen, 0)), extend, wrapped_at(lines, k + dir, target))
+	target, line_end := offset_on_line(ui, i, lines, k + dir, x)
+	move_caret(ui, i, target, extend, line_end)
 	ui.caret_goal = x
 	return true
+}
+
+// The x of the caret of field `i` on its line (caret_goal's: vertical text's in its frame).
+@(private)
+caret_x :: proc(ui: ^UI, i: u32) -> f32 {
+	if ui.nodes[i].kind == .Input do return input_content(ui, i).x
+	at := int(ui.nodes[i].caret) + gen_shift(ui, i)
+	lines, _ := text_lines(ui, i)
+	return shown_caret_x(ui, i, field_text(ui, i), lines[caret_line(ui, lines, at)], at)
+}
+
+// The offset in the value of field `i` nearest to `x` (caret_x) on line `k` of `lines`
+// (text_lines); `line_end`: the end of a line that wrapped there (wrapped_at).
+@(private)
+offset_on_line :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int, x: f32) -> (at: int, line_end: bool) {
+	text, l := field_text(ui, i), lines[k]
+	if runs := node_runs(ui, i); runs != nil {
+		at = runs_offset_at_x(ui, i, text, lines, k, runs, x)
+	} else {
+		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))
+	}
+	return value_offset(ui, i, max(at - gen_shift(ui, i), 0)), wrapped_at(lines, k, at)
 }
 
 // The offset in node `i`'s value of byte `at` of what it shows (`field_text`):
@@ -1402,14 +1459,22 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 	return strings.concatenate({value[:caret], ui.preedit, value[caret:]}, context.temp_allocator), caret + int(ui.preedit_cursor)
 }
 
-// Keeps the caret of the focused field in view (when it moves) and every
+// The field whose caret moves: the focused one, or the part of a document that its
+// selection ends in; 0 for none.
+@(private)
+caret_field :: proc(ui: ^UI) -> u32 {
+	if _, j := document_spread(ui); j != 0 do return j
+	return live(ui, ui.focused)
+}
+
+// Keeps the caret of the focused field (caret_field) in view (when it moves) and every
 // field's scroll in range (`all`: after a layout, which can change their
 // text and boxes; else only the focused field, whose caret can move by
 // itself). Runs after layout.
 @(private)
 scroll_inputs :: proc(ui: ^UI, all := true) {
 	if !all {
-		if f := live(ui, ui.focused); f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
+		if f := caret_field(ui); f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
 		return
 	}
 	kept := 0
@@ -1434,7 +1499,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		face := ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
 		s := node_ext(ui, i).text_scroll.x
-		if i == live(ui, ui.focused) {
+		if i == caret_field(ui) {
 			cx := input_text_x(ui, i, text, caret)
 			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
 			if cx - s < 0 do s = cx
@@ -1449,7 +1514,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 	// only when it moved or the text changed, so the wheel can scroll it away.
 	line_h := node_line_height(ui, i)
 	s, across := node_ext(ui, i).text_scroll.y, node_ext(ui, i).text_scroll.x
-	if i == live(ui, ui.focused) {
+	if i == caret_field(ui) {
 		lines := node_lines(ui, i)
 		k := 0
 		for l, n in lines do if int(l.start) <= caret do k = n

@@ -65,19 +65,39 @@ Edit_System :: enum u8 {
 @(private)
 EDIT_SYSTEM :: Edit_System.Mac when ODIN_OS == .Darwin else Edit_System.Windows when ODIN_OS == .Windows else Edit_System.Linux
 
-// What a key does in a field. The moves select with Shift held.
-@(private)
+// What a key press does in a field, by the keys of the system the app runs on:
+// Shift+Delete cuts on Linux and Windows, Cmd+Backspace deletes to the line's start on
+// a Mac. A Key event has it (`Event.command`), for an app that edits text itself, as
+// one text made of several fields (set_document_part), say. More may be added at the end.
 Edit_Command :: enum u8 {
-	None,
-	Left, Right, Up, Down,
-	Word_Left, Word_Right,
-	Line_Start, Line_End,
-	Page_Up, Page_Down,
-	Text_Start, Text_End,
-	Delete_Left, Delete_Right,
-	Delete_Word_Left, Delete_Word_Right,
-	Delete_To_Line_Start, Delete_To_Line_End,
-	Select_All, Copy, Cut, Paste, Undo, Redo,
+	None, // none of these: a shortcut of the app's, Enter, Tab, a key that types
+	// The moves; with Shift in `mods` they select. In vertical text the arrows go by its
+	// lines: Up and Down to the next line, Left and Right along it.
+	Left,
+	Right,
+	Up,
+	Down,
+	Word_Left,
+	Word_Right,
+	Line_Start,
+	Line_End,
+	Page_Up,
+	Page_Down,
+	Text_Start,
+	Text_End,
+	// Deleting: what is selected, if anything is, else what is on that side of the caret.
+	Delete_Left,
+	Delete_Right,
+	Delete_Word_Left,
+	Delete_Word_Right,
+	Delete_To_Line_Start,
+	Delete_To_Line_End,
+	Select_All,
+	Copy,
+	Cut,
+	Paste,
+	Undo,
+	Redo,
 }
 
 // The other of Ctrl and Cmd on a Mac: Ctrl, whose letters edit there as in

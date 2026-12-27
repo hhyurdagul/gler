@@ -192,13 +192,18 @@ scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 }
 
 // Dragging a text selection past the edge of a textarea or a scroll
-// container scrolls it toward the pointer, along a textarea's block axis, a
+// container scrolls it toward the pointer (a textarea in a document only while the
+// selection is within it and it has more to show), along a textarea's block axis, a
 // container's y: WHEEL_STEP px per 16 ms at most, less nearer the edge, on
 // each pointer move and, while the pointer rests there, on each frame
 // (`autoscroll_tick`, `ticked`: the update that ticks it is running).
 @(private)
 autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32, ticked := false) {
 	scroller := i if ui.nodes[i].kind == .Textarea else 0
+	if scroller != 0 && field_opts(ui, i).document != {} {
+		_, limit, _, _, _ := scroll_state(ui, i, 0 if vertical_text(ui, i) else 1)
+		if in_document_selection(ui, i) || limit <= 0 do scroller = 0
+	}
 	if scroller == 0 {
 		for a := scroll_parent(ui, i); a != 0; a = scroll_parent(ui, a) {
 			if user_scrollable(ui, a, 1) {
