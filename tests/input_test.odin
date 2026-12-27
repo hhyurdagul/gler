@@ -1378,3 +1378,36 @@ fields_with_menus_dialogs_and_enter :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect(t, gler.is_dialog_open(ui, dialog), "only the menu closes")
 }
+
+// A click on the text that names a field goes to the field, as on HTML's <label for>;
+// not a selection made in that text, nor a click on a control in the label.
+@(test)
+label_click_focuses_its_field :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {
+		gler.text("Name", id = "name-label"), gler.input(id = "name", labelled_by = "name-label"),
+		gler.row(id = "size-label", children = {gler.text("Size", id = "size-text"), gler.button("?", Msg.Inc, id = "help")}),
+		gler.dropdown({"One", "Two"}, id = "size", labelled_by = "size-label"),
+		gler.text("Off", id = "off-label"), gler.input(id = "off", labelled_by = "off-label", disabled = true),
+	}))
+	gler.update(ui)
+	focus_is :: proc(ui: ^gler.UI, id: string) -> bool {
+		f, ok := gler.focused(ui)
+		return f == gler.find(ui, id) if id != "" else !ok
+	}
+	click_on :: proc(ui: ^gler.UI, id: string) {gler.click(ui, gler.find(ui, id))}
+	click_on(ui, "name-label")
+	testing.expect(t, focus_is(ui, "name"))
+	click_on(ui, "size-text")
+	testing.expect(t, focus_is(ui, "size"))
+	click_on(ui, "help")
+	testing.expect(t, focus_is(ui, "help"))
+	click_on(ui, "off-label")
+	testing.expect(t, focus_is(ui, ""))
+	r := gler.rect(ui, gler.find(ui, "name-label"))
+	gler.pointer_down(ui, {r.x + 1, r.y + r.h / 2})
+	gler.pointer_move(ui, {r.x + 30, r.y + r.h / 2})
+	gler.pointer_up(ui, {r.x + 30, r.y + r.h / 2})
+	testing.expect(t, focus_is(ui, "") && gler.selected_text(ui) != "", "a selection stays")
+}

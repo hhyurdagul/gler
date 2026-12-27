@@ -237,8 +237,9 @@ get_label :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 
 // Names `node` by what `label` shows (its text and its descendants'), as
 // HTML's <label for> and aria-labelledby do, when `node` has no label of its
-// own (set_label). For a control whose label is a separate text node. `{}`:
-// no longer.
+// own (set_label). For a control whose label is a separate text node: a click on
+// that focuses a field (an input, a textarea, an editable paragraph, a dropdown).
+// `{}`: no longer.
 set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if label != {} do _ = index_of(ui, label, loc) // must be alive

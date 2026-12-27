@@ -359,6 +359,19 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 	}
 }
 
+// The field that what node `i` is, or is in, names (set_labelled_by) and that can
+// take the focus: a field to type in or a dropdown; 0 for none, and for a control.
+@(private)
+labelled_field :: proc(ui: ^UI, i: u32) -> u32 {
+	if i == 0 || is_operable(ui, event_target(ui, i)) do return 0
+	for k in 1 ..< u32(len(ui.nodes)) {
+		n := &ui.nodes[k]
+		if n.labelled_by == {} || !is_editor(ui, k) && n.kind != .Dropdown do continue
+		if l := live(ui, n.labelled_by); l != 0 && is_ancestor_or_self(ui, l, i) && focusable(ui, k) do return k
+	}
+	return 0
+}
+
 // A press of a button other than the left one (pointer_down).
 @(private)
 aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
@@ -474,6 +487,13 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 		emit_action(ui, target, mods = mods)
 		// Choosing a dropdown's option removes its popup, and the node with it.
 		if !is_valid(ui, node_pressed) do return
+	}
+	// A click on the text that names a field goes to the field, as on HTML's <label for>.
+	if target == 0 && pressed == 0 && selection_shown(ui) == "" do if f := labelled_field(ui, press); f != 0 && f == labelled_field(ui, hit) {
+		clear_text_selection(ui)
+		set_focus(ui, f, false)
+		bring_into_view(ui, f)
+		return
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)

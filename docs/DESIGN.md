@@ -2993,7 +2993,7 @@ its and its ancestors' CSS transforms, cut by its clip chain as hit testing
 cuts it (`layer_clip`). The items of a disabled radio group or tabs are
 disabled (they cannot be chosen). Inert: behind an open modal dialog
 (everything but the top dialog's subtree, its ancestors and window
-chrome). `set_labelled_by(ui, control, label)` is the relation HTML's
+chrome). `set_labelled_by(ui, control, label)` (a click on `label` focuses a field: `labelled_field`) is the relation HTML's
 `<label for>` and `aria-labelledby` give: for a control whose label is a
 separate node; the label's own `label` or its text and its shown
 descendants' text names it. `display: none` and `visibility: hidden` boxes
