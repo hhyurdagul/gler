@@ -227,3 +227,38 @@ choice_keys_follow_the_layout :: proc(t: ^testing.T) {
 		testing.expectf(t, got == s.want, "#%s %v: %q, want %q", s.id, s.key, got, s.want)
 	}
 }
+
+// New options start enabled, as built ones do: an item kept for the option at
+// its place does not stay disabled as the one before was.
+@(test)
+new_options_of_a_group_are_enabled :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	group := gler.mount(ui, gler.radio_group({"A", "B", "C"}))
+	gler.set_option_disabled(ui, group, 1, true)
+	gler.set_options(ui, group, {"X", "Y", "Z"}, 0)
+	gler.update(ui)
+	testing.expect(t, !gler.is_disabled(ui, gler.children(ui, group)[1]))
+	gler.focus(ui, gler.children(ui, group)[0])
+	gler.key_down(ui, .Down)
+	testing.expect_value(t, gler.get_text(ui, group), "Y")
+}
+
+// `:disabled` matches a box the app disables inside a disabled one at once, and
+// no longer when it enables it again.
+@(test)
+a_box_disabled_in_a_disabled_box_restyles :: proc(t: ^testing.T) {
+	ui := new_ui(`:disabled { opacity: 0.5 }`)
+	defer gler.destroy(ui)
+	outer, inner: gler.Node
+	gler.mount(ui, gler.col(ref = &outer, children = {gler.col(ref = &inner, children = {gler.button("x", Msg.Inc)})}))
+	gler.set_disabled(ui, outer, true)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, inner).opacity, 1)
+	gler.set_disabled(ui, inner, true)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, inner).opacity, 0.5)
+	gler.set_disabled(ui, inner, false)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, inner).opacity, 1)
+}

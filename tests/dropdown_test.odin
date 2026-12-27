@@ -317,3 +317,20 @@ dropdown_without_options_measures_again :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect(t, gler.rect(ui, d).w < wide - 50, "it kept the width of the options that went")
 }
+
+// A dropdown whose options all go shows its placeholder, and `:placeholder-shown`
+// matches it at once.
+@(test)
+dropdown_placeholder_after_its_options_go :: proc(t: ^testing.T) {
+	ui := new_ui("dropdown:placeholder-shown { opacity: 0.5 }")
+	defer gler.destroy(ui)
+	pick := gler.mount(ui, gler.dropdown({"Ada", "Bob"}, 0, placeholder = "Choose"))
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, pick).opacity, 1)
+	gler.set_options(ui, pick, {}, -1)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, pick).opacity, 0.5)
+	gler.set_options(ui, pick, {"Cyd"}, 0)
+	gler.update(ui)
+	testing.expect_value(t, gler.computed_style(ui, pick).opacity, 1)
+}
