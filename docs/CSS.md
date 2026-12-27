@@ -26,7 +26,8 @@ semantics. Anything not listed here is reported as an error with its
   override): when the file `name` sits next to the source file that calls
   `add_stylesheet` (`gler.add_stylesheet(ui, "todo.css", #load("todo.css",
   string))` in `examples/todo/main.odin`), a window or headless app re-reads
-  it within 250 ms of a save and replaces the sheet in place; errors go to
+  it within 250 ms of a save and replaces the sheet in place, and at the
+  start when it was saved after the app was built; errors go to
   stderr and `errors`, as on the first load. `gler.reload_stylesheets(ui)`
   checks right away. Release builds, `run FILE` and apps without a loop use
   only the embedded source.

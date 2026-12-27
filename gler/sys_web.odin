@@ -87,6 +87,11 @@ sys_stat :: proc(path: string) -> (modified: time.Time, size: i64, ok: bool) {
 }
 
 @(private)
+sys_program_modified :: proc() -> (modified: time.Time, ok: bool) {
+	return
+}
+
+@(private)
 sys_create :: proc(path: string) -> (Sys_File, string) {
 	return nil, fmt.tprintf("cannot write %s: %s", path, NO_FILES)
 }

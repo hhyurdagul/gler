@@ -4,6 +4,7 @@ import "core:fmt"
 @(require) import "core:log"
 import "core:os"
 import "core:testing"
+import "core:time"
 import "../gler"
 
 // A stylesheet added by name next to the source file that adds it is watched
@@ -80,4 +81,33 @@ stylesheet_with_an_absolute_name_reloads_from_that_path :: proc(t: ^testing.T) {
 	testing.expect(t, gler.reload_stylesheets(ui))
 	gler.update(ui)
 	testing.expect_value(t, gler.rect(ui, box).w, 120)
+}
+
+// A sheet saved after the program was built replaces the one it carries on the
+// first check; one that is older than the program is left (a sheet the app
+// makes from a file, under the file's name).
+@(test)
+stylesheet_saved_since_the_build_is_read_at_the_start :: proc(t: ^testing.T) {
+	when !gler.GLER_HOT_RELOAD {
+		log.warn("hot reload is compiled out; this test did NOT run (make test passes -define:GLER_HOT_RELOAD=true)")
+		return
+	}
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.tprintf("%s/gler-reload-start-%d", tmp, os.get_pid())
+	testing.expect_value(t, os.make_directory_all(dir), nil)
+	defer os.remove_all(dir)
+	for old in ([]bool{false, true}) {
+		name := "old.css" if old else "new.css"
+		path := fmt.tprintf("%s/%s", dir, name)
+		testing.expect_value(t, os.write_entire_file(path, "#box { width: 90px }"), nil)
+		if long_ago := time.unix(1_000_000_000, 0); old do testing.expect_value(t, os.change_times(path, long_ago, long_ago), nil)
+		ui := gler.create({size = {200, 100}, quiet = true, ignore_args = true, headless = true, control = fmt.tprintf("%s/ctl.sock", dir)})
+		defer gler.destroy(ui)
+		gler.add_stylesheet(ui, name, "#box { width: 40px }", {file_path = fmt.tprintf("%s/app.odin", dir)})
+		box := gler.mount(ui, gler.col(id = "box"))
+		testing.expect_value(t, gler.reload_stylesheets(ui), !old)
+		testing.expect(t, !gler.reload_stylesheets(ui))
+		gler.update(ui)
+		testing.expect_value(t, gler.rect(ui, box).w, 40 if old else 90)
+	}
 }

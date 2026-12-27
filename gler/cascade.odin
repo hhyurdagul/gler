@@ -335,7 +335,7 @@ find_all :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.tem
 // (see reload.odin).
 add_stylesheet :: proc(ui: ^UI, name, source: string, loc := #caller_location) -> []Style_Error {
 	errs := add_stylesheet_source(ui, name, source)
-	if path, ok := watch_path(ui, name, loc); ok do watch_sheet(ui, name, path)
+	if path, ok := watch_path(ui, name, loc); ok do watch_sheet(ui, name, path, source)
 	return errs
 }
 
