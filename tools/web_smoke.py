@@ -520,7 +520,15 @@ def run_pair(chromium, profile, url):
         start = lambda name, app, canvas: evaluate(
             f'(async () => {{ window.{name} = await runGler("{app}.wasm", {{ gpu: false{canvas} }}); '
             f'for (let i = 0; i < 400 && window.{name}.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); return "ok"; }})()')
-        if start('a', 'counter', '') != 'ok' or start('b', 'todo', ', canvas: "second"') != 'ok':
+        # Functions of the app's own: it gets the module's memory and exports; a name of
+        # Gler's is refused, and the failed start leaves nothing (the next one is sound).
+        clash = evaluate('runGler("counter.wasm", { gpu: false, imports: () => ({ gler: {} }) }).then(() => "started", (e) => String(e))')
+        if "is Gler's" not in str(clash):
+            return f'imports that replace Gler\'s own: {clash}'
+        more = ', imports: (app) => { window.__app = app; return { mine: { f: () => 1 } }; }'
+        if start('a', 'counter', more) != 'ok' or evaluate('__app.memory instanceof WebAssembly.Memory && typeof __app.exports()._start') != 'function':
+            return 'an app with imports of its own did not start: ' + str(evaluate('window.__errors'))
+        if start('b', 'todo', ', canvas: "second"') != 'ok':
             return 'an app did not start: ' + str(evaluate('window.__errors'))
         sleep = time.sleep
 

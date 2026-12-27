@@ -2801,6 +2801,9 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   theirs. `window.gler` is the latest app still running; use the
   controllers `runGler` resolved to for the others (`make web-smoke`:
   counter and todo side by side).
+- An app has JavaScript of its own through `runGler(wasm, {imports})`: a function
+  that gets the module's memory and its exports, and returns the modules the app
+  imports (`foreign import mine "mine"`).
 - `runGler` resolves to a controller (also `window.gler`): `{ run, destroy,
   frames, gpu, audio }`. `destroy()` ends the app as `quit` does (`gler_shutdown`:
   `on_quit`, then the UI is destroyed: its window's listeners, the IME

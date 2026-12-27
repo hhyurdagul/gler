@@ -15,6 +15,11 @@
 // ids of what each adds to the page do not clash, and destroying one leaves
 // the others running). `window.gler` is the latest controller still running.
 //
+// `options.imports` brings the app's own JavaScript: a function that gets
+// `{ memory, exports }` (the module's memory; `exports()`, its procedures, once it
+// has started) and returns modules, `{ mine: { my_proc: (x) => ... } }`, for the
+// app's `foreign import mine "mine"`.
+//
 // Resolves, once the app has started, to its controller (also
 // `window.gler`): `{ run(command), destroy(), frames, gpu(lose), audio() }`.
 // `destroy()` ends the app (its `on_quit` runs, the window closes, the WebGPU
@@ -1120,6 +1125,11 @@ async function runGler(wasm, options = {}) {
 		},
 	};
 	try {
+		const more = options.imports?.({ memory, exports: () => exports }) ?? {};
+		for (const name in more) {
+			if (name in imports) throw new Error(`gler: options.imports: the module "${name}" is Gler's`);
+			imports[name] = more[name];
+		}
 		const { instance } = await instantiate(await response, imports);
 		exports = instance.exports;
 		mem.setExports(exports);
