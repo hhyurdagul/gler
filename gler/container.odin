@@ -290,10 +290,8 @@ container_length :: proc(toks: []css.Token, env: ^Container_Env) -> (f64, bool) 
 		case "vh":   return t.num * f64(viewport.y) / 100, true
 		case "vmin": return t.num * f64(min(viewport.x, viewport.y)) / 100, true
 		case "vmax": return t.num * f64(max(viewport.x, viewport.y)) / 100, true
-		case "pt":   return t.num * 4 / 3, true
-		case "cm":   return t.num * 96 / 2.54, true
-		case "mm":   return t.num * 96 / 25.4, true
-		case "in":   return t.num * 96, true
+		case:
+			if px, ok := absolute_unit(t.unit); ok do return t.num * px, true
 		}
 	}
 	return 0, false

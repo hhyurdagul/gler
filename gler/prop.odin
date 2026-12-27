@@ -860,6 +860,7 @@ unknown_property_message :: proc(name: string) -> string {
 	for n in NOT_YET_SUPPORTED {
 		if n == name do return fmt.tprintf("property '%s' is not supported yet", name)
 	}
+	if name == "text-wrap" || name == "text-wrap-mode" do return fmt.tprintf("property '%s' is not supported ('white-space: pre' does not wrap)", name)
 	near := Nearest{to = name}
 	for info in PROP_INFO do nearest_try(&near, info.name)
 	for info in SHORTHAND_INFO do nearest_try(&near, info.name)

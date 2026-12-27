@@ -493,6 +493,11 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		pop(&p.conds)
 	case "layer":
 		parse_layer(p, parent, depth, line)
+	case "charset": // (said by the bytes before a sheet is read as text: browsers skip it too)
+		for k := p.i + 1; k < len(p.toks) && p.toks[k].kind != .Semicolon; k += 1 {
+			if p.toks[k].kind == .String && !strings.equal_fold(p.toks[k].text, "utf-8") do error_at(p, t, "@charset \"%s\": a stylesheet is UTF-8", p.toks[k].text)
+		}
+		skip_statement(p)
 	case:
 		error_at(p, t, "at-rule '@%s' is not supported", t.text)
 		skip_statement(p)

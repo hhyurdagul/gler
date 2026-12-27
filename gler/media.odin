@@ -303,13 +303,11 @@ feature_value :: proc(type: Feature_Type, toks: []css.Token) -> (v: f64, ident: 
 			switch strings.to_lower(t.unit, context.temp_allocator) {
 			case "px":       return t.num, "", ""
 			case "em", "rem": return t.num * 16, "", ""
-			case "pt":       return t.num * 4 / 3, "", ""
-			case "cm":       return t.num * 96 / 2.54, "", ""
-			case "mm":       return t.num * 96 / 25.4, "", ""
-			case "in":       return t.num * 96, "", ""
+			case:
+				if px, ok := absolute_unit(t.unit); ok do return t.num * px, "", ""
 			}
 		}
-		return 0, "", "expected a length (px, em, rem, pt, cm, mm, in)"
+		return 0, "", "expected a length (px, em, rem, in, cm, mm, q, pt, pc)"
 	case .Ratio:
 		if t.kind != .Number do return 0, "", "expected a ratio like 16/9"
 		if t.num < 0 do return 0, "", "expected a ratio like 16/9 (not negative)"

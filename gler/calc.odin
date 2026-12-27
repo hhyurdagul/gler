@@ -543,7 +543,11 @@ cb_leaf :: proc(b: ^Calc_Builder, t: css.Token) -> Cx {
 		case "s":    n.c[Calc_Class.Sec], x.type, x.len = t.num, .Time, false
 		case "ms":   n.c[Calc_Class.Sec], x.type, x.len = t.num / 1000, .Time, false
 		case:
-			cb_fail(b, fmt.tprintf("unsupported unit '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax, %%, deg, rad, grad, turn, s or ms)", t.unit))
+			if px, ok := absolute_unit(t.unit); ok {
+				n.c[Calc_Class.Px] = t.num * px
+				break
+			}
+			cb_fail(b, fmt.tprintf("unsupported unit '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax, in, cm, mm, q, pt, pc, %%, deg, rad, grad, turn, s or ms)", t.unit))
 			return {}
 		}
 	case:

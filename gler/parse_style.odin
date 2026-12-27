@@ -91,6 +91,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	sh, shorthand := find_shorthand(name)
 	p, longhand := Prop{}, false
 	if !shorthand do p, longhand = find_longhand(name)
+	if name == "word-wrap" do p, longhand = .Overflow_Wrap, true // its older name (CSS Text)
 	if !shorthand && !longhand do return unknown_property_message(name)
 	if (SHORTHAND_INFO[sh].parse if shorthand else PROP_INFO[p].parse) == .Grid do return parse_grid(ui, name, toks, out) // line names use [brackets]
 
@@ -98,14 +99,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	if cerr != "" do return cerr
 	if len(comps) == 0 do return fmt.tprintf("empty value for '%s'", name)
 
-	if len(comps) == 1 && comps[0].tok.kind == .Ident && (comps[0].tok.text == "inherit" || comps[0].tok.text == "initial") {
-		g := Global.Inherit if comps[0].tok.text == "inherit" else Global.Initial
-		if shorthand {
-			for q in SHORTHAND_INFO[sh].longhands do append(out, Prop_Value{q, g})
-		} else {
-			append(out, Prop_Value{p, g})
-		}
-		return ""
+	if len(comps) == 1 && comps[0].tok.kind == .Ident {
+		if taken, err := parse_css_wide(comps[0].tok.text, SHORTHAND_INFO[sh].longhands if shorthand else {p}, out); taken do return err
 	}
 	if shorthand do return parse_shorthand(ui, sh, name, toks, comps, out)
 
@@ -409,7 +404,7 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 		} else if n := calc_integer(c.tok, f64(min(i32)), f64(max(i32))); c.tok.kind == .Number && is_integer(n, f64(min(i32)), f64(max(i32))) {
 			v = f32(n)
 		} else {
-			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
+			err = fmt.tprintf("'z-index' takes auto or an integer, got %s", css.token_string(c.tok))
 		}
 	case .White_Space:
 		v, err = parse_keyword(c, name, WHITE_SPACE_OPTIONS)
@@ -896,6 +891,36 @@ em_px :: #force_inline proc(n, fs: f32) -> f32 {
 
 // A border or outline width: a length (not negative), or thin (1px), medium
 // (3px) or thick (5px).
+// `word` as the whole value of `props`, when it is one of the CSS-wide
+// keywords (`taken`).
+@(private)
+parse_css_wide :: proc(word: string, props: []Prop, out: ^[dynamic]Prop_Value) -> (taken: bool, err: string) {
+	switch word {
+	case "inherit": for p in props do append(out, Prop_Value{p, Global.Inherit})
+	case "initial": for p in props do append(out, Prop_Value{p, Global.Initial})
+	case "unset":   for p in props do append(out, Prop_Value{p, Global.Inherit if .Inherited in PROP_INFO[p].flags else Global.Initial})
+	case "revert", "revert-layer":
+		return true, fmt.tprintf("'%s' is not supported (use inherit, initial or unset)", word)
+	case: return false, ""
+	}
+	return true, ""
+}
+
+// The px in one of the absolute unit `unit` (CSS Values: 96 to the inch),
+// but px itself.
+@(private)
+absolute_unit :: proc(unit: string) -> (px: f64, ok: bool) {
+	switch unit {
+	case "in": return 96, true
+	case "cm": return 96 / 2.54, true
+	case "mm": return 96 / 25.4, true
+	case "q":  return 96 / 101.6, true
+	case "pt": return 96.0 / 72, true
+	case "pc": return 16, true
+	}
+	return
+}
+
 @(private)
 parse_line_width :: proc(c: Component, name: string) -> (Length, string) {
 	if c.tok.kind == .Ident {
@@ -933,8 +958,12 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 		case "vmax": l = {clamp_length(f32(t.num)), .Vmax}
 		case CALC_UNIT: return calc_length(parsing_ui(), t, name, allow)
 		case:
+			if px, abs := absolute_unit(t.unit); abs {
+				l = {clamp_length(f32(t.num * px)), .Px}
+				break
+			}
 			u, ok := cq_unit(t.unit)
-			if !ok do return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax or %%)", t.unit, name)
+			if !ok do return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax, in, cm, mm, q, pt, pc or %%)", t.unit, name)
 			l = {clamp_length(f32(t.num)), u}
 			parsing_ui().container_queries.units = true
 		}

@@ -717,3 +717,41 @@ style_prop_table :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// What a stylesheet written for the web says that needs no other look here: the
+// absolute units, `unset`, `word-wrap`, @charset.
+@(test)
+style_common_web_css :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer gler.destroy(ui)
+	errs := gler.add_stylesheet(ui, "web.css", `@charset "UTF-8";
+#root { color: #ff0000; align-items: start; word-wrap: break-word }
+#in { width: 1in; height: 72pt } #cm { width: 2.54cm; height: 25.4mm } #pc { width: 6pc; height: calc(101.6Q + 1in) }
+text { color: #00ff00; width: 50px }
+#a { color: unset; width: unset }
+#g { grid-template-columns: unset; margin: unset }`)
+	testing.expectf(t, len(errs) == 0, "%v", errs)
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "in"), gler.col(id = "cm"), gler.col(id = "pc"), gler.text("a", id = "a"), gler.col(id = "g")}))
+	gler.update(ui)
+	for id, k in ([]string{"in", "cm", "pc"}) {
+		r := gler.rect(ui, gler.find(ui, id))
+		h: f32 = 192 if k == 2 else 96
+		testing.expectf(t, abs(r.w - 96) < 0.01 && abs(r.h - h) < 0.01, "%s: %v", id, r)
+	}
+	a := gler.computed_style(ui, gler.find(ui, "a"))
+	testing.expect_value(t, a.color, gler.Color{255, 0, 0, 255})
+	testing.expect_value(t, a.width, gler.Length{})
+	testing.expect_value(t, a.overflow_wrap, gler.Overflow_Wrap.Break_Word)
+
+	bad := gler.add_stylesheet(ui, "bad.css", `@charset "latin1";
+text { color: revert; text-wrap: nowrap; z-index: 1.5; width: 3ex }`)
+	want := []string {
+		`@charset "latin1": a stylesheet is UTF-8`,
+		"'revert' is not supported (use inherit, initial or unset)",
+		"property 'text-wrap' is not supported ('white-space: pre' does not wrap)",
+		"'z-index' takes auto or an integer, got '1.5'",
+		"unsupported unit 'ex'",
+	}
+	testing.expect_value(t, len(bad), len(want))
+	for w, k in want do if k < len(bad) do testing.expectf(t, strings.has_prefix(bad[k].message, w), "%q, want %q", bad[k].message, w)
+}
