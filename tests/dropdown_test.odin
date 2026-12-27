@@ -303,3 +303,17 @@ dropdown_placeholder_and_disabled_options :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Down)
 	testing.expect_value(t, gler.get_text(ui, group), "C")
 }
+
+// A dropdown that loses its options while none is chosen is as wide as its placeholder.
+@(test)
+dropdown_without_options_measures_again :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: flex-start }`)
+	defer gler.destroy(ui)
+	d: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.dropdown({"A long option of several words", "B"}, -1, placeholder = "–", ref = &d)}))
+	gler.update(ui)
+	wide := gler.rect(ui, d).w
+	gler.set_options(ui, d, {}, -1)
+	gler.update(ui)
+	testing.expect(t, gler.rect(ui, d).w < wide - 50, "it kept the width of the options that went")
+}

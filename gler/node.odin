@@ -1128,6 +1128,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 		// Nothing to choose: as built without options.
 		make_ext(ui, i).selected = i32(lowest)
 		if ui.nodes[i].text != "" do set_node_text(ui, i, "")
+		mark_layout(ui, i) // a dropdown is as wide as its widest option
 	} else if is_choice_group(kind) {
 		set_choice(ui, i, clamp(selected, lowest, len(next) - 1)) // the chosen item's flag, the group's text
 	} else {
