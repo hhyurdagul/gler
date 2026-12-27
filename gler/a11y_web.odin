@@ -202,7 +202,7 @@ gler_a11y_set_text :: proc "c" (index, gen: u32, n, caret: i32) -> bool {
 	ui, node, ok := a11y_web_node(index, gen)
 	text, has_text := bridge_text(n)
 	if !ok || !has_text do return false
-	done := a11y_set_text(ui, node, text, int(caret))
+	done := textarea_changed(ui, node, text, int(caret))
 	web_handle_events(ui)
 	return done
 }

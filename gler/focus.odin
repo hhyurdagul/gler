@@ -113,6 +113,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i == live(ui, ui.focused) do return
 	// (A control leaves a document's selection for it to work on, and gives the focus back.)
 	if from, j := document_spread(ui); j != 0 && i != from && (i == 0 || is_editor(ui, i)) do clear_text_selection(ui)
+	if s := live(ui, ui.selecting); s != 0 && s != i && is_editor(ui, s) do ui.selecting = {} // a drag in a field it left ends
 	commit_preedit(ui)
 	ui.menu_aim = {} // whatever moved it is newer than the pointer resting there
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it

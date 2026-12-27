@@ -1053,7 +1053,9 @@ been run.
   tooltip, by handle): the release acts on nothing, not on a node that took
   the index.
 - **Events** (`poll`): `Action` (a button, a clickable box, a timer, a post), `Key`
-  (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
+  (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`; `command`
+  is what it does in a field on this system, `Edit_Command`, for an app that edits
+  text of its own),
   `Change` (the user changed an input's value), `Submit` (Enter in an
   input), `Close` (the user closed a dialog with Escape, or a popover or
   menu: Escape, a press outside, focus leaving), `Fill` (a
@@ -1080,8 +1082,8 @@ been run.
   `MAX_DROP_BYTES`, read by `gler.js` before the drop reaches the
   module). Events carry the node
   (none for timers and posts); the app reads values with `get_text`. Removing a node
-  drops the events about it the app was not handed yet (not `Key` or
-  `Pointer_Cancel` events).
+  drops the events about it the app was not handed yet (not `Key`,
+  `Pointer_Cancel` or `Select` events).
 - **Pointer tracking** (`set_track_pointer(ui, node, true)`, a bit in
   `Node_Data.bits`): for what follows the pointer and that the app builds
   (color pads, two-thumb sliders, knobs, split-pane dividers, dragging
@@ -1234,7 +1236,8 @@ been run.
   leave paragraphs). In a part of a document the app edits as one
   (`set_document_part`, a textarea too) so are Undo, Redo, Tab, Select All
   once all is selected, the arrows and deleting past either end, and pasting
-  several lines. Links in it are its text (no tab stop,
+  several lines (dropped, or pasted with the middle button: a Drop event with the
+  `text`, the caret where it fell). Links in it are its text (no tab stop,
   a press edits), and a click reports their action too.
   The caret paints on its line (`paint_rich_caret`), and keys and typing
   scroll its clipping ancestors to keep it in view (`bring_into_view`
@@ -1250,15 +1253,18 @@ been run.
   technology read it as they do any), but the part it began in keeps the focus, so nothing
   changes hands while it is dragged; no caret shows, and an empty part shows a stretch of a
   space's width. Without Shift the arrows take the caret to its start or end. A Select event
-  tells the app of each change (what lies between two parts and is none, a picture, is the app's to
-  show). What would change several parts is the app's: typing is a Replace event
+  tells the app of each change, also when the part it began in is removed (what lies between
+  two parts and is none, a picture, is the app's to show). A copy has a line for each part,
+  empty ones too, but no password. What would change several parts is the app's: typing is a Replace event
   (`text` for `selection`; what was typed before the app looked comes as one),
-  deleting, Enter, Tab, Cut and Paste are Key events, Copy and Cut having put the text on the
-  clipboard. An input method that starts to compose over it does so at its start, after a Replace of
-  ""; `rich_replace` after the caret (joining what is left of the last part) leaves the
-  composition be. A control that takes the focus leaves the selection for it to work on
+  deleting, Enter, Tab, Cut and Paste are Key events (`command`), Copy and Cut having put the text on the
+  clipboard. A soft keyboard's deletion in a browser, which comes as the field's new text, is a
+  Backspace (`textarea_changed`). An input method that starts to compose over it does so at its start, after a Replace of
+  ""; `rich_replace` or `replace_text` after the caret (joining what is left of the last part)
+  leaves the composition be. Styling a part (`rich_set_class`) keeps the selection. A control that takes the focus leaves the selection for it to work on
   (`selected_text`, `document_selection`); another field, a press elsewhere, an end that goes, and
-  `set_selection` in one of its parts end it.
+  `set_selection` in one of its parts end it; so do dropping text in it and `fill`. A paragraph
+  made static is no part any more.
 - **A field's menu**: a right press on a field, the Menu key and Shift+F10 raise
   `Context_Menu` as anywhere. When the app opened no popover, menu or dialog by
   the time it handled the event, Gler opens its own (Cut, Copy, Paste, Select
@@ -2782,7 +2788,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   (`gler_preedit`; `gler_compose_start` and `gler_commit`, through
   `begin_composition` and `commit_composition`, type nothing once a press or
   a move of the focus ended the composition with what it was by then), so input
-  methods, dead keys and emoji pickers work; a
+  methods, dead keys, emoji pickers and a keyboard's correction of the word before
+  the caret (a composition over text that is there) work; a
   composition's keys (`key` "Process") and, while a field has focus, keys
   that type a character are left to it. The app handles the events of each
   DOM event before the next one arrives, so typing stays ordered however

@@ -568,3 +568,41 @@ rich_document_part :: proc(t: ^testing.T) {
 	for key in ([]gler.Key{.Right, .Delete}) do testing.expect_value(t, keys(ui, area, key, {}), 1)
 	testing.expect_value(t, gler.get_text(ui, area), "one\ntwo")
 }
+
+// Up and Down go by where the caret is once something was typed, in a part of a document too.
+@(test)
+rich_document_part_goes_on_from_the_caret :: proc(t: ^testing.T) {
+	ui := new_ui("text { width: 300px; line-height: 20px; }")
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(children = {gler.para(editable = true, ref = &p, children = {gler.span("0000000000\n\n0000000000")})}))
+	gler.set_document_part(ui, p, gler.root(ui))
+	gler.focus(ui, p)
+	gler.set_selection(ui, p, 0, 0)
+	gler.key_down(ui, .Down)
+	gler.text_input(ui, "00000")
+	gler.key_down(ui, .Up)
+	_, caret := gler.selection(ui, p)
+	testing.expect_value(t, caret, 5)
+	clear(&ui.events)
+}
+
+@(test)
+rich_link_of_a_disabled_paragraph :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	p, l: gler.Node
+	gler.mount(ui, gler.col(children = {gler.para(editable = true, ref = &p, children = {gler.link("a link", Msg.Inc, ref = &l)})}))
+	gler.update(ui)
+	for off in ([]bool{false, true}) {
+		gler.set_disabled(ui, p, off)
+		gler.update(ui)
+		r := gler.rect(ui, l)
+		gler.pointer_down(ui, {r.x + 5, r.y + 5})
+		gler.pointer_up(ui, {r.x + 5, r.y + 5})
+		n := 0
+		for ev in gler.poll(ui) do if ev.kind == .Action do n += 1
+		testing.expect_value(t, n, 0 if off else 1)
+		clear(&ui.events)
+	}
+}

@@ -18,7 +18,7 @@ Event_Kind :: enum u8 {
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drag_Start, // the user began to drag `node` (set_draggable) from `pos`: answer with `start_drag`
 	Drag_End,   // what `start_drag` began is over: `dropped` says whether something took it
-	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
+	Drop,   // files or text dropped on `node` at `pos`: `files`, `text` (text on a field goes into it, but several lines on an editable paragraph of a document: set_document_part)
 	Paste_Image, // the user pasted (Primary+V) an image, and no text: `clipboard_image` has it; `node` is the focused node or the root. (Pasted text goes into the focused field; with none it is a Key event)
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
 	Animation_Iteration, // a CSS animation of `node` (`text`: its @keyframes name) began another iteration after the first, `index` (1 for the second); one event per update, with the latest, when several passed at once
@@ -36,8 +36,8 @@ Event_Kind :: enum u8 {
 	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
 	// Of a document, fields that the app edits as one (set_document_part); `node` is the part the
 	// selection began in.
-	Select,  // the selection that runs over several parts changed, or ended (`document_selection`)
-	Replace, // the user typed over such a selection: `text` ("": an input method begins to compose there) is to take the place of `selection`, and the caret to go after it
+	Select,  // the selection that runs over several parts changed, or ended (`document_selection`); `node` may be stale then (check `is_valid`). One within a part sends none
+	Replace, // the user typed over such a selection: `text` ("": an input method begins to compose there) is to take the place of `selection` (a part that is read-only may be in it), and the caret to go after it
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
 	Window_Blur,   // ...another window has it now
@@ -103,6 +103,7 @@ Event :: struct {
 	char:   rune,   // Key events: the character the key types, for what takes text but is no field (0: none, or with Ctrl, Alt or Super held); `key` is .None for one that has no name
 	repeat: bool,   // Key events, and Action events from the keyboard: the key is held down, and this is not its first
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
+	command: Edit_Command, // Key events: what the key does in a field, `.None` for most; `.Cut` is Primary+X, and Shift+Delete where that cuts
 	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click, Pointer_Down, Pointer_Up: the modifiers held
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
@@ -396,9 +397,11 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 		if is_editor(ui, target) && (target == live(ui, ui.focused) || in_document) {
 			c, a := ui.nodes[target].caret, ui.nodes[target].anchor
 			at := i32(offset_at(ui, target, pos))
-			in_selection = c != a && at >= min(c, a) && at <= max(c, a)
+			in_selection = (c != a || in_document) && at >= min(c, a) && at <= max(c, a)
 		}
-		if !(in_document && in_selection) { // (one over several parts keeps its focus too)
+		if in_document && in_selection {
+			set_focus(ui, live(ui, ui.selected), false) // (a button may have it: the part it began in has the keys)
+		} else {
 			if in_document do clear_text_selection(ui)
 			set_focus(ui, target, false)
 			if is_editor(ui, target) && !in_selection do select_at(ui, target, pos, 1)
@@ -480,7 +483,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
 	// A link in an editable paragraph: the press placed the caret, and the app may
 	// follow it.
-	if press != 0 && hit != 0 && ui.nodes[hit].kind == .Link && is_rich(ui, press) && text_owner(ui, hit) == press && ui.press_clicks == 1 && ui.nodes[press].caret == ui.nodes[press].anchor && ui.scroll_input.held != .Text {
+	if press != 0 && hit != 0 && ui.nodes[hit].kind == .Link && is_rich(ui, press) && .Disabled not_in ui.nodes[press].flags && text_owner(ui, hit) == press && ui.press_clicks == 1 && ui.nodes[press].caret == ui.nodes[press].anchor && ui.scroll_input.held != .Text {
 		emit_action(ui, hit, mods = mods)
 		if !is_valid(ui, node_pressed) do return
 	}
@@ -582,7 +585,8 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	dismiss_tooltip(ui)
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
-	command := edit_command(ui.edit_system, key, mods)
+	vertical := f != 0 && focused_input(ui) == f && vertical_text(ui, f)
+	command := edit_command(ui.edit_system, logical_arrow(ui.nodes[f].style.writing_mode, key) if vertical else key, mods)
 	if command == .Paste && pastes_image(ui) {
 		append(&ui.events, Event{kind = .Paste_Image, node = handle(ui, f if f != 0 else ui.root), mods = mods})
 		return
@@ -596,6 +600,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 			if command == .Select_All || command <= .Text_End && .Shift in mods do set_primary_selection(ui)
 			return
 		}
+		f = live(ui, ui.focused) // (the caret may have gone to an end of a document's selection)
 	}
 	if _, part := document_spread(ui); part != 0 { // the app hears of it too, and cuts
 		if command == .Copy || command == .Cut do copy_selection(ui)
@@ -640,7 +645,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 		edit_menu_ask(ui, n, pos, key = true)
 		return
 	}
-	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods, char = char if mods & TYPING_BLOCKERS == {} else 0, repeat = repeat})
+	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, command = command, mods = mods, char = char if mods & TYPING_BLOCKERS == {} else 0, repeat = repeat})
 	ui.altgr = f != 0 && focused_input(ui) == f && may_be_altgr(key, mods)
 }
 

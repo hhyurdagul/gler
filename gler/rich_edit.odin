@@ -102,7 +102,7 @@ is_blank :: proc(ui: ^UI, i: u32) -> bool {
 // Makes text node (para) `node` editable, or static again; see the top of
 // rich_edit.odin. Its own text moves into a first span without classes.
 // CSS matches an editable one as :read-write. A paragraph made static
-// while focused loses focus.
+// while focused loses focus, and is no part of a document any more (set_document_part).
 set_editable :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(ui.nodes[i].kind == .Text, "gler: set_editable takes a text node (para)", loc)
@@ -115,6 +115,10 @@ set_editable :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = ""
 		ui.nodes[i].caret, ui.nodes[i].anchor = 0, 0
+	}
+	if !on {
+		if in_document_selection(ui, i) do clear_text_selection(ui)
+		o.document = {}
 	}
 	o.rich = on
 	set_field_opts(ui, i, o)
@@ -163,16 +167,10 @@ rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
 	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
-	// What is being composed there goes on: after the caret the text may change.
-	composed: string
-	cursor, clause := ui.preedit_cursor, ui.preedit_clause
-	if i == focused_input(ui) && caret == anchor && caret <= lo do composed = strings.clone(ui.preedit, context.temp_allocator)
+	composed := composed_before(ui, i, lo)
 	rich_edit(ui, i, lo, hi, "", spans, true, .Other, false)
 	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, int(ui.nodes[i].caret))
-	if composed != "" {
-		ui.nodes[i].caret, ui.nodes[i].anchor = i32(caret), i32(caret)
-		set_preedit(ui, composed, int(cursor), {int(clause[0]), int(clause[1])})
-	}
+	compose_on(ui, i, caret, composed)
 }
 
 // Adds class `class` to content[from:to] of editable paragraph `node`, or
@@ -483,7 +481,13 @@ rich_restyle :: proc(ui: ^UI, i: u32, lo, hi: int, change: proc(s: ^Rich_Seg, da
 		if s.kind != before.kind do s.node = {} // another kind of node
 	}
 	caret, anchor := ui.nodes[i].caret, ui.nodes[i].anchor
+	// The text stays, and so does a selection that runs over it.
+	selected, part := ui.selected, .Selected in ui.nodes[i].bits
+	ui.selected = {}
+	set_bit(ui, i, .Selected, false)
 	rich_commit(ui, i, &segs, .Other, false)
+	ui.selected = selected
+	set_bit(ui, i, .Selected, part)
 	ui.nodes[i].caret, ui.nodes[i].anchor = caret, anchor
 }
 
@@ -524,13 +528,13 @@ rich_edit :: proc(ui: ^UI, i: u32, from, to: int, insert: string, spans: []Rich_
 @(private = "file")
 rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, user: bool) {
 	seg_normalize(ui, segs)
+	focused := i == live(ui, ui.focused)
 	if history_of(ui, i) != nil { // it has had focus: what the app builds before that is no edit to take back
-		focused := i == live(ui, ui.focused)
 		if !focused || kind != ui.last_edit || kind == .Other {
 			history_push(ui, i, Undo_Step{caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor, spans = rich_snapshot(ui, rich_segs(ui, i)[:])})
 		}
-		if focused do ui.last_edit, ui.caret_goal = kind, -1
 	}
+	if focused do ui.last_edit, ui.caret_goal = kind, -1
 	typing_spend(ui, i)
 	rich_apply(ui, i, segs[:])
 	ui.dirty += {.Paint}

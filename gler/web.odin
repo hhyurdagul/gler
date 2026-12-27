@@ -1472,12 +1472,16 @@ gler_text :: proc "c" (n: i32) {
 }
 
 // The textarea's compositionstart: a composition begins in the focused
-// field, which alone its commit may type into (begin_composition).
+// field, which alone its commit may type into (begin_composition). With `to` past
+// `from` it is to take the place of those bytes of its value, which are not what is
+// selected: a phone's keyboard corrects the word before the caret so.
 @(export)
-gler_compose_start :: proc "c" () {
+gler_compose_start :: proc "c" (from, to: i32) {
 	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_ui
 	if ui == nil do return
+	if f := focused_input(ui); f != 0 && to > from do set_selection(ui, handle(ui, f), int(from), int(to))
 	begin_composition(ui)
 	ui.window.composing = true
 }
@@ -1507,5 +1511,7 @@ gler_preedit :: proc "c" (n, cursor: i32) {
 	text, ok := bridge_text(n)
 	if ui == nil || !ok do return
 	set_preedit(ui, text, int(cursor))
+	ime_typed(ui)
+	web_handle_events(ui) // (over a selection the app has something to take away, before more is typed)
 	gler_wake()
 }

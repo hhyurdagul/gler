@@ -16,7 +16,8 @@ Text_Spread :: struct {
 	to:    Node,
 	parts: [dynamic]Node, // every text of it, in document order
 	gen:   u64,           // `ui.tree_gen` they were found at: between the ends there may be others now
-	stale: bool,          // the text of one between the ends changed
+	stale: bool,          // the text of one between the ends changed, or whether one can be selected
+	document: bool,       // over the parts of a document (document.odin)
 }
 
 // The text selected with the mouse in texts and paragraphs, or in the focused
@@ -24,7 +25,8 @@ Text_Spread :: struct {
 // of the app's own menu, works on; so while a control has the focus, also what
 // is selected in the field it took it from. Across several texts, each starts a
 // line, but those beside each other: a table's cells have a tab between them,
-// others a space.
+// others a space. Over the parts of a document, empty ones are lines too; a password
+// never is.
 selected_text :: proc(ui: ^UI) -> string {
 	if _, j := document_spread(ui); j != 0 do return selection_shown(ui)
 	if f := live(ui, ui.left_field); f != 0 && is_editor(ui, f) && !field_opts(ui, f).password {
@@ -54,10 +56,10 @@ selection_shown :: proc(ui: ^UI) -> string {
 	before: u32
 	for node in ui.spread.parts {
 		k := live(ui, node)
-		if k == 0 do continue
+		if k == 0 || field_opts(ui, k).password do continue
 		text := content_text(ui, k)
 		a, b := text_part(ui, k, text)
-		if a == b do continue
+		if a == b && !ui.spread.document do continue
 		if before != 0 do strings.write_string(&out, text_separator(ui, before, k))
 		strings.write_string(&out, text[a:b])
 		before = k
@@ -191,9 +193,10 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	}
 	if ui.press_clicks >= 2 {
 		// By words, or texts: those the ends are in, whole.
+		began := press_unit_in(ui, content_text(ui, i))
 		after := text_before(ui, i, j)
 		if !(!over && (above || below)) do at = int(select_unit(ui, j, content_text(ui, j), at, ui.press_clicks)[1 if after else 0])
-		ui.nodes[i].anchor = ui.press_unit[0 if after else 1]
+		ui.nodes[i].anchor = began[0 if after else 1]
 	}
 	if j == live(ui, ui.spread.to) && int(ui.nodes[j].caret) == at do return
 	spread_to(ui, i, j, at)
@@ -201,7 +204,7 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 
 // Brings a selection over several texts up to date with the tree: those that
 // came between its ends are in it, those that went are not. Without an end it
-// is gone.
+// is gone. The app hears of it when other parts are in it.
 @(private)
 spread_sync :: proc(ui: ^UI) {
 	s := &ui.spread
@@ -211,7 +214,13 @@ spread_sync :: proc(ui: ^UI) {
 		clear_text_selection(ui)
 		return
 	}
+	told := len(ui.events)
+	was := make([]Node, len(s.parts), context.temp_allocator)
+	copy(was, s.parts[:])
 	spread_to(ui, i, j, int(ui.nodes[j].caret))
+	if len(s.parts) != len(was) do return
+	for node, k in s.parts do if node != was[k] do return
+	resize(&ui.events, told)
 }
 
 // The selection runs from the anchor of text `i` to offset `at` of another
@@ -221,9 +230,9 @@ spread_to :: proc(ui: ^UI, i, j: u32, at: int) {
 	spread_clear(ui)
 	s := &ui.spread
 	if s.parts == nil do s.parts = make([dynamic]Node, ui.allocator)
-	s.to, s.gen, s.stale = handle(ui, j), ui.tree_gen, false
+	s.to, s.gen, s.stale, s.document = handle(ui, j), ui.tree_gen, false, field_opts(ui, i).document != {}
 	on := false
-	if !(document_between(ui, i, j, &s.parts) if field_opts(ui, i).document != {} else texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts)) {
+	if !(document_between(ui, i, j, &s.parts) if s.document else texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts)) {
 		// An end is out of reach (hidden, or in what takes presses now).
 		clear(&s.parts)
 		clear_text_selection(ui)
@@ -240,7 +249,7 @@ spread_to :: proc(ui: ^UI, i, j: u32, at: int) {
 		ui.nodes[k].anchor, ui.nodes[k].caret = from, to
 		set_bit(ui, k, .Selected, true)
 	}
-	if field_opts(ui, i).document != {} do document_told(ui, i)
+	if s.document do document_told(ui, ui.selected)
 	ui.dirty += {.Paint}
 }
 
@@ -272,7 +281,7 @@ spread_clear :: proc(ui: ^UI) {
 	}
 	clear(&s.parts)
 	s.to = {}
-	if first != 0 && field_opts(ui, first).document != {} do document_told(ui, first)
+	if s.document do document_told(ui, ui.selected)
 	ui.dirty += {.Paint}
 }
 

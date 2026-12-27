@@ -497,6 +497,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		begin_pending(ui, origin, "filled")
 		focus(ui, node)
 		i := node.index
+		if in_document_selection(ui, i) do clear_text_selection(ui)
 		value := edit_value(ui, i)
 		ui.nodes[i].anchor = 0
 		ui.nodes[i].caret = i32(len(value))
@@ -658,7 +659,8 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			document := same_document(ui, i, node2.index)
 			offsets: [2]int
 			for e, k in ends {
-				if !document && (ui.nodes[e].kind != .Text || !selection_takes(ui, e) || hidden(ui, e) || !text_reached(ui, i, e)) || hidden(ui, e) do return failed("%s is no text a selection from %s can reach (texts and paragraphs of the same dialog or window, not editable, not in a control; or parts of one document)", node_key(ui, e), node_key(ui, i)), false
+				if document && !document_reached(ui, e) do return failed("%s cannot be selected in (disabled or hidden)", node_key(ui, e)), false
+				if !document && (ui.nodes[e].kind != .Text || !selection_takes(ui, e) || hidden(ui, e) || !text_reached(ui, i, e)) do return failed("%s is no text a selection from %s can reach (texts and paragraphs of the same dialog or window, not editable, not in a control; or parts of one document)", node_key(ui, e), node_key(ui, i)), false
 				whole := content_text(ui, e)
 				count := strings.rune_count(whole)
 				at, ok := strconv.parse_int(args[1 + 2 * k])

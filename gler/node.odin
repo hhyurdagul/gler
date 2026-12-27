@@ -852,6 +852,10 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
+	if ui.spread.document && field_opts(ui, i).document != {} { // it can be selected no more, or again (spread_sync)
+		ui.spread.stale = true
+		ui.dirty += {.Paint}
+	}
 	restyle_state(ui, i, {.Disabled, .Enabled, .Active, .Read_Only, .Read_Write})
 }
 
@@ -1567,7 +1571,8 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 // change, submit, close or a list row's fill) go with it: they would carry a
 // stale handle. One look at the queue for all the nodes of a removal. Key events stay: they are keys pressed, not reports on a
 // node; so does a Pointer_Cancel: the app ends the drag it began with the
-// handle it got (`is_valid` tells it the node went); and so does what a widget
+// handle it got (`is_valid` tells it the node went); so does a Select, which tells
+// that the selection ended with the node; and so does what a widget
 // raised before it removed itself. With `row`, those about it and what is in
 // it go too: it is to be another row.
 @(private)
@@ -1589,7 +1594,7 @@ drop_stale_events :: proc(ui: ^UI, row: u32 = 0) {
 // (drop_stale_events).
 @(private)
 event_goes_with_node :: proc(ev: Event) -> bool {
-	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.source != .Widget
+	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.kind != .Select && ev.source != .Widget
 }
 
 @(private)

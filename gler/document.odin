@@ -23,17 +23,23 @@ Document_Selection :: struct {
 // over all parts), Tab and Shift+Tab (indenting; keep Escape a way out for who moves with
 // the keyboard), Select All once all of it is selected, the arrows and deleting past
 // its start and end, and, in an editable paragraph, pasting text of several lines
-// (`clipboard`).
+// (`clipboard`). `Event.command` says which of these a key is on the system the app runs
+// on. Text of several lines dropped on an editable paragraph, or pasted there with the
+// middle button, is a Drop event with its `text`, the caret being where it fell.
 //
 // A selection goes on from part to part (`document_selection`, a Select event for each
 // change; what lies between two parts and is none, a picture, say, is the app's to
 // show as selected). While it does, typing is a Replace event, and Enter, deleting, Cut and
 // Paste are Key events: the app changes its document, and puts the caret where it belongs
 // (`focus`, `set_selection`, or `select_document`). Copy and Cut put the text on the clipboard
-// first; the app may put something richer there.
+// first; the app may put something richer there. The parts in between may be read-only:
+// whether those change is the app's to say.
+//
+// A field stays a part until it is removed or, an editable paragraph, made static
+// (set_editable).
 set_document_part :: proc(ui: ^UI, node: Node, document: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	assert(is_editor(ui, i), "gler: set_document_part takes an input, a textarea or an editable paragraph", loc)
+	assert(document == {} || is_editor(ui, i), "gler: set_document_part takes an input, a textarea or an editable paragraph", loc)
 	if document != {} do _ = index_of(ui, document, loc)
 	o := field_opts(ui, i)
 	if o.document == document do return
@@ -53,15 +59,24 @@ document_selection :: proc(ui: ^UI) -> (sel: Document_Selection, ok: bool) {
 }
 
 // Selects from offset `anchor_at` of the part `anchor` to `caret_at` of the part `caret` of the
-// same document (the same part, or one above, too), and focuses the first of the two.
-select_document :: proc(ui: ^UI, sel: Document_Selection, loc := #caller_location) {
+// same document (the same part, or one above, too), and focuses `anchor`, as a drag from
+// there would. False, and nothing changes, when one of them cannot be selected in: it is
+// disabled or hidden, or behind a dialog.
+select_document :: proc(ui: ^UI, sel: Document_Selection, loc := #caller_location) -> bool {
 	i, j := index_of(ui, sel.anchor, loc), index_of(ui, sel.caret, loc)
 	assert(i == j || same_document(ui, i, j), "gler: select_document takes two parts of one document", loc)
 	update(ui)
 	i, j = live(ui, sel.anchor), live(ui, sel.caret)
-	if i == 0 || j == 0 do return
+	if i == 0 || j == 0 || !document_reached(ui, i) || !document_reached(ui, j) do return false
 	a, b := edit_value(ui, i), edit_value(ui, j)
 	document_select(ui, i, rune_start(a, clamp(sel.anchor_at, 0, len(a))), j, rune_start(b, clamp(sel.caret_at, 0, len(b))))
+	return true
+}
+
+// Whether part `i` can be selected in now.
+@(private)
+document_reached :: proc(ui: ^UI, i: u32) -> bool {
+	return .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i)
 }
 
 // The parts that the document's selection begins and ends in; 0 when it is within one.
@@ -157,11 +172,11 @@ document_select :: proc(ui: ^UI, i: u32, from: int, j: u32, to: int, line_end :=
 }
 
 // Tells the app that the selection over parts is another, or none any more: once for
-// what happens before it looks.
+// what happens before it looks. `began`: the part it began in, which may be gone.
 @(private)
-document_told :: proc(ui: ^UI, i: u32) {
-	if n := len(ui.events); n > 0 && ui.events[n - 1].kind == .Select && ui.events[n - 1].node.index == i do return
-	append(&ui.events, Event{kind = .Select, node = handle(ui, i)})
+document_told :: proc(ui: ^UI, began: Node) {
+	if n := len(ui.events); n > 0 && ui.events[n - 1].kind == .Select && ui.events[n - 1].node == began do return
+	append(&ui.events, Event{kind = .Select, node = began})
 }
 
 // Asks the app to put `text` in the place of the selection.
@@ -188,6 +203,31 @@ document_compose :: proc(ui: ^UI) {
 	document_replace(ui, "")
 	first, at := document_edge(ui, i, j, 0)
 	document_select(ui, first, at, first, at)
+	if ui.composing do ui.compose_field = handle(ui, first) // (it goes on there)
+}
+
+// The browser's textarea, which has the text of the focused field and its piece of the
+// selection, holds `text` now: a soft keyboard deleted, or something replaced what was
+// selected. While a document's selection runs on from that field the edit is about all of
+// it: a Backspace, or a Replace event. Else as `a11y_set_text`.
+// Internal: may change in any release.
+textarea_changed :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #caller_location) -> bool {
+	i := index_of(ui, node, loc)
+	if first, j := document_spread(ui); j != 0 && i == first && i == focused_input(ui) && is_editable(ui, i) {
+		old, next := edit_value(ui, i), field_value(ui, i, text)
+		lo, hi := text_part(ui, i, old)
+		if len(next) >= lo + len(old) - hi && strings.has_prefix(next, old[:lo]) && strings.has_suffix(next, old[hi:]) {
+			if put := next[lo:len(next) - (len(old) - hi)]; put != "" {
+				document_replace(ui, put)
+				return true
+			}
+		}
+		if len(next) < len(old) {
+			key_down(ui, .Backspace)
+			return true
+		}
+	}
+	return a11y_set_text(ui, node, text, caret, loc)
 }
 
 // Where the selection from part `i` to `j` starts (`edge` 0) or ends (1).
@@ -237,7 +277,7 @@ document_key :: proc(ui: ^UI, i: u32, key, pressed: Key, command: Edit_Command, 
 		case: used = field_key(ui, c, pressed, mods)
 		}
 		if used {
-			if j != 0 do document_told(ui, i)
+			if j != 0 do document_told(ui, ui.selected)
 			return .Used
 		}
 		parts := document_parts(ui, i)
@@ -248,10 +288,13 @@ document_key :: proc(ui: ^UI, i: u32, key, pressed: Key, command: Edit_Command, 
 		to := 0 if by > 0 else len(edit_value(ui, k))
 		x, line_end := f32(-1), false
 		if command == .Up || command == .Down { // its nearest line, at the caret's x
-			x = ui.caret_goal if ui.caret_goal >= 0 else caret_rect(ui, c).x
+			x = ui.caret_goal if ui.caret_goal >= 0 else caret_x(ui, c)
+			if from, vertical := frame_of(ui, c, 1); vertical { // along its lines in the window, then along the other's
+				if f, both := frame_of(ui, k, 1); both do x = vunmap(&f, vmap(&from, x, from.band0)).x
+			}
 			if ui.nodes[k].kind != .Input {
-				lines, line_h := text_lines(ui, k)
-				if !vertical_text(ui, k) do to, line_end = offset_at(ui, k, to_screen(ui, k, {x, lines[0 if by > 0 else len(lines) - 1].y + line_h / 2}))
+				lines, _ := text_lines(ui, k)
+				to, line_end = offset_on_line(ui, k, lines, 0 if by > 0 else len(lines) - 1, x)
 			}
 		}
 		document_select(ui, i, int(ui.nodes[i].anchor), k, to, line_end)
@@ -275,8 +318,10 @@ document_key :: proc(ui: ^UI, i: u32, key, pressed: Key, command: Edit_Command, 
 		if command == .Right || command == .Word_Right do back = ui.nodes[c].style.text_dir == .Rtl
 		part, at := document_edge(ui, i, j, 0 if back else 1)
 		document_select(ui, part, at, part, at)
-		if command != .Left && command != .Right && document_key(ui, part, key, pressed, command, mods) == .Field do _ = field_key(ui, part, pressed, mods)
-		return .Used
+		if command == .Left || command == .Right do return .Used
+		does := document_key(ui, part, key, pressed, command, mods)
+		if does != .Field do return does
+		return .Used if field_key(ui, part, pressed, mods) else .App
 	}
 	if command == .None && key != .Enter && is_printable_key(key) && mods & TYPING_BLOCKERS == {} do return .Used // its text comes as a Replace event
 	return .App
