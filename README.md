@@ -75,14 +75,17 @@ package main
 import "gler:gler"
 ```
 
-builds in Gler's dev shell with
+builds with
 
 ```sh
-nix develop ../Gler -c sh -c 'odin build app -collection:gler=../Gler -extra-linker-flags:"-Wl,-rpath,$GLER_RPATH"'
+nix develop ../Gler -c ../Gler/tools/build.sh app            # build/app: stylesheets reload when saved
+nix develop ../Gler -c ../Gler/tools/build.sh app --release  # build/release/app: optimized, 7 MB
+nix develop ../Gler -c ../Gler/tools/build.sh app --web      # build/web/: a folder to serve over HTTP (no `core:os`)
 ```
 
-It takes the same command line as the examples: `./app.bin` opens the window,
-`./app.bin run FILE` and `./app.bin ctl` drive it. `odin doc ../Gler/gler`
+(without Nix, `../Gler/tools/build.sh app` alone; phones: [ANDROID.md](docs/ANDROID.md),
+[IOS.md](docs/IOS.md)). It takes the same command line as the examples: `build/app` opens the window,
+`build/app run FILE` and `build/app ctl` drive it. `odin doc ../Gler/gler`
 lists the API (what `Config`, `Event` and `Event_Kind` hold is said in
 [gler/ui.odin](gler/ui.odin) and [gler/input.odin](gler/input.odin)); [examples/](examples/) uses most of it. `gler.create` returns the
 UI, constructors (`gler.col`, `gler.button`, `gler.input`, ...) describe a tree,

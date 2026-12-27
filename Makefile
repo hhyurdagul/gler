@@ -41,7 +41,7 @@ else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
-.PHONY: android android-smoke ios ios-smoke all check check-darwin check-android test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-smoke shaders clean
+.PHONY: android android-smoke ios ios-smoke all check check-darwin check-android test fuzz fuzz-asan fuzz-repro counter todo widgets music cube release smoke bench bench-app budget budget-update web web-files web-parts web-smoke flags-debug flags-release flags-web flags-wasm-opt shaders clean
 
 APPS := counter todo widgets music cube
 
@@ -170,11 +170,12 @@ $(APPS:%=$(BUILD)/%$(EXE)): $(BUILD)/%$(EXE): $$(call app_files,examples/$$*) $(
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
 # (RELEASE_LINK): build/release/. One rule per app, so `make -j release`
 # builds them side by side.
+RELEASE_FLAGS := -o:$(OPT) -define:GLER_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
 release: $(APPS:%=$(BUILD)/release/%$(EXE))
 
 $(APPS:%=$(BUILD)/release/%$(EXE)): $(BUILD)/release/%$(EXE): $$(call app_files,examples/$$*) $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
-	$(ODIN) build examples/$* -out:$@ $(VET) -o:$(OPT) -define:GLER_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
+	$(ODIN) build examples/$* -out:$@ $(VET) $(RELEASE_FLAGS)
 
 # The examples for Android, for phones and tablets (arm64) and the emulator:
 # build/android/<app>.apk (tools/android.sh; `nix develop .#android` has the SDK).
@@ -283,16 +284,28 @@ web-files:
 
 # Each app linked, then shrunk by wasm-opt (through a temporary file, so a
 # failed run leaves no half-written module).
+WASM_OPT := wasm-opt -Oz --strip-debug --strip-producers --strip-target-features
 $(WEB)/%.wasm: $(KBTS_WASM) $$(call app_files,examples/$$*)
 	@mkdir -p $(WEB)
 	$(ODIN) build examples/$* -out:$@.big $(VET) $(WASM_FLAGS)
-	wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $@.big -o $@.tmp
+	$(WASM_OPT) $@.big -o $@.tmp
 	mv $@.tmp $@
 	rm -f $@.big
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h $(FLAGS_FILE) # (a Nix store's file is always as old as any)
 	@mkdir -p $(dir $@)
 	clang --target=wasm32 -Oz -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
+
+# How tools/build.sh builds an app of anybody's as the examples are: the flags of
+# `odin build`, as the shell reads them.
+flags-debug flags-release flags-web flags-wasm-opt:
+	@printf '%s\n' '$(subst ','\'',$(FLAGS_$(@:flags-%=%)))'
+FLAGS_debug = -debug $(RPATH)
+FLAGS_release = $(RELEASE_FLAGS)
+FLAGS_web = $(WASM_FLAGS)
+FLAGS_wasm-opt = $(WASM_OPT)
+# What it puts beside the app's module for the browser, in WEB.
+web-parts: web-files $(KBTS_WASM)
 
 clean:
 	rm -rf $(BUILD) screenshots
