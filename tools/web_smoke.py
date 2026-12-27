@@ -995,6 +995,30 @@ def run_dialog(chromium, profile, url):
         problem = problem or expect('#name', 'Ada', 'keys typed into #name')
         if problem:
             return problem
+        # What is composed takes the place of what was selected, from its first
+        # letter on.
+        page.evaluate('window.gler.run("select #name 1 3")')
+        settle()
+        page.compose('n')
+        settle()
+        page.compose('ni')
+        settle()
+        page.insert_text('你')
+        settle()
+        problem = expect('#name', 'A你', 'composed over a selection in #name')
+        # So does a correction of the word before the caret, as a phone's keyboard
+        # makes it: a composition over text that is there.
+        page.evaluate('window.gler.run("fill #name \\"to teh\\"")')
+        settle()
+        page.send('Input.imeSetComposition', {'text': 'the', 'selectionStart': 3, 'selectionEnd': 3, 'replacementStart': 3, 'replacementEnd': 6})
+        settle()
+        page.insert_text('the')
+        settle()
+        problem = problem or expect('#name', 'to the', 'the word before the caret corrected in #name')
+        if problem:
+            return problem
+        page.evaluate('window.gler.run("fill #name Ada")')
+        settle()
         # The dialog opens while the name field has the focus (a command:
         # the press, the release and the app's open_dialog in one turn, so
         # the textarea is beside #name as its part of the page goes inert):

@@ -1299,7 +1299,12 @@ async function runGler(wasm, options = {}) {
 		el.addEventListener("compositionstart", () => {
 			composing = true;
 			compositionStart = ime.selectionStart;
-			exports?.gler_compose_start(); // its commit goes to this field only
+			// (What it takes the place of is selected here; where Gler has the same
+			// selected it needs no telling.)
+			const from = ime.selectionStart, to = ime.selectionEnd;
+			const same = !field || (from === Math.min(field.anchor, field.caret) && to === Math.max(field.anchor, field.caret));
+			const bytes = (at) => encoder.encode(ime.value.slice(0, at)).length;
+			exports?.gler_compose_start(same ? 0 : bytes(from), same ? 0 : bytes(to)); // its commit goes to this field only
 		});
 		el.addEventListener("compositionupdate", (e) => {
 			if (!exports) return;
