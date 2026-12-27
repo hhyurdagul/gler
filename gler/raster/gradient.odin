@@ -208,7 +208,9 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	if len(g.stops) < 2 || g.opacity <= 0 || c.singular || g.tile.w <= 0 || g.tile.h <= 0 do return
 	m := ramp_of(c.inv)
 	tb := pattern_box(g.tile, g.area, g.repeat, m)
-	x0, y0, x1, y1 := span(c, g.area)
+	// A tile that does not repeat covers nothing outside it.
+	left, top := max(g.area.x, tb.x), max(g.area.y, tb.y)
+	x0, y0, x1, y1 := span(c, {left, top, max(min(g.area.x + g.area.w, tb.x + tb.w) - left, 0), max(min(g.area.y + g.area.h, tb.y + tb.h) - top, 0)})
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
