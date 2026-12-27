@@ -14,10 +14,11 @@ Subpath :: struct {
 }
 
 Shape :: struct {
-	segs: [dynamic]raster.Path_Seg,
-	subs: [dynamic]Subpath,
-	cur:  [2]f32,
-	full: bool, // MAX_SEGMENTS reached: what came after was dropped
+	segs:        [dynamic]raster.Path_Seg,
+	subs:        [dynamic]Subpath,
+	cur:         [2]f32,
+	full:        bool, // MAX_SEGMENTS reached: what came after was dropped
+	path_length: f32, // what the author says its length is (pathLength): dashes are given in it; 0 = not said
 }
 
 // The most segments a shape keeps (each flattens into at most
@@ -33,7 +34,7 @@ shape_clear :: proc(sh: ^Shape) {
 	}
 	clear(&sh.segs)
 	clear(&sh.subs)
-	sh.cur, sh.full = {}, false
+	sh.cur, sh.full, sh.path_length = {}, false, 0
 }
 
 @(private)

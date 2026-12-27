@@ -100,6 +100,8 @@ Bar_Fade :: struct {
 @(private)
 Scroll_Input :: struct {
 	// One finger on a touch screen.
+	by_finger:       bool,   // what happens now is a finger's doing: it presses no scrollbar
+	finger:          bool,   // the pointer is where a finger left it: no scrollbar shows for it (bar_hovered)
 	touching:        bool,
 	scrolling:       bool,   // it moved past the slop: it scrolls, it is no tap
 	held:            Hold,   // it stayed where it went down (touch_hold.odin)
@@ -169,6 +171,8 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	stop_scrolling_input(ui)
 	t := &ui.scroll_input
 	t.at = pos
+	t.by_finger = true
+	defer t.by_finger = false
 	update(ui)
 	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags {
 		t.touching, t.pressing, t.last = true, true, pos
@@ -185,6 +189,8 @@ touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	t.at = pos
 	if t.pinch.on do pinch_move(ui, 0, pos)
 	if !t.touching do return
+	t.by_finger = true
+	defer t.by_finger = false
 	if t.pressing {
 		t.last = pos
 		pointer_move(ui, pos)
@@ -223,6 +229,8 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
 	t.pinch = {}
 	if !t.touching do return
+	t.by_finger = true
+	defer t.by_finger = false
 	t.touching = false
 	if t.pressing {
 		t.pressing = false
@@ -374,6 +382,13 @@ bar_level :: proc(ui: ^UI, i: u32) -> f32 {
 	return 0
 }
 
+// Whether the pointer is over node `i`, for its auto scrollbars: where a finger
+// tapped nothing is.
+@(private)
+bar_hovered :: proc(ui: ^UI, i: u32) -> bool {
+	return .Hover in ui.nodes[i].flags && !ui.scroll_input.finger
+}
+
 // Node `i` scrolled: its bars show for a while (`scroll_moved`).
 @(private)
 bar_poke :: proc(ui: ^UI, i: u32) {
@@ -398,7 +413,7 @@ bars_tick :: proc(ui: ^UI) {
 	// What the pointer is over now.
 	for h in ui.state_chains[0] {
 		n := live(ui, h)
-		if n == 0 || .Hover not_in ui.nodes[n].flags || !clips(ui, n) do continue
+		if n == 0 || !bar_hovered(ui, n) || !clips(ui, n) do continue
 		o := ui.nodes[n].style.overflow
 		if o[0] != .Auto && o[1] != .Auto do continue
 		found := false
@@ -416,7 +431,7 @@ bars_tick :: proc(ui: ^UI) {
 			unordered_remove(&s.bars, k)
 			continue
 		}
-		held := .Hover in ui.nodes[n].flags || live(ui, ui.scroll_drag.node) == n
+		held := bar_hovered(ui, n) || live(ui, ui.scroll_drag.node) == n
 		if held {
 			b.active = true
 			continue

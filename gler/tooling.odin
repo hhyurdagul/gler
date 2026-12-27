@@ -37,7 +37,7 @@ OPTIONS_HELP :: "Gler " + VERSION + ` options (every Gler app accepts these):
   APP ctl help           this text and the command list
   APP help, --help, -h   this text and the command list, without running the app
 Arguments after -- are the app's own, with every one of these; so are those
-of a normal run that are not listed here.
+of a normal run that are not listed here. run and --headless come first.
 Each app listens on <runtime dir>/gler/APP-PID.sock (without a runtime dir:
 <tmp dir>/gler-UID/), readable and writable by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
@@ -144,7 +144,8 @@ parse_gler_args :: proc(args: []string, cfg: ^Config, own: ^[dynamic]string) -> 
 	case "run":        parsed.mode = .Run
 	case:
 		// A normal run (with the window); only --control PATH, --no-control,
-		// --gpu and --titlebar are ours.
+		// --gpu and --titlebar are ours. The options of the other ways to run
+		// are a mistake here: the window would open.
 		value: string
 		saw_control, saw_no_control := false, false
 		for i := 0; i < len(args); i += 1 {
@@ -179,7 +180,12 @@ parse_gler_args :: proc(args: []string, cfg: ^Config, own: ^[dynamic]string) -> 
 				case:          return {}, fmt.tprintf("--titlebar needs 'gler', 'system' or 'none', got '%s'", next)
 				}
 				i += 1
+			case "--headless":
+				return {}, "--headless comes before every other argument (the app's own go after --)"
+			case "--size", "--out":
+				return {}, fmt.tprintf("%s goes with run or --headless, which come first (the app's own go after --)", args[i])
 			case:
+				if args[i] == "run" && len(own) == 0 do return {}, "run comes before every other argument (the app's own go after --)"
 				append(own, args[i])
 			}
 		}
@@ -369,7 +375,7 @@ run_ctl :: proc(args: []string) -> int {
 			fmt.eprintfln("gler: cannot read %s: %v", file, rerr)
 			return 1
 		}
-		for line in strings.split_lines(string(data), context.temp_allocator) {
+		for line in strings.split_lines(strings.trim_prefix(string(data), BYTE_ORDER_MARK), context.temp_allocator) {
 			trimmed := strings.trim_space(line)
 			if trimmed == "" || strings.has_prefix(trimmed, "#") do continue
 			reply, terr := round_trip(&conn, trimmed, reply_timeout_ms(trimmed, timeout_ms))

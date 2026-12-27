@@ -3,4 +3,4 @@ package gler
 // Made by `make shaders` from shaders/ui.wgsl, with ui.spv and ui.min.wgsl:
 // the hash of it.
 @(private)
-UI_SPIRV_SOURCE :: 0xc61f61e6
+UI_SPIRV_SOURCE :: 0x1b1351d5

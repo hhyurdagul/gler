@@ -54,6 +54,8 @@ hold_tick :: proc(ui: ^UI) {
 		}
 	}
 	if hold_left_ms(ui) != 0 do return
+	t.by_finger = true
+	defer t.by_finger = false
 	hit := hit_test(ui, t.start)
 	target := event_target(ui, hit)
 	owner := text_owner(ui, hit)

@@ -68,6 +68,7 @@ Ctx :: struct {
 	poly:       [dynamic][2]f32,
 	dash_pts:   [dynamic][2]f32,
 	dash_flags: [dynamic]bool,
+	dash_lens:  [dynamic]f32, // the dashes of a shape with a pathLength
 	shape:      Shape,
 }
 
@@ -205,9 +206,9 @@ draw_element :: proc(ctx: ^Ctx, i: i32, parent: ^Style, xf: raster.Affine, vp: [
 	}
 }
 
-// A new viewport: a nested `svg` (`el`), or a `symbol` (`el`) a `use`
-// (`at`) draws, sized by `at`'s width and height (100% by default) at its
-// x and y, its content mapped by `el`'s viewBox and preserveAspectRatio,
+// A new viewport: a nested `svg` (`el`), or a `symbol` or `svg` (`el`) a
+// `use` (`at`) draws, as wide and high as `at` says, else `el`, else 100%, at
+// its x and y, its content mapped by `el`'s viewBox and preserveAspectRatio,
 // and cut to it (in whole device px, where it stays a rect).
 @(private)
 draw_viewport :: proc(ctx: ^Ctx, el, at: i32, st: ^Style, xf: raster.Affine, vp: [2]f32, origin: [2]f32, nested: bool) {
@@ -223,7 +224,8 @@ draw_viewport :: proc(ctx: ^Ctx, el, at: i32, st: ^Style, xf: raster.Affine, vp:
 		x += length(a, "x", vp.x, 0)
 		y += length(a, "y", vp.y, 0)
 	}
-	w, h := length(a, "width", vp.x, vp.x), length(a, "height", vp.y, vp.y)
+	w := length(a, "width", vp.x, length(e, "width", vp.x, vp.x))
+	h := length(a, "height", vp.y, length(e, "height", vp.y, vp.y))
 	if !(w > 0) || !(h > 0) do return
 	m := raster.affine_mul(xf, raster.affine_translate(x, y))
 	inner := [2]f32{w, h}
@@ -323,13 +325,8 @@ draw_use :: proc(ctx: ^Ctx, i: i32, st: ^Style, xf: raster.Affine, vp: [2]f32) {
 		if !read_attrs(ctx, t) do return
 		tst := element_style(t, st, vp)
 		if tst.display_none do return
-		// The use's width and height, else the symbol's, else 100%.
-		sized := i
-		if _, w := attr(e, "width"); !w {
-			if _, h := attr(e, "height"); !h do sized = target
-		}
 		g := begin_group(ctx, st.opacity)
-		draw_viewport(ctx, target, sized, &tst, xf, vp, at + ({} if t.name == "symbol" else [2]f32{length(t, "x", vp.x), length(t, "y", vp.y)}), false)
+		draw_viewport(ctx, target, i, &tst, xf, vp, at + ({} if t.name == "symbol" else [2]f32{length(t, "x", vp.x), length(t, "y", vp.y)}), false)
 		end_group(ctx, g, st.opacity)
 		return
 	}
@@ -352,6 +349,7 @@ shape_of :: proc(sh: ^Shape, e: ^Element, vp: [2]f32) {
 		return v
 	}
 	diag := diagonal(vp)
+	if l, ok := parse_number(attr_or(e, "pathLength")); ok do sh.path_length = l
 	switch e.name {
 	case "path":
 		if d, ok := attr(e, "d"); ok do parse_path_data(sh, d)
@@ -446,6 +444,8 @@ draw_shape :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, vp: [2]
 	// shape in user units (objectBoundingBox paints).
 	clear(&ctx.out)
 	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{-max(f32), -max(f32)}
+	dash_scaled := sh.path_length > 0 && len(st.dash) > 0
+	length: f32
 	for sp in sh.subs {
 		if sp.count == 0 do continue
 		clear(&ctx.pts)
@@ -462,6 +462,10 @@ draw_shape :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, vp: [2]
 			lo = {min(lo.x, p.x), min(lo.y, p.y)}
 			hi = {max(hi.x, p.x), max(hi.y, p.y)}
 		}
+		if dash_scaled {
+			for p, n in ctx.pts[1:] do length += math.hypot(p.x - ctx.pts[n].x, p.y - ctx.pts[n].y)
+			if last := ctx.pts[len(ctx.pts) - 1]; sp.closed do length += math.hypot(last.x - sp.start.x, last.y - sp.start.y)
+		}
 		if st.fill.kind == .None do continue
 		prev := raster.affine_apply(xf, ctx.pts[len(ctx.pts) - 1].x, ctx.pts[len(ctx.pts) - 1].y)
 		for p in ctx.pts {
@@ -477,7 +481,14 @@ draw_shape :: proc(ctx: ^Ctx, sh: ^Shape, st: ^Style, xf: raster.Affine, vp: [2]
 	}
 	if st.stroke.kind != .None && st.stroke_width > 0 {
 		clear(&ctx.out)
-		stroke_edges(ctx, sh, st, xf, tol)
+		stroked := st^
+		if dash_scaled {
+			scale := length / sh.path_length
+			clear(&ctx.dash_lens)
+			for d in st.dash do append(&ctx.dash_lens, d * scale)
+			stroked.dash, stroked.dash_offset = ctx.dash_lens[:], st.dash_offset * scale
+		}
+		stroke_edges(ctx, sh, &stroked, xf, tol)
 		fill_edges(ctx, ctx.out[:], false, st.stroke, st.stroke_opacity, st, bbox, xf, vp)
 	}
 }

@@ -2,6 +2,7 @@ package gler_tests
 
 import "core:fmt"
 import "core:testing"
+import "core:time"
 import "../gler"
 import raster "../gler/raster"
 
@@ -280,5 +281,61 @@ gradients_are_dithered :: proc(t: ^testing.T) {
 	}
 	testing.expectf(t, mixed > 30, "%d of 40 stretches are a mix", mixed)
 	for y in 320 ..< 336 do for x in 0 ..< 64 do if p := raster.pixel(&c, x, y); !testing.expect_value(t, p, [4]u8{0x33, 0x66, 0xcc, 255}) do return
+	gpu_matches_cpu(t, ui)
+}
+
+// A `space` pattern of thousands of tiles is drawn too, as one that repeats:
+// its gaps are under a 60th of a tile. A side of few tiles keeps its gaps.
+@(test)
+spaced_patterns_of_many_tiles_are_drawn :: proc(t: ^testing.T) {
+	ui := scene("#b { width: 1000px; height: 700px; background: linear-gradient(#ff0000, #ff0000) 0 0 / 8px 8px space }", {1000, 700})
+	defer gler.destroy(ui)
+	c := gler.render(ui, context.temp_allocator)
+	for p in ([][2]int{{1, 1}, {500, 350}, {998, 698}}) do testing.expect_value(t, raster.pixel(&c, p.x, p.y), [4]u8{255, 0, 0, 255})
+	gpu_matches_cpu(t, ui)
+
+	rows := scene("#b { width: 1000px; height: 70px; background: linear-gradient(#ff0000, #ff0000) 0 0 / 0.1px 20px space }", {1000, 100})
+	defer gler.destroy(rows)
+	c = gler.render(rows, context.temp_allocator)
+	testing.expect_value(t, raster.pixel(&c, 500, 10), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 500, 22), [4]u8{255, 255, 255, 255}) // three rows, 5px between
+	testing.expect_value(t, raster.pixel(&c, 500, 35), [4]u8{255, 0, 0, 255})
+}
+
+// Each tile of a pattern costs its own pixels, not the whole area's: 1250
+// tiles over 600 × 300 are drawn at once (they took a minute).
+@(test)
+spaced_gradient_tiles_cost_their_own_pixels :: proc(t: ^testing.T) {
+	ui := scene("#b { width: 600px; height: 300px; background: radial-gradient(circle, #3366cc 40%, transparent 42%) 0 0 / 12px 12px space #eeeeff }", {600, 300})
+	defer gler.destroy(ui)
+	start := time.tick_now()
+	c := gler.render(ui, context.temp_allocator)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 5 * time.Second, "drawn in %v", took)
+	testing.expect_value(t, raster.pixel(&c, 6, 6), [4]u8{0x33, 0x66, 0xcc, 255})
+}
+
+// Gradient tiles that do not repeat, on one axis or both, inside and past the
+// area, rounded and turned, are cut to the tile the same by both renderers.
+@(test)
+single_gradient_tiles_match_on_the_gpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { padding: 10px; gap: 10px; flex-direction: row; flex-wrap: wrap; align-content: flex-start }
+.g { width: 80px; height: 50px; flex-shrink: 0 }
+#g0 { background: linear-gradient(red, blue) 10.5px 7.25px / 30.5px 20px no-repeat }
+#g1 { background: radial-gradient(red, blue) -10px -5px / 40px 30px no-repeat; border-radius: 12px }
+#g2 { background: conic-gradient(red, blue) 5px 60% / 13px 21px repeat-x }
+#g3 { background: linear-gradient(45deg, red, blue) 30% 5px / 17px 13px repeat-y; transform: rotate(20deg) }
+#g4 { background: radial-gradient(circle, red 40%, transparent 45%) 0 0 / 12px 11px space; border-radius: 50% }
+#g5 { background: linear-gradient(red, blue) 100px 100px / 20px 20px no-repeat #dddddd }
+#g6 { background: linear-gradient(red, blue) 10px 10px / 25px 15px no-repeat; transform: rotate(-33deg) scale(1.4) }
+#g7 { background: linear-gradient(to right, red, blue) 70px 40px / 30px 30px no-repeat }
+`, {300, 260})
+	defer gler.destroy(ui)
+	kids := make([dynamic]gler.Desc, context.temp_allocator)
+	for k in 0 ..< 8 do append(&kids, gler.col(id = fmt.tprintf("g%d", k), class = "g"))
+	gler.mount(ui, gler.col(id = "root", children = kids[:]))
+	testing.expect_value(t, len(gler.style_errors(ui)), 0)
 	gpu_matches_cpu(t, ui)
 }

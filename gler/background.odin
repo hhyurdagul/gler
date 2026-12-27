@@ -1075,18 +1075,20 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	step := tile
 	repeats := [2]bool{rep[0] == .Repeat || rep[0] == .Round, rep[1] == .Repeat || rep[1] == .Round}
 	counts := [2]int{1, 1}
+	fit := [2]f32{1, 1}
+	for axis in 0 ..< 2 do if rep[axis] == .Space do fit[axis] = math.floor((area.w if axis == 0 else area.h) / tile[axis])
 	for axis in 0 ..< 2 {
-		if rep[axis] != .Space do continue
+		n := fit[axis]
+		if n < 2 do continue
 		span := area.w if axis == 0 else area.h
-		fit := math.floor(span / tile[axis])
-		if fit > 4096 do return // a pattern too fine to draw tile by tile
-		if n := int(fit); n >= 2 {
-			counts[axis] = n
-			step[axis] = tile[axis] + (span - f32(n) * tile[axis]) / f32(n - 1)
-			origin[axis] = area.x if axis == 0 else area.y
+		if !math.is_inf(n) do step[axis] = tile[axis] + (span - n * tile[axis]) / (n - 1)
+		origin[axis] = area.x if axis == 0 else area.y
+		if n > SPACED_SIDE && fit.x * fit.y > SPACED_SIDE * SPACED_SIDE {
+			tile[axis], repeats[axis] = step[axis], true
+		} else {
+			counts[axis] = int(n)
 		}
 	}
-	if counts[0] * counts[1] > 4096 do return // (each count is at most 4096: no overflow)
 	for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
 		t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
 		// A tile as large as its box is painted as the box is: where that
@@ -1105,6 +1107,13 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 		}
 	}
 }
+
+// `background-repeat: space` draws tile by tile up to this many squared. Past
+// it an axis with more than this many repeats one tile as wide as the step to
+// the next: what is left over is less than a tile, shared by so many gaps that
+// none is a 60th of one.
+@(private = "file")
+SPACED_SIDE :: 64
 
 // Tile size in logical px for a layer: background-size against the
 // positioning area, with the image's natural size (none for gradients).

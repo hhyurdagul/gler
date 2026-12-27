@@ -74,12 +74,18 @@ AUDIO_REST_MS :: 500 // from a pause to stopping the audio device (the fade is s
 // plays it). The player's own buttons keep Space.
 SPACE_PLAYS :: bit_set[Msg]{.Nav_Home, .Nav_Library, .Nav_Search, .Open_Playlist, .Open_Album, .Play_Row, .Play_Result, .Play_Library, .Browse_Tag, .Show_Playing}
 
+// A page, and what the view page shows.
+Place :: struct {
+	page:  Page,
+	album: int, // -1 for a playlist
+	list:  int, // -1 for an album
+}
+
 App :: struct {
 	ui:          ^gler.UI,
-	page:        Page,
-	back:        Page, // the page the album or playlist was opened from
+	here:        Place,
+	trail:       [dynamic]Place, // the places Back goes through, from a tab's page on
 	expanded:    bool, // a phone's player fills the screen
-	view_list:   int, // the playlist the view page shows, -1 for an album
 	view_tracks: [dynamic]int, // its rows' tracks, in order
 	found:       [dynamic]int, // the tracks the search results list, in order
 
@@ -138,7 +144,6 @@ main :: proc() {
 
 	app := App {
 		ui          = ui,
-		view_list   = -1,
 		volume      = 70,
 		rng         = Rng{state = 0xB0A710},
 		root        = gler.find(ui, "app"),
@@ -161,7 +166,7 @@ main :: proc() {
 		search_body = gler.find(ui, "search-body"),
 		library     = gler.find(ui, "library-list"),
 	}
-	show_page(&app, .Home)
+	open_tab(&app, .Home)
 	refresh_search(&app)
 
 	// The first album is queued, paused, so the player is never empty.
@@ -424,13 +429,13 @@ on_action :: proc(app: ^App, msg: Msg, data: int) {
 		app.rest = 0
 		audio_rest()
 	case .Nav_Home:
-		show_page(app, .Home)
+		open_tab(app, .Home)
 	case .Nav_Library:
-		show_page(app, .Library)
+		open_tab(app, .Library)
 	case .Nav_Search:
 		// On a phone the keyboard would cover half of the page: a second tap brings it.
-		again := app.page == .Search
-		show_page(app, .Search)
+		again := app.here.page == .Search
+		open_tab(app, .Search)
 		if again || !is_phone(app) do gler.focus(ui, app.search)
 	case .Open_Playlist:
 		open_view(app, -1, data)
@@ -509,31 +514,43 @@ expand_player :: proc(app: ^App, on: bool) {
 go_back :: proc(app: ^App) -> bool {
 	switch {
 	case app.expanded && is_phone(app): expand_player(app, false)
-	case app.page == .View:             show_page(app, app.back)
-	case app.page != .Home:             show_page(app, .Home)
+	case len(app.trail) > 0:            show(app, pop(&app.trail))
+	case app.here.page != .Home:        show(app, {page = .Home})
 	case:                               return false
 	}
 	return true
 }
 
-show_page :: proc(app: ^App, page: Page) {
-	if page == .View && app.page != .View do app.back = app.page
-	app.page = page
+open_tab :: proc(app: ^App, page: Page) {
+	clear(&app.trail)
+	show(app, {page = page})
+}
+
+// Opens album `album`, or playlist `list` (the other is -1).
+open_view :: proc(app: ^App, album, list: int) {
+	to := Place{.View, album, list}
+	if to != app.here do append(&app.trail, app.here)
+	show(app, to)
+}
+
+show :: proc(app: ^App, place: Place) {
+	app.here = place
+	if place.page == .View do build_view(app, place.album, place.list)
+	page := place.page
 	for p, k in app.pages do if p != {} do gler.set_class(app.ui, p, "hidden", Page(k) != page)
 	gler.set_class(app.ui, app.nav[0], "active", page == .Home)
 	gler.set_class(app.ui, app.nav[1], "active", page == .Library)
 	gler.set_class(app.ui, app.nav[2], "active", page == .Search)
 	for k in 0 ..< len(catalog.playlists) {
 		n, ok := gler.try_find(app.ui, fmt.tprintf("playlist-%d", k))
-		if ok do gler.set_class(app.ui, n, "active", page == .View && app.view_list == k)
+		if ok do gler.set_class(app.ui, n, "active", page == .View && place.list == k)
 	}
 }
 
-// Opens album `album`, or playlist `list`, as a fresh page (so it starts
-// scrolled to the top).
-open_view :: proc(app: ^App, album, list: int) {
+// Album `album`, or playlist `list`, as a fresh page (so it starts scrolled
+// to the top).
+build_view :: proc(app: ^App, album, list: int) {
 	ui := app.ui
-	app.view_list = list
 	clear(&app.view_tracks)
 	kicker, title, by, meta: string
 	palette, art: int
@@ -569,7 +586,6 @@ open_view :: proc(app: ^App, album, list: int) {
 		}),
 		gler.col(id = "view-tracks", children = {track_head(album < 0), gler.col(id = "view-rows", children = rows)}),
 	}))
-	show_page(app, .View)
 	mark_current(app)
 	show_view_play(app, title)
 }
@@ -785,7 +801,8 @@ show_progress :: proc(app: ^App) {
 	gler.set_slider_value(ui, app.seek, f64(pos))
 	gler.set_text(ui, app.elapsed, clock_text(pos))
 	gler.set_text(ui, app.remaining, fmt.tprintf("-%s", clock_text(secs - pos)))
-	if is_phone(app) do gler.set_var(ui, app.played, "--played", fmt.tprintf("%.1f%%", f64(pos) / f64(secs) * 100))
+	// Only a phone's small player shows it; a pause sets it too, for the window may turn into one.
+	if is_phone(app) || !app.playing do gler.set_var(ui, app.played, "--played", fmt.tprintf("%.1f%%", f64(pos) / f64(secs) * 100))
 }
 
 apply_volume :: proc(app: ^App) {

@@ -1395,3 +1395,39 @@ an_input_that_is_left_shows_its_start :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect_value(t, gler.text_offset_at(ui, field, {r.x + 1, r.y + r.h / 2}), 0)
 }
+
+// A rounded box is hit inside its corners only, as in browsers: outside them
+// the pointer is over what is behind.
+@(test)
+rounded_corners_take_no_pointer :: proc(t: ^testing.T) {
+	ui := new_ui(`#b { width: 100px; height: 100px; border-radius: 50% } #sq { width: 100px; height: 40px; border-radius: 0 20px 0 0 }`)
+	defer gler.destroy(ui)
+	gler.mount(ui, gler.col(children = {gler.button("Go", Msg.Inc, id = "b"), gler.button("Sq", Msg.Dec, id = "sq")}))
+	gler.update(ui)
+	b, sq := gler.find(ui, "b"), gler.find(ui, "sq")
+	r, s := gler.rect(ui, b), gler.rect(ui, sq)
+	Case :: struct {
+		at:   [2]f32,
+		over: gler.Node,
+		hit:  bool,
+	}
+	for c in ([]Case {
+		{{r.x + 5, r.y + 5}, b, false},
+		{{r.x + 95, r.y + 95}, b, false},
+		{{r.x + 20, r.y + 20}, b, true},
+		{{r.x + 50, r.y + 1}, b, true},
+		{{s.x + 1, s.y + 1}, sq, true},
+		{{s.x + 98, s.y + 2}, sq, false},
+		{{s.x + 98, s.y + 38}, sq, true},
+	}) {
+		clear(&ui.events)
+		gler.pointer_move(ui, c.at)
+		gler.pointer_down(ui, c.at)
+		gler.pointer_up(ui, c.at)
+		n := 0
+		for ev in gler.poll(ui) do if _, ok := gler.action(ev, Msg); ok do n += 1
+		testing.expectf(t, n == int(c.hit), "%v: %d actions", c.at, n)
+		over, _ := gler.node_at(ui, c.at)
+		testing.expect_value(t, over == c.over, c.hit)
+	}
+}

@@ -175,7 +175,16 @@ fn vs_main(v: In) -> Out {
 	} else if (v.kind == KIND_BOX || (v.kind >= KIND_LINEAR && v.kind <= KIND_BORDER)) {
 		margin = vec2f(1.0);
 	}
-	let local = v.rect.xy - margin + corners[v.vi] * (v.rect.zw + 2.0 * margin);
+	var quad = v.rect;
+	if (v.kind >= KIND_LINEAR && v.kind <= KIND_CONIC) {
+		// A tile that does not repeat covers nothing outside it.
+		let tile = bitcast<vec4f>(v.inner_radii);
+		let repeats = (vec2u(v.has_border) & vec2u(REPEAT_X, REPEAT_Y)) != vec2u(0u);
+		let lo = select(max(quad.xy, tile.xy), quad.xy, repeats);
+		let hi = select(min(quad.xy + quad.zw, tile.xy + tile.zw), quad.xy + quad.zw, repeats);
+		quad = vec4f(lo, max(hi - lo, vec2f(0.0)));
+	}
+	let local = quad.xy - margin + corners[v.vi] * (quad.zw + 2.0 * margin);
 	let p = select(m * local + xt.xy, local, device);
 	var o: Out;
 	o.pos = vec4f((p.x - globals.origin.x) / globals.viewport.x * 2.0 - 1.0, 1.0 - (p.y - globals.origin.y) / globals.viewport.y * 2.0, 0.0, 1.0);

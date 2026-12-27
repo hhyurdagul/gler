@@ -195,7 +195,18 @@ clock settle
 click #np
 expect "#app:not(.expanded)"
 expect #view-title "Fading Season"
+# Back goes through every place in between: the playlist, then the page.
+click #nav-home
+click #quick-1
+expect #view-title "Late Night Drive"
+click #np
+clock settle
+click #np
+expect #view-title "Fading Season"
 click #back
+expect #view-title "Late Night Drive"
+click #back
+expect "#nav-home.active"
 click #nav-search
 expect "#search-input:not(:focus)"
 click #nav-search

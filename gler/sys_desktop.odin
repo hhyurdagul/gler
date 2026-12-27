@@ -86,6 +86,15 @@ sys_stat :: proc(path: string) -> (modified: time.Time, size: i64, ok: bool) {
 	return info.modification_time, info.size, true
 }
 
+// When the running program was built: its file's time.
+@(private)
+sys_program_modified :: proc() -> (modified: time.Time, ok: bool) {
+	path, err := os.get_executable_path(context.temp_allocator)
+	if err != nil do return
+	modified, _, ok = sys_stat(path)
+	return
+}
+
 // A file written line by line (recordings), created or truncated.
 @(private)
 sys_create :: proc(path: string) -> (Sys_File, string) {

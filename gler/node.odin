@@ -807,8 +807,10 @@ set_indeterminate :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location
 // there stays so when the node is enabled again.
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	shown := shows_disabled(ui, i)
 	set_bit(ui, i, .Disabled_Self, disabled)
 	disabled_sync(ui, i)
+	if shown != shows_disabled(ui, i) do restyle_state(ui, i, {.Disabled}) // (a box in a disabled one)
 }
 
 // Disables or enables node `i`, and what is in it, as its own state and the
@@ -1114,6 +1116,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 			if ui.nodes[c].kind == item_kind {
 				if k < len(next) {
 					set_node_text(ui, c, next[k])
+					set_disabled(ui, handle(ui, c), false)
 				} else {
 					drop_subtree(ui, c)
 				}
@@ -1126,7 +1129,9 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc :
 	}
 	if len(next) == 0 {
 		// Nothing to choose: as built without options.
+		hinted := dropdown_hint(ui, i) != ""
 		make_ext(ui, i).selected = i32(lowest)
+		if hinted != (dropdown_hint(ui, i) != "") do restyle_state(ui, i, {.Placeholder_Shown})
 		if ui.nodes[i].text != "" do set_node_text(ui, i, "")
 		mark_layout(ui, i) // a dropdown is as wide as its widest option
 	} else if is_choice_group(kind) {

@@ -374,6 +374,8 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 		{"wheel 10 10 inf 4\n", 0, `check.txt:1: wheel 10 10 inf 4: usage: wheel X Y DX DY (DY > 0 scrolls down)`},
 		// A device is not a stylesheet (`/dev/zero` never ends).
 		{"css zero /dev/zero\n", 0, `check.txt:1: css zero /dev/zero: cannot read /dev/zero: not a regular file`},
+		{"\ufeffclick #inc\n", 1, ""}, // a byte order mark
+		{"\ufeff# a comment\nclick #inc\n", 1, ""},
 		// A quoted command name is the command; what follows it is its selector.
 		{"\"tree\" #zzz\n", 0, `check.txt:1: "tree" #zzz: no node matches '#zzz'`},
 	}

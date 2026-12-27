@@ -8,8 +8,8 @@ import "core:time"
 // the source file that adds it (`add_stylesheet(ui, "todo.css", STYLE)` in
 // examples/todo/main.odin → examples/todo/todo.css) is watched while the app
 // runs with a window or headless; saving the file replaces the sheet in
-// place. Release builds and runs without a loop (`run FILE`, tests) only
-// use the embedded source.
+// place, and so does one saved since the program was built. Release builds and
+// runs without a loop (`run FILE`, tests) only use the embedded source.
 
 GLER_HOT_RELOAD :: #config(GLER_HOT_RELOAD, ODIN_DEBUG)
 @(private)
@@ -23,11 +23,17 @@ Watched_Sheet :: struct {
 	size:     i64,
 }
 
-// Starts watching `path` for sheet `name` (replacing an earlier watch).
+// Starts watching `path` for sheet `name`, added with `source` (replacing an
+// earlier watch).
 @(private)
-watch_sheet :: proc(ui: ^UI, name, path: string) {
+watch_sheet :: proc(ui: ^UI, name, path, source: string) {
 	modified, size, ok := sys_stat(path)
 	if !ok do return
+	if built, known := sys_program_modified(); known && time.diff(built, modified) > 0 {
+		// Saved since the build: what the program carries is old, and the first check reads the file.
+		data, err := sys_read_file(path, context.temp_allocator)
+		if err == "" && string(data) != source do modified = {}
+	}
 	unwatch_sheet(ui, name)
 	append(&ui.watched, Watched_Sheet{clone(name, ui.allocator), clone(path, ui.allocator), modified, size})
 }

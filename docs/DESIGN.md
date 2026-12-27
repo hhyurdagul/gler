@@ -1381,7 +1381,8 @@ been run.
   when it stops while still faster than 0.4 px/ms (no step for 45 ms:
   SDL reports no finger lifts; macOS and Windows send their own momentum as
   wheel events and the web page's browser does, so it is off there:
-  `set_touchpad_momentum`).
+  `set_touchpad_momentum`). A finger never presses a scrollbar
+  (`scrollbar_at` finds none for it) nor hovers one (`bar_hovered`).
 - **Cursor**: `cursor_at(ui, pos)` resolves CSS `cursor` (auto by content);
   the window sets the SDL system cursor when it changes; `pick` reports it.
 - **Positioning** (`position.odin`): absolute/fixed boxes leave the flex flow
