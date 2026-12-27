@@ -32,8 +32,10 @@ import "core:strings"
 // it now); `set_text` starts the history over. Enter reports
 // Submit, Shift+Enter breaks the line; Backspace at the start, Delete at
 // the end, and Up and Down past the first and last line reach the app as
-// Key events (to join, split or leave paragraphs). Links in an editable
-// paragraph are its text: no tab stops, and a click places the caret.
+// Key events (to join, split or leave paragraphs; more of them for one of
+// several: set_document_part). Links in an editable paragraph are its text: no
+// tab stops, and a click places the caret. It also reports the link's action, with
+// the modifiers held: whether to follow it is the app's to say.
 
 // A run of an editable paragraph's text in one style: what `rich_spans`
 // gives and `rich_replace` takes.

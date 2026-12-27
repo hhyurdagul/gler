@@ -443,6 +443,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	press := live(ui, ui.pressed)
 	target := actionable(ui, hit)
 	pressed := actionable(ui, press)
+	node_pressed := handle(ui, press)
 	ui.pressed = {}
 	set_state_chain(ui, .Active, 0)
 	// A second click in a row on the same node is a double click, once
@@ -453,13 +454,18 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	}
 	defer if is_valid(ui, double) do append(&ui.events, Event{kind = .Double_Click, node = double, pos = pos, mods = mods})
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
-		pressed_node := handle(ui, press)
 		emit_action(ui, target, mods = mods)
 		// Choosing a dropdown's option removes its popup, and the node with it.
-		if !is_valid(ui, pressed_node) do return
+		if !is_valid(ui, node_pressed) do return
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
+	// A link in an editable paragraph: the press placed the caret, and the app may
+	// follow it.
+	if press != 0 && hit != 0 && ui.nodes[hit].kind == .Link && is_rich(ui, press) && text_owner(ui, hit) == press && ui.press_clicks == 1 && ui.nodes[press].caret == ui.nodes[press].anchor && ui.scroll_input.held != .Text {
+		emit_action(ui, hit, mods = mods)
+		if !is_valid(ui, node_pressed) do return
+	}
 	// A radio or tab is chosen when pressed and released on it.
 	if press != 0 && press == hit {
 		if g := choice_group(ui, press); g != 0 do choose_choice(ui, g, item_index(ui, press))
@@ -584,7 +590,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	if f != 0 && len(ui.popovers) > 0 && menu_key(ui, f, key, mods, repeat, char) do return
 	if key == .Escape && mods == {} && dismiss_top_popover(ui) do return
 	if key == .Escape && mods == {} && dismiss_top_modal(ui) do return
-	if key == .Tab && mods - {.Shift} == {} {
+	if key == .Tab && mods - {.Shift} == {} && !(f != 0 && focused_input(ui) == f && field_opts(ui, f).document) {
 		focus_step(ui, .Shift in mods)
 		return
 	}

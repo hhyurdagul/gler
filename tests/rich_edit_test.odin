@@ -156,7 +156,8 @@ rich_styling_a_range :: proc(t: ^testing.T) {
 }
 
 // Links on a range: made and cleared, keeping classes. A click on a link in
-// an editable paragraph places the caret (no Action); it is no tab stop.
+// an editable paragraph places the caret and reports its action, for the app to
+// follow it or not; one that selects does not. It is no tab stop.
 @(test)
 rich_links_on_a_range :: proc(t: ^testing.T) {
 	ui, p := rich_ui({gler.span("read the docs", class = "i")})
@@ -171,11 +172,21 @@ rich_links_on_a_range :: proc(t: ^testing.T) {
 	clear(&ui.events)
 	gler.pointer_down(ui, {r.x + r.w - 1, r.y + r.h / 2})
 	gler.pointer_up(ui, {r.x + r.w - 1, r.y + r.h / 2})
-	for ev in gler.poll(ui) do testing.expect(t, ev.kind != .Action, "a link in an editable paragraph acted")
+	acted :: proc(ui: ^gler.UI) -> (n: int) {
+		for ev in gler.poll(ui) do if ev.kind == .Action && ev.action.type == Rich_Msg && ev.action.data == 7 do n += 1
+		clear(&ui.events)
+		return
+	}
+	testing.expect_value(t, acted(ui), 1)
 	f, _ := gler.focused(ui)
 	testing.expect_value(t, f, p)
 	_, caret := gler.selection(ui, p)
 	testing.expect_value(t, caret, 13)
+	gler.step_clock(ui, 1000)
+	gler.pointer_down(ui, {r.x + r.w - 1, r.y + r.h / 2})
+	gler.pointer_move(ui, {r.x + 1, r.y + r.h / 2})
+	gler.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
+	testing.expect_value(t, acted(ui), 0) // it selected
 	gler.rich_clear_link(ui, p, 0, 13)
 	testing.expect_value(t, spans_of(ui, p), "{i|read the docs}")
 }
@@ -506,4 +517,39 @@ rich_caret_scrolls_into_view_in_vertical_text :: proc(t: ^testing.T) {
 	gler.key_down(ui, .Home, {gler.PRIMARY_MOD})
 	gler.update(ui)
 	testing.expect_value(t, gler.scroll_offset(ui, box), [2]f32{0, 0})
+}
+
+// A paragraph that is a part of a document leaves the app what goes over its edge:
+// undo, Tab, select all once all is, pasting several lines.
+@(test)
+rich_document_part :: proc(t: ^testing.T) {
+	ui, p := rich_ui({gler.span("one")})
+	defer gler.destroy(ui)
+	gler.set_document_part(ui, p, true)
+	caret_at(ui, p, 3)
+	gler.text_input(ui, "!")
+	keys :: proc(ui: ^gler.UI, p: gler.Node, key: gler.Key, mods: gler.Mods) -> (n: int) {
+		clear(&ui.events)
+		gler.key_down(ui, key, mods)
+		for ev in gler.poll(ui) do if ev.kind == .Key && ev.key == key && ev.mods == mods && ev.node == p do n += 1
+		return
+	}
+	P :: gler.PRIMARY_MOD
+	testing.expect_value(t, keys(ui, p, .Z, {P}), 1)
+	testing.expect_value(t, keys(ui, p, .Z, {P, .Shift}), 1)
+	testing.expect_value(t, keys(ui, p, .Tab, {}), 1)
+	testing.expect_value(t, keys(ui, p, .Tab, {.Shift}), 1)
+	testing.expect_value(t, spans_of(ui, p), "one!")
+	f, _ := gler.focused(ui)
+	testing.expect_value(t, f, p)
+	testing.expect_value(t, keys(ui, p, .A, {P}), 0) // all of it first
+	testing.expect_value(t, keys(ui, p, .A, {P}), 1)
+	gler.set_clipboard(ui, "two")
+	testing.expect_value(t, keys(ui, p, .V, {P}), 0)
+	testing.expect_value(t, spans_of(ui, p), "two")
+	gler.set_clipboard(ui, "a\nb")
+	testing.expect_value(t, keys(ui, p, .V, {P}), 1)
+	testing.expect_value(t, spans_of(ui, p), "two")
+	gler.set_document_part(ui, p, false)
+	testing.expect_value(t, keys(ui, p, .Tab, {}), 0)
 }

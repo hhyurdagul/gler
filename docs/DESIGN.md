@@ -1231,7 +1231,10 @@ been run.
   the composition ends empty or the caret moves). Enter is Submit, Shift+Enter a line
   break; Backspace at the start, Delete at the end, and Up and Down past
   the first and last line are the app's Key events (to join, split or
-  leave paragraphs). Links in it are its text (no tab stop, a press edits).
+  leave paragraphs). In a part of a document the app edits as one
+  (`set_document_part`) so are Undo, Redo, Tab, Select All once all is
+  selected, and pasting several lines. Links in it are its text (no tab stop,
+  a press edits), and a click reports their action too.
   The caret paints on its line (`paint_rich_caret`), and keys and typing
   scroll its clipping ancestors to keep it in view (`bring_into_view`
   with `caret`, as in every field; `caret_rect`, vertical text's mapped from its frame to the

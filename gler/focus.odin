@@ -125,7 +125,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
 	ui.last_edit = .None
-	if i != 0 && is_editor(ui, i) do history_make(ui, i)
+	if i != 0 && is_editor(ui, i) && !field_opts(ui, i).document do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	// (Kept from control to control: a field's selection is theirs to work on.)
 	if i == 0 || is_editor(ui, i) do ui.left_field = {}

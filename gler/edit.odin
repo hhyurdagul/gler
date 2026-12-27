@@ -40,6 +40,7 @@ Field_Opts :: struct {
 	read_only:  bool, // focusable, selectable and copyable, not editable
 	max_length: i32,  // graphemes the user can make the value hold; 0 = any
 	rich:       bool, // a text node (para) edited as rich text (set_editable)
+	document:   bool, // a part of a larger text the app edits (set_document_part)
 	purpose:    Input_Purpose,
 }
 
@@ -131,6 +132,21 @@ input_purpose :: proc(ui: ^UI) -> Input_Purpose {
 field_opts :: #force_inline proc(ui: ^UI, i: u32) -> Field_Opts {
 	if len(ui.fields) == 0 do return {}
 	return ui.fields[i]
+}
+
+// Whether field `node` is a part of a document that the app edits as one, of a page
+// made of paragraphs, say. What such a field does not do for itself comes to the app
+// as Key events: Undo and Redo (it keeps no history of its own: the app's goes over
+// all parts), Tab and Shift+Tab (indenting; keep Escape a way out for who moves with
+// the keyboard), Select All once all of it is selected, and, in an editable paragraph,
+// pasting text of several lines (`clipboard`).
+set_document_part :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_editor(ui, i), "gler: set_document_part takes an input, a textarea or an editable paragraph", loc)
+	o := field_opts(ui, i)
+	o.document = on
+	set_field_opts(ui, i, o)
+	if on do history_free(ui, i)
 }
 
 @(private)
@@ -533,6 +549,10 @@ history_make :: proc(ui: ^UI, i: u32) -> ^Undo_History {
 // steps first, then `i` its oldest ones (never the last, whatever its size).
 @(private)
 history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
+	if field_opts(ui, i).document {
+		free_undo_step(ui, step)
+		return
+	}
 	history_make(ui, i)
 	for h, k in ui.histories do if h.field == i && k != len(ui.histories) - 1 {
 		moved := h
@@ -724,6 +744,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 
 	case .Select_All:
+		if opts.document && lo == 0 && hi == len(text) do return false
 		typing_clear(ui)
 		ui.nodes[i].anchor = 0
 		place_caret(ui, i, len(text))
@@ -747,6 +768,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 
 	case .Paste:
 		if opts.read_only do return true
+		if opts.document && rich && strings.index_byte(clipboard(ui), '\n') >= 0 do return false
 		if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
 		if rich {
 			rich_paste(ui, i)
@@ -756,6 +778,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 
 	case .Undo, .Redo:
+		if opts.document do return false
 		if !opts.read_only do undo_redo(ui, i, redo = command == .Redo)
 		return true
 	}
