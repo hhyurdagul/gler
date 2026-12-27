@@ -550,6 +550,21 @@ rich_document_part :: proc(t: ^testing.T) {
 	gler.set_clipboard(ui, "a\nb")
 	testing.expect_value(t, keys(ui, p, .V, {P}), 1)
 	testing.expect_value(t, spans_of(ui, p), "two")
+	testing.expect_value(t, keys(ui, p, .Right, {}), 1)
+	testing.expect_value(t, keys(ui, p, .Left, {}), 0)
 	gler.set_document_part(ui, p, false)
 	testing.expect_value(t, keys(ui, p, .Tab, {}), 0)
+
+	// A textarea's ends too.
+	area := gler.mount(ui, gler.textarea("one\ntwo"))
+	gler.set_document_part(ui, area, true)
+	gler.focus(ui, area)
+	gler.update(ui)
+	gler.set_selection(ui, area, 0, 0)
+	for key in ([]gler.Key{.Up, .Left, .Backspace}) do testing.expect_value(t, keys(ui, area, key, {}), 1)
+	testing.expect_value(t, keys(ui, area, .Down, {}), 0)
+	for key in ([]gler.Key{.Down}) do testing.expect_value(t, keys(ui, area, key, {}), 1)
+	gler.set_selection(ui, area, 7, 7)
+	for key in ([]gler.Key{.Right, .Delete}) do testing.expect_value(t, keys(ui, area, key, {}), 1)
+	testing.expect_value(t, gler.get_text(ui, area), "one\ntwo")
 }

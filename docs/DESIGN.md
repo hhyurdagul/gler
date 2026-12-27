@@ -1232,8 +1232,9 @@ been run.
   break; Backspace at the start, Delete at the end, and Up and Down past
   the first and last line are the app's Key events (to join, split or
   leave paragraphs). In a part of a document the app edits as one
-  (`set_document_part`) so are Undo, Redo, Tab, Select All once all is
-  selected, and pasting several lines. Links in it are its text (no tab stop,
+  (`set_document_part`, a textarea too) so are Undo, Redo, Tab, Select All
+  once all is selected, the arrows and deleting past either end, and pasting
+  several lines. Links in it are its text (no tab stop,
   a press edits), and a click reports their action too.
   The caret paints on its line (`paint_rich_caret`), and keys and typing
   scroll its clipping ancestors to keep it in view (`bring_into_view`

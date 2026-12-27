@@ -138,8 +138,9 @@ field_opts :: #force_inline proc(ui: ^UI, i: u32) -> Field_Opts {
 // made of paragraphs, say. What such a field does not do for itself comes to the app
 // as Key events: Undo and Redo (it keeps no history of its own: the app's goes over
 // all parts), Tab and Shift+Tab (indenting; keep Escape a way out for who moves with
-// the keyboard), Select All once all of it is selected, and, in an editable paragraph,
-// pasting text of several lines (`clipboard`).
+// the keyboard), Select All once all of it is selected, the arrows and deleting past
+// its start and end, and, in an editable paragraph, pasting text of several lines
+// (`clipboard`).
 set_document_part :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_editor(ui, i), "gler: set_document_part takes an input, a textarea or an editable paragraph", loc)
@@ -679,6 +680,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	case .None: // Enter, typing: below
 
 	case .Left, .Right:
+		if opts.document && (shift || lo == hi) && caret == (len(text) if forward else 0) do return false
 		target: int
 		switch {
 		case lo != hi && !shift: target = hi if forward else lo
@@ -698,6 +700,10 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		// and last line.
 		if rich do return rich_vertical(ui, i, -1 if command == .Up else 1, shift)
 		if kind != .Textarea do return false
+		if opts.document {
+			lines, _ := text_lines(ui, i)
+			if caret_line(ui, lines, caret) == (0 if command == .Up else len(lines) - 1) do return false
+		}
 		move_caret_vertical(ui, i, -1 if command == .Up else 1, shift)
 		return true
 
@@ -727,7 +733,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		if lo == hi {
 			left := command == .Delete_Left || command == .Delete_Word_Left || command == .Delete_To_Line_Start
 			// At an editable paragraph's ends: the app's (joining paragraphs).
-			if rich && (caret == 0 if left else caret == len(text)) do return false
+			if (rich || opts.document) && (caret == 0 if left else caret == len(text)) do return false
 			to := caret
 			#partial switch command {
 			case .Delete_Word_Left, .Delete_Word_Right:
