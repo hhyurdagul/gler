@@ -332,7 +332,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 		if ui.nodes[i].kind != .Text do break
-		if node_ext(ui, i).placeholder != "" && is_blank(ui, i) && (ui.preedit == "" || i != live(ui, ui.focused)) {
+		if .Selected in ui.nodes[i].bits && is_rich(ui, i) && is_blank(ui, i) {
+			paint_blank_selection(ui, i, s, opacity, scale, out)
+		} else if node_ext(ui, i).placeholder != "" && is_blank(ui, i) && (ui.preedit == "" || i != live(ui, ui.focused)) {
 			lines, line_h := text_lines(ui, i)
 			paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, line_h * scale, opacity, scale, out)
 		}

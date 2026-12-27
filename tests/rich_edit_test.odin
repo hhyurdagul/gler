@@ -525,7 +525,7 @@ rich_caret_scrolls_into_view_in_vertical_text :: proc(t: ^testing.T) {
 rich_document_part :: proc(t: ^testing.T) {
 	ui, p := rich_ui({gler.span("one")})
 	defer gler.destroy(ui)
-	gler.set_document_part(ui, p, true)
+	gler.set_document_part(ui, p, gler.root(ui))
 	caret_at(ui, p, 3)
 	gler.text_input(ui, "!")
 	keys :: proc(ui: ^gler.UI, p: gler.Node, key: gler.Key, mods: gler.Mods) -> (n: int) {
@@ -552,12 +552,12 @@ rich_document_part :: proc(t: ^testing.T) {
 	testing.expect_value(t, spans_of(ui, p), "two")
 	testing.expect_value(t, keys(ui, p, .Right, {}), 1)
 	testing.expect_value(t, keys(ui, p, .Left, {}), 0)
-	gler.set_document_part(ui, p, false)
+	gler.set_document_part(ui, p, {})
 	testing.expect_value(t, keys(ui, p, .Tab, {}), 0)
 
 	// A textarea's ends too.
 	area := gler.mount(ui, gler.textarea("one\ntwo"))
-	gler.set_document_part(ui, area, true)
+	gler.set_document_part(ui, area, gler.root(ui))
 	gler.focus(ui, area)
 	gler.update(ui)
 	gler.set_selection(ui, area, 0, 0)

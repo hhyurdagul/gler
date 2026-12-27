@@ -696,7 +696,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	if a.role == .List_Item && .List_Row in n.flags do a.place = {n.row_index + 1, i32(ui.lists[n.parent].count)}
 	// A paragraph's selection (the one the mouse made, or assistive
 	// technology): offsets in its name, which is its text trimmed.
-	if n.kind == .Text && n.label == "" && !is_valid(ui, n.labelled_by) && in_text_selection(ui, i) {
+	if n.kind == .Text && n.label == "" && !is_valid(ui, n.labelled_by) && in_text_selection(ui, i) && !is_rich(ui, i) {
 		full := field_text(ui, i)
 		shift := gen_shift(ui, i) - (len(full) - len(strings.trim_left_space(full)))
 		a.caret, a.anchor = i32(clamp(int(n.caret) + shift, 0, len(a.name))), i32(clamp(int(n.anchor) + shift, 0, len(a.name)))

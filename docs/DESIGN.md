@@ -1240,6 +1240,25 @@ been run.
   scroll its clipping ancestors to keep it in view (`bring_into_view`
   with `caret`, as in every field; `caret_rect`, vertical text's mapped from its frame to the
   window, which the IME is told too).
+- **Documents** (`document.odin`, `set_document_part(field, box)`): fields that the app
+  edits as one text, a page made of paragraphs, name the box they are in, so
+  that two documents in a window stay apart. A selection goes on from part to
+  part: a drag, Shift with the arrows (Up and Down at the caret's x), with Primary+Home
+  and End (the document's ends, without Shift too), a Shift press; `select_document`
+  sets one. It is the text selection's model (`ui.selected`, `ui.spread`: each part's
+  piece in its own `anchor` and `caret`, so painting, copying, `tree` and assistive
+  technology read it as they do any), but the part it began in keeps the focus, so nothing
+  changes hands while it is dragged; no caret shows, and an empty part shows a stretch of a
+  space's width. Without Shift the arrows take the caret to its start or end. A Select event
+  tells the app of each change (what lies between two parts and is none, a picture, is the app's to
+  show). What would change several parts is the app's: typing is a Replace event
+  (`text` for `selection`; what was typed before the app looked comes as one),
+  deleting, Enter, Tab, Cut and Paste are Key events, Copy and Cut having put the text on the
+  clipboard. An input method that starts to compose over it does so at its start, after a Replace of
+  ""; `rich_replace` after the caret (joining what is left of the last part) leaves the
+  composition be. A control that takes the focus leaves the selection for it to work on
+  (`selected_text`, `document_selection`); another field, a press elsewhere, an end that goes, and
+  `set_selection` in one of its parts end it.
 - **A field's menu**: a right press on a field, the Menu key and Shift+F10 raise
   `Context_Menu` as anywhere. When the app opened no popover, menu or dialog by
   the time it handled the event, Gler opens its own (Cut, Copy, Paste, Select

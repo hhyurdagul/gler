@@ -34,6 +34,10 @@ Event_Kind :: enum u8 {
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `is_valid`), `pos` the last point reported
 	Scroll, // `node` (set_track_scroll) shows another part of its content: `scroll_offset`
 	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
+	// Of a document, fields that the app edits as one (set_document_part); `node` is the part the
+	// selection began in.
+	Select,  // the selection that runs over several parts changed, or ended (`document_selection`)
+	Replace, // the user typed over such a selection: `text` ("": an input method begins to compose there) is to take the place of `selection`, and the caret to go after it
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
 	Window_Blur,   // ...another window has it now
@@ -111,6 +115,7 @@ Event :: struct {
 	moved:  [2]f32,       // Zoom: how far the middle between two fingers on a screen came since the last one, to `pos`
 	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
 	text:   string,         // Drop: the text dropped ("" for files); a file dialog's answer: why it could not show; Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
+	selection: Document_Selection, // Replace: what is to go
 	prop:   Prop,           // Transition_End: the longhand that finished (`prop_name`)
 }
 
@@ -302,6 +307,14 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mo
 		clear_text_selection(ui)
 		drag_out_press(ui, dragged, pos)
 	}
+	// A Shift press in another part of a document, or beside its parts, takes the selection there.
+	if f := focused_input(ui); .Shift in mods && clicks == 1 && f != target && document_takes(ui, f, target) {
+		ui.pressed = {}
+		ui.caret_goal = -1
+		select_drag(ui, f, pos)
+		ui.selecting = handle(ui, f)
+		return
+	}
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	extend := .Shift in mods && clicks == 1
 	// With Shift a press on text takes the selection there, whichever it began in.
@@ -378,13 +391,17 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	// a selection the press is on stays, for the menu to copy.
 	if focusable(ui, target) {
 		in_selection := false
-		if is_editor(ui, target) && target == live(ui, ui.focused) {
+		in_document := in_document_selection(ui, target)
+		if is_editor(ui, target) && (target == live(ui, ui.focused) || in_document) {
 			c, a := ui.nodes[target].caret, ui.nodes[target].anchor
 			at := i32(offset_at(ui, target, pos))
 			in_selection = c != a && at >= min(c, a) && at <= max(c, a)
 		}
-		set_focus(ui, target, false)
-		if is_editor(ui, target) && !in_selection do select_at(ui, target, pos, 1)
+		if !(in_document && in_selection) { // (one over several parts keeps its focus too)
+			if in_document do clear_text_selection(ui)
+			set_focus(ui, target, false)
+			if is_editor(ui, target) && !in_selection do select_at(ui, target, pos, 1)
+		}
 	} else {
 		blur(ui)
 	}
@@ -531,7 +548,7 @@ pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []User_File, text := "") {
 // handled, or dropped unhandled.
 @(private)
 free_event :: proc(ui: ^UI, ev: Event) {
-	if ev.kind != .Drop && ev.source != .Command && ev.source != .Files do return
+	if ev.kind != .Drop && ev.kind != .Replace && ev.source != .Command && ev.source != .Files do return
 	for f in ev.files {
 		delete(f.name, ui.allocator)
 		delete(f.data, ui.allocator)
@@ -572,12 +589,16 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	if focused_input(ui) == f && f != 0 {
 		node := handle(ui, f)
 		if edit_key(ui, f, key, mods) {
-			if (command != .None || key == .Enter) && is_valid(ui, node) do reveal_caret(ui, f)
+			_, part := document_spread(ui)
+			if part == 0 && is_valid(ui, node) do part = focused_input(ui)
+			if (command != .None || key == .Enter) && part != 0 do reveal_caret(ui, part)
 			if command == .Select_All || command <= .Text_End && .Shift in mods do set_primary_selection(ui)
 			return
 		}
 	}
-	if command == .Copy && selection_shown(ui) != "" {
+	if _, part := document_spread(ui); part != 0 { // the app hears of it too, and cuts
+		if command == .Copy || command == .Cut do copy_selection(ui)
+	} else if command == .Copy && selection_shown(ui) != "" {
 		copy_selection(ui)
 		return
 	}
@@ -590,7 +611,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}, repeat := false, char: rune
 	if f != 0 && len(ui.popovers) > 0 && menu_key(ui, f, key, mods, repeat, char) do return
 	if key == .Escape && mods == {} && dismiss_top_popover(ui) do return
 	if key == .Escape && mods == {} && dismiss_top_modal(ui) do return
-	if key == .Tab && mods - {.Shift} == {} && !(f != 0 && focused_input(ui) == f && field_opts(ui, f).document) {
+	if key == .Tab && mods - {.Shift} == {} && !(f != 0 && focused_input(ui) == f && field_opts(ui, f).document != {}) {
 		focus_step(ui, .Shift in mods)
 		return
 	}

@@ -163,8 +163,16 @@ rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
 	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
+	// What is being composed there goes on: after the caret the text may change.
+	composed: string
+	cursor, clause := ui.preedit_cursor, ui.preedit_clause
+	if i == focused_input(ui) && caret == anchor && caret <= lo do composed = strings.clone(ui.preedit, context.temp_allocator)
 	rich_edit(ui, i, lo, hi, "", spans, true, .Other, false)
 	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, int(ui.nodes[i].caret))
+	if composed != "" {
+		ui.nodes[i].caret, ui.nodes[i].anchor = i32(caret), i32(caret)
+		set_preedit(ui, composed, int(cursor), {int(clause[0]), int(clause[1])})
+	}
 }
 
 // Adds class `class` to content[from:to] of editable paragraph `node`, or

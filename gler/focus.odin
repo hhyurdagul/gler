@@ -111,6 +111,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == live(ui, ui.focused) do return
+	// (A control leaves a document's selection for it to work on, and gives the focus back.)
+	if from, j := document_spread(ui); j != 0 && i != from && (i == 0 || is_editor(ui, i)) do clear_text_selection(ui)
 	commit_preedit(ui)
 	ui.menu_aim = {} // whatever moved it is newer than the pointer resting there
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
@@ -125,7 +127,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
 	ui.last_edit = .None
-	if i != 0 && is_editor(ui, i) && !field_opts(ui, i).document do history_make(ui, i)
+	if i != 0 && is_editor(ui, i) && field_opts(ui, i).document == {} do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	// (Kept from control to control: a field's selection is theirs to work on.)
 	if i == 0 || is_editor(ui, i) do ui.left_field = {}

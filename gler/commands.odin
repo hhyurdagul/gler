@@ -655,9 +655,10 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 			node2, err2 := first_match(ui, args[2])
 			if err2 != "" do return failed("%s", err2), false
 			ends := [2]u32{i, node2.index}
+			document := same_document(ui, i, node2.index)
 			offsets: [2]int
 			for e, k in ends {
-				if ui.nodes[e].kind != .Text || !selection_takes(ui, e) || hidden(ui, e) || !text_reached(ui, i, e) do return failed("%s is no text a selection from %s can reach (texts and paragraphs of the same dialog or window, not editable, not in a control)", node_key(ui, e), node_key(ui, i)), false
+				if !document && (ui.nodes[e].kind != .Text || !selection_takes(ui, e) || hidden(ui, e) || !text_reached(ui, i, e)) || hidden(ui, e) do return failed("%s is no text a selection from %s can reach (texts and paragraphs of the same dialog or window, not editable, not in a control; or parts of one document)", node_key(ui, e), node_key(ui, i)), false
 				whole := content_text(ui, e)
 				count := strings.rune_count(whole)
 				at, ok := strconv.parse_int(args[1 + 2 * k])
@@ -665,8 +666,12 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 				offsets[k] = byte_of_rune(whole, at)
 			}
 			begin_pending(ui, origin, "selected")
-			blur(ui)
-			select_texts(ui, ends[0], offsets[0], ends[1], offsets[1])
+			if document {
+				document_select(ui, ends[0], offsets[0], ends[1], offsets[1])
+			} else {
+				blur(ui)
+				select_texts(ui, ends[0], offsets[0], ends[1], offsets[1])
+			}
 			set_primary_selection(ui)
 			return {}, true
 		}

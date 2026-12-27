@@ -26,6 +26,7 @@ Text_Spread :: struct {
 // line, but those beside each other: a table's cells have a tab between them,
 // others a space.
 selected_text :: proc(ui: ^UI) -> string {
+	if _, j := document_spread(ui); j != 0 do return selection_shown(ui)
 	if f := live(ui, ui.left_field); f != 0 && is_editor(ui, f) && !field_opts(ui, f).password {
 		text := edit_value(ui, f)
 		if a, b := text_part(ui, f, text); a != b do return text[a:b]
@@ -36,7 +37,8 @@ selected_text :: proc(ui: ^UI) -> string {
 // The text whose selection shows, which Primary+C copies.
 @(private)
 selection_shown :: proc(ui: ^UI) -> string {
-	if f := focused_input(ui); f != 0 && !field_opts(ui, f).password {
+	_, part := document_spread(ui)
+	if f := focused_input(ui); f != 0 && part == 0 && !field_opts(ui, f).password {
 		text := edit_value(ui, f)
 		a, b := text_part(ui, f, text)
 		return text[a:b]
@@ -114,6 +116,10 @@ clear_text_selection :: proc(ui: ^UI) {
 	i := live(ui, ui.selected)
 	if i == 0 do return
 	ui.selected = {}
+	if is_editor(ui, i) { // a document's: the caret stays where it began
+		ui.nodes[i].caret = ui.nodes[i].anchor
+		return
+	}
 	ui.nodes[i].caret = 0
 	ui.nodes[i].anchor = 0
 	ui.dirty += {.Paint}
@@ -151,7 +157,10 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		ui.selecting = {} // the selection was dropped under the drag (its text changed): the drag is over
 		return
 	}
-	j, over := text_near(ui, i, pos)
+	j: u32
+	over: bool
+	if field_opts(ui, i).document != {} do j, over = document_near(ui, i, pos)
+	else do j, over = text_near(ui, i, pos)
 	if j == 0 do j = i
 	if j == i {
 		spread_clear(ui)
@@ -214,7 +223,7 @@ spread_to :: proc(ui: ^UI, i, j: u32, at: int) {
 	if s.parts == nil do s.parts = make([dynamic]Node, ui.allocator)
 	s.to, s.gen, s.stale = handle(ui, j), ui.tree_gen, false
 	on := false
-	if !texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts) {
+	if !(document_between(ui, i, j, &s.parts) if field_opts(ui, i).document != {} else texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts)) {
 		// An end is out of reach (hidden, or in what takes presses now).
 		clear(&s.parts)
 		clear_text_selection(ui)
@@ -231,7 +240,21 @@ spread_to :: proc(ui: ^UI, i, j: u32, at: int) {
 		ui.nodes[k].anchor, ui.nodes[k].caret = from, to
 		set_bit(ui, k, .Selected, true)
 	}
+	if field_opts(ui, i).document != {} do document_told(ui, i)
 	ui.dirty += {.Paint}
+}
+
+// The parts of a document from `i` to `j`, in either order, both in.
+@(private = "file")
+document_between :: proc(ui: ^UI, i, j: u32, out: ^[dynamic]Node) -> bool {
+	on := false
+	for k in document_parts(ui, i) {
+		end := k == i || k == j
+		if on || end do append(out, handle(ui, k))
+		if end && on do return true
+		on ||= end
+	}
+	return false
 }
 
 // Back to the text the selection began in alone, none of it selected.
@@ -249,6 +272,7 @@ spread_clear :: proc(ui: ^UI) {
 	}
 	clear(&s.parts)
 	s.to = {}
+	if first != 0 && field_opts(ui, first).document != {} do document_told(ui, first)
 	ui.dirty += {.Paint}
 }
 
@@ -322,7 +346,8 @@ text_reached :: proc(ui: ^UI, i, j: u32) -> bool {
 text_before :: proc(ui: ^UI, i, j: u32) -> bool {
 	list := make([dynamic]Node, context.temp_allocator)
 	on := false
-	texts_between(ui, selection_scope(ui, i), i, j, &on, &list)
+	if field_opts(ui, i).document != {} do document_between(ui, i, j, &list)
+	else do texts_between(ui, selection_scope(ui, i), i, j, &on, &list)
 	return len(list) > 0 && list[0].index == i
 }
 

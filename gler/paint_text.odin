@@ -36,7 +36,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	defer pop_clip(out, ps)
 
 	anchor := shown_offset(ui, i, int(ui.nodes[i].anchor)) // a password's: in its mask
-	selecting := focused && ui.preedit == "" && anchor != caret
+	selecting := (focused || .Selected in ui.nodes[i].bits) && ui.preedit == "" && anchor != caret
 	sel_bg, sel_fg, recolor := selection_colors(ui, i, s)
 	marks := highlight_segs(ui, i, 0, len(text))
 	for m in marks do if m.background[3] > 0 do for sp in text_spans(ui, i, text, int(m.from), int(m.to)) {
@@ -87,7 +87,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 			append(out, Draw_Rect{rect = snap(Rect{min(a, b), baseline + thin, abs(b - a), 2 * thin}), fill = s.color, opacity = opacity})
 		}
 	}
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) && .Selected not_in ui.nodes[i].bits {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
 		append(out, Draw_Rect{rect = Rect{cx, math.round(top), thin, math.round(lh)}, fill = s.caret_color, opacity = opacity})
 	}
@@ -105,12 +105,14 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	text, caret := display_text(ui, i)
 	focused := i == live(ui, ui.focused)
 	anchor := int(ui.nodes[i].anchor)
-	selecting := focused && ui.preedit == "" && anchor != caret
+	selecting := (focused || .Selected in ui.nodes[i].bits) && ui.preedit == "" && anchor != caret
 	paint_highlight_backgrounds(ui, i, opacity, scale, out)
 	if selecting do paint_text_selection(ui, i, s, opacity, scale, out)
 	if text != "" {
 		paint_text(ui, i, s, opacity, scale, out)
 		if selecting do paint_selected_text(ui, i, s, opacity, scale, out, ps)
+	} else if .Selected in ui.nodes[i].bits {
+		paint_blank_selection(ui, i, s, opacity, scale, out)
 	} else if node_ext(ui, i).placeholder != "" {
 		lines, _ := text_lines(ui, i)
 		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, node_line_height(ui, i) * scale, opacity, scale, out)
@@ -122,7 +124,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	if ui.preedit != "" {
 		paint_preedit_lines(ui, i, s, text, int(ui.nodes[i].caret), lines, line_h, opacity, scale, out)
 	}
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) && .Selected not_in ui.nodes[i].bits {
 		l := lines[caret_line(ui, lines, caret)]
 		cx := math.round(caret_shown_at(ui, i, text, l, caret, line_x(ui, i, text, l, caret)) * scale)
 		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
@@ -197,6 +199,18 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 			append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
 	}
+}
+
+// An empty part of a document that is selected with others: a stretch of a space's width
+// says so.
+@(private)
+paint_blank_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	bg, _, _ := selection_colors(ui, i, s)
+	if bg[3] == 0 do return
+	lines, line_h := text_lines(ui, i)
+	w := s.font_size * 0.35
+	x := lines[0].x - (w if s.text_dir == .Rtl else 0)
+	append(out, Draw_Rect{rect = snap(scaled(Rect{x, lines[0].y, w, line_h}, scale)), fill = bg, opacity = opacity})
 }
 
 // Byte `at` of a line of the text in what shows of it (cut_line): past the
@@ -802,7 +816,7 @@ paint_rich_caret :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^
 	anchor := int(ui.nodes[i].anchor) + gen
 	thin := max(1, math.floor(scale))
 	if ui.preedit != "" do paint_preedit_lines(ui, i, s, text, caret, lines, line_h, opacity, scale, out)
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) && .Selected not_in ui.nodes[i].bits {
 		at := caret + int(ui.preedit_cursor)
 		l := lines[caret_line(ui, lines, at)]
 		cx := math.round(caret_shown_at(ui, i, text, l, at, shown_caret_x(ui, i, text, l, at)) * scale)

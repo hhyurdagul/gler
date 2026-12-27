@@ -40,7 +40,7 @@ Field_Opts :: struct {
 	read_only:  bool, // focusable, selectable and copyable, not editable
 	max_length: i32,  // graphemes the user can make the value hold; 0 = any
 	rich:       bool, // a text node (para) edited as rich text (set_editable)
-	document:   bool, // a part of a larger text the app edits (set_document_part)
+	document:   Node, // the document it is a part of, which the app edits ({}: none; set_document_part)
 	purpose:    Input_Purpose,
 }
 
@@ -132,22 +132,6 @@ input_purpose :: proc(ui: ^UI) -> Input_Purpose {
 field_opts :: #force_inline proc(ui: ^UI, i: u32) -> Field_Opts {
 	if len(ui.fields) == 0 do return {}
 	return ui.fields[i]
-}
-
-// Whether field `node` is a part of a document that the app edits as one, of a page
-// made of paragraphs, say. What such a field does not do for itself comes to the app
-// as Key events: Undo and Redo (it keeps no history of its own: the app's goes over
-// all parts), Tab and Shift+Tab (indenting; keep Escape a way out for who moves with
-// the keyboard), Select All once all of it is selected, the arrows and deleting past
-// its start and end, and, in an editable paragraph, pasting text of several lines
-// (`clipboard`).
-set_document_part :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
-	i := index_of(ui, node, loc)
-	assert(is_editor(ui, i), "gler: set_document_part takes an input, a textarea or an editable paragraph", loc)
-	o := field_opts(ui, i)
-	o.document = on
-	set_field_opts(ui, i, o)
-	if on do history_free(ui, i)
 }
 
 @(private)
@@ -294,6 +278,10 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	record_text(ui, "" if field_opts(ui, i).password else text)
 	end_preedit(ui)
 	clean := field_value(ui, i, text)
+	if _, j := document_spread(ui); j != 0 {
+		if clean != "" do document_replace(ui, clean)
+		return true
+	}
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
 	reveal_caret(ui, i)
 	return true
@@ -357,7 +345,10 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1, clause := [2]int{}) {
 	if text_input_mode(ui) != .Text do return // a password's and a read-only field's IME is off
 	if ui.composing && ui.compose_field == {} do return // the rest of one that commit_preedit ended
 	if text != "" do late_commit_clear(ui)
-	if text != "" && ui.preedit == "" do preedit_begin(ui, focused_input(ui))
+	if text != "" && ui.preedit == "" {
+		document_compose(ui)
+		preedit_begin(ui, focused_input(ui))
+	}
 	ui.preedit_clause = {i32(rune_start(text, clamp(clause[0], 0, len(text)))), i32(rune_start(text, clamp(clause[1], 0, len(text))))}
 	if text != ui.preedit {
 		// Cloned before the old one goes: `text` may be a slice of it.
@@ -442,10 +433,15 @@ selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (anchor, care
 }
 
 // Selects from `anchor` to `caret` (byte offsets, clamped and moved back to
-// rune boundaries). Equal offsets place the caret.
+// rune boundaries). Equal offsets place the caret. Where it is already a composition goes
+// on.
 set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	if i == live(ui, ui.focused) do commit_preedit(ui)
+	if in_document_selection(ui, i) do clear_text_selection(ui)
+	if i == live(ui, ui.focused) {
+		if ui.preedit != "" && int(ui.nodes[i].anchor) == anchor && int(ui.nodes[i].caret) == caret do return
+		commit_preedit(ui)
+	}
 	text := edit_value(ui, i)
 	typing_spend(ui, i)
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
@@ -550,7 +546,7 @@ history_make :: proc(ui: ^UI, i: u32) -> ^Undo_History {
 // steps first, then `i` its oldest ones (never the last, whatever its size).
 @(private)
 history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
-	if field_opts(ui, i).document {
+	if field_opts(ui, i).document != {} {
 		free_undo_step(ui, step)
 		return
 	}
@@ -658,6 +654,20 @@ free_undo_step :: proc(ui: ^UI, s: Undo_Step) {
 // ones of its lines (logical_arrow).
 @(private)
 edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
+	if field_opts(ui, i).document != {} && ui.preedit == "" {
+		key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
+		switch document_key(ui, i, key, pressed, edit_command(ui.edit_system, key, mods), mods) {
+		case .Used:  return true
+		case .App:   return false
+		case .Field:
+		}
+	}
+	return field_key(ui, i, pressed, mods)
+}
+
+// The same, whatever document the field is in.
+@(private)
+field_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
 	command := edit_command(ui.edit_system, key, mods)
 	if ui.preedit != "" && (command != .None || key == .Enter) {
@@ -680,7 +690,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	case .None: // Enter, typing: below
 
 	case .Left, .Right:
-		if opts.document && (shift || lo == hi) && caret == (len(text) if forward else 0) do return false
+		if opts.document != {} && (shift || lo == hi) && caret == (len(text) if forward else 0) do return false
 		target: int
 		switch {
 		case lo != hi && !shift: target = hi if forward else lo
@@ -700,7 +710,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		// and last line.
 		if rich do return rich_vertical(ui, i, -1 if command == .Up else 1, shift)
 		if kind != .Textarea do return false
-		if opts.document {
+		if opts.document != {} {
 			lines, _ := text_lines(ui, i)
 			if caret_line(ui, lines, caret) == (0 if command == .Up else len(lines) - 1) do return false
 		}
@@ -733,7 +743,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		if lo == hi {
 			left := command == .Delete_Left || command == .Delete_Word_Left || command == .Delete_To_Line_Start
 			// At an editable paragraph's ends: the app's (joining paragraphs).
-			if (rich || opts.document) && (caret == 0 if left else caret == len(text)) do return false
+			if (rich || opts.document != {}) && (caret == 0 if left else caret == len(text)) do return false
 			to := caret
 			#partial switch command {
 			case .Delete_Word_Left, .Delete_Word_Right:
@@ -750,7 +760,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 
 	case .Select_All:
-		if opts.document && lo == 0 && hi == len(text) do return false
+		if opts.document != {} && lo == 0 && hi == len(text) do return false
 		typing_clear(ui)
 		ui.nodes[i].anchor = 0
 		place_caret(ui, i, len(text))
@@ -774,7 +784,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 
 	case .Paste:
 		if opts.read_only do return true
-		if opts.document && rich && strings.index_byte(clipboard(ui), '\n') >= 0 do return false
+		if opts.document != {} && rich && strings.index_byte(clipboard(ui), '\n') >= 0 do return false
 		if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
 		if rich {
 			rich_paste(ui, i)
@@ -784,7 +794,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 
 	case .Undo, .Redo:
-		if opts.document do return false
+		if opts.document != {} do return false
 		if !opts.read_only do undo_redo(ui, i, redo = command == .Redo)
 		return true
 	}
@@ -1103,6 +1113,16 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	if ui.nodes[i].kind == .Text && !is_rich(ui, i) {
 		drag_text_selection(ui, i, pos)
 		return
+	}
+	if field_opts(ui, i).document != {} { // on into the other parts, and back
+		if j, _ := document_near(ui, i, pos); j != 0 && j != i {
+			if _, k := document_spread(ui); k == 0 do clear_text_selection(ui)
+			ui.selected = handle(ui, i)
+			typing_clear(ui)
+			drag_text_selection(ui, i, pos)
+			return
+		}
+		if _, k := document_spread(ui); k != 0 do clear_text_selection(ui)
 	}
 	at, line_end := offset_at(ui, i, pos, ui.press_clicks >= 2)
 	anchor, caret := drag_range(ui, i, content_text(ui, i), at)

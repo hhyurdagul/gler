@@ -190,7 +190,7 @@ select "#m1 .body" 0 "#reply" 1
 	gler.mount(ui, gler.col(id = "chat", children = {message("m1", "Ana", "12:01", "Hello there"), gler.button("Reply", Nothing.None, id = "reply"), message("m2", "Bo", "12:02", "How are you?")}))
 	for gler.wait(ui) {}
 	testing.expect_value(t, gler.clipboard(ui), "there\nBo")
-	testing.expect_value(t, gler.run_failure(ui), `sel.txt:4: select "#m1 .body" 0 "#reply" 1: #reply is no text a selection from #m1/text[0] can reach (texts and paragraphs of the same dialog or window, not editable, not in a control)`)
+	testing.expect_value(t, gler.run_failure(ui), `sel.txt:4: select "#m1 .body" 0 "#reply" 1: #reply is no text a selection from #m1/text[0] can reach (texts and paragraphs of the same dialog or window, not editable, not in a control; or parts of one document)`)
 }
 
 @(test)

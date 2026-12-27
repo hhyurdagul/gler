@@ -207,8 +207,9 @@ Selection_Read :: struct {
 read_selection :: proc(ui: ^UI) -> (sel: Selection_Read) {
 	i := focused_input(ui)
 	value: string
+	_, part := document_spread(ui)
 	switch {
-	case i != 0:
+	case i != 0 && part == 0:
 		value = masked(ui, ui.nodes[i].text) if field_opts(ui, i).password else edit_value(ui, i) // an editable paragraph's: its spans'
 	case live(ui, ui.spread.to) != 0:
 		i = live(ui, ui.selected)

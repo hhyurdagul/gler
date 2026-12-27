@@ -191,7 +191,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, keep
 	lr.x += scrolled.x
 	lr.y += scrolled.y
 	caret: string
-	if i == live(ui, ui.focused) && is_editor(ui, i) {
+	if i == live(ui, ui.focused) && is_editor(ui, i) && !in_document_selection(ui, i) {
 		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
 		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
 		caret = fmt.aprintf("caret=%d", c, allocator = keep.allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = keep.allocator)
