@@ -121,6 +121,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if old != 0 {
 		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 		list_blurred(ui, old)
+		// As in browsers, the start of a long value shows once nobody edits it.
+		if ui.nodes[old].kind == .Input && ui.nodes[old].style.text_dir != .Rtl do set_text_scroll(ui, old, 0, 0)
 	}
 	end_preedit(ui) // (a disabled field's)
 	ui.caret_line_end = false

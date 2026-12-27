@@ -1378,3 +1378,20 @@ fields_with_menus_dialogs_and_enter :: proc(t: ^testing.T) {
 	gler.update(ui)
 	testing.expect(t, gler.is_dialog_open(ui, dialog), "only the menu closes")
 }
+
+// A long value scrolls with the caret while it is edited, and shows its start after.
+@(test)
+an_input_that_is_left_shows_its_start :: proc(t: ^testing.T) {
+	ui := new_ui("input { width: 100px; padding: 0; border: none }")
+	defer gler.destroy(ui)
+	field, other: gler.Node
+	gler.mount(ui, gler.col(children = {gler.input(ref = &field), gler.input(ref = &other)}))
+	gler.focus(ui, field)
+	gler.text_input(ui, "People of the whole wide world")
+	gler.update(ui)
+	r := gler.rect(ui, field)
+	testing.expect(t, gler.text_offset_at(ui, field, {r.x + 1, r.y + r.h / 2}) > 5)
+	gler.focus(ui, other)
+	gler.update(ui)
+	testing.expect_value(t, gler.text_offset_at(ui, field, {r.x + 1, r.y + r.h / 2}), 0)
+}
