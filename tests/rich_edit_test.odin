@@ -568,3 +568,23 @@ rich_document_part :: proc(t: ^testing.T) {
 	for key in ([]gler.Key{.Right, .Delete}) do testing.expect_value(t, keys(ui, area, key, {}), 1)
 	testing.expect_value(t, gler.get_text(ui, area), "one\ntwo")
 }
+
+// Enter is the app's: the line it puts there comes into view as one typed does.
+@(test)
+rich_enter_answered_by_the_app_shows_the_caret :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #box { height: 60px; width: 200px; overflow: auto } #ed { font-size: 16px; line-height: 20px }`)
+	defer gler.destroy(ui)
+	p: gler.Node
+	gler.mount(ui, gler.col(id = "root", children = {gler.col(id = "box", children = {gler.para(id = "ed", editable = true, children = {gler.span("1\n2\n3\n4\n5")}, ref = &p)})}))
+	gler.update(ui)
+	gler.focus(ui, p)
+	gler.key_down(ui, .End, {gler.PRIMARY_MOD})
+	gler.update(ui)
+	box := gler.find(ui, "box")
+	testing.expect_value(t, gler.scroll_offset(ui, box).y, 40)
+	gler.key_down(ui, .Enter)
+	at := len(gler.rich_text(ui, p))
+	gler.rich_replace(ui, p, at, at, {{text = "\n"}})
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, box).y, 60)
+}

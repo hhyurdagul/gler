@@ -253,7 +253,10 @@ rich_clear_link :: proc(ui: ^UI, node: Node, from, to: int, loc := #caller_locat
 rich_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> u32 {
 	i := index_of(ui, node, loc)
 	assert(is_rich(ui, i), "gler: an editable paragraph (para with editable = true) only", loc)
+	revealing := live(ui, ui.reveal) // for the update after the app's answer (reveal_caret), not this one
+	ui.reveal = {}
 	update(ui) // its spans' display: which hold offsets
+	if revealing != 0 do reveal_caret(ui, revealing)
 	return i
 }
 
