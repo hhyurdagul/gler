@@ -1446,7 +1446,8 @@ the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
 returns; gler.js calls back in on input and on the animation frames the UI
 asks for). An optional `on_quit` runs once as the app ends (the window
 closed, which the app can refuse in its Close_Request event, `quit`, the
-command of that name, the end of the commands), before
+command of that name, the end of the commands, SIGINT or SIGTERM to an app
+started with `--headless`: `end_on_signals`), before
 the UI is destroyed, so it can read the nodes and save the app's state; in
 a browser also when the page goes away (`pagehide`), where the page may
 come back from the back/forward cache and go on:

@@ -5,6 +5,7 @@ import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:sys/posix"
 
 // Local sockets and the files they sit at, as the control socket
@@ -198,6 +199,53 @@ pair_poke :: proc "contextless" (pair: [2]Socket) {
 pair_drain :: proc(pair: [2]Socket) {
 	buf: [64]u8
 	for posix.read(pair[0], raw_data(buf[:]), len(buf)) > 0 {}
+}
+
+// The wake pair of the app that END_SIGNALS end (end_on_signals), and whether one came.
+@(private = "file")
+end_pair := [2]Socket{NO_SOCKET, NO_SOCKET}
+@(private = "file")
+end_came: bool
+@(private = "file")
+END_SIGNALS := [2]posix.Signal{.SIGINT, .SIGTERM}
+
+// Ctrl+C and a plain `kill` end the windowless app `ui` as `quit` does: its on_quit
+// saves what it has to, and its socket goes. (With a window SDL does this.) A
+// second one ends it at once, as without this; one the app was started to
+// ignore stays ignored.
+@(private)
+end_on_signals :: proc(ui: ^UI) {
+	end_pair = ui.control.wake_pair
+	for s in END_SIGNALS {
+		act: posix.sigaction_t
+		if posix.sigaction(s, nil, &act) != .OK || act.sa_handler == auto_cast posix.SIG_IGN do continue
+		act = {sa_flags = {.RESETHAND}}
+		act.sa_handler = proc "c" (_: posix.Signal) {
+			was := posix.errno()
+			sync.atomic_store(&end_came, true)
+			pair_poke(end_pair)
+			posix.errno(was)
+		}
+		posix.sigaction(s, &act, nil)
+	}
+}
+
+// Undoes `end_on_signals` for `ui`, whose wake pair goes.
+@(private)
+signals_let_go :: proc(ui: ^UI) {
+	if ui.control.wake_pair != end_pair do return
+	for s in END_SIGNALS {
+		act: posix.sigaction_t
+		if posix.sigaction(s, nil, &act) == .OK && act.sa_handler == auto_cast posix.SIG_IGN do continue
+		act = {}
+		posix.sigaction(s, &act, nil) // SIG_DFL is 0
+	}
+	end_pair = {NO_SOCKET, NO_SOCKET}
+}
+
+@(private)
+end_asked :: proc() -> bool {
+	return sync.atomic_load(&end_came)
 }
 
 @(private)

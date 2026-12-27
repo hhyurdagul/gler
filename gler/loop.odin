@@ -21,7 +21,8 @@ App_Quit :: proc(ui: ^UI, app: rawptr)
 //
 // `on_quit`, when given, is called once the app is ending (the window was
 // closed, the app called `quit`, the command of that name, the end of a
-// commands file), before `ui` is destroyed: the nodes are all there to read,
+// commands file; of an app started with `--headless` also Ctrl+C and a plain
+// `kill`, but on Windows), before `ui` is destroyed: the nodes are all there to read,
 // so it is where an app saves its state and frees what it owns. In a
 // browser a page that goes away (`pagehide`: the tab closes, the page
 // navigates) calls it too, as the last chance to save; the page may come

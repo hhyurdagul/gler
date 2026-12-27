@@ -222,6 +222,14 @@ pair_drain :: proc(pair: [2]Socket) {
 	for win.recv(pair[0], raw_data(buf[:]), len(buf), 0) > 0 {}
 }
 
+// (A console's Ctrl+C ends a windowless app at once here.)
+@(private)
+end_on_signals :: proc(ui: ^UI) {}
+@(private)
+signals_let_go :: proc(ui: ^UI) {}
+@(private)
+end_asked :: proc() -> bool {return false}
+
 // --- The socket's file ---
 
 @(private)

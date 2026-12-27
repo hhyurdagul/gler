@@ -529,6 +529,8 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 			if ui.config.control != "" && !ui.config.no_control { // (`--no-control` wins over a Config.control)
 				if control_open(ui, ui.config.control) {
 					if mode != .None && !ui.config.quiet do fmt.eprintfln("gler: control socket %s", ui.config.control)
+					// (Only the app somebody started so: one that sets Config.headless has its signals to itself.)
+					if mode == .Headless do end_on_signals(ui)
 				} else if mode != .None {
 					// `--control PATH` / `--headless` asked for a socket it cannot have
 					// (control_open said why).
