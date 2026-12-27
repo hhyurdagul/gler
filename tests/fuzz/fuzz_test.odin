@@ -321,6 +321,26 @@ work_path :: proc(name: string) -> string {
 	return fmt.aprintf("%s/%s-seed%d", work_dir(), name, FUZZ_SEED)
 }
 
+// The input a worker was longest on: logged with its time, and kept for
+// fuzz-repro.
+Slowest :: struct {
+	path:  string,
+	since: time.Tick, // when the worker took the one it is on
+	took:  time.Duration,
+}
+
+start_input :: proc(s: ^Slowest, path: string, data: []u8) {
+	take_input(path, data)
+	s.since = time.tick_now()
+}
+
+end_input :: proc(s: ^Slowest, data: []u8) {
+	took := time.tick_since(s.since)
+	if took <= s.took do return
+	s.took = took
+	_ = os.write_entire_file(s.path, data)
+}
+
 run_css :: proc(t: ^testing.T, k: int, mode: int) {
 	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
 	if !enter_work_dir(t) do return
@@ -331,18 +351,21 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 	r := seeded(k, 1)
 	path := work_path(fmt.tprintf("css%d.css", k))
 	defer delete(path)
+	slowest := Slowest{path = work_path(fmt.tprintf("slowest%d.css", k))}
+	defer delete(slowest.path)
 	start := time.tick_now()
 	n := 0
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := gen_css(&r, &c, mode)
-		take_input(path, buf[:])
+		start_input(&slowest, path, buf[:])
 		exercise(string(buf[:]), k % 4 == 3, gpu = n % 16 == 0)
+		end_input(&slowest, buf[:])
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
 	drop_input(path)
-	log.infof("%d stylesheets", n)
+	log.infof("%d stylesheets, the slowest %v: %s", n, slowest.took, slowest.path)
 }
 
 @(test) fuzz_css_0 :: proc(t: ^testing.T) {run_css(t, 0, 0)}
@@ -510,6 +533,8 @@ run_files :: proc(t: ^testing.T, k: int) {
 	defer if fonts do delete_font_seeds(seeds)
 	path := work_path(fmt.tprintf("file%d.%s", k, "ttf" if fonts else "png"))
 	defer delete(path)
+	slowest := Slowest{path = work_path(fmt.tprintf("slowest%d.%s", k, "ttf" if fonts else "png"))}
+	defer delete(slowest.path)
 	start := time.tick_now()
 	n := 0
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
@@ -521,15 +546,16 @@ run_files :: proc(t: ^testing.T, k: int) {
 		}
 		if !fonts && pick(&r, 5) == 0 do inject_at(&buf, 0, ..[]u8{0xff, 0xd8, 0xff, 0xe0}) // a JPEG's start, garbage after
 		for _ in 0 ..< 1 + pick(&r, 6) do mutate_binary(&r, &buf)
-		take_input(path, buf[:])
+		start_input(&slowest, path, buf[:])
 		if fonts do exercise_font(buf[:])
 		else do exercise_image(buf[:])
+		end_input(&slowest, buf[:])
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
 	drop_input(path)
-	log.infof("%d %s files", n, "font" if fonts else "image")
+	log.infof("%d %s files, the slowest %v: %s", n, "font" if fonts else "image", slowest.took, slowest.path)
 }
 
 @(test) fuzz_files_0 :: proc(t: ^testing.T) {run_files(t, 0)}
@@ -578,20 +604,23 @@ run_svg :: proc(t: ^testing.T, k: int) {
 	for f in SVG_SEEDS do if strings.has_suffix(f.name, ".svg") do append(&seeds, f.data)
 	path := work_path(fmt.tprintf("svg%d.svg", k))
 	defer delete(path)
+	slowest := Slowest{path = work_path(fmt.tprintf("slowest%d.svg", k))}
+	defer delete(slowest.path)
 	start := time.tick_now()
 	n, drawn := 0, 0
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := make([dynamic]u8)
 		append(&buf, ..seeds[pick(&r, len(seeds))])
 		for _ in 0 ..< 1 + pick(&r, 4) do mutate_svg(&r, &buf)
-		take_input(path, buf[:])
+		start_input(&slowest, path, buf[:])
 		if exercise_svg(&r, buf[:]) do drawn += 1
+		end_input(&slowest, buf[:])
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
 	}
 	drop_input(path)
-	log.infof("%d SVG files, %d well-formed", n, drawn)
+	log.infof("%d SVG files, %d well-formed, the slowest %v: %s", n, drawn, slowest.took, slowest.path)
 }
 
 @(test) fuzz_svg_0 :: proc(t: ^testing.T) {run_svg(t, 0)}
@@ -630,6 +659,8 @@ run_cmd :: proc(t: ^testing.T, k: int) {
 	r := seeded(k, 77)
 	path := work_path(fmt.tprintf("cmd%d.txt", k))
 	defer delete(path)
+	slowest := Slowest{path = work_path(fmt.tprintf("slowest%d.txt", k))}
+	defer delete(slowest.path)
 	out_dir := work_path(fmt.tprintf("cmd%d-out", k))
 	defer delete(out_dir)
 	start := time.tick_now()
@@ -646,14 +677,15 @@ run_cmd :: proc(t: ^testing.T, k: int) {
 			strings.write_byte(&b, '\n')
 		}
 		script := strings.to_string(b)
-		take_input(path, transmute([]u8)script)
+		start_input(&slowest, path, transmute([]u8)script)
 		run_commands(script, out_dir)
+		if !strings.contains(script, "wait ") do end_input(&slowest, transmute([]u8)script) // (one sits out its time)
 		strings.builder_destroy(&b)
 		free_all(context.temp_allocator)
 		n += 1
 	}
 	drop_input(path)
-	log.infof("%d commands files", n)
+	log.infof("%d commands files, the slowest %v: %s", n, slowest.took, slowest.path)
 }
 
 @(test) fuzz_cmd_0 :: proc(t: ^testing.T) {run_cmd(t, 0)}
