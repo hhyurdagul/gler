@@ -22,8 +22,8 @@
 // stays a rect); path (every command, arcs too), rect (rx, ry), circle,
 // ellipse, line, polyline, polygon; fill, stroke, stroke-width,
 // stroke-linecap, stroke-linejoin, stroke-miterlimit, stroke-dasharray,
-// stroke-dashoffset, fill-rule, opacity (group opacity), fill-opacity,
-// stroke-opacity, color, display, visibility; transform (matrix,
+// stroke-dashoffset, pathLength, fill-rule, opacity (group opacity),
+// fill-opacity, stroke-opacity, color, display, visibility; transform (matrix,
 // translate, scale, rotate, skewX, skewY); linearGradient and
 // radialGradient (stops, gradientUnits, gradientTransform, spreadMethod,
 // fx, fy, fr, href); colors (hex, rgb(), hsl(), names, currentColor);
@@ -111,6 +111,7 @@ render :: proc(data: []byte, w, h: int, color: [4]u8, allocator: runtime.Allocat
 	ctx.poly = make([dynamic][2]f32, 0, 64, context.temp_allocator)
 	ctx.dash_pts = make([dynamic][2]f32, 0, 64, context.temp_allocator)
 	ctx.dash_flags = make([dynamic]bool, 0, 64, context.temp_allocator)
+	ctx.dash_lens = make([dynamic]f32, 0, 8, context.temp_allocator)
 	// The root's viewport is the image; without a viewBox its natural
 	// size is stretched over it, as in browsers.
 	natural := natural_size(root)

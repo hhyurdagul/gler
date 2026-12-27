@@ -358,3 +358,42 @@ svg_gpu_matches_cpu :: proc(t: ^testing.T) {
 	}))
 	gpu_matches_cpu(t, ui)
 }
+
+// `pathLength` says how long a shape's line counts as: its dashes and their
+// offset are given in that length, over all of its subpaths.
+@(test)
+svg_dashes_follow_path_length :: proc(t: ^testing.T) {
+	doc :: `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="10" fill="none" stroke="black" stroke-width="10">%s</svg>`
+	Case :: struct {
+		shape: string,
+		on:    [2]int, // the px of the middle row that are painted
+	}
+	for c in ([]Case {
+		{`<path d="M0 5H100" pathLength="10" stroke-dasharray="3 10"/>`, {0, 30}},
+		{`<line x2="100" y1="5" y2="5" pathLength="1" stroke-dasharray="1" stroke-dashoffset="0.6"/>`, {0, 40}},
+		{`<path d="M0 5H40M40 5H100" pathLength="10" stroke-dasharray="4 20"/>`, {0, 80}},
+		{`<path d="M0 5H100" pathLength="0" stroke-dasharray="30 100"/>`, {0, 30}},
+		{`<path d="M0 5H100" stroke-dasharray="30 100"/>`, {0, 30}},
+	}) {
+		px, _ := draw(t, fmt.tprintf(doc, c.shape), 100, 10)
+		for x in 0 ..< 100 do if on := px[5 * 100 + x] == BLACK; !testing.expectf(t, on == (x >= c.on[0] && x < c.on[1]), "%s: x %d is %v", c.shape, x, px[5 * 100 + x]) do break
+	}
+}
+
+// A `use` that gives one of width and height takes the other from the symbol
+// or svg it draws.
+@(test)
+svg_use_sizes_each_side_on_its_own :: proc(t: ^testing.T) {
+	doc :: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><%s id="s" width="10" height="10" viewBox="0 0 10 10" preserveAspectRatio="none"><rect width="10" height="10"/></%s></defs><use href="#s" %s/></svg>`
+	Case :: struct {
+		attrs: string,
+		size:  [2]int,
+	}
+	for name in ([]string{"symbol", "svg"}) do for c in ([]Case{{``, {10, 10}}, {`width="20"`, {20, 10}}, {`height="30"`, {10, 30}}, {`width="20" height="5"`, {20, 5}}}) {
+		px, _ := draw(t, fmt.tprintf(doc, name, name, c.attrs), 40, 40)
+		w, h := 0, 0
+		for w < 40 && px[w] == BLACK do w += 1
+		for h < 40 && px[h * 40] == BLACK do h += 1
+		testing.expectf(t, [2]int{w, h} == c.size, "%s, use %s: %d × %d", name, c.attrs, w, h)
+	}
+}
