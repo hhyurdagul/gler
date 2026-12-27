@@ -1174,7 +1174,8 @@ been run.
   it; a step holds the part of the text its edit replaced; `set_text` empties it, so undo never brings back the text of another
   record the field showed; it holds the latest 256 steps, all fields'
   together 8 MiB, the fields edited longest ago losing theirs first; the
-  app's `replace_text` is a step too, focused or not), copy,
+  app's `replace_text` is a step too, focused or not; with no step left
+  the key is the app's), copy,
   cut, paste (system clipboard with a window, an in-memory one without;
   the app's own through `clipboard` and `set_clipboard`; an image there and
   no text makes `primary+v` a Paste_Image event instead, wherever the focus is, and

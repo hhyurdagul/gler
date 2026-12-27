@@ -799,9 +799,8 @@ field_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		return true
 
 	case .Undo, .Redo:
-		if opts.document != {} do return false
-		if !opts.read_only do undo_redo(ui, i, redo = command == .Redo)
-		return true
+		if opts.document != {} || opts.read_only do return false
+		return undo_redo(ui, i, redo = command == .Redo)
 	}
 
 	if key == .Enter {
@@ -1026,14 +1025,15 @@ edited_selection :: proc(caret, anchor, from, to, end: int) -> (new_caret, new_a
 	return moved(caret, from, to, end), moved(anchor, from, to, end)
 }
 
-// Takes field `i` one step back, or forward again.
+// Takes field `i` one step back, or forward again; false when it has none: the key is the
+// app's then, which may have a step of its own.
 @(private)
-undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
+undo_redo :: proc(ui: ^UI, i: u32, redo: bool) -> bool {
 	h := history_of(ui, i)
-	if h == nil do return
+	if h == nil do return false
 	from, to := &h.undo, &h.redo
 	if redo do from, to = to, from
-	if len(from) == 0 do return
+	if len(from) == 0 do return false
 	end_preedit(ui)
 	step := pop(from)
 	h.bytes -= step_bytes(step)
@@ -1066,6 +1066,7 @@ undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
 	if rich do ui.dirty += {.Paint}
 	else do value_changed(ui, i, was_empty)
 	field_event(ui, .Change, i)
+	return true
 }
 
 @(private)

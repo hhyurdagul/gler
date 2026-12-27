@@ -1,5 +1,6 @@
 package gler_tests
 
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
@@ -1506,4 +1507,25 @@ label_click_focuses_its_field :: proc(t: ^testing.T) {
 	gler.pointer_move(ui, {r.x + 30, r.y + r.h / 2})
 	gler.pointer_up(ui, {r.x + 30, r.y + r.h / 2})
 	testing.expect(t, focus_is(ui, "") && gler.selected_text(ui) != "", "a selection stays")
+}
+
+// Undo with nothing left to take back in the field is the app's.
+@(test)
+undo_past_a_fields_first_step_is_the_apps :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer gler.destroy(ui)
+	for desc in ([]gler.Desc{gler.input(), gler.textarea(), gler.para(editable = true, children = {gler.span("")})}) {
+		n := gler.mount(ui, desc)
+		gler.focus(ui, n)
+		gler.text_input(ui, "x")
+		keys: [dynamic]gler.Edit_Command
+		defer delete(keys)
+		for key in ([]gler.Key{.Z, .Z, .Y, .Y}) {
+			gler.key_down(ui, key, {.Ctrl})
+			for ev in gler.poll(ui) do if ev.kind == .Key do append(&keys, ev.command)
+			clear(&ui.events)
+		}
+		testing.expect_value(t, gler.get_text(ui, n), "x")
+		testing.expect(t, slice.equal(keys[:], []gler.Edit_Command{.Undo, .Redo}))
+	}
 }
