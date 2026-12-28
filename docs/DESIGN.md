@@ -1105,7 +1105,8 @@ been run.
   go by hit testing as before, and Escape is a key like any other (the app
   can revert its drag on its `Key` event). The other buttons keep
   `Context_Menu` and `Aux_Click`. One finger that goes down on such a node
-  presses it at once (`touch_down`: no scroll, no tap), so touch, the
+  presses it at once (`touch_down`: no scroll, no tap; with `finger_scrolls` it
+  scrolls, and only a tap presses it), so touch, the
   browser and the `click`, `drag`, `down`, `move` and `up` commands all go
   through `pointer_down/move/up`. A recording writes a press on it by its
   point (`click X Y`, or `down` and `up` for a drag: its replay has one

@@ -174,7 +174,7 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	t.by_finger = true
 	defer t.by_finger = false
 	update(ui)
-	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags {
+	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags && .Finger_Scrolls not_in ui.nodes[p].bits {
 		t.touching, t.pressing, t.last = true, true, pos
 		pointer_down(ui, pos)
 		return

@@ -121,6 +121,7 @@ Node_Bit :: enum u8 {
 	Zoomable,       // a pinch over it is a Zoom event (set_zoomable)
 	Draggable,      // dragging it with the left button is a Drag_Start event (set_draggable)
 	Tracks_Pointer, // its left presses are Pointer_* events and capture the pointer (set_track_pointer)
+	Finger_Scrolls, // and a finger on it scrolls, instead of pressing it at once
 	Text_Over,      // its text may run past its box (extent_text)
 	Moved,          // the layout running noted its box (lay_note)
 	Ink_Queued,     // ink_noted is to compute its ink
@@ -868,11 +869,14 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 // on a touch screen presses it at once instead of scrolling). For what
 // follows the pointer: a color pad, a slider with two thumbs, a knob, a
 // split pane's divider, dragging rows. Turning it off while it holds the
-// pointer cancels that.
-set_track_pointer :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+// pointer cancels that. With `finger_scrolls` a finger scrolls as anywhere, and only
+// its tap comes, as a Pointer_Down and a Pointer_Up: for the rows of a list that
+// a mouse drags.
+set_track_pointer :: proc(ui: ^UI, node: Node, on: bool, finger_scrolls := false, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if !on && i == live(ui, ui.tracking) do track_cancel(ui)
 	set_bit(ui, i, .Tracks_Pointer, on)
+	set_bit(ui, i, .Finger_Scrolls, on && finger_scrolls)
 }
 
 // Whether `node` is disabled, by itself or with something it is in.

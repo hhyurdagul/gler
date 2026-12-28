@@ -182,6 +182,36 @@ track_pointer_follows_a_finger :: proc(t: ^testing.T) {
 	}
 }
 
+// With `finger_scrolls` a finger that moves scrolls what the pad is in; its tap still presses the pad,
+// and a mouse drags it.
+@(test)
+track_pointer_lets_a_finger_scroll :: proc(t: ^testing.T) {
+	ui := new_ui("#box { height: 100px; overflow: auto } #pad { height: 400px; flex-shrink: 0 }")
+	defer gler.destroy(ui)
+	pad: gler.Node
+	box := gler.mount(ui, gler.col(id = "box", children = {gler.col(id = "pad", ref = &pad)}))
+	gler.set_track_pointer(ui, pad, true, finger_scrolls = true)
+	gler.update(ui)
+	gler.touch_down(ui, {10, 80})
+	gler.touch_move(ui, {10, 50})
+	gler.touch_move(ui, {10, 20})
+	gler.touch_up(ui, {10, 20})
+	testing.expect_value(t, len(take(ui)), 0)
+	testing.expect(t, gler.scroll_offset(ui, box).y > 20)
+	gler.touch_down(ui, {10, 80})
+	gler.touch_up(ui, {10, 80})
+	evs := take(ui)
+	testing.expect_value(t, len(evs), 2)
+	if len(evs) == 2 {
+		testing.expect_value(t, evs[0].kind, gler.Event_Kind.Pointer_Down)
+		testing.expect_value(t, evs[1].kind, gler.Event_Kind.Pointer_Up)
+	}
+	gler.pointer_down(ui, {10, 80})
+	gler.pointer_move(ui, {10, 50})
+	gler.pointer_up(ui, {10, 50})
+	testing.expect_value(t, len(take(ui)), 3)
+}
+
 // The `drag` and `click` commands reach a node that tracks the pointer.
 @(test)
 track_pointer_drag_command :: proc(t: ^testing.T) {
