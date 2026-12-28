@@ -302,6 +302,20 @@ spaced_patterns_of_many_tiles_are_drawn :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&c, 500, 35), [4]u8{255, 0, 0, 255})
 }
 
+// Tiles larger than the box on one side, and too fine to count on the other, are a
+// pattern that repeats as well: not one drawing for each (a frame took 80 seconds).
+@(test)
+spaced_patterns_fine_on_one_side_are_drawn_at_once :: proc(t: ^testing.T) {
+	for size in ([]string{"0.001px 200%", "200% 0.001px"}) {
+		ui := scene(fmt.tprintf("#b {{ width: 800px; height: 600px; background: linear-gradient(#ff0000, #ff0000) 0 0 / %s space }}", size), {800, 600})
+		defer gler.destroy(ui)
+		start := time.tick_now()
+		c := gler.render(ui, context.temp_allocator)
+		testing.expectf(t, time.tick_since(start) < 2 * time.Second, "%s: drawn in %v", size, time.tick_since(start))
+		testing.expect_value(t, raster.pixel(&c, 50, 50), [4]u8{255, 0, 0, 255})
+	}
+}
+
 // Each tile of a pattern costs its own pixels, not the whole area's: 1250
 // tiles over 600 × 300 are drawn at once (they took a minute).
 @(test)
