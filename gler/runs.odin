@@ -334,13 +334,13 @@ run_drop :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style) -> f32 {
 	return asc - math.ceil((asc + desc) / 2)
 }
 
-// Sets the line boxes of `lines`, node `i`'s (its displayed `text` with `runs`),
+// Sets the `out` line boxes of `lines`, node `i`'s (its displayed `text` with `runs`),
 // one under the other, and returns their height together. A line holds the
 // line boxes of the runs on it (run_on_line) and, as in CSS, one of the node's
 // own font and line height (the strut). An empty last line, after a '\n', is as
 // tall as the run that ends there: what is typed on it goes on in its style.
 @(private)
-line_boxes :: proc(ui: ^UI, i: u32, text: string, runs: []Text_Run, lines: []Line) -> f32 {
+line_boxes :: proc(ui: ^UI, i: u32, text: string, runs: []Text_Run, lines: []Line, out: []Line_Box) -> f32 {
 	strut := run_box(ui, i, ui.nodes[i].style, style_face(ui, ui.nodes[i].style), nil)
 	boxes := make([][2]f32, len(runs), context.temp_allocator)
 	for r, k in runs do boxes[k] = run_box(ui, i, run_style(ui, r), r.face, ui.nodes[i].text_faces[:])
@@ -348,7 +348,7 @@ line_boxes :: proc(ui: ^UI, i: u32, text: string, runs: []Text_Run, lines: []Lin
 	// roundings.
 	from, height: f32
 	same := 0
-	for &l in lines {
+	for l, n in lines {
 		box := strut
 		holds := false
 		first := first_run_at(runs, int(l.start))
@@ -361,7 +361,7 @@ line_boxes :: proc(ui: ^UI, i: u32, text: string, runs: []Text_Run, lines: []Lin
 		}
 		if !holds && first < len(runs) do box = {max(box[0], boxes[first][0]), max(box[1], boxes[first][1])}
 		if h := box[0] + box[1]; h != height do from, height, same = from + f32(same) * height, h, 0
-		l.top, l.height, l.above = from + f32(same) * height, height, box[0]
+		out[n] = {from + f32(same) * height, height, box[0]}
 		same += 1
 	}
 	return from + f32(same) * height

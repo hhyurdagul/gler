@@ -205,7 +205,8 @@ UI :: struct {
 	reload_checked: time.Tick,
 	titlebar:       Node, // the window's title bar node (see titlebar.odin), {} = none
 	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin): a node wrapped again appends its new ones
-	lines_kept:     int,           // how many of them the last whole layout or compaction kept (lines_compact)
+	line_boxes:     [dynamic]Line_Box, // ...and the boxes of those with runs, appended alike
+	lines_kept:     int,           // how many of the lines the last whole layout or compaction kept (lines_compact)
 	lay_epoch:      u32,   // the next layout: marks for it carry this (layout.odin, mark_layout)
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
@@ -471,6 +472,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 	ui.events = make([dynamic]Event)
 	ui.batch = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
+	ui.line_boxes = make([dynamic]Line_Box)
 	ui.lay_spans = make([dynamic][2]f32)
 	ui.lay_paras = make([dynamic]u32)
 	ui.lay_regrids = make([dynamic]Node)
@@ -654,6 +656,7 @@ free_ui :: proc(ui: ^UI) {
 	delete(ui.fields)
 	delete(ui.highlights)
 	delete(ui.lines)
+	delete(ui.line_boxes)
 	delete(ui.lay_spans)
 	delete(ui.lay_paras)
 	delete(ui.lay_regrids)

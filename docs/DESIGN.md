@@ -1659,7 +1659,7 @@ property: `docs/CSS.md`.
   `runs.odin` shapes each run in its style (`run_edges`, logical px with
   each inline box's edges), wraps and measures through `para_edges`, lays
   each line out in a box as tall as the runs on it (`line_boxes`, kept in its
-  `Line`), places a line's
+  `Line_Box`), places a line's
   runs in visual order with its hyphen or "…" (`run_pieces`, which paint,
   highlights and hit testing share) and paints run by run
   (`paint_runs_line`); carets and selections offset by the ::before text

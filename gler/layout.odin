@@ -183,6 +183,7 @@ layout_tree :: proc(ui: ^UI) {
 	heights.allocator = ui.allocator
 	ui.lay_ratio_heights = &heights
 	clear(&ui.lines)
+	clear(&ui.line_boxes)
 	for _ in 0 ..< ORTHO_RUNS {
 		ui.lay_all = true
 		ui.lay_ortho = false
@@ -276,10 +277,11 @@ lines_compact :: proc(ui: ^UI) {
 	live := 0
 	for k in 1 ..< len(ui.nodes) do if .Alive in ui.nodes[k].flags do live += int(ui.nodes[k].line_count)
 	kept := make([dynamic]Line, 0, live, ui.allocator)
+	boxes := make([dynamic]Line_Box, ui.allocator)
 	for k in 1 ..< len(ui.nodes) {
 		n := int(ui.nodes[k].line_count)
 		if n == 0 || .Alive not_in ui.nodes[k].flags do continue
-		first := int(ui.nodes[k].line_first)
+		first, its_boxes := int(ui.nodes[k].line_first), node_line_boxes(ui, u32(k))
 		ui.nodes[k].line_first = u32(len(kept))
 		// A node no layout reached since a whole one cleared the lines (not
 		// displayed) holds none.
@@ -288,9 +290,12 @@ lines_compact :: proc(ui: ^UI) {
 			continue
 		}
 		append(&kept, ..ui.lines[first:first + n])
+		ui.nodes[k].box_first = u32(len(boxes)) if its_boxes != nil else NO_BOXES
+		append(&boxes, ..its_boxes)
 	}
 	delete(ui.lines)
-	ui.lines = kept
+	delete(ui.line_boxes)
+	ui.lines, ui.line_boxes = kept, boxes
 	ui.lines_kept = len(kept)
 }
 
@@ -327,6 +332,8 @@ layout_check :: proc(ui: ^UI) {
 	kept := make([]Kept, count, context.temp_allocator)
 	first := make([]int, count, context.temp_allocator)
 	lines := make([dynamic]Line, context.temp_allocator)
+	first_box := make([]int, count, context.temp_allocator) // (-1: none)
+	boxes := make([dynamic]Line_Box, context.temp_allocator)
 	// A node no layout reached since a whole one cleared the lines (not
 	// displayed) holds a stale range: its lines are not compared.
 	held :: proc(ui: ^UI, k: int) -> bool {
@@ -338,6 +345,9 @@ layout_check :: proc(ui: ^UI) {
 		first[k] = len(lines)
 		if held(ui, k) do append(&lines, ..node_lines(ui, u32(k)))
 		else do first[k] = -1
+		its := node_line_boxes(ui, u32(k))
+		first_box[k] = len(boxes) if its != nil else -1
+		append(&boxes, ..its)
 	}
 	layout_tree(ui)
 	// Sizes first, then boxes, then texts, then ink: the first difference
@@ -385,6 +395,9 @@ layout_check :: proc(ui: ^UI) {
 						field, was, now = fmt.tprintf("line %d", j), fmt.tprint(lines[first[k] + j]), fmt.tprint(l)
 						break
 					}
+				}
+				if has_runs(ui, u32(k)) && first_box[k] >= 0 do for b, j in node_line_boxes(ui, u32(k)) do if field == "" && b != boxes[first_box[k] + j] {
+					field, was, now = fmt.tprintf("line box %d", j), fmt.tprint(boxes[first_box[k] + j]), fmt.tprint(b)
 				}
 			}
 		case 3:

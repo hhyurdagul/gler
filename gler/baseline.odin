@@ -71,7 +71,7 @@ first_baseline :: proc(ui: ^UI, i: u32, h: f32) -> (f32, bool) {
 	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab, .Menu_Item:
 		top += (content - frame_text_size(ui, i).y) / 2 // as text_lines centers the block
 	}
-	if has_runs(ui, i) do return top + node_lines(ui, i)[0].above, true
+	if boxes := node_line_boxes(ui, i); boxes != nil do return top + boxes[0].above, true
 	_, face, _, _ := text_face(ui, s)
 	return top + line_baseline(ui, face, n.text_faces[:], s.font_size, 0, node_line_height(ui, i)), true
 }

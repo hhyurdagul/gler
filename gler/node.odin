@@ -67,9 +67,10 @@ Node_Data :: struct {
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
 	loose_fit:    [2]f32, // `fit` before its min and max sizes: what an auto flex-basis flexes from
-	text_size:    [2]f32, // laid-out text: widest line, lines × line height
+	text_size:    [2]f32, // laid-out text: widest line, the lines' height together
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,
+	box_first:    u32,    // ...and their boxes in ui.line_boxes, with runs (NO_BOXES: none)
 	wrap_width:   f32,       // the content width its lines were wrapped at (wrap_node)
 	wrap_next:    f32,       // ...and the least at which a line would take more (wrap_holds)
 	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)

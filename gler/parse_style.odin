@@ -889,8 +889,6 @@ em_px :: #force_inline proc(n, fs: f32) -> f32 {
 	return clamp_length(n * fs)
 }
 
-// A border or outline width: a length (not negative), or thin (1px), medium
-// (3px) or thick (5px).
 // `word` as the whole value of `props`, when it is one of the CSS-wide
 // keywords (`taken`).
 @(private)
@@ -921,6 +919,8 @@ absolute_unit :: proc(unit: string) -> (px: f64, ok: bool) {
 	return
 }
 
+// A border or outline width: a length (not negative), or thin (1px), medium
+// (3px) or thick (5px).
 @(private)
 parse_line_width :: proc(c: Component, name: string) -> (Length, string) {
 	if c.tok.kind == .Ident {
