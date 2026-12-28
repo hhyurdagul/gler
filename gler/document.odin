@@ -23,7 +23,7 @@ Document_Selection :: struct {
 // over all parts), Tab and Shift+Tab (indenting; keep Escape a way out for who moves with
 // the keyboard), Select All once all of it is selected, the arrows and deleting past
 // its start and end, and, in an editable paragraph, pasting text of several lines
-// (`clipboard`). `Event.command` says which of these a key is on the system the app runs
+// (`clipboard`) or with formatting (`clipboard_html`). `Event.command` says which of these a key is on the system the app runs
 // on. Text of several lines dropped on an editable paragraph, or pasted there with the
 // middle button, is a Drop event with its `text`, the caret being where it fell.
 //

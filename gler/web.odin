@@ -140,6 +140,9 @@ web_clipboard: string
 @(private)
 web_clip_png: []byte // an image on it instead
 
+@(private)
+web_clip_html: string // the text's formatting
+
 // A copy or cut event is being handled (gler_copy): the text goes into the
 // event's clipboardData, not through navigator.clipboard (which needs a
 // secure context and the page's permission); `web_copied` says the app
@@ -562,6 +565,8 @@ window_clipboard_set :: proc(text: string) {
 	web_clip_png = nil
 	delete(web_clipboard)
 	web_clipboard = strings.clone(text)
+	delete(web_clip_html)
+	web_clip_html = ""
 	web_copied = true
 	if !web_clip_event do gler_clipboard_write(text)
 }
@@ -1383,17 +1388,20 @@ gler_resized :: proc "c" () {
 	window_sync_size(ui)
 }
 
-// The page's paste event: the system clipboard's text, pasted like
-// Primary+V.
+// The page's paste event: the system clipboard's text, its first `n` bytes in the
+// input buffer, and its HTML, the `html` bytes after them, pasted like Primary+V.
 @(export)
-gler_paste :: proc "c" (n: i32) {
+gler_paste :: proc "c" (n, html: i32) {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_ui
-	text, ok := bridge_text(n)
+	if n < 0 || html < 0 do return
+	both, ok := bridge_text(n + html)
 	if ui == nil || !ok do return
 	delete(web_clipboard)
-	web_clipboard = strings.clone(text)
+	web_clipboard = strings.clone(both[:n])
+	delete(web_clip_html)
+	web_clip_html = strings.clone(both[n:])
 	delete(web_clip_png)
 	web_clip_png = nil
 	key_down(ui, .V, {PRIMARY_MOD})
@@ -1411,10 +1419,17 @@ gler_paste_image :: proc "c" (n: i32) {
 	if ui == nil || !ok do return
 	delete(web_clipboard)
 	web_clipboard = ""
+	delete(web_clip_html)
+	web_clip_html = ""
 	delete(web_clip_png)
 	web_clip_png = clone_slice(transmute([]byte)png)
 	key_down(ui, .V, {PRIMARY_MOD})
 	web_handle_events(ui)
+}
+
+@(private)
+window_clipboard_html :: proc() -> string {
+	return web_clip_html
 }
 
 @(private)
@@ -1432,6 +1447,8 @@ window_clipboard_image :: proc(allocator: runtime.Allocator) -> (png: []byte, er
 window_clipboard_set_image :: proc(png: []byte, img: ^raster.Image) -> string {
 	delete(web_clipboard)
 	web_clipboard = ""
+	delete(web_clip_html)
+	web_clip_html = ""
 	delete(web_clip_png)
 	web_clip_png = clone_slice(png)
 	gler_copy_image(png)

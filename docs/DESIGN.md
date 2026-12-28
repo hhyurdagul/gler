@@ -103,6 +103,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_drag_start(ui, out) -> string` | `start_drag` while a window is open | the system's drag with `out`'s data, begun by the press that still holds the button; `window_drag_poll(ui)` (each `update` while it goes on) says how it ended (`drag_out_ended`), `window_drag_watch(ui)` keeps what Wayland needs to begin one, `window_drag_close(ui)` ends it with the window. Web: the page calls `gler_drag_start` and `gler_drag_end` |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)`; where there is one (`PRIMARY_SELECTION`) `window_primary_get()`, `window_primary_set(text)` | `clipboard_get/set`, a selection made, a middle press while a window is open | the system clipboard and the primary selection (temp-allocated text) |
+| `window_clipboard_html() -> string` | `clipboard_html` while a window is open | the HTML beside the text on it, "" for none (temp-allocated); Windows has it as "HTML Format" with its own header (`windows_html`), which SDL does not give |
 | `window_clipboard_has_image() -> bool`, `window_clipboard_image(allocator) -> (png, err)`, `window_clipboard_set_image(png, img) -> err` | pasting, `clipboard_image`, `set_clipboard_image` while a window is open | the image on it, as PNG; on Windows, whose clipboard has bitmaps, made from one and into one (`decode_bmp`, `encode_bmp`) |
 | `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI and UI Automation backends (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
@@ -1180,7 +1181,9 @@ been run.
   cut, paste (system clipboard with a window, an in-memory one without;
   the app's own through `clipboard` and `set_clipboard`; an image there and
   no text makes `primary+v` a Paste_Image event instead, wherever the focus is, and
-  `clipboard_image` gives it as PNG: `clipboard_image.odin`),
+  `clipboard_image` gives it as PNG: `clipboard_image.odin`; the formatting that other
+  programs put beside the text is `clipboard_html`, which Gler's fields do not read: a paste with it
+  into an editable paragraph of a document is the app's),
   IME composition (`set_preedit`) is drawn underlined at the caret (the clause
   the IME converts thicker) and is not part of the value until committed; it
   takes the place of a selection from its start. It ends when the value changes
@@ -2901,7 +2904,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   (Ctrl/Cmd+V, +C, +X) are left to the browser (`web_key_down` does not
   take them, nor prevent them), which fires the event on the focused
   element (the IME textarea holds the focused field's selection). A paste
-  hands the event's text over (`gler_paste`); a copy or cut runs the app's
+  hands the event's text and HTML over (`gler_paste`); a copy or cut runs the app's
   own (`gler_copy`: Primary+C or +X, whatever is selected, a field or
   static text, as on the desktop) and puts the text it copied into the
   event's `clipboardData` (only for events that target Gler: the canvas,

@@ -693,6 +693,15 @@ def run_clipboard(chromium, profile, url):
         got = evaluate('window.gler.run("clipboard")')
         if 'image' in got or page.value('#name') != 'Cy':
             return f'text pasted after an image: {got}, {page.line("#name")}'
+        # What a browser copies comes with its HTML; a field takes the text, and the next text has none.
+        paste = '(() => { const dt = new DataTransfer(); dt.setData("text/plain", "D\u00fc"); %s document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); })()'
+        for html, setting in (('<b>D\u00fc</b>', 'dt.setData("text/html", "<b>D\u00fc</b>");'), (None, '')):
+            evaluate('window.gler.run("key primary+a")')
+            evaluate(paste % setting)
+            time.sleep(0.2)
+            got = evaluate('window.gler.run("clipboard")')
+            if got.get('html') != html or got.get('clipboard') != 'D\u00fc' or page.value('#name') != 'D\u00fc':
+                return f'text pasted with the HTML {html}: {got}, {page.line("#name")}'
         errors = evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:

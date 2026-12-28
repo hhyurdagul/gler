@@ -588,10 +588,10 @@ quote_arg :: proc(s: string) -> string {
 // clipboard its own copies and `clipboard set`s left, so the text pasted is
 // put there first unless the replay has it already.
 @(private)
-record_paste :: proc(ui: ^UI, text: string) {
+record_paste :: proc(ui: ^UI, text: string, html := "") {
 	when GLER_TOOLING {
 		r := live_recording(ui)
-		if r == nil || text == "" || text == r.clip_known do return
+		if r == nil || html == "" && (text == "" || text == r.clip_known) do return
 		// The key line in progress ends with the paste's key: it comes after.
 		last: string
 		if r.merging == .Keys {
@@ -603,7 +603,11 @@ record_paste :: proc(ui: ^UI, text: string) {
 			}
 		}
 		record_flush(ui)
-		write_record_line(r, fmt.tprintf("clipboard set %s", quote_arg(text)))
+		if html != "" {
+			write_record_line(r, fmt.tprintf("clipboard html %s %s", quote_arg(html), quote_arg(text)))
+			delete(r.clip_known, r.allocator)
+			r.clip_known = "" // (the same text without it is another paste)
+		} else do write_record_line(r, fmt.tprintf("clipboard set %s", quote_arg(text)))
 		if last != "" {
 			r.merging = .Keys
 			strings.write_string(&r.keys, last)

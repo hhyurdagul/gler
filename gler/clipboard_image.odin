@@ -65,6 +65,8 @@ pastes_image :: proc(ui: ^UI) -> bool {
 @(private)
 clipboard_take_png :: proc(ui: ^UI, png: []byte) {
 	m := ui.main
+	delete(m.clip_html, m.allocator)
+	m.clip_html = ""
 	delete(m.clip_png, m.allocator)
 	m.clip_png = png
 	if png != nil {

@@ -1263,6 +1263,20 @@ when PRIMARY_SELECTION {
 }
 
 @(private)
+window_clipboard_html :: proc() -> string {
+	when ODIN_OS == .Windows {
+		return windows_html(window_clipboard_bytes("HTML Format")) // (SDL gives text and images only)
+	} else {
+		size: uint
+		p := SDL.GetClipboardData("text/html", &size)
+		if p == nil do return ""
+		defer SDL.free(p)
+		html := strings.trim_right_null(string(([^]byte)(p)[:size]))
+		return strings.clone(html, context.temp_allocator)
+	}
+}
+
+@(private)
 window_clipboard_has_image :: proc() -> bool {
 	return SDL.HasClipboardData("image/png") || SDL.HasClipboardData("image/bmp")
 }

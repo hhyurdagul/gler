@@ -1254,7 +1254,15 @@ async function runGler(wasm, options = {}) {
 		const text = e.clipboardData?.getData("text") ?? "";
 		const image = text ? null : [...(e.clipboardData?.files ?? [])].find((f) => f.type === "image/png");
 		if (image) image.arrayBuffer().then((data) => { if (exports) exports.gler_paste_image(putBytes(new Uint8Array(data))); });
-		else exports.gler_paste(put(text));
+		else {
+			// (Both at once: the second `put` would take the first one's place.)
+			const plain = encoder.encode(text), html = encoder.encode(text ? e.clipboardData?.getData("text/html") ?? "" : "");
+			const both = new Uint8Array(plain.length + html.length);
+			both.set(plain);
+			both.set(html, plain.length);
+			putBytes(both);
+			exports.gler_paste(plain.length, html.length);
+		}
 	}, { signal });
 	for (const type of ["copy", "cut"]) {
 		document.addEventListener(type, (e) => {

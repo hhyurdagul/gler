@@ -789,7 +789,13 @@ field_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 
 	case .Paste:
 		if opts.read_only do return true
-		if opts.document != {} && rich && strings.index_byte(clipboard(ui), '\n') >= 0 do return false
+		if opts.document != {} && rich {
+			pasted, html := clipboard(ui), clipboard_html(ui)
+			if html != "" || strings.index_byte(pasted, '\n') >= 0 {
+				record_paste(ui, pasted, html)
+				return false
+			}
+		}
 		if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
 		if rich {
 			rich_paste(ui, i)
