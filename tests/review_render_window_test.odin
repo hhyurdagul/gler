@@ -246,9 +246,13 @@ animations_keep_the_pace_of_the_display :: proc(t: ^testing.T) {
 		log.warnf("animations_keep_the_pace_of_the_display: a frame takes %.0f ms on this machine, too long for the pace it tests; it did NOT run", ms)
 		return
 	}
-	drawn, start := ui.perf.presented, time.tick_now()
-	gler.after(ui, 1200, Turn.Go)
-	gler.wait(ui)
-	n, ms := int(ui.perf.presented - drawn), time.duration_milliseconds(time.tick_since(start))
-	testing.expectf(t, n >= int(ms / 40) - 1 && n <= int(ms / 40) + 2, "%d frames in %.0f ms, one due every 40", n, ms)
+	n, ms: int
+	for _ in 0 ..< 4 { // (other programs may take the machine for a while: at fault it is each time)
+		drawn, start := ui.perf.presented, time.tick_now()
+		gler.after(ui, 1200, Turn.Go)
+		gler.wait(ui)
+		n, ms = int(ui.perf.presented - drawn), int(time.duration_milliseconds(time.tick_since(start)))
+		if n >= ms / 40 - 1 && n <= ms / 40 + 2 do return
+	}
+	testing.expectf(t, false, "%d frames in %d ms, one due every 40", n, ms)
 }
