@@ -1559,7 +1559,7 @@ undo_past_a_fields_first_step_is_the_apps :: proc(t: ^testing.T) {
 		keys: [dynamic]gler.Edit_Command
 		defer delete(keys)
 		for key in ([]gler.Key{.Z, .Z, .Y, .Y}) {
-			gler.key_down(ui, key, {.Ctrl})
+			gler.key_down(ui, key, {gler.PRIMARY_MOD})
 			for ev in gler.poll(ui) do if ev.kind == .Key do append(&keys, ev.command)
 			clear(&ui.events)
 		}
