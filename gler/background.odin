@@ -1076,7 +1076,7 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	repeats := [2]bool{rep[0] == .Repeat || rep[0] == .Round, rep[1] == .Repeat || rep[1] == .Round}
 	counts := [2]int{1, 1}
 	fit := [2]f32{1, 1}
-	for axis in 0 ..< 2 do if rep[axis] == .Space do fit[axis] = math.floor((area.w if axis == 0 else area.h) / tile[axis])
+	for axis in 0 ..< 2 do if rep[axis] == .Space do fit[axis] = max(math.floor((area.w if axis == 0 else area.h) / tile[axis]), 1)
 	for axis in 0 ..< 2 {
 		n := fit[axis]
 		if n < 2 do continue

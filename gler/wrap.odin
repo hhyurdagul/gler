@@ -16,16 +16,21 @@ import "core:unicode/utf8"
 
 // One line: a byte range of the node's text (a '\n' that ends it is not
 // included; spaces before a wrap are) and the width of its ink-bearing part,
-// a hyphen included when it broke at a hyphenation point (`hyphen`). With runs
-// also its line box, as tall as what is on it (line_boxes): from `top` px under
-// the first line's, `height` tall, its baseline `above` under its top. The lines
-// of a text in one style are all as tall (node_line_height): theirs stay 0.
+// a hyphen included when it broke at a hyphenation point (`hyphen`).
 @(private)
 Line :: struct {
-	start, end:         i32,
-	width:              f32,
+	start, end: i32,
+	width:      f32,
+	hyphen:     bool,
+}
+
+// The box of a line with runs, as tall as what is on it (line_boxes): from `top`
+// px under the first line's, its baseline `above` under its top. The lines of a
+// text in one style are all as tall (node_line_height) and have none: a long
+// text's are copied at every edit.
+@(private)
+Line_Box :: struct {
 	top, height, above: f32,
-	hyphen:             bool,
 }
 
 // A line placed in window coordinates, logical px. A justified line's
@@ -60,9 +65,9 @@ text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, sca
 // text uses (wrap_node); with runs, its tallest line's.
 @(private)
 node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
-	if has_runs(ui, i) && ui.nodes[i].line_count > 0 {
+	if boxes := node_line_boxes(ui, i); boxes != nil {
 		tallest: f32
-		for l in node_lines(ui, i) do tallest = max(tallest, l.height)
+		for b in boxes do tallest = max(tallest, b.height)
 		return tallest
 	}
 	s := ui.nodes[i].style
@@ -215,9 +220,17 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	} else {
 		n.text_faces = faces
 	}
-	height := line_boxes(ui, i, text, runs, ui.lines[first:]) if runs != nil else f32(count) * node_line_height(ui, i)
+	height: f32
+	n.box_first = NO_BOXES
+	if runs != nil {
+		n.box_first = u32(len(ui.line_boxes))
+		resize(&ui.line_boxes, len(ui.line_boxes) + count)
+		height = line_boxes(ui, i, text, runs, ui.lines[first:], node_line_boxes(ui, i))
+	} else {
+		height = f32(count) * node_line_height(ui, i)
+	}
 	widest: f32
-	for &l, k in ui.lines[first:] do widest = max(widest, l.width + (indent if k == 0 else 0))
+	for l, k in ui.lines[first:] do widest = max(widest, l.width + (indent if k == 0 else 0))
 	n.text_size = {widest, height}
 	return height
 }
@@ -318,6 +331,18 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 	if ui.nodes[i].line_count == 0 do return nil // not displayed: `line_first` is of a store since replaced
 	return ui.lines[first:first + int(ui.nodes[i].line_count)]
 }
+
+// The boxes of node `i`'s lines, nil when they were wrapped without runs.
+@(private)
+node_line_boxes :: proc(ui: ^UI, i: u32) -> []Line_Box {
+	first, count := int(ui.nodes[i].box_first), int(ui.nodes[i].line_count)
+	if count == 0 || first + count > len(ui.line_boxes) do return nil
+	return ui.line_boxes[first:first + count]
+}
+
+// Node_Data.box_first of lines without boxes: past any store.
+@(private)
+NO_BOXES :: max(u32)
 
 // Breaks `text` into lines no wider than `width` (when `wraps`; the first
 // line `indent` px narrower), one at least per paragraph. Each line holds
@@ -494,12 +519,19 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 
 // The node's lines placed in its content box (window coordinates, logical px),
 // aligned by text-align; a button's block is centered vertically, a
-// textarea's scrolled, a checkbox's label placed after its indicator. Lines
-// whose top is outside `tops` are left with their range, top and height alone.
+// textarea's scrolled, a checkbox's label placed after its indicator.
 @(private)
-text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> []Text_Line {
+text_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
+	lines, _, _ := text_lines_in(ui, i, {-max(f32), max(f32)})
+	return lines
+}
+
+// The lines of text_lines whose top is in `tops` alone (of a long text few
+// show), the first of them being its line `first` of `count`.
+@(private)
+text_lines_in :: proc(ui: ^UI, i: u32, tops: [2]f32) -> (lines: []Text_Line, first, count: int) {
 	s := ui.nodes[i].style
-	boxed := has_runs(ui, i) // each line has a box of its own (Line)
+	boxes := node_line_boxes(ui, i)
 	line_h := node_line_height(ui, i)
 	content := input_content(ui, i)
 	if offset := label_offset(ui, i); offset > 0 {
@@ -516,21 +548,36 @@ text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> []Te
 		top -= scroll.y
 	}
 	src := node_lines(ui, i)
-	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)
 	if len(src) == 0 {
+		out := make([]Text_Line, 1, context.temp_allocator)
 		out[0] = {x = content.x, y = top, h = line_h}
-		return out
+		return out, 0, 1
 	}
+	line_top :: #force_inline proc(boxes: []Line_Box, k: int, line_h: f32) -> f32 {
+		return boxes[k].top if boxes != nil else f32(k) * line_h
+	}
+	// Tops ascend: from the first that is not above, up to the first below.
+	ends := [2]int{0, len(src)}
+	for &end, side in ends {
+		lo, hi := 0, len(src)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			y := top + line_top(boxes, mid, line_h)
+			if y < tops[0] || (side == 1 && !(y > tops[1])) do lo = mid + 1
+			else do hi = mid
+		}
+		end = lo
+	}
+	first = ends[0]
+	out := make([]Text_Line, max(ends[1] - first, 0), context.temp_allocator)
 	text := field_text(ui, i)
 	rtl := s.text_dir == .Rtl
 	clamped := .Clamped in ui.nodes[i].bits
-	for &l, k in src {
-		y, h := top + f32(k) * line_h, line_h
-		if boxed do y, h = top + l.top, l.height
-		if y < tops[0] || y > tops[1] {
-			out[k] = {start = int(l.start), end = int(l.end), y = y, h = h}
-			continue
-		}
+	for &o, n in out {
+		k := first + n
+		l := src[k]
+		y, h, above := top + line_top(boxes, k, line_h), line_h, f32(0)
+		if boxes != nil do h, above = boxes[k].height, boxes[k].above
 		avail := content.w
 		x := content.x
 		if k == 0 {
@@ -593,9 +640,9 @@ text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> []Te
 			}
 		}
 		// line-clamp's last line ends in "…" instead of a hyphen.
-		out[k] = {int(l.start), int(l.end), x, y, width, justify, place, h, l.above, l.hyphen && !(clamped && k == len(src) - 1)}
+		o = {int(l.start), int(l.end), x, y, width, justify, place, h, above, l.hyphen && !(clamped && k == len(src) - 1)}
 	}
-	return out
+	return out, first, len(src)
 }
 
 // The line of `lines` (text_lines, one at least) at height `y`: the first for

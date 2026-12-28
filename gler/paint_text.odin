@@ -352,7 +352,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
 	tops := [2]f32{-max(f32), max(f32)}
 	if cull do tops = {view.y / scale - reach - 1, (view.y + view.h) / scale + reach + 1}
-	lines := text_lines(ui, i, tops)
+	lines, first, count := text_lines_in(ui, i, tops)
 	culled :: #force_inline proc(cull: bool, l: Text_Line, reach, scale: f32, view: Rect) -> bool {
 		return cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h)
 	}
@@ -366,9 +366,10 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		// backgrounds and borders, a selection's highlight, its text's
 		// shadows, its text (a line's box or shadow can cover an earlier
 		// line's text).
-		for l, k in lines {
+		for l, n in lines {
 			if culled(cull, l, reach, scale, view) do continue
-			last := clamped && k == len(lines) - 1
+			k := first + n
+			last := clamped && k == count - 1
 			line_room := room - (cut.indent if k == 0 else 0)
 			overflows := !last && cut.ellipsis && l.width > room + 0.5
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
@@ -390,9 +391,9 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	}
 	// All lines' shadows first: they paint under all of the text.
 	for pass in (0 if s.text_shadows != 0 else 1) ..< 2 {
-		for l, k in lines {
+		for l, n in lines {
 			if culled(cull, l, reach, scale, view) do continue
-			line, kept, x, w := cut_line(ui, i, text, l, k, len(lines), cut)
+			line, kept, x, w := cut_line(ui, i, text, l, first + n, count, cut)
 			lrun := run
 			if l.justify != 0 do lrun.opts = line_opts(ui, face, s, l.justify)
 			baseline := baseline_of(ui, i, face, s, l, scale)
