@@ -335,12 +335,13 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 // The boxes of node `i`'s lines, nil when they were wrapped without runs.
 @(private)
 node_line_boxes :: proc(ui: ^UI, i: u32) -> []Line_Box {
-	first, count := int(ui.nodes[i].box_first), int(ui.nodes[i].line_count)
-	if count == 0 || first + count > len(ui.line_boxes) do return nil
+	n := &ui.nodes[i]
+	first, count := int(n.box_first), int(n.line_count)
+	if count == 0 || n.box_first == NO_BOXES || first + count > len(ui.line_boxes) do return nil
 	return ui.line_boxes[first:first + count]
 }
 
-// Node_Data.box_first of lines without boxes: past any store.
+// Node_Data.box_first of lines without boxes.
 @(private)
 NO_BOXES :: max(u32)
 
