@@ -1551,6 +1551,7 @@ label_click_focuses_its_field :: proc(t: ^testing.T) {
 undo_past_a_fields_first_step_is_the_apps :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer gler.destroy(ui)
+	ui.edit_system = .Linux
 	for desc in ([]gler.Desc{gler.input(), gler.textarea(), gler.para(editable = true, children = {gler.span("")})}) {
 		n := gler.mount(ui, desc)
 		gler.focus(ui, n)
