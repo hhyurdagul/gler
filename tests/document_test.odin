@@ -567,6 +567,30 @@ document_selection_scrolls_a_textarea :: proc(t: ^testing.T) {
 	testing.expect(t, gler.scroll_offset(d.ui, d.parts[1]).y > 40)
 }
 
+// So does an input, and its start again once the selection is gone.
+@(test)
+document_selection_scrolls_an_input :: proc(t: ^testing.T) {
+	for rtl in ([]bool{false, true}) {
+		d := doc_open("one")
+		defer gler.destroy(d.ui)
+		gler.add_stylesheet(d.ui, "input.css", "input { width: 100px; padding: 0; border: none } .rtl { direction: rtl }")
+		text := "שלום עולם שלום עולם שלום עולם שלום" if rtl else "People of the whole wide world"
+		last := gler.add(d.ui, d.box, gler.input(text, class = "rtl" if rtl else ""))
+		gler.set_document_part(d.ui, last, d.box)
+		append(&d.parts, last)
+		gler.update(d.ui)
+		r := gler.rect(d.ui, last)
+		sides := [2][2]f32{{r.x + 1, r.y + r.h / 2}, {r.x + r.w - 1, r.y + r.h / 2}}
+		if rtl do sides = {sides[1], sides[0]}
+		at(&d, 0, 0, 1, len(text))
+		gler.update(d.ui)
+		testing.expect_value(t, gler.text_offset_at(d.ui, last, sides[1]), len(text))
+		at(&d, 0, 0, 0, 0)
+		gler.update(d.ui)
+		testing.expect_value(t, gler.text_offset_at(d.ui, last, sides[0]), 0)
+	}
+}
+
 // Styling what is selected leaves it selected, and tells the app nothing.
 @(test)
 document_styled_stays_selected :: proc(t: ^testing.T) {

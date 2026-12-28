@@ -1457,22 +1457,27 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 	return strings.concatenate({value[:caret], ui.preedit, value[caret:]}, context.temp_allocator), caret + int(ui.preedit_cursor)
 }
 
-// The field whose caret moves: the focused one, or the part of a document that its
-// selection ends in; 0 for none.
+// The field whose caret moves: the focused one (that a menu took the focus from, too:
+// it gives it back), or the part of a document that its selection ends in; 0 for none.
 @(private)
 caret_field :: proc(ui: ^UI) -> u32 {
 	if _, j := document_spread(ui); j != 0 do return j
-	return live(ui, ui.focused)
+	f := live(ui, ui.focused)
+	if left := live(ui, ui.left_field); left != 0 && open_menu_of(ui, f) != 0 do return left
+	return f
 }
 
 // Keeps the caret of the focused field (caret_field) in view (when it moves) and every
 // field's scroll in range (`all`: after a layout, which can change their
-// text and boxes; else only the focused field, whose caret can move by
-// itself). Runs after layout.
+// text and boxes; else only that field, whose caret can move by itself, and the
+// input that was it before). Runs after layout.
 @(private)
 scroll_inputs :: proc(ui: ^UI, all := true) {
+	f, was := caret_field(ui), live(ui, ui.caret_input)
+	ui.caret_input = handle(ui, f) if f != 0 && ui.nodes[f].kind == .Input else {}
 	if !all {
-		if f := caret_field(ui); f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
+		if was != 0 && was != f do scroll_input(ui, was)
+		if f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
 		return
 	}
 	kept := 0
@@ -1496,15 +1501,15 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		fs := ui.nodes[i].style
 		face := ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
-		s := node_ext(ui, i).text_scroll.x
+		// Nobody edits it: its start shows, as in browsers; right-to-left text's at the right.
+		limit := max(0, total - content.w + 1)
+		s := limit if fs.text_dir == .Rtl else 0
 		if i == caret_field(ui) {
+			s = node_ext(ui, i).text_scroll.x
 			cx := input_text_x(ui, i, text, caret)
 			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
 			if cx - s < 0 do s = cx
 		}
-		limit := max(0, total - content.w + 1)
-		// Not edited, right-to-left text shows its start, at the right.
-		if i != live(ui, ui.focused) && fs.text_dir == .Rtl do s = limit
 		set_text_scroll(ui, i, 0, clamp(s, 0, limit))
 		return
 	}

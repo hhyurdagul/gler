@@ -1379,21 +1379,58 @@ fields_with_menus_dialogs_and_enter :: proc(t: ^testing.T) {
 	testing.expect(t, gler.is_dialog_open(ui, dialog), "only the menu closes")
 }
 
-// A long value scrolls with the caret while it is edited, and shows its start after.
+// A long value scrolls with the caret while it is edited, and shows its start after,
+// right-to-left text's at the right.
 @(test)
 an_input_that_is_left_shows_its_start :: proc(t: ^testing.T) {
+	for rtl in ([]bool{false, true}) {
+		ui := new_ui("input { width: 100px; padding: 0; border: none } .rtl { direction: rtl }")
+		defer gler.destroy(ui)
+		field, other: gler.Node
+		gler.mount(ui, gler.col(children = {gler.input(ref = &field, class = "rtl" if rtl else ""), gler.input(ref = &other)}))
+		gler.focus(ui, field)
+		gler.text_input(ui, "שלום עולם שלום עולם שלום עולם שלום" if rtl else "People of the whole wide world")
+		gler.update(ui)
+		r := gler.rect(ui, field)
+		start := [2]f32{r.x + (r.w - 1 if rtl else 1), r.y + r.h / 2}
+		testing.expect(t, gler.text_offset_at(ui, field, start) > 5)
+		gler.focus(ui, other)
+		gler.update(ui)
+		testing.expect_value(t, gler.text_offset_at(ui, field, start), 0)
+		clear(&ui.events)
+	}
+}
+
+// A menu gives the focus back: what is selected in the field stays in view under it.
+@(test)
+an_input_keeps_its_place_under_a_menu :: proc(t: ^testing.T) {
 	ui := new_ui("input { width: 100px; padding: 0; border: none }")
 	defer gler.destroy(ui)
-	field, other: gler.Node
-	gler.mount(ui, gler.col(children = {gler.input(ref = &field), gler.input(ref = &other)}))
+	field: gler.Node
+	gler.mount(ui, gler.col(children = {gler.input("People of the whole wide world", ref = &field)}))
 	gler.focus(ui, field)
-	gler.text_input(ui, "People of the whole wide world")
+	gler.set_selection(ui, field, 20, 30)
 	gler.update(ui)
 	r := gler.rect(ui, field)
-	testing.expect(t, gler.text_offset_at(ui, field, {r.x + 1, r.y + r.h / 2}) > 5)
-	gler.focus(ui, other)
-	gler.update(ui)
-	testing.expect_value(t, gler.text_offset_at(ui, field, {r.x + 1, r.y + r.h / 2}), 0)
+	start := [2]f32{r.x + 1, r.y + r.h / 2}
+	was := gler.text_offset_at(ui, field, start)
+	testing.expect(t, was > 5)
+	turns :: proc(ui: ^gler.UI) {
+		for _ in 0 ..< 2 {
+			gler.post(ui, Msg.Inc)
+			gler.wait(ui)
+		}
+	}
+	gler.key_down(ui, .Menu)
+	turns(ui)
+	f, _ := gler.focused(ui)
+	testing.expect(t, f != field)
+	testing.expect_value(t, gler.text_offset_at(ui, field, start), was)
+	gler.key_down(ui, .Escape)
+	turns(ui)
+	f, _ = gler.focused(ui)
+	testing.expect_value(t, f, field)
+	testing.expect_value(t, gler.text_offset_at(ui, field, start), was)
 }
 
 // A rounded box is hit inside its corners only, as in browsers: outside them

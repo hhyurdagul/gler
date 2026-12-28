@@ -283,6 +283,7 @@ Edit_State :: struct {
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
 	caret_line_end: bool,      // the caret is at the end of the line that wrapped at its offset, not at the start of the next (wrapped_at)
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
+	caret_input:    Node,      // input whose caret it last followed: it shows its start again after (scroll_inputs)
 	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, editable paragraphs, by node (edit.odin); nil until one is
 	typing:         Typing_Style, // the style typing at an editable paragraph's caret takes next (rich_set_class)
 	preedit_span:   Node,         // ...an empty span in that style, made for an IME composition to show in (preedit_span_sync)
