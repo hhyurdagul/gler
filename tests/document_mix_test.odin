@@ -201,6 +201,7 @@ hit_where_painted :: proc(t: ^testing.T, m: ^Mix, what: string) -> bool {
 	b := a + 1
 	for b < len(text) && text[b] & 0xC0 == 0x80 do b += 1
 	gler.focus(ui, p)
+	if ui.selected != {} do return false // (text of a disabled part stays selected beside it)
 	gler.set_selection(ui, p, a, b)
 	gler.update(ui)
 	c := gler.render(ui)
@@ -226,7 +227,8 @@ hit_where_painted :: proc(t: ^testing.T, m: ^Mix, what: string) -> bool {
 	}
 	gler.set_selection(ui, p, a, a)
 	caret := caret_point(ui, p)
-	if o := gler.text_offset_at(ui, p, caret); straight && o != a && o != b {
+	// (Spaces past the line's end keep the caret at the box's edge.)
+	if o := gler.text_offset_at(ui, p, caret); straight && text[a] != ' ' && o != a && o != b {
 		gler.set_selection(ui, p, o, o)
 		again := caret_point(ui, p)
 		return testing.expectf(t, abs(again.x - caret.x) <= 2 && abs(again.y - caret.y) <= 2, "%s: the caret at %v, offset %d there is at %v", about, caret, o, again)
