@@ -30,7 +30,7 @@ jobs:
       # the runner. `make check` type-checks for macOS (darwin_arm64) and
       # Windows here too: a check links nothing, so no Mac runner is needed.
       - name: check, test, smoke
-        run: nix develop .#ci -c tools/ci_step.sh check-test-smoke make check test smoke
+        run: nix develop .#ci -c tools/ci_step.sh check-test-smoke make check test smoke TEST_LOG=1
       # Sizes, bench counters and peak memory against tools/budgets.json.
       - name: budget
         run: nix develop .#ci -c tools/ci_step.sh budget make budget
