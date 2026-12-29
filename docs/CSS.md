@@ -109,7 +109,7 @@ and the driving commands that take a selector refuse selectors with one.
 | `::placeholder` | `input`, `textarea`, an editable paragraph | The placeholder text: `color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration*`. It sits on the field's line box; the field's own `color` styles only its value. UA sheet: `color: #6b7079` |
 | `::selection` | `text` and other text nodes, `input`, `textarea` | `background-color` (else the node's `accent-color` highlights) and `color` (selected glyphs repaint in it; decorations keep theirs) |
 | `::highlight(NAME)` | `text` and other text nodes, `input`, `textarea` | The ranges the app gave that name (`gler.set_highlights`): `color`, `background-color` (under the selection) and `text-decoration*`, which move no letter. Where ranges overlap, the later one's win. A `::highlight()` rule without a match, or a name without a rule, shows nothing |
-| `::backdrop` | `dialog` | Its backgrounds (`background-color`, `background-image`...) and `opacity`, over the window under an open dialog. UA sheet: `background-color: rgba(0, 0, 0, 0.4)` |
+| `::backdrop` | `dialog` | Its backgrounds (`background-color`, `background-image`...) and `opacity`, over the window under an open dialog; while an animation moves the dialog's `opacity` it comes and goes with it. UA sheet: `background-color: rgba(0, 0, 0, 0.4)` |
 | `::before`, `::after` | `col`, `row`, `tab-panel`, `dialog`; `text`, `button`, `tab`, `tooltip`, `option`, `checkbox`, `toggle`, `radio` | Generated content: exists when `content` is neither `none` nor `normal` (and `display` is not `none`). In a box whose children are items (`col`, `row`, a tab panel, a dialog) it is a box of its own, its first or last child, styled by every property (a flex or grid item, as in CSS; `content: url(...)` alone makes it an image). In a node showing text it is an inline box: its text runs before or after the node's own and wraps with it, in its own font, size, weight, spacing, color, decorations and shadows; its inline-start and inline-end margin, border and padding take room where it starts and ends (in vertical text its top and bottom are its inline sides), and its background and borders paint around its text (block-side padding and borders do not move lines); lines grow to the tallest run's line box. A hyphenated line's hyphen shows in its last run's style; line-clamp's and `text-overflow`'s "…" in the style of the run it cuts. Bidi orders a line whole, across its boxes: one that holds text of both directions can show in several places on it. Positioned `absolute` or `fixed`, it is a box of its own in either case. Generated boxes are not children to the node API (`children`, `select`), selectors (`:first-child`, `+`, `:empty`...) or snapshots, and hit as their element (showing their own `cursor`; over an inline one, its node's shows); selections stay in the node's own text. Fields, dropdowns, images, sliders, lists, radio groups and tabs generate nothing (as replaced elements). No inline `url()` images |
 
 ## Cascade
@@ -1057,6 +1057,28 @@ when several went by in one update), and an `Animation_End` event when a
 finite animation has run through its last iteration; neither for a paused
 animation, nor `Animation_End` for an endless one or one cut short by
 removing it, renaming it or `display: none`.
+
+### What leaves
+
+`leave-animation: name time easing` (any order; initial `none`, not inherited; Gler's own) animates
+a node away when it closes (a popover, menu, dialog), gets `display: none` or is removed:
+
+```css
+@keyframes goes { to { opacity: 0; translate: 0 -4px; } }
+menu, popover, dialog { leave-animation: goes 100ms ease-in; }
+```
+
+The node is gone at once: focus, the pointer, `find`, `expect` and screen readers have the tree as
+it is after the change. What moves is a picture of how it showed last, over everything else, cut by the
+scroll containers it was in. The keyframes start from how the node shows (one that still faded
+in goes back from there); of them `opacity`, `translate`, `rotate`, `scale` and `transform` count. A dialog's
+`::backdrop` fades with it. Put it on the closed state too (`menu`, not `menu:open`: either works for what
+closes). Only the node that goes counts, not those in it. There is no picture of what no frame
+showed yet, of what an open dialog covers, or when it shows an image that is removed; one
+goes at once when its node shows again or the window's size changes. Like all animations it runs on the UI clock.
+
+Moves have no property: `gler.animate_changes(ui, node)` right before a change slides what is in `node`
+to its new place, fades in what is new and fades out what is removed.
 
 ## Not yet supported
 

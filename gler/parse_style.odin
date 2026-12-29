@@ -296,6 +296,8 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	case .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
 	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State:
 		return parse_animation(ui, name, comps, out)
+	case .Leave_Animation:
+		return parse_leave_animation(ui, comps, out)
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay:
 		return parse_transition(ui, name, comps, out)
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:

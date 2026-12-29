@@ -531,7 +531,8 @@ remove_node :: proc(ui: ^UI, i: u32) {
 // :focus-within. So does an open dropdown in it (its popup is one of its
 // children; closing it restyles what :open reaches).
 @(private)
-drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
+drop_subtree :: proc(ui: ^UI, i: u32, events := true, leaves := true) {
+	if leaves do leave_keep(ui, i, changes_fade_ms(ui, i))
 	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do focus_lost(ui, i)
 	if p := live(ui, ui.focus_place.node); p != 0 && is_ancestor_or_self(ui, i, p) {
 		if prev := ui.nodes[i].prev_sibling; prev != 0 {

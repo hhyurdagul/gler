@@ -642,6 +642,8 @@ BASE_CSS :: `
 button:focus-visible { outline: 2px solid #ff0000 }
 @keyframes pulse { from { opacity: 1 } to { opacity: 0.2 } }
 #inner { width: 20px; height: 20px; animation: pulse 300ms 2 }
+@keyframes goes { to { opacity: 0; translate: 5px 3px; rotate: 10deg } }
+* { leave-animation: goes 200ms }
 `
 
 run_commands :: proc(script, out_dir: string) {
@@ -649,7 +651,12 @@ run_commands :: proc(script, out_dir: string) {
 	defer gler.destroy(ui)
 	gler.add_stylesheet(ui, "fuzz.css", BASE_CSS)
 	build_tree(ui, false)
-	for waits := 0; gler.wait(ui) && waits < 5000; waits += 1 do fill(ui)
+	for waits := 0; gler.wait(ui) && waits < 5000; waits += 1 {
+		gler.animate_changes(ui, gler.root(ui))
+		fill(ui)
+		// Drawn on the way: what closes or goes leaves a picture of what was drawn.
+		if size := gler.window_size(ui); waits % 3 == 0 && size.x * size.y < 200_000 do gler.render(ui, context.temp_allocator)
+	}
 }
 
 // A few valid commands, then one or two with random arguments.

@@ -434,7 +434,7 @@ damage_add :: proc(d: ^Damage, r: Rect) {
 	if area > d.limit do d.full = true
 }
 
-@(private = "file")
+@(private)
 overlaps :: proc(a, b: Rect) -> bool {
 	return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }

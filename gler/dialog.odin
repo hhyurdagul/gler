@@ -49,6 +49,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	append(&ui.modals, Modal{dialog = handle(ui, i), return_focus = back, return_visible = visible})
 	stacking_changed(ui) // open dialogs stack in the order they opened (modal_rank)
 	set_flag(ui, i, .Open, true)
+	leave_forget(ui, handle(ui, i))
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
 	if !is_valid(ui, node) do return // the update removed it (a refreshed list's row)
@@ -71,6 +72,7 @@ is_dialog_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 @(private)
 close_modal :: proc(ui: ^UI, i: u32) {
 	if .Open not_in ui.nodes[i].flags do return
+	leave_keep(ui, i)
 	back: Node
 	visible, top := false, false
 	for k := len(ui.modals) - 1; k >= 0; k -= 1 {

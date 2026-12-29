@@ -86,6 +86,7 @@ premultiply_rgba :: proc(dst: [][4]u8, src: []u8) {
 image_set :: proc(ui: ^UI, slot: ^raster.Image, img: raster.Image) {
 	assert(!ui.drawing, "an image was added or removed while a GPU canvas is drawn")
 	if slot.drawn != nil do gpu_canvas_drop(ui, slot)
+	leave_forget_image(ui, slot)
 	raster.delete_image(slot, ui.allocator)
 	slot^ = img
 	slot.mip_allocator = ui.allocator

@@ -175,6 +175,10 @@ UI :: struct {
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
 	paint_ps:       ^Paint_State, // the clips and transform painting is in (set while paint_tree runs: huge glyphs paint only what shows)
 	paint_window:   Rect,         // the window in physical px (same)
+	leaving:        [dynamic]^Leaving, // pictures of what went, while they animate away (leave.odin)
+	leave_ms:       i64,          // clock ms they were last moved at
+	picturing:      bool,         // such a picture is being painted
+	changes:        Changes,      // what animate_changes noted (animate_changes.odin)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
 	style_index:     Style_Index, // the sheets' selectors by what they need, what a change restyles, parsed var() values (style_index.odin)
@@ -631,6 +635,9 @@ free_ui :: proc(ui: ^UI) {
 		free(g)
 	}
 	anim_destroy(ui)
+	leave_clear(ui)
+	delete(ui.leaving)
+	changes_destroy(ui)
 	bg_destroy(ui)
 	clip_destroy(ui)
 	cursor_destroy(ui)
@@ -703,6 +710,7 @@ update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
 	calm := ui.dirty == {}
 	transition_tick(ui)
+	leave_tick(ui)
 	gpu_canvas_tick(ui)
 	smooth_scroll_tick(ui)
 	scroll_tick(ui)
@@ -713,7 +721,10 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.file_request.shown do window_file_poll(ui)
 	if ui.drag_out.phase == .Going && !ui.drag_out.simulated do window_drag_poll(ui)
 	shape_cache_trim(ui)
-	if ui.dirty == {} do return false
+	if ui.dirty == {} {
+		changes_clear(ui) // (nothing changed)
+		return false
+	}
 	assert(!ui.drawing || ui.dirty == {.Paint}, "the UI was changed while a GPU canvas is drawn")
 	if ui.drawing do return false // (a redraw asked for: the next frame's)
 	// (.Paint alone, on a tree that was up to date, is what animations do.)
@@ -733,6 +744,10 @@ update :: proc(ui: ^UI) -> bool {
 	// Likewise a tooltip whose owner the new styles hide (or a dialog now
 	// covers) stops waiting, or goes when it shows.
 	if tooltip_fixup(ui) do update_stages(ui)
+	if len(ui.changes.was) > 0 {
+		changes_start(ui)
+		if ui.dirty != {} do update_stages(ui)
+	}
 	if i := live(ui, ui.reveal); i != 0 {
 		ui.reveal = {}
 		bring_into_view(ui, i, caret = true)
@@ -842,6 +857,7 @@ window_sized :: proc(ui: ^UI, logical: [2]f32) {
 	size := [2]f32{min(logical.x, MAX_WINDOW_SIDE), min(logical.y, MAX_WINDOW_SIDE)}
 	if size == ui.size do return
 	ui.size = size
+	leave_clear(ui)
 	mark_layout(ui, ui.root) // the root's box: what its size reaches is laid out again
 	ui.dirty += {.Paint}
 	if ui.units.used_viewport do ui.dirty += {.Style} // vw/vh values change

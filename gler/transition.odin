@@ -110,6 +110,7 @@ Running_Transition :: struct {
 	// value with) and `rsf` its reversing shortening factor (the part of
 	// the full duration it runs).
 	rsf:      f32,
+	own:      bool, // Gler's (animate_changes): it runs without a transition-* that lists it, and ends without an event
 }
 
 // The thirds of `Running_Transition.vals`.
@@ -945,7 +946,7 @@ add_transition :: proc(ui: ^UI, r: Running_Transition) {
 @(private)
 end_transition :: proc(ui: ^UI, k: int) {
 	r := ui.transitions[k]
-	if is_valid(ui, r.node) do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
+	if is_valid(ui, r.node) && !r.own do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
 	drop_transition(ui, k)
 }
 
@@ -1047,7 +1048,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 		if k >= 0 {
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
-				append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = p})
+				if !r.own do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = p})
 				running = false
 			}
 			from = transition_value(r, transition_end_value(r, .From, ANIM_FLOATS), prev, now)
@@ -1342,7 +1343,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	// (A window's frames keep to a schedule; a browser asks for its own.)
 	frame := frame_left_ms(ui) if ui.window.open && !WINDOW_LOOP_HOSTED else frame_interval(ui)
-	next: i64 = frame if len(ui.smooth) > 0 else -1
+	next: i64 = frame if len(ui.smooth) > 0 || len(ui.leaving) > 0 else -1
 	if s := scroll_next_ms(ui, frame); s >= 0 do next = soonest(next, s)
 	for c in ui.gpu_canvases do if gpu_canvas_runs(c) do next = soonest(next, frame)
 	for &r in ui.transitions do if is_valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
@@ -1359,7 +1360,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 @(private)
 transitions_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
-	left := smooth_left_ms(ui)
+	left := max(smooth_left_ms(ui), leave_left_ms(ui))
 	for &r in ui.transitions do if is_valid(ui, r.node) do left = max(left, r.start + r.duration - now)
 	return left
 }

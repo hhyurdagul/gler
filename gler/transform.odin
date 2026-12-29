@@ -262,7 +262,12 @@ node_matrix :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 // are of the box).
 @(private)
 box_matrix :: proc(ui: ^UI, i: u32, r: Rect, scale: f32) -> Affine {
-	s := ui.nodes[i].style
+	return style_matrix(ui, ui.nodes[i].style, r, scale)
+}
+
+// The same for a box `r` with style `s`.
+@(private)
+style_matrix :: proc(ui: ^UI, s: ^Style, r: Rect, scale: f32) -> Affine {
 	if !is_transformed(ui, s) do return raster.IDENTITY
 	t := style_transform(ui, s)
 	ox := (r.x + length_in(ui, t.origin[0], r.w)) * scale

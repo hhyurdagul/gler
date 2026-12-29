@@ -314,6 +314,7 @@ without_refs :: proc(s: gler.Style) -> gler.Style {
 	s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay = 0, 0, 0, 0
 	s.animation_name, s.animation_duration, s.animation_timing, s.animation_delay = 0, 0, 0, 0
 	s.animation_count, s.animation_direction, s.animation_fill, s.animation_state = 0, 0, 0, 0
+	s.leave_animation = 0
 	return s
 }
 

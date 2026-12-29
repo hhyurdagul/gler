@@ -3,7 +3,7 @@
   "bench": {
    "examples/music/bench.txt": {
     "app": "build/bench/music",
-    "peak_kib": 20900,
+    "peak_kib": 20768,
     "scale": 1.8,
     "scenarios": {
      "album-hover": {
@@ -32,12 +32,12 @@
        "text_breaks": 865
       },
       "us": {
-       "damage": 22.6,
-       "encode": 17.3,
-       "layout": 373.2,
-       "paint": 151.0,
-       "style": 38.6,
-       "update": 49.7
+       "damage": 21.6,
+       "encode": 15.6,
+       "layout": 382.8,
+       "paint": 141.1,
+       "style": 36.2,
+       "update": 47.4
       }
      },
      "equalizer": {
@@ -66,12 +66,12 @@
        "text_breaks": 160
       },
       "us": {
-       "damage": 38.2,
-       "encode": 29.1,
-       "layout": 133.6,
-       "paint": 188.7,
-       "style": 27.4,
-       "update": 17.6
+       "damage": 36.7,
+       "encode": 26.8,
+       "layout": 137.3,
+       "paint": 176.1,
+       "style": 26.7,
+       "update": 16.2
       }
      },
      "hover-rows": {
@@ -100,11 +100,11 @@
        "text_breaks": 160
       },
       "us": {
-       "damage": 37.9,
-       "encode": 30.0,
-       "paint": 195.8,
-       "style": 17.4,
-       "update": 19.2
+       "damage": 36.2,
+       "encode": 27.6,
+       "paint": 184.9,
+       "style": 17.3,
+       "update": 19.0
       }
      },
      "navigate": {
@@ -133,12 +133,12 @@
        "text_breaks": 656
       },
       "us": {
-       "damage": 60.5,
-       "encode": 95.1,
-       "layout": 324.6,
-       "paint": 247.4,
-       "style": 53.9,
-       "update": 179.0
+       "damage": 79.7,
+       "encode": 121.9,
+       "layout": 417.5,
+       "paint": 342.9,
+       "style": 73.4,
+       "update": 234.4
       }
      },
      "resize-home": {
@@ -167,12 +167,12 @@
        "text_breaks": 860
       },
       "us": {
-       "damage": 36.3,
-       "encode": 83.3,
-       "layout": 255.8,
-       "paint": 305.2,
-       "style": 1007.4,
-       "update": 318.5
+       "damage": 35.9,
+       "encode": 81.7,
+       "layout": 250.4,
+       "paint": 308.5,
+       "style": 1089.1,
+       "update": 331.9
       }
      },
      "search-typing": {
@@ -201,12 +201,12 @@
        "text_breaks": 829
       },
       "us": {
-       "damage": 74.0,
-       "encode": 79.7,
-       "layout": 390.5,
-       "paint": 338.0,
-       "style": 1024.9,
-       "update": 1038.2
+       "damage": 88.8,
+       "encode": 90.8,
+       "layout": 414.2,
+       "paint": 406.7,
+       "style": 1055.6,
+       "update": 1081.8
       }
      },
      "startup": {
@@ -235,12 +235,12 @@
        "text_breaks": 96
       },
       "us": {
-       "damage": 61.6,
-       "encode": 339.1,
-       "layout": 2388.8,
-       "paint": 4594.6,
-       "style": 1436.2,
-       "update": 3417.7
+       "damage": 60.6,
+       "encode": 307.9,
+       "layout": 2262.4,
+       "paint": 4669.2,
+       "style": 1559.3,
+       "update": 3395.4
       }
      },
      "to-library": {
@@ -269,12 +269,12 @@
        "text_breaks": 152
       },
       "us": {
-       "damage": 94.8,
-       "encode": 142.0,
-       "layout": 834.8,
-       "paint": 1337.9,
-       "style": 363.6,
-       "update": 867.8
+       "damage": 126.4,
+       "encode": 168.8,
+       "layout": 906.0,
+       "paint": 1575.1,
+       "style": 391.3,
+       "update": 939.4
       }
      },
      "wheel-home": {
@@ -303,13 +303,13 @@
        "text_breaks": 865
       },
       "us": {
-       "damage": 63.7,
-       "encode": 95.8,
-       "layout": 607.1,
-       "paint": 217.0,
+       "damage": 66.4,
+       "encode": 96.8,
+       "layout": 632.2,
+       "paint": 218.9,
        "scroll": 5.1,
-       "style": 193.7,
-       "update": 33.5
+       "style": 201.7,
+       "update": 33.7
       }
      },
      "wheel-library": {
@@ -338,24 +338,24 @@
        "text_breaks": 649
       },
       "us": {
-       "damage": 105.9,
-       "encode": 119.9,
-       "layout": 202.9,
-       "paint": 270.9,
-       "style": 59.6,
-       "update": 281.7
+       "damage": 112.4,
+       "encode": 117.1,
+       "layout": 210.1,
+       "paint": 283.3,
+       "style": 61.5,
+       "update": 290.8
       }
      }
     },
     "startup_us": {
-     "first_frame": 29781.9,
-     "fonts": 129.9,
-     "stylesheet": 1410.9
+     "first_frame": 47932.8,
+     "fonts": 321.6,
+     "stylesheet": 2453.7
     }
    },
    "tools/doc/bench.txt": {
     "app": "build/bench/doc",
-    "peak_kib": 29388,
+    "peak_kib": 29256,
     "scale": 1.8,
     "scenarios": {
      "hover": {
@@ -384,11 +384,11 @@
        "text_breaks": 1990
       },
       "us": {
-       "damage": 77.8,
-       "encode": 50.6,
-       "paint": 123.1,
-       "style": 24.9,
-       "update": 27.2
+       "damage": 95.6,
+       "encode": 55.2,
+       "paint": 148.9,
+       "style": 31.1,
+       "update": 33.6
       }
      },
      "resize": {
@@ -417,11 +417,11 @@
        "text_breaks": 2064
       },
       "us": {
-       "damage": 71.0,
-       "encode": 151.3,
-       "layout": 2645.9,
-       "paint": 762.3,
-       "update": 2650.6
+       "damage": 79.3,
+       "encode": 175.6,
+       "layout": 3168.6,
+       "paint": 924.5,
+       "update": 3177.0
       }
      },
      "scroll": {
@@ -450,11 +450,11 @@
        "text_breaks": 1990
       },
       "us": {
-       "damage": 271.1,
-       "encode": 139.7,
-       "paint": 385.4,
-       "scroll": 11.9,
-       "update": 18.1
+       "damage": 270.0,
+       "encode": 138.1,
+       "paint": 420.2,
+       "scroll": 14.1,
+       "update": 20.5
       }
      },
      "select": {
@@ -483,11 +483,11 @@
        "text_breaks": 1886
       },
       "us": {
-       "damage": 80.5,
-       "encode": 60.5,
-       "paint": 133.6,
-       "style": 24.0,
-       "update": 26.0
+       "damage": 101.8,
+       "encode": 65.0,
+       "paint": 155.4,
+       "style": 27.1,
+       "update": 29.0
       }
      },
      "startup": {
@@ -516,12 +516,12 @@
        "text_breaks": 1817
       },
       "us": {
-       "damage": 239.8,
-       "encode": 1034.7,
-       "layout": 258176.4,
-       "paint": 8954.7,
-       "style": 2559.2,
-       "update": 261307.3
+       "damage": 392.5,
+       "encode": 1049.7,
+       "layout": 320816.8,
+       "paint": 10070.7,
+       "style": 3061.4,
+       "update": 324045.5
       }
      },
      "type-draft": {
@@ -550,12 +550,12 @@
        "text_breaks": 1886
       },
       "us": {
-       "damage": 65.9,
-       "encode": 37.6,
-       "layout": 134.4,
-       "paint": 210.7,
-       "style": 75.2,
-       "update": 134.0
+       "damage": 118.8,
+       "encode": 44.0,
+       "layout": 173.8,
+       "paint": 244.7,
+       "style": 86.9,
+       "update": 172.8
       }
      },
      "type-title": {
@@ -584,24 +584,24 @@
        "text_breaks": 1847
       },
       "us": {
-       "damage": 76.6,
-       "encode": 37.6,
-       "layout": 58.6,
-       "paint": 219.6,
-       "style": 76.9,
-       "update": 61.8
+       "damage": 145.4,
+       "encode": 61.6,
+       "layout": 86.0,
+       "paint": 411.8,
+       "style": 86.6,
+       "update": 91.7
       }
      }
     },
     "startup_us": {
-     "first_frame": 288543.3,
-     "fonts": 159.6,
-     "stylesheet": 1604.1
+     "first_frame": 356307.0,
+     "fonts": 269.4,
+     "stylesheet": 2393.1
     }
    },
    "tools/scale/bench.txt": {
     "app": "build/bench/scale",
-    "peak_kib": 36586,
+    "peak_kib": 36349,
     "scale": 1.8,
     "scenarios": {
      "bump": {
@@ -630,12 +630,12 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 77.8,
-       "encode": 38.0,
-       "layout": 54.2,
-       "paint": 732.0,
-       "style": 47.0,
-       "update": 76.7
+       "damage": 144.6,
+       "encode": 52.7,
+       "layout": 97.7,
+       "paint": 962.2,
+       "style": 76.6,
+       "update": 129.6
       }
      },
      "hover": {
@@ -664,11 +664,11 @@
        "text_breaks": 2504
       },
       "us": {
-       "damage": 104.8,
-       "encode": 47.5,
-       "paint": 797.9,
-       "style": 69.4,
-       "update": 73.1
+       "damage": 112.6,
+       "encode": 39.8,
+       "paint": 610.5,
+       "style": 56.2,
+       "update": 59.7
       }
      },
      "resize": {
@@ -697,11 +697,11 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 134.2,
-       "encode": 257.0,
-       "layout": 1535.1,
-       "paint": 1004.9,
-       "update": 1539.3
+       "damage": 56.8,
+       "encode": 134.1,
+       "layout": 873.4,
+       "paint": 538.7,
+       "update": 875.9
       }
      },
      "spin": {
@@ -730,10 +730,10 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 67.2,
-       "encode": 26.9,
-       "paint": 753.4,
-       "update": 13.4
+       "damage": 50.2,
+       "encode": 18.3,
+       "paint": 441.5,
+       "update": 8.1
       }
      },
      "startup": {
@@ -762,12 +762,12 @@
        "text_breaks": 2504
       },
       "us": {
-       "damage": 186.9,
-       "encode": 690.1,
-       "layout": 74383.9,
-       "paint": 2996.0,
-       "style": 11872.5,
-       "update": 88560.0
+       "damage": 184.1,
+       "encode": 687.0,
+       "layout": 59502.2,
+       "paint": 2862.5,
+       "style": 9710.7,
+       "update": 69708.6
       }
      },
      "wheel": {
@@ -796,58 +796,58 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 207.1,
-       "encode": 233.6,
-       "paint": 949.1,
-       "scroll": 148.0,
-       "style": 82.6,
-       "update": 278.5
+       "damage": 169.2,
+       "encode": 165.9,
+       "paint": 682.7,
+       "scroll": 109.8,
+       "style": 69.3,
+       "update": 215.7
       }
      }
     },
     "startup_us": {
-     "first_frame": 127061.7,
-     "fonts": 183.0,
-     "stylesheet": 1872.3
+     "first_frame": 128598.3,
+     "fonts": 222.3,
+     "stylesheet": 1888.5
     }
    }
   },
   "files": {
    "build/release/counter": {
-    "bytes": 7040205
+    "bytes": 7060870
    },
    "build/release/music": {
-    "bytes": 7675032
+    "bytes": 7695697
    },
    "build/release/todo": {
-    "bytes": 7048798
+    "bytes": 7069431
    },
    "build/release/widgets": {
-    "bytes": 7184429
+    "bytes": 7200958
    }
   }
  },
  "web": {
   "files": {
    "build/web/counter.wasm": {
-    "brotli": 1124635,
-    "bytes": 3785085,
-    "gzip": 1532370
+    "brotli": 1130807,
+    "bytes": 3803537,
+    "gzip": 1540722
    },
    "build/web/music.wasm": {
-    "brotli": 1148405,
-    "bytes": 3860955,
-    "gzip": 1560032
+    "brotli": 1154770,
+    "bytes": 3879413,
+    "gzip": 1569109
    },
    "build/web/todo.wasm": {
-    "brotli": 1126818,
-    "bytes": 3792333,
-    "gzip": 1534779
+    "brotli": 1133278,
+    "bytes": 3810786,
+    "gzip": 1543609
    },
    "build/web/widgets.wasm": {
-    "brotli": 1155367,
-    "bytes": 3866639,
-    "gzip": 1573064
+    "brotli": 1160492,
+    "bytes": 3885174,
+    "gzip": 1580380
    }
   }
  }

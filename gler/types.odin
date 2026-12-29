@@ -522,6 +522,7 @@ Style :: struct {
 	animation_direction: Anim_Ref,
 	animation_fill:      Anim_Ref,
 	animation_state:     Anim_Ref,
+	leave_animation:     Anim_Ref, // its name, time and easing (leave.odin); 0 = none
 	// background-* lists (background.odin); 0 = the initial value
 	bg_image:            Bg_Ref,
 	bg_size:             Bg_Ref,

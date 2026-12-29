@@ -218,7 +218,7 @@ scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 }
 
 // The layers context `c` stacks, found by walking its tree, sorted.
-@(private = "file")
+@(private)
 collect_layers :: proc(ui: ^UI, c: u32, allocator := context.allocator) -> []u32 {
 	out := make([dynamic]u32, allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {

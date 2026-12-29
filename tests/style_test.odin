@@ -538,6 +538,7 @@ PROP_SAMPLES := [gler.Prop][2]string {
 	.Animation_Direction        = {"normal", "reverse"},
 	.Animation_Fill_Mode        = {"none", "forwards"},
 	.Animation_Play_State       = {"running", "paused"},
+	.Leave_Animation            = {"none", "goes 100ms"},
 	.Background_Image           = {"linear-gradient(red, blue)", "linear-gradient(blue, red)"},
 	.Background_Size            = {"10px", "20px"},
 	.Background_Position        = {"left", "right"},

@@ -376,6 +376,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Animation_Direction:        s.animation_direction = v.(Anim_Ref)
 	case .Animation_Fill_Mode:        s.animation_fill = v.(Anim_Ref)
 	case .Animation_Play_State:       s.animation_state = v.(Anim_Ref)
+	case .Leave_Animation:            s.leave_animation = v.(Anim_Ref)
 	case .Background_Image:           s.bg_image = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Background_Size:            s.bg_size = computed_bg_list(ui, v.(Bg_Ref), fs)
 	case .Background_Position:        s.bg_position = computed_bg_list(ui, v.(Bg_Ref), fs)
@@ -713,6 +714,7 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Animation_Direction:        dst.animation_direction = src.animation_direction
 	case .Animation_Fill_Mode:        dst.animation_fill = src.animation_fill
 	case .Animation_Play_State:       dst.animation_state = src.animation_state
+	case .Leave_Animation:            dst.leave_animation = src.leave_animation
 	case .Background_Image:           dst.bg_image = src.bg_image
 	case .Background_Size:            dst.bg_size = src.bg_size
 	case .Background_Position:        dst.bg_position = src.bg_position

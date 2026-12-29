@@ -546,10 +546,10 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			k := int(ui.nodes[c].row_index)
 			if .List_Row in ui.nodes[c].flags {
 				switch {
-				case st.stale && !refill: drop_subtree(ui, c)
+				case st.stale && !refill: drop_subtree(ui, c, leaves = false)
 				case k < st.kept && (k == pin || (k >= first && k < last)): have[k] = c
 				case recycle: append(&spare, c)
-				case: drop_subtree(ui, c)
+				case: drop_subtree(ui, c, leaves = false) // (out of view)
 				}
 			}
 			c = next
@@ -583,7 +583,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			place(ui, li, row)
 		}
 		if pin >= last do place(ui, li, have[pin])
-		for row in spare do drop_subtree(ui, row)
+		for row in spare do drop_subtree(ui, row, leaves = false)
 		st.first, st.last, st.stale, st.moved, st.pinned, st.kept = first, last, false, false, pin + 1, st.count
 		mark_layout(ui, li) // its rows moved: they sit from the first one built
 		restyle_children(ui, li) // :first-child and :last-child moved

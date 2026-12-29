@@ -53,7 +53,10 @@ run_clock :: proc(ui: ^UI) {
 // largest time it can hold instead of wrapping). A caret change since the
 // last frame counts as happening before the step.
 step_clock :: proc(ui: ^UI, ms: i64) {
-	for w in ui.main.windows do caret_tick(w)
+	for w in ui.main.windows {
+		caret_tick(w)
+		leave_tick(w) // (so does what went since)
+	}
 	pause_clock(ui)
 	ui.main.clock.ms = intrinsics.saturating_add(ui.main.clock.ms, max(ms, 0))
 }

@@ -204,7 +204,8 @@ the music example's scenarios.
     `render`, `screenshot`), `paint.odin` (the tree walk: boxes, clips,
     layers), `paint_text.odin` (text, fields, selection),
     `glyph_raster.odin` (glyph masks: slant, blur, color glyphs, huge
-    glyphs' tiles);
+    glyphs' tiles), `leave.odin` (pictures of what closed or went,
+    `leave-animation`), `animate_changes.odin` (changes that slide);
   - the AT-SPI backend: `a11y_atspi.odin` (connecting, listeners,
     publishing), `a11y_atspi_iface.odin` (requests, replies),
     `a11y_atspi_events.odin` (signals), `a11y_atspi_defs.odin` (names,

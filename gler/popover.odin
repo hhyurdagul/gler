@@ -143,6 +143,7 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	}
 	append(&ui.popovers, Open_Popover{node = handle(ui, i), anchor = anchor, at = at, side = side, return_focus = back, return_visible = visible})
 	set_flag(ui, i, .Open, true)
+	leave_forget(ui, handle(ui, i))
 	if is_submenu(ui, i) do restyle_state(ui, ui.nodes[i].parent, {.Open}) // its item matches :open
 	ui.dirty += {.Layout, .Paint}
 	if !take_focus do return
@@ -172,6 +173,7 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 		n := live(ui, p.node)
 		f := live(ui, ui.focused)
 		inside ||= f != 0 && is_ancestor_or_self(ui, n, f)
+		if n != 0 do leave_keep(ui, n)
 		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, n, d) do close_dropdown(ui)
 		set_flag(ui, n, .Open, false)
 		if is_submenu(ui, n) do restyle_state(ui, ui.nodes[n].parent, {.Open})

@@ -35,7 +35,7 @@ list_mark :: #force_inline proc(m: []bool, ref: u32, off: int) {
 @(private)
 lists_mark_style :: proc(m: ^List_Marks, s: ^Style) {
 	for r in ([]Bg_Ref{s.bg_image, s.bg_size, s.bg_position, s.bg_repeat, s.bg_origin, s.bg_clip, s.bg_attachment, s.mask_image, s.mask_mode, s.mask_repeat, s.mask_position, s.mask_size, s.mask_origin, s.mask_clip, s.mask_composite, s.border_image}) do list_mark(m.bg, u32(r), 1)
-	for r in ([]Anim_Ref{s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay, s.animation_name, s.animation_duration, s.animation_timing, s.animation_delay, s.animation_count, s.animation_direction, s.animation_fill, s.animation_state}) do list_mark(m.anim, u32(r), 1)
+	for r in ([]Anim_Ref{s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay, s.animation_name, s.animation_duration, s.animation_timing, s.animation_delay, s.animation_count, s.animation_direction, s.animation_fill, s.animation_state, s.leave_animation}) do list_mark(m.anim, u32(r), 1)
 	for r in ([]Grid_Ref{s.grid_template[0], s.grid_template[1], s.grid_auto[0], s.grid_auto[1], s.grid_areas}) do list_mark(m.grid, u32(r), 1)
 	for l in ([]Grid_Line{s.grid_lines[0][0], s.grid_lines[0][1], s.grid_lines[1][0], s.grid_lines[1][1]}) do list_mark(m.grid_names, u32(l.name), 1)
 	list_mark(m.clip, u32(s.clip_path), 1)

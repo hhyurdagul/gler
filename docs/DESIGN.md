@@ -424,6 +424,8 @@ been run.
   place; `remove`, `clear_children` (every child, as `remove` does each:
   focus inside blurs, events about them are dropped; the title bar and a
   shown tooltip stay) and `replace_children(node, descs)`.
+  `animate_changes(node)` before any of these has the change seen: what moves
+  slides, what comes and goes fades (Determinism rules, "Changes that move").
   `move_node(node, parent, index = -1)` reorders a node or takes it to
   another parent, its handle and state intact: focus stays on it while
   `:focus-within` moves from its old ancestors to the new ones, the
@@ -3342,6 +3344,24 @@ separate CLI. Reference: `docs/DRIVING.md`.
   negative delay). One that runs to its end (`end_transition`) appends a
   `Transition_End` event; cancelling (`drop_transition`: retargeted, an
   animation took the property, hidden, removed) raises none.
+- What leaves (`leave.odin`, CSS `leave-animation`): the node goes at once, so
+  that focus, input, `find` and accessibility never see something half gone;
+  what animates is a picture of it, the draw commands that show it
+  (`paint_alone`, into an arena of its own), kept in `UI.leaving` when it closes,
+  gets `display: none` or is removed. The keyframes are sampled then, 16 steps
+  of an opacity and a matrix from how it shows, and `paint_leaving` draws the commands
+  over the tree in a group with both, cut by the clips it was in. Rejected: CSS's
+  own way (`allow-discrete`, `@starting-style`), which keeps the real node
+  displayed, and so in layout and `:open`, until the end, and has no answer for removed ones.
+- Changes that move (`animate_changes.odin`): `animate_changes(node)` notes where the
+  nodes in it are in their parents (`box`, which knows no scrolling) and how far a transform shows
+  them from there; the update after the change starts, for each that shows
+  elsewhere, a transition of `translate` of Gler's own (`Running_Transition.own`: no
+  `transition-*` lists it, no event ends it) from there, so painting, hit testing
+  and ink need nothing new. New nodes get one of `opacity`, removed ones a
+  picture; a list's rows that come into view after sliding ones slide with them. It is a call,
+  not a property: only the app knows a reorder from typing or a resize, which
+  must show at once.
 - Transitions of lists and records (`transition_lists.odin`): the background
   and mask position and size lists, clip-path shapes, object-position, the
   border-image sizes and aspect-ratio are written into `Anim_Vec`s with

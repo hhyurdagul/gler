@@ -39,6 +39,7 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	ui.paint_ps, ui.paint_window = &ps, {0, 0, ui.size.x * scale, ui.size.y * scale}
 	defer ui.paint_ps = nil
 	paint_context(ui, ui.root, scale, out, &ps)
+	paint_leaving(ui, scale, out, ps.arena)
 	gpu_canvases_painted(ui)
 }
 
@@ -156,6 +157,7 @@ fade :: proc(cmd: ^Draw_Cmd, o: f32) {
 // their flow.
 @(private)
 paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	if ui.picturing && is_popover(ui.nodes[l].kind) do return // it has a picture of its own, or stays
 	prev_xf, prev_clips := ps.xf, ps.clips
 	ps.clips = make([dynamic]Clip_State, context.temp_allocator)
 	set_xf(out, ps, raster.IDENTITY)
@@ -165,7 +167,7 @@ paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^P
 	#reverse for a in shaped do push_clip_shape(out, ps, ui, a, scale) // outermost first
 	if .Open in ui.nodes[l].flags {
 		// An open dialog's ::backdrop covers everything under it.
-		if bd, _ := pseudo_style(ui, l, .Backdrop); bd != nil do paint_backdrop(ui, bd, scale, out)
+		paint_dialog_backdrop(ui, l, scale, out)
 	}
 	set_xf(out, ps, ancestor_xf(ui, l, scale))
 	if creates_context(ui, l) {
@@ -180,6 +182,30 @@ paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^P
 	} else {
 		append(out, Draw_Clip{on = false})
 	}
+}
+
+// Node `i` as it shows, alone (a picture of it, leave.odin): `clip` is what
+// cuts it, and the first `fixed` commands are its ::backdrop.
+@(private)
+paint_alone :: proc(ui: ^UI, i: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) -> (clip: Draw_Clip, fixed: int) {
+	push_clip(out, ps, scaled(layer_clip(ui, i), scale))
+	shaped := make([dynamic]u32, context.temp_allocator)
+	for a := layer_clip_shape(ui, i); a != 0; a = layer_clip_shape(ui, a) do append(&shaped, a)
+	#reverse for a in shaped do push_clip_shape(out, ps, ui, a, scale)
+	clip = clip_cmd(ps.clips[len(ps.clips) - 1])
+	clear(out)
+	if .Open in ui.nodes[i].flags {
+		paint_dialog_backdrop(ui, i, scale, out)
+	}
+	fixed = len(out)
+	set_xf(out, ps, ancestor_xf(ui, i, scale))
+	if creates_context(ui, i) {
+		paint_context(ui, i, scale, out, ps)
+		return
+	}
+	paint_node(ui, i, 1, scale, out, ps)
+	for l in collect_layers(ui, i, context.temp_allocator) do paint_layer(ui, l, scale, out, ps)
+	return
 }
 
 @(private)
@@ -323,7 +349,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	frame, vertical := frame_of(ui, i, scale)
 	if vertical do ui.vframe = &frame
 	mark := len(out)
-	if seen do switch ui.nodes[i].kind {
+	// (A picture of what goes shows no text that changed since the last
+	// layout: its lines are of the text it had.)
+	if seen && !(ui.picturing && paints_text(ui.nodes[i].kind) && .Self in lay_flags(ui, i)) do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		// With runs, paint_text puts the highlight over their boxes.
 		selected := text_selection_shown(ui, i)
@@ -665,8 +693,19 @@ paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: 
 	}
 }
 
+// The ::backdrop of open dialog `i`. While an animation fades the dialog in, it comes
+// with it, as its picture goes with the dialog's (leave.odin).
+@(private = "file")
+paint_dialog_backdrop :: proc(ui: ^UI, i: u32, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	bd, _ := pseudo_style(ui, i, .Backdrop)
+	if bd == nil do return
+	at := len(out)
+	paint_backdrop(ui, bd, scale, out)
+	if prop_has(node_ext(ui, i).animated, .Opacity) do for &cmd in out[at:] do fade(&cmd, ui.nodes[i].style.opacity)
+}
+
 // An open dialog's ::backdrop: its background over the whole window.
-@(private)
+@(private = "file")
 paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	win := Rect{0, 0, ui.size.x, ui.size.y}
 	r := snap(scaled(win, scale))
