@@ -183,7 +183,7 @@ document_told :: proc(ui: ^UI, began: Node) {
 @(private)
 document_part_told :: proc(ui: ^UI) {
 	now: Document_Selection
-	if i := focused_input(ui); i != 0 && field_opts(ui, i).document != {} {
+	if i := focused_input(ui); i != 0 && field_opts(ui, i).document != {} && live(ui, ui.spread.to) == 0 { // (over several, each has its piece)
 		if n := &ui.nodes[i]; n.anchor != n.caret do now = {ui.focused, ui.focused, int(n.anchor), int(n.caret)}
 	}
 	if now == ui.part_told do return

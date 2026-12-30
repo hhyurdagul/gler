@@ -384,6 +384,7 @@ document_edits_in_a_part_end_the_selection :: proc(t: ^testing.T) {
 		at(&d, 0, 1, 2, 2)
 		gler.a11y_set_text(ui, d.parts[0], "o")
 		testing.expect_value(t, shown(&d), "0:1-0:1")
+		gler.update(ui) // (what was dropped is no longer selected: that is told)
 		clear_doc_events(&d)
 		gler.text_input(ui, "x")
 		testing.expect_value(t, events_of(&d), "Change")
