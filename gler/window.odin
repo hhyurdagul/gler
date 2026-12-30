@@ -1518,7 +1518,5 @@ window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -
 		case right:           return .RESIZE_RIGHT
 		}
 	}
-	// The bar moves the window, except where its buttons are.
-	if hit := hit_test(ui, p); hit != 0 && in_titlebar(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
-	return .NORMAL
+	return .DRAGGABLE if moves_window_at(ui, p) else .NORMAL
 }

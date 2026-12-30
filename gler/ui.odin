@@ -247,6 +247,7 @@ Input_State :: struct {
 	left_field:   Node,         // the field the focus went from to the control that has it now (selected_text)
 	drag_out:     Drag_Out,     // something dragged out of the window (drag_out.odin)
 	drags_out:    bool,         // some node was made draggable
+	window_handles: bool, // some node was given a press that moves the window (set_window_handle)
 	press_unit:   [2]i32,       // what a press on text selected at once (select_at): a drag keeps it in (drag_range)
 	press_clicks: int,          // ...and its count of clicks in a row (its release is a double click at 2)
 	aux_pressed:  Node,         // node another button went down on (event_target), {} = none

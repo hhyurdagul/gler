@@ -1035,7 +1035,10 @@ been run.
   window and the 6 px edges resize it, natively on every platform (not a
   `fixed_size` window, whose bar has no maximize button either).
   `Config.titlebar` / `--titlebar`: `gler` (default), `system` (platform
-  decorations), `none`. On Linux SDL is asked for Wayland first: by itself
+  decorations), `none`. With `none` an app can make its own top row the
+  bar: `set_window_handle(ui, node)` has the same hit test drag the window
+  there, but for the controls in it, and while a menu, popover or dropdown
+  is open a press on it closes that instead. On Linux SDL is asked for Wayland first: by itself
   it picks Xwayland on compositors without `wp_fifo_v1` (niri), which only
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit

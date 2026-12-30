@@ -9,7 +9,7 @@ package gler
 Titlebar :: enum u8 {
 	Gler,  // borderless window with Gler's bar (default)
 	System, // the platform's decorations (on Wayland without server-side decorations: libdecor's Cairo frame)
-	None,   // borderless, no bar (tiling window managers); edges still resize
+	None,   // borderless, no bar (tiling window managers, and apps with a bar of their own: set_window_handle); edges still resize
 }
 
 // Actions of the bar's buttons: handled by Gler, never reach the app.
@@ -75,4 +75,33 @@ window_button :: proc(ui: ^UI, b: Window_Button) {
 	case .Maximize:
 		set_window_maximized(ui, !ui.window.maximized)
 	}
+}
+
+// Makes a press on `node` move the window, as one on Gler's title bar does: for
+// an app whose own top row is its bar (`Config.titlebar` .None), with buttons
+// that call `minimize_window`, `set_window_maximized` and `ask_to_close`. What
+// is in the node moves it too, but for controls and what tracks the pointer or
+// can be dragged: they keep their presses. The system has the pointer from the
+// press on: the node gets no events and its text cannot be selected. While a
+// menu, popover or dropdown is open a press there closes it, as elsewhere. In a
+// browser, on a phone and without a window it does nothing.
+set_window_handle :: proc(ui: ^UI, node: Node, on := true, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if !on && !node_ext(ui, i).moves_window do return
+	make_ext(ui, i).moves_window = on
+	if on do ui.window_handles = true
+}
+
+// Whether a press at `pos` is one that moves the window.
+// Internal: may change in any release.
+moves_window_at :: proc(ui: ^UI, pos: [2]f32) -> bool {
+	hit := hit_test(ui, pos)
+	if hit == 0 do return false
+	if in_titlebar(ui, hit) do return ui.nodes[hit].kind != .Button
+	if !ui.window_handles || live(ui, ui.open_dropdown) != 0 || len(ui.popovers) > 0 do return false
+	for n := hit; n != 0; n = ui.nodes[n].parent {
+		if node_ext(ui, n).moves_window do return true
+		if is_operable(ui, n) || ui.nodes[n].bits & {.Draggable, .Tracks_Pointer} != {} do return false
+	}
+	return false
 }

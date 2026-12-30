@@ -181,6 +181,7 @@ Node_Ext :: struct {
 	lang:         string,   // its language (set_lang), "" for its parent's
 	vars:         []Node_Var, // its own custom properties (set_var), over the sheets' (custom_properties)
 	widget:       ^Widget,    // its state and handler, when it is one (widget.odin)
+	moves_window: bool,       // a press on it moves the window (set_window_handle)
 }
 
 // A custom property the app set on a node (`set_var`): the name and the
