@@ -1,5 +1,6 @@
 package gler_tests
 
+import "core:fmt"
 import "core:testing"
 import "../gler"
 
@@ -147,6 +148,26 @@ tree_move_node_moves_hover_chain :: proc(t: ^testing.T) {
 	testing.expect(t, gler.computed_style(ui, in_a).background != RED, "what x was in lost :hover")
 	testing.expect_value(t, gler.computed_style(ui, a).background, RED)
 	testing.expect(t, gler.computed_style(ui, b).background != RED, "the hover is under the pointer, not where x went")
+}
+
+// A box that its `:hover` moves out from under a still pointer goes there and
+// stays: no hover that comes and goes, no frames without end.
+@(test)
+tree_hover_that_moves_the_box_ends :: proc(t: ^testing.T) {
+	for moves in ([]string{"margin-top 100ms linear", "none"}) {
+		ui := new_ui(fmt.tprintf("#a {{ height: 40px; transition: %s }} #a:hover {{ margin-top: 30px }}", moves))
+		defer gler.destroy(ui)
+		gler.mount(ui, gler.col(children = {gler.col(id = "a")}))
+		gler.update(ui)
+		gler.step_clock(ui, 0)
+		gler.pointer_move(ui, {20, 5})
+		frames := 0
+		for _ in 0 ..< 60 {
+			gler.step_clock(ui, 16)
+			frames += int(gler.update(ui))
+		}
+		testing.expectf(t, frames < 12, "transition %s: %d of 60 frames drawn with nothing going on", moves, frames)
+	}
 }
 
 // clear_children removes the subtrees as `remove` does: the focus inside

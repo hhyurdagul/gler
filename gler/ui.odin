@@ -713,6 +713,7 @@ free_ui :: proc(ui: ^UI) {
 update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
 	calm := ui.dirty == {}
+	clocked := ui.dirty - {.Paint} == {} // what there is to lay out, the clock's moves alone made
 	transition_tick(ui)
 	leave_tick(ui)
 	gpu_canvas_tick(ui)
@@ -734,11 +735,12 @@ update :: proc(ui: ^UI) -> bool {
 	// (.Paint alone, on a tree that was up to date, is what animations do.)
 	if !(calm && ui.dirty == {.Paint} && anim_next_ms(ui) >= 0) do ui.a11y_due = true
 	scrolled := .Scroll in ui.dirty
-	moved := update_stages(ui) || ui.slid
+	moved := update_stages(ui) && (scrolled || !clocked) || ui.slid
 	ui.slid = false
 	// Content moved under a still pointer (scrolled, laid out again, slid to
 	// its place): the hover (and with it the tooltip's owner) follows what is
-	// there now.
+	// there now. Not at each step of a transition or an animation: a box that
+	// its `:hover` moves away would go and come back without end.
 	if moved {
 		refresh_hover(ui, still = !scrolled)
 		if ui.dirty != {} do update_stages(ui)
