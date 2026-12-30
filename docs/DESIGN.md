@@ -1415,7 +1415,9 @@ been run.
   before that pass, offsets it the same way.
   Stacking contexts nest (CSS 2.1 Appendix E): `scope_layers` lists a
   context's layers (positioned descendants and child contexts up to the next
-  context) by z-index; paint and hit testing walk the same order. Whether a
+  context) by z-index; paint and hit testing walk the same order, each layer cut by
+  its own clip chain and not by its context's (`hit_layer`: a menu opened in a sticky
+  cell shows past the scroll box that cuts the cell, and is hit there). Whether a
   node is a context, a layer, or not displayed is asked of every node by
   every paint and hit test, so it is kept as flags beside the style
   (`stacking_sync`, called where a node's style is stored); tests and
