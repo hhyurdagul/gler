@@ -78,9 +78,13 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	if masked {
 		// The mask the group's content is multiplied by (under the box's transform).
 		append(out, Draw_Mask{})
+		// (What is in it past the clip it is in, a popover, is the mask's to cut, too.)
+		past := .Out_Below in ui.nodes[c].bits && len(ps.clips) > 0
+		if past do append(out, Draw_Clip{on = false})
 		set_xf(out, ps, own)
 		paint_mask(ui, c, s, scale, out)
 		set_xf(out, ps, prev)
+		if past do append(out, clip_cmd(ps.clips[len(ps.clips) - 1]))
 	}
 	if group do end_group(out, at)
 }

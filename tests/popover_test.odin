@@ -831,11 +831,12 @@ menu_keeps_the_focus_of_an_item_that_goes :: proc(t: ^testing.T) {
 }
 
 // A popover opened inside a box that is a layer of its own and is cut by a
-// scroll box (a sticky cell, one with a z-index, a faint one, a moved one)
+// scroll box (a sticky cell, one with a z-index, a faint one, one with a clip-path that
+// holds the popover, a moved one)
 // is hit wherever it shows, past the scroll box too.
 @(test)
 popover_in_a_cut_layer_is_hit_where_it_shows :: proc(t: ^testing.T) {
-	for cell, k in ([]string{"position: sticky; top: 0", "position: relative; z-index: 1", "opacity: 0.9", "position: static", "translate: 2px 0"}) {
+	for cell, k in ([]string{"position: sticky; top: 0", "position: relative; z-index: 1", "opacity: 0.9", "position: static", "clip-path: inset(0 -200px -200px 0)", "translate: 2px 0"}) {
 		ui := new_ui(fmt.tprintf(`
 :root {{ background: #ffffff }}
 #box {{ width: 100px; height: 100px; overflow: auto; flex: none }}
@@ -860,7 +861,7 @@ popover:open {{ padding: 0; border: none; box-shadow: none; background: #0000ff;
 				if !testing.expectf(t, blue == (hit == pop), "%s, scrolled %v: (%d,%d) shows %v and hits %q", cell, scroll, x, y, px, gler.node_id(ui, hit)) do return
 			}
 			// (A transform holds what is fixed in it: the box cuts that popover.)
-			testing.expectf(t, (shows > 0) == (k < 4), "%s: %d points of the popover show past the box", cell, shows)
+			testing.expectf(t, (shows > 0) == (k < 5), "%s: %d points of the popover show past the box", cell, shows)
 		}
 	}
 }
