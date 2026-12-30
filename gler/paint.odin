@@ -289,6 +289,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	// Nothing it or its flow paints can show: skip them.
 	if outside_view(xf_bounds(ps.xf, scaled(shown_ink(ui, i), scale)), paint_view(ui, ps, scale)) {
 		for l in negatives do paint_layer(ui, l, scale, out, ps)
+		if len(ui.leaving) > 0 do paint_leaving(ui, i, scale, out, ps, culled = true)
 		return
 	}
 	// A frame shows it: what goes then leaves a picture (leave.odin).

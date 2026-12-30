@@ -97,7 +97,13 @@ leave_keep :: proc(ui: ^UI, i: u32, fade: i64 = 0) {
 	if ui.leave_full || ui.drawing || .Painted not_in n.bits || n.parent == 0 || is_span(n.kind) do return
 	if s.leave_animation == 0 && fade <= 0 do return
 	if s.display == .None || s.opacity <= 0 || !(n.rect.w > 0 && n.rect.h > 0) || media_prefs(ui).reduced_motion do return
-	for a := n.parent; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return
+	// (Shown again, a popover has what is in it to show again, too: up to a layer
+	// what a frame drew it drew with its parents.)
+	flow := true
+	for a := i; a != 0; a = ui.nodes[a].parent {
+		if ui.nodes[a].style.display == .None || flow && .Painted not_in ui.nodes[a].bits do return
+		flow &&= .Layer not_in ui.nodes[a].flags
+	}
 	// Under an open dialog nothing leaves a picture (it could be over the dialog
 	// that covers it), a dialog under it neither; what is opened over it does.
 	over := is_popover(n.kind) || n.kind == .Tooltip || .Popup in n.flags
@@ -235,15 +241,17 @@ leave_left_ms :: proc(ui: ^UI) -> (left: i64) {
 // Draws the pictures that node `under` paints over its children, as far as each
 // has gone; with 0, after the tree, those that no node drew in this paint: the
 // ones over the window, and the ones whose parent went or does not show.
+// `culled`: `under` is out of view with all in it (nothing is left in it,
+// say): it paints the pictures of that, too.
 @(private)
-paint_leaving :: proc(ui: ^UI, under: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+paint_leaving :: proc(ui: ^UI, under: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, culled := false) {
 	if ui.picturing do return
 	now := clock_ms(ui)
 	drew := false
 	for l in ui.leaving {
 		if l.scale != scale do continue // (a screenshot at another scale)
-		if under != 0 && live(ui, l.under) != under do continue
-		if under == 0 && l.drawn == ui.paints do continue
+		if l.drawn == ui.paints do continue
+		if u := live(ui, l.under); under != 0 && u != under && !(culled && u != 0 && is_ancestor_or_self(ui, under, u)) do continue
 		l.drawn = ui.paints
 		at := clamp(f32(now - l.start) / f32(l.ms), 0, 1) * LEAVE_STEPS if l.start >= 0 else 0
 		k := min(int(at), LEAVE_STEPS - 1)

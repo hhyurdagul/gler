@@ -718,6 +718,43 @@ changes_leave_the_hover_under_the_pointer :: proc(t: ^testing.T) {
 	}
 }
 
+// So it is when nothing is left in its parent, which then is out of view; and
+// what was in a popover leaves none when it opened again before a frame showed it.
+@(test)
+leave_where_nothing_else_shows :: proc(t: ^testing.T) {
+	ui := new_ui(LEAVE_CSS + `
+#list { height: 100px; width: 100px; overflow: auto }
+#head { position: sticky; top: 0; height: 20px; flex: none; background: #00ff00 }
+#dim { opacity: 0.5; flex: none }
+#tall { height: 400px; flex: none }
+`)
+	defer gler.destroy(ui)
+	list, pop: gler.Node
+	gler.mount(ui, gler.col(children = {
+		gler.col(id = "list", ref = &list, children = {gler.col(id = "head"), gler.col(id = "dim", children = {gler.col(class = "box", id = "in-dim")}), gler.col(id = "tall")}),
+		gler.popover(id = "pop", ref = &pop, children = {gler.col(class = "box")}),
+	}))
+	gler.update(ui)
+	gler.scroll_to(ui, list, {0, 25})
+	header, faint := shown(ui, 5, 10), shown(ui, 5, 25)
+	testing.expect_value(t, faint, [4]u8{128, 128, 128, 255})
+	gler.remove(ui, gler.find(ui, "in-dim")) // (its parent is 5px over the view now, and empty)
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 1)
+	testing.expect_value(t, shown(ui, 5, 10), header)
+	testing.expect_value(t, shown(ui, 5, 25), faint)
+	gler.settle_clock(ui)
+
+	gler.open_popover_at(ui, pop, {200, 10})
+	gler.render(ui, context.temp_allocator)
+	gler.close_popover(ui, pop)
+	gler.settle_clock(ui)
+	gler.render(ui, context.temp_allocator)
+	gler.open_popover_at(ui, pop, {200, 100})
+	gler.clear_children(ui, pop)
+	testing.expect_value(t, len(ui.leaving), 0)
+}
+
 // A box in a scroll box that is placed in one further out does not scroll with
 // it: where the change left less to scroll, it does not slide.
 @(test)
