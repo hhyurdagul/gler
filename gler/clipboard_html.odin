@@ -35,8 +35,9 @@ set_clipboard_html :: proc(ui: ^UI, text, html: string) {
 }
 
 // What Windows has as "HTML Format": lines that say at which bytes the document and the
-// copied part of it start and end, and the document. The copied part, "" when the lines make no sense.
-@(private)
+// copied part of it start and end, and the document. The copied part, "" when the lines make
+// no sense: they are another program's, and may say anything.
+// Internal: may change in any release.
 windows_html :: proc(data: string) -> string {
 	at :: proc(data, name: string) -> int {
 		k := strings.index(data, name)
@@ -49,12 +50,12 @@ windows_html :: proc(data: string) -> string {
 	if k := strings.index_byte(data, '<'); k >= 0 do head = data[:k] // (the page may hold the same words)
 	from, to := at(head, "StartFragment:"), at(head, "EndFragment:")
 	if from < 0 || to < 0 do from, to = at(head, "StartHTML:"), at(head, "EndHTML:")
-	if from < 0 || to < from || to > len(data) do return ""
+	if from < len(head) || to < from || to > len(data) do return "" // (the lines themselves are no part of it)
 	return data[from:to]
 }
 
-// The same the other way: `html` as Windows wants it.
-@(private)
+// The same the other way: `html` as Windows wants it; temp-allocated.
+// Internal: may change in any release.
 windows_html_of :: proc(html: string) -> string {
 	HEAD :: "Version:0.9\r\nStartHTML:%010d\r\nEndHTML:%010d\r\nStartFragment:%010d\r\nEndFragment:%010d\r\n"
 	OPEN, CLOSE :: "<html><body><!--StartFragment-->", "<!--EndFragment--></body></html>"

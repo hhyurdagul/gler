@@ -76,6 +76,26 @@ clipboard_holds_html :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.clipboard_html(ui), "")
 }
 
+// What Windows holds as "HTML Format" is another program's: lines that point nowhere, backwards, past
+// the end or into themselves give nothing, and what Gler writes itself reads back.
+@(test)
+windows_html_lines_may_say_anything :: proc(t: ^testing.T) {
+	for html in ([]string{"<b>\u00e9</b>", "", "a", "StartFragment:0 <!--StartFragment-->"}) {
+		testing.expect_value(t, gler.windows_html(gler.windows_html_of(html)), html)
+	}
+	other := "Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000000185\r\nStartFragment:0000000141\r\nEndFragment:0000000149\r\n<html>\r\n<body>\r\n<!--StartFragment--><b>x</b><!--EndFragment-->\r\n</body>\r\n</html>"
+	testing.expect_value(t, gler.windows_html(other), "<b>x</b>")
+	testing.expect_value(t, gler.windows_html("StartHTML:26\r\nEndHTML:34\r\n<i>y</i>"), "<i>y</i>")
+	for lines in ([]string {
+		"", "<", "StartFragment:", "StartFragment:5\r\nEndFragment:", "StartFragment:-5\r\nEndFragment:3\r\n<b>", "StartFragment:35\r\nEndFragment:34\r\n<b>abc</b>",
+		"StartFragment:0\r\nEndFragment:99999999999999999999999999\r\n<b>", "StartFragment:9223372036854775807\r\nEndFragment:9223372036854775807\r\n<b>",
+		"StartFragment:0x4\r\nEndFragment:0x8\r\n<b>abc</b>", "EndFragment:3\r\nStartFragment:1", "StartFragment:+3\r\nEndFragment:+6\r\n<b>abc</b>",
+		"StartFragment: 3 \r\nEndFragment:\t6\r\n<b>abc</b>", "StartFragment:3\nEndFragment:6", "StartHTML:-1\r\nEndHTML:-1\r\nStartFragment:1_0\r\nEndFragment:2_0\r\n<b>aaaaaaaaaaaaaaaaaaaa</b>",
+	}) {
+		testing.expectf(t, gler.windows_html(lines) == "", "%q gave %q", lines, gler.windows_html(lines))
+	}
+}
+
 // A replay pastes the same: with the formatting, with lines, and then the text alone.
 @(test)
 recording_keeps_pasted_html :: proc(t: ^testing.T) {
