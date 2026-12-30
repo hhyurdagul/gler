@@ -9,8 +9,8 @@ import "core:strings"
 import "core:testing"
 import "../gler"
 
-// HTML that another program put on the system's clipboard: a script of the system does,
-// and an app with a window, which is this program started again (as in a11y_macos_test.odin
+// HTML that another program put on the system's clipboard, and the other way: a script of the system
+// does and reads, and an app with a window, which is this program started again (as in a11y_macos_test.odin
 // and uia_windows_test.odin), prints what Gler gives.
 
 @(init, private = "file")
@@ -24,6 +24,16 @@ clip_app_start :: proc "contextless" () {
 		fmt.println(gler.clipboard_html(ui))
 		gler.set_clipboard(ui, "text")
 		fmt.printfln("then %q %q", gler.clipboard(ui), gler.clipboard_html(ui))
+		gler.set_clipboard_html(ui, "Üne", "<b>Üne</b>")
+		fmt.printfln("own %q", gler.clipboard(ui))
+		fmt.println(gler.clipboard_html(ui))
+		when ODIN_OS == .Windows {
+			read := []string{"powershell", "-NoProfile", "-Command", "(Get-Clipboard -TextFormatType Html) -join ''; 'as text ' + [int[]][char[]](Get-Clipboard -Raw)"}
+		} else {
+			read := []string{"sh", "-c", "osascript -e 'the clipboard as \u00abclass HTML\u00bb'; echo; echo as text; pbpaste | xxd -p"}
+		}
+		_, said, wrong, _ := os.process_exec({command = read}, context.temp_allocator)
+		fmt.println(string(said), string(wrong))
 		gler.destroy(ui)
 	}
 	os.exit(0)
@@ -51,4 +61,10 @@ clipboard_html_of_another_program :: proc(t: ^testing.T) {
 	testing.expect(t, err == nil && state.exit_code == 0)
 	out := string(said)
 	testing.expectf(t, strings.contains(out, "<b>One</b> <i>two</i>") && !strings.contains(out, "StartFragment:") && strings.contains(out, `then "text" ""`), "%s%s", said, wrong)
+	testing.expectf(t, strings.contains(out, `own "Üne"`) && strings.contains(out, "<b>Üne</b>"), "%s%s", said, wrong)
+	when ODIN_OS == .Windows {
+		testing.expectf(t, strings.contains(out, "<!--StartFragment--><b>") && strings.contains(out, "as text 220 110 101"), "%s%s", said, wrong)
+	} else {
+		testing.expectf(t, strings.contains(out, "3C623EC39C6E653C2F623E") && strings.contains(out, "c39c6e65"), "%s%s", said, wrong)
+	}
 }

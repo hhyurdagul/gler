@@ -59,6 +59,18 @@ clipboard_holds_html :: proc(t: ^testing.T) {
 	testing.expect_value(t, gler.set_clipboard_image(ui, "a"), "")
 	testing.expect_value(t, gler.clipboard_html(ui), "")
 
+	// The app's own: both are there, and the next text has none.
+	gler.set_clipboard_html(ui, "1\t2", "<table><tr><td>1</td><td>2</td></tr></table>")
+	testing.expect_value(t, gler.clipboard(ui), "1\t2")
+	testing.expect_value(t, gler.clipboard_html(ui), "<table><tr><td>1</td><td>2</td></tr></table>")
+	gler.set_clipboard_html(ui, gler.clipboard(ui), gler.clipboard_html(ui)) // (what is there itself)
+	testing.expect_value(t, gler.clipboard_html(ui), "<table><tr><td>1</td><td>2</td></tr></table>")
+	_, wrong := gler.clipboard_image(ui, context.temp_allocator)
+	testing.expect(t, wrong != "")
+	gler.set_clipboard_html(ui, "3", "")
+	testing.expect_value(t, gler.clipboard(ui), "3")
+	testing.expect_value(t, gler.clipboard_html(ui), "")
+
 	// Bytes that are no text are none.
 	put(ui, "x", "\xff\xfe<b>")
 	testing.expect_value(t, gler.clipboard_html(ui), "")

@@ -702,6 +702,16 @@ def run_clipboard(chromium, profile, url):
             got = evaluate('window.gler.run("clipboard")')
             if got.get('html') != html or got.get('clipboard') != 'D\u00fc' or page.value('#name') != 'D\u00fc':
                 return f'text pasted with the HTML {html}: {got}, {page.line("#name")}'
+        # What the app puts there with its formatting reaches the browser's clipboard (it is granted here).
+        page.send('Browser.grantPermissions', {'permissions': ['clipboardReadWrite', 'clipboardSanitizedWrite']})
+        evaluate('window.gler.run("clipboard html <b>D\u00fc</b> D\u00fc")')
+        time.sleep(0.3)
+        got = evaluate('''(async () => { try {
+            const [item] = await navigator.clipboard.read(), text = async (type) => (await item.getType(type)).text();
+            return [await text("text/plain"), await text("text/html")];
+        } catch (e) { return String(e); } })()''')
+        if not isinstance(got, list) or got[0] != 'D\u00fc' or '<b>D\u00fc</b>' not in got[1]:
+            return f'text with HTML put on the clipboard: {got}'
         errors = evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:

@@ -987,8 +987,11 @@ async function runGler(wasm, options = {}) {
 				setTimeout(() => c.remove());
 				return true;
 			},
-			gler_clipboard_write: (ptr, len) => {
-				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
+			gler_clipboard_write: (ptr, len, html, htmlLen) => {
+				const text = mem.loadString(ptr, len);
+				if (!htmlLen) { navigator.clipboard?.writeText(text).catch(() => {}); return; }
+				const as = (type, s) => new Blob([s], { type });
+				try { navigator.clipboard.write([new ClipboardItem({ "text/plain": as("text/plain", text), "text/html": as("text/html", mem.loadString(html, htmlLen)) })]).catch(() => {}); } catch {}
 			},
 			// Sound is wanted (at `rate` Hz): false when this browser cannot
 			// give it (the app then plays silently).
@@ -1271,6 +1274,8 @@ async function runGler(wasm, options = {}) {
 			const n = exports.gler_copy(type === "cut");
 			if (n < 0) return;
 			e.clipboardData?.setData("text/plain", decoder.decode(new Uint8Array(memory.buffer, exports.gler_input(n), n)));
+			const h = exports.gler_copied_html();
+			if (h > 0) e.clipboardData?.setData("text/html", decoder.decode(new Uint8Array(memory.buffer, exports.gler_input(h), h)));
 			e.preventDefault();
 		}, { signal });
 	}

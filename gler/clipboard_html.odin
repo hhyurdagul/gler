@@ -1,5 +1,6 @@
 package gler
 
+import "core:fmt"
 import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
@@ -18,11 +19,19 @@ clipboard_html :: proc(ui: ^UI) -> string {
 	return html if utf8.valid_string(html) else ""
 }
 
-// The clipboard without a window holds `text`, and `html` as what it looks like.
-@(private)
-clipboard_take_html :: proc(ui: ^UI, text, html: string) {
-	set_clipboard(ui, text) // (its HTML goes)
-	ui.main.clip_html = clone(html, ui.main.allocator)
+// Puts `text` on the clipboard as `set_clipboard` does, and `html` with it as what that looks
+// like: mail, office programs and browsers take the HTML, fields of text take the text. `html` is
+// a piece of a document ("<p>One <b>two</b></p>"), UTF-8. On phones the text goes alone.
+set_clipboard_html :: proc(ui: ^UI, text, html: string) {
+	if html == "" || !is_window_open(ui) {
+		next := clone(html, ui.main.allocator) if html != "" else "" // (it may be what goes)
+		set_clipboard(ui, text)
+		ui.main.clip_html = next // (that took the last one away)
+		return
+	}
+	record_clipboard(ui, text)
+	rich_clip_clear(ui)
+	window_clipboard_set_html(text, html)
 }
 
 // What Windows has as "HTML Format": lines that say at which bytes the document and the
@@ -42,4 +51,15 @@ windows_html :: proc(data: string) -> string {
 	if from < 0 || to < 0 do from, to = at(head, "StartHTML:"), at(head, "EndHTML:")
 	if from < 0 || to < from || to > len(data) do return ""
 	return data[from:to]
+}
+
+// The same the other way: `html` as Windows wants it.
+@(private)
+windows_html_of :: proc(html: string) -> string {
+	HEAD :: "Version:0.9\r\nStartHTML:%010d\r\nEndHTML:%010d\r\nStartFragment:%010d\r\nEndFragment:%010d\r\n"
+	OPEN, CLOSE :: "<html><body><!--StartFragment-->", "<!--EndFragment--></body></html>"
+	size := len(fmt.tprintf(HEAD, 0, 0, 0, 0))
+	from := size + len(OPEN)
+	to := from + len(html)
+	return strings.concatenate({fmt.tprintf(HEAD, size, to + len(CLOSE), from, to), OPEN, html, CLOSE}, context.temp_allocator)
 }

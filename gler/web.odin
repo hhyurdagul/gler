@@ -51,7 +51,8 @@ foreign gler_js {
 	// pointer at x, y in it, `scale` px to a CSS px).
 	gler_drag_data :: proc(text: string, png: []byte, picture: rawptr, w, h, x, y: i32, scale: f64) -> bool ---
 	// navigator.clipboard.writeText
-	gler_clipboard_write :: proc(text: string) ---
+	// (navigator.clipboard.write when there is `html` too)
+	gler_clipboard_write :: proc(text, html: string) ---
 	// matchMedia results as bits (see web_sync_media), read when one of the
 	// queries changes (gler_media_changed) and when a window opens
 	gler_media_prefs :: proc() -> u32 ---
@@ -561,14 +562,19 @@ window_clipboard_get :: proc() -> string {
 
 @(private)
 window_clipboard_set :: proc(text: string) {
+	window_clipboard_set_html(text, "")
+}
+
+@(private)
+window_clipboard_set_html :: proc(text, html: string) {
 	delete(web_clip_png)
 	web_clip_png = nil
 	delete(web_clipboard)
 	web_clipboard = strings.clone(text)
 	delete(web_clip_html)
-	web_clip_html = ""
+	web_clip_html = strings.clone(html)
 	web_copied = true
-	if !web_clip_event do gler_clipboard_write(text)
+	if !web_clip_event do gler_clipboard_write(text, html)
 }
 
 // --- Input ---
@@ -1472,6 +1478,15 @@ gler_copy :: proc "c" (cut: bool) -> i32 {
 	bridge_resize(len(web_clipboard))
 	copy(bridge_input[:], web_clipboard)
 	return i32(len(web_clipboard))
+}
+
+// What that copy put there as the text's formatting, the same way: 0 for none.
+@(export)
+gler_copied_html :: proc "c" () -> i32 {
+	context = runtime.default_context()
+	bridge_resize(len(web_clip_html))
+	copy(bridge_input[:], web_clip_html)
+	return i32(len(web_clip_html))
 }
 
 // Text the IME textarea received (typed, composed, picked), typed into the

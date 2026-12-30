@@ -1277,6 +1277,51 @@ window_clipboard_html :: proc() -> string {
 }
 
 @(private)
+window_clipboard_set_html :: proc(text, html: string) {
+	when ODIN_OS == .Windows {
+		window_clipboard_set(text)
+		window_clipboard_add("HTML Format", windows_html_of(html))
+	} else when ODIN_OS == .Darwin && !MOBILE {
+		window_clipboard_set(text)
+		window_clipboard_add_html(strings.concatenate({HTML_UTF8, html}, context.temp_allocator))
+	} else when MOBILE {
+		window_clipboard_set(text)
+	} else {
+		a := runtime.default_allocator()
+		held := new(Clip_Html, a)
+		held.text, held.html = strings.clone(text, a), strings.concatenate({HTML_UTF8, html}, a)
+		give :: proc "c" (data: rawptr, type: cstring, size: ^uint) -> rawptr {
+			h := (^Clip_Html)(data)
+			if h == nil || type == nil do return nil
+			s := h.html if type == "text/html" else h.text
+			size^ = uint(len(s))
+			return raw_data(s)
+		}
+		forget :: proc "c" (data: rawptr) {
+			context = runtime.default_context()
+			h := (^Clip_Html)(data)
+			if h == nil do return
+			delete(h.text)
+			delete(h.html)
+			free(h)
+		}
+		// (The text's names are those SDL gives it itself.)
+		types := []cstring{"text/plain;charset=utf-8", "text/plain", "TEXT", "UTF8_STRING", "STRING", "text/html"}
+		if !SDL.SetClipboardData(give, forget, held, raw_data(types), uint(len(types))) do window_clipboard_set(text)
+	}
+}
+
+// Without it some programs read the HTML in the encoding of the system.
+@(private = "file")
+HTML_UTF8 :: `<meta charset="utf-8">`
+
+// What SDL hands to who asks for it, until other data takes its place.
+@(private = "file")
+Clip_Html :: struct {
+	text, html: string, // on the default allocator, as this
+}
+
+@(private)
 window_clipboard_has_image :: proc() -> bool {
 	return SDL.HasClipboardData("image/png") || SDL.HasClipboardData("image/bmp")
 }

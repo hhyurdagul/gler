@@ -394,8 +394,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		case len(args) == 2 && args[0] == "set":
 			set_clipboard(ui, args[1])
 		case len(args) == 3 && args[0] == "html":
-			if is_window_open(ui) do return failed("clipboard html works without a window: copy it in the program that has it"), false
-			clipboard_take_html(ui, args[2], args[1])
+			set_clipboard_html(ui, args[2], args[1])
 		case len(args) == 2 && args[0] == "image":
 			if err := set_clipboard_image(ui, args[1]); err != "" do return failed("%s: %s", args[1], err), false
 		case:

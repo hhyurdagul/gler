@@ -337,7 +337,7 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `files PATH...` \| `files --cancel` | `frame`, `result`, `diff` | Answers that dialog as its user would: the paths picked (made absolute; one, unless it takes many; files to open must exist), or none. No system dialog shows without a window, nor when a command made the app ask (its reply's `events` say so): this is how such a dialog is answered. Result `picked` or `cancelled` |
 | `clipboard` | `clipboard` (`image`) | The clipboard's text (the system's with a window, the in-memory one without), and as `html` its formatting, if another program put some there; with an image on it, `image` is its size, `[W, H]` |
 | `clipboard set TEXT` | `clipboard` | Puts TEXT on the clipboard, as copying elsewhere would (then `key primary+v` pastes it) |
-| `clipboard html HTML TEXT` | `clipboard`, `html` | Puts TEXT there with its formatting, as a copy in a browser would (`clipboard_html`); without a window only |
+| `clipboard html HTML TEXT` | `clipboard`, `html` | Puts TEXT there with its formatting, as a copy in a browser would (`set_clipboard_html`) |
 | `clipboard image PATH` | `clipboard`, `image` | Puts the image file at PATH, or the app's image or canvas of that name, on the clipboard: `key primary+v` then raises a Paste_Image event |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to the center of SEL's visible part (through any CSS transform), scrolling it into view first as `click` does; result `moved`, or `hidden` (nothing moved) when it has no visible box |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
