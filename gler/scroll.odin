@@ -1218,6 +1218,20 @@ text_offset_at :: proc(ui: ^UI, node: Node, pos: [2]f32, loc := #caller_location
 	return offset_at(ui, i, pos)
 }
 
+// The other way: where the caret would stand at byte `offset` of the text of a textarea or a
+// paragraph, 1 px wide and as high as its line, window px. For what an app puts beside selected
+// text. It may lie outside what is shown.
+text_offset_rect :: proc(ui: ^UI, node: Node, offset: int, loc := #caller_location) -> Rect {
+	i := index_of(ui, node, loc)
+	update(ui)
+	if !is_valid(ui, node) do return {}
+	if ui.nodes[i].kind != .Textarea && ui.nodes[i].kind != .Text do return ui.nodes[i].rect
+	at := clamp(offset, 0, len(edit_value(ui, i))) + gen_shift(ui, i)
+	r := offset_rect(ui, i, at, line_of(text_lines(ui, i), at))
+	if m := full_xf(ui, i, 1); m != raster.IDENTITY do r = xf_bounds(m, r)
+	return r
+}
+
 // How long a smooth scroll takes, eased in and out.
 @(private)
 SMOOTH_SCROLL_MS :: 300

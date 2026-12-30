@@ -255,6 +255,7 @@ Input_State :: struct {
 	selecting:    Node,         // input or text node whose text the held mouse button is selecting
 	selected:     Node,         // text node the (non-input) text selection begins in, {} = none
 	spread:       Text_Spread,  // ...and the others it runs over (text_select.odin)
+	part_told:    Document_Selection, // the selection within a part of a document that a Select event told of last
 	sliding:      Node,         // slider whose thumb the held mouse button drags, {} = none
 	slide_grab:   f32,          // px between the pointer and the thumb's center while sliding
 	tracking:     Node,         // node that tracks the pointer and holds it while the button is held (set_track_pointer), {} = none
@@ -754,6 +755,7 @@ update :: proc(ui: ^UI) -> bool {
 		bring_into_view(ui, i, caret = true)
 	}
 	scroll_watch_sync(ui)
+	document_part_told(ui)
 	ui.frame += 1
 	pools_collect(ui)
 	perf_updated(ui, start)

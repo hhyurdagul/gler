@@ -294,8 +294,13 @@ caret_rect :: proc(ui: ^UI, i: u32) -> Rect {
 	if ui.nodes[i].kind == .Input || !is_editor(ui, i) do return ui.nodes[i].rect
 	_, caret := display_text(ui, i)
 	at := caret + gen_shift(ui, i)
-	lines := text_lines(ui, i)
-	l := lines[caret_line(ui, lines, at)]
+	return offset_rect(ui, i, at, caret_line(ui, text_lines(ui, i), at))
+}
+
+// The same for offset `at` of the text that node `i` shows, on its line `line`.
+@(private)
+offset_rect :: proc(ui: ^UI, i: u32, at, line: int) -> Rect {
+	l := text_lines(ui, i)[line]
 	r := Rect{shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, l.h}
 	if f, vertical := frame_of(ui, i, 1); vertical do r = vmap_rect(&f, r)
 	return r

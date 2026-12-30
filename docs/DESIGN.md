@@ -1264,7 +1264,8 @@ been run.
   technology read it as they do any), but the part it began in keeps the focus, so nothing
   changes hands while it is dragged; no caret shows, and an empty part shows a stretch of a
   space's width. Without Shift the arrows take the caret to its start or end. A Select event
-  tells the app of each change, also when the part it began in is removed (what lies between
+  tells the app of each change, of a selection within one part too (`document_part_told`, once an
+  update; an app puts a bar beside it with `text_offset_rect`), also when the part it began in is removed (what lies between
   two parts and is none, a picture, is the app's to show). A copy has a line for each part,
   empty ones too, but no password. What would change several parts is the app's: typing is a Replace event
   (`text` for `selection`; what was typed before the app looked comes as one),

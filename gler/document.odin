@@ -28,7 +28,7 @@ Document_Selection :: struct {
 // middle button, is a Drop event with its `text`, the caret being where it fell.
 //
 // A selection goes on from part to part (`document_selection`, a Select event for each
-// change; what lies between two parts and is none, a picture, say, is the app's to
+// change, as of one within a part; what lies between two parts and is none, a picture, say, is the app's to
 // show as selected). While it does, typing is a Replace event, and Enter, deleting, Cut and
 // Paste are Key events: the app changes its document, and puts the caret where it belongs
 // (`focus`, `set_selection`, or `select_document`). Copy and Cut put the text on the clipboard
@@ -177,6 +177,19 @@ document_select :: proc(ui: ^UI, i: u32, from: int, j: u32, to: int, line_end :=
 document_told :: proc(ui: ^UI, began: Node) {
 	if n := len(ui.events); n > 0 && ui.events[n - 1].kind == .Select && ui.events[n - 1].node == began do return
 	append(&ui.events, Event{kind = .Select, node = began})
+}
+
+// The same of a selection within one part, the focused one.
+@(private)
+document_part_told :: proc(ui: ^UI) {
+	now: Document_Selection
+	if i := focused_input(ui); i != 0 && field_opts(ui, i).document != {} {
+		if n := &ui.nodes[i]; n.anchor != n.caret do now = {ui.focused, ui.focused, int(n.anchor), int(n.caret)}
+	}
+	if now == ui.part_told do return
+	began := now.anchor if now.anchor != {} else ui.part_told.anchor
+	ui.part_told = now
+	document_told(ui, began)
 }
 
 // Asks the app to put `text` in the place of the selection.

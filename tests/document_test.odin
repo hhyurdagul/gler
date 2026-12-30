@@ -734,3 +734,48 @@ document_drag_is_recorded :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(string(data), `select "#doc/row[0]/textarea[0]" 0 "#doc/row[1]/text[0]" 3`), "%s", string(data))
 	clear_doc_events(&d)
 }
+
+// A selection within a part is told, too, once however it came, and its end; and where it stands is
+// known, on its line and through a transform.
+@(test)
+document_tells_of_a_part :: proc(t: ^testing.T) {
+	d := doc_open("one two", "three")
+	defer gler.destroy(d.ui)
+	ui := d.ui
+	told :: proc(ui: ^gler.UI) -> (node: gler.Node, n: int) {
+		gler.update(ui)
+		for ev in gler.poll(ui) do if ev.kind == .Select do node, n = ev.node, n + 1
+		clear(&ui.events)
+		return
+	}
+	gler.focus(ui, d.parts[0])
+	gler.set_selection(ui, d.parts[0], 2, 2)
+	_, n := told(ui)
+	testing.expect_value(t, n, 0)
+	gler.key_down(ui, .Right, {.Shift})
+	gler.key_down(ui, .Right, {.Shift})
+	node: gler.Node
+	node, n = told(ui)
+	testing.expect(t, node == d.parts[0] && n == 1)
+	_, n = told(ui)
+	testing.expect_value(t, n, 0)
+	gler.text_input(ui, "x") // (it goes)
+	node, n = told(ui)
+	testing.expect(t, node == d.parts[0] && n == 1)
+	gler.set_selection(ui, d.parts[0], 0, 1)
+	_, n = told(ui)
+	gler.focus(ui, d.parts[1])
+	node, n = told(ui)
+	testing.expect(t, node == d.parts[0] && n == 1)
+
+	gler.set_text(ui, d.parts[0], "a line\nand one")
+	box := gler.rect(ui, d.parts[0])
+	first, second := gler.text_offset_rect(ui, d.parts[0], 2), gler.text_offset_rect(ui, d.parts[0], 7)
+	testing.expectf(t, first.x > box.x && first.y < second.y && second.x == gler.text_offset_rect(ui, d.parts[0], 0).x, "%v %v in %v", first, second, box)
+	testing.expect_value(t, gler.text_offset_at(ui, d.parts[0], {first.x, first.y + 2}), 2)
+	testing.expect_value(t, gler.text_offset_at(ui, d.parts[0], {second.x, second.y + 2}), 7)
+	gler.add_stylesheet(ui, "t.css", ".moved { translate: 10px 20px; }")
+	gler.set_class(ui, d.parts[0], "moved", true)
+	moved := gler.text_offset_rect(ui, d.parts[0], 2)
+	testing.expectf(t, abs(moved.x - first.x - 10) < 0.01 && abs(moved.y - first.y - 20) < 0.01, "%v from %v", moved, first)
+}

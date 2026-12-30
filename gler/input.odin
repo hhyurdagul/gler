@@ -36,7 +36,7 @@ Event_Kind :: enum u8 {
 	Zoom, // the user zoomed `node` (set_zoomable) by `zoom` about `pos`: a pinch, or the wheel with Primary held
 	// Of a document, fields that the app edits as one (set_document_part); `node` is the part the
 	// selection began in.
-	Select,  // the selection that runs over several parts changed, or ended (`document_selection`); `node` may be stale then (check `is_valid`). One within a part sends none
+	Select,  // the text that is selected in it is other text now, or none: over several parts (`document_selection`) or within one, `node` (`selection`); `node` may be stale (check `is_valid`)
 	Replace, // the user typed over such a selection: `text` ("": an input method begins to compose there) is to take the place of `selection` (a part that is read-only may be in it), and the caret to go after it
 	// About the window (`node`: the root).
 	Window_Focus,  // it took the keyboard's focus, when it opens too: the time to look again at what other programs may have changed
