@@ -19,7 +19,7 @@ Changes :: struct {
 Changes_Was :: struct {
 	node:   Node,
 	parent: Node,
-	at:     [2]f32, // its box in its parent's, whatever scrolls
+	at:     [2]f32, // its place in its parent (changes_at)
 	scroll: [2]f32, // how far its parent was scrolled
 	rect:   Rect, // where its box was
 	off:    [2]f32, // and how far from it a transform showed it
@@ -78,13 +78,23 @@ changes_note :: proc(ui: ^UI, i: u32) {
 	c, n := &ui.changes, &ui.nodes[i]
 	if len(c.was) > CHANGES_MAX || .Styled not_in n.marks || n.style.display == .None || is_span(n.kind) do return
 	if !changes_noted(ui, i) {
-		at: [2]f32
-		if n.parent != 0 do at = {n.box.x, n.box.y} - {ui.nodes[n.parent].box.x, ui.nodes[n.parent].box.y}
-		append(&c.was, Changes_Was{node = handle(ui, i), parent = handle(ui, n.parent), at = at, scroll = ui.nodes[n.parent].scroll, rect = n.rect, off = changes_off(ui, i)})
+		append(&c.was, Changes_Was{node = handle(ui, i), parent = handle(ui, n.parent), at = changes_at(ui, i), scroll = ui.nodes[n.parent].scroll, rect = n.rect, off = changes_off(ui, i)})
 		c.mark[i] = n.gen + 1
 	}
 	if n.kind == .Text do return // (its spans are its text)
 	for k := n.first_child; k != 0; k = ui.nodes[k].next_sibling do changes_note(ui, k)
+}
+
+// Where node `i` is in its parent, whatever scrolls. A list's row is where it
+// shows in the list: its box counts from the first row built, which is another
+// one when rows above went, and the list scrolls by itself to hold its view.
+@(private = "file")
+changes_at :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	n := &ui.nodes[i]
+	if n.parent == 0 do return {}
+	p := &ui.nodes[n.parent]
+	if p.kind == .List do return {n.rect.x, n.rect.y} - {p.rect.x, p.rect.y}
+	return {n.box.x, n.box.y} - {p.box.x, p.box.y}
 }
 
 // How far from its box node `i`'s own transform shows its middle.
@@ -144,11 +154,12 @@ changes_start :: proc(ui: ^UI) {
 		if moved {
 			by = {w.rect.x, w.rect.y} - {n.rect.x, n.rect.y} - above(ui, &shifts, i)
 		} else {
-			by = w.at - ({n.box.x, n.box.y} - {ui.nodes[n.parent].box.x, ui.nodes[n.parent].box.y})
+			by = w.at - changes_at(ui, i)
 			// Its parent has less to scroll now and was scrolled further: the
-			// layout took that back, which moved it on the screen.
+			// layout took that back, which moved it on the screen (but for a box
+			// placed in one further out, which does not scroll with its parent).
 			p := &ui.nodes[n.parent]
-			for axis in 0 ..< 2 do if w.scroll[axis] > p.scroll_max[axis] && p.scroll[axis] == p.scroll_max[axis] && p.kind != .List {
+			if clip_parent(ui, i) == n.parent do for axis in 0 ..< 2 do if w.scroll[axis] > p.scroll_max[axis] && p.scroll[axis] == p.scroll_max[axis] && p.kind != .List {
 				by[axis] -= (w.scroll[axis] - p.scroll[axis]) * scroll_sign(ui, n.parent)[axis]
 			}
 		}
@@ -166,9 +177,15 @@ changes_start :: proc(ui: ^UI) {
 		if ui.nodes[w.node.index].kind == .Text do continue
 		for k := ui.nodes[w.node.index].first_child; k != 0; k = ui.nodes[k].next_sibling {
 			n := &ui.nodes[k]
-			// A list's row that came into view after one that slides: with it.
+			// A list's row that came into view after one that slides, or before the
+			// first that was there: with it.
 			if .List_Row in n.flags && !changes_noted(ui, k) && n.style.display != .None {
-				if by := shifts[n.prev_sibling] or_else {}; n.prev_sibling != 0 && by != {} && changes_run(ui, k, .Translate, by, c.ms) {
+				by := shifts[n.prev_sibling] or_else {}
+				if n.prev_sibling == 0 do for q := n.next_sibling; q != 0; q = ui.nodes[q].next_sibling do if changes_noted(ui, q) {
+					by = shifts[q] or_else {}
+					break
+				}
+				if by != {} && changes_run(ui, k, .Translate, by, c.ms) {
 					shifts[k] = by
 					continue
 				}

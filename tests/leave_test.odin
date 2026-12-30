@@ -717,3 +717,60 @@ changes_leave_the_hover_under_the_pointer :: proc(t: ^testing.T) {
 		testing.expect_value(t, shown(ui, 10, 30), GREY) // c, under the pointer now
 	}
 }
+
+// A box in a scroll box that is placed in one further out does not scroll with
+// it: where the change left less to scroll, it does not slide.
+@(test)
+changes_leave_what_does_not_scroll :: proc(t: ^testing.T) {
+	ui := new_ui(ROWS_CSS + "#list { height: 40px; width: 100px; overflow: auto; flex: none } #pin { position: absolute; left: 60px; top: 5px; width: 10px; height: 10px; background: #000000 }")
+	defer gler.destroy(ui)
+	list: gler.Node
+	gler.mount(ui, gler.col(children = {gler.col(id = "list", ref = &list, children = {
+		gler.col(id = "a", class = "r"), gler.col(id = "b", class = "r"), gler.col(id = "c", class = "r"), gler.col(id = "pin"),
+	})}))
+	gler.update(ui)
+	gler.scroll_to(ui, list, {0, 20})
+	gler.render(ui, context.temp_allocator)
+	gler.animate_changes(ui, list, 100)
+	gler.remove(ui, gler.find(ui, "a"))
+	gler.update(ui)
+	testing.expect_value(t, gler.transitions_running(ui, gler.find(ui, "pin")), 0)
+	testing.expect_value(t, shown(ui, 65, 10), BLACK)
+}
+
+// A list's rows slide from where they showed, too: when rows above went, which
+// the list makes up for by scrolling, and when its end came nearer; what comes
+// into view before them comes with them.
+@(test)
+changes_in_a_scrolled_list :: proc(t: ^testing.T) {
+	Case :: struct {
+		at, count: int, // the rows that go
+		slides:    bool,
+	}
+	for c in ([]Case{{0, 1, false}, {46, 4, true}}) {
+		ui := new_ui(ROWS_CSS + "#list { height: 100px; width: 100px }")
+		defer gler.destroy(ui)
+		list := gler.mount(ui, gler.list(50, 20, id = "list"))
+		gler.update(ui)
+		gler.scroll_to(ui, list, {0, 1000} if c.slides else {0, 40})
+		gler.render(ui, context.temp_allocator)
+		row := 45 if c.slides else 3
+		k, _ := gler.first_child(ui, list)
+		for {
+			if n, _ := gler.list_row(ui, k); n == row do break
+			k, _ = gler.next_sibling(ui, k)
+		}
+		text := gler.add(ui, k, gler.text("x"))
+		was := gler.text_offset_rect(ui, text, 0)
+		gler.animate_changes(ui, list, 100)
+		gler.remove_rows(ui, list, c.at, c.count)
+		gler.update(ui)
+		now := gler.text_offset_rect(ui, text, 0)
+		testing.expectf(t, abs(now.y - was.y) < 0.5, "rows %d to %d went: row %d showed at %v, slides from %v", c.at, c.at + c.count, row, was.y, now.y)
+		testing.expect_value(t, gler.transitions_running(ui, k), 1 if c.slides else 0)
+		for r in gler.children(ui, list) do testing.expect_value(t, gler.computed_style(ui, r).opacity, 1) // (none fades in)
+		gler.settle_clock(ui)
+		gler.update(ui)
+		testing.expect_value(t, gler.text_offset_rect(ui, text, 0).y - was.y, 80 if c.slides else 0)
+	}
+}
