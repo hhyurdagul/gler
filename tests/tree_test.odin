@@ -118,28 +118,35 @@ input { width: 100px; height: 20px }`)
 	expect_ids(t, ui, b, {"field", "y"})
 }
 
-// The pointer's :hover chain follows a moved node to its new ancestors.
+// The pointer's :hover chain follows a moved node to its new ancestors; once
+// laid out, the hover is on what is under the pointer then.
 @(test)
 tree_move_node_moves_hover_chain :: proc(t: ^testing.T) {
 	ui := new_ui(`
 .box { height: 50px }
-.box:hover { color: #ff0000 }
+.box:hover, #in:hover { background: #ff0000 }
 #x { height: 20px }`)
 	defer gler.destroy(ui)
 	gler.mount(ui, gler.col(children = {
-		gler.col(id = "a", class = "box", children = {gler.text("x", id = "x")}),
+		gler.col(id = "a", class = "box", children = {gler.col(id = "in"), gler.text("x", id = "x")}),
 		gler.col(id = "b", class = "box"),
 	}))
-	a, b, x := gler.find(ui, "a"), gler.find(ui, "b"), gler.find(ui, "x")
+	a, b, x, in_a := gler.find(ui, "a"), gler.find(ui, "b"), gler.find(ui, "x"), gler.find(ui, "in")
 	gler.update(ui)
 	r := gler.rect(ui, x)
 	gler.pointer_move(ui, {r.x + 5, r.y + 5})
 	gler.update(ui)
-	testing.expect_value(t, gler.computed_style(ui, a).color, RED)
-	gler.move_node(ui, x, b)
+	testing.expect_value(t, gler.computed_style(ui, a).background, RED)
+	testing.expect(t, gler.computed_style(ui, in_a).background != RED)
+	gler.move_node(ui, x, in_a) // (where it stays under the pointer)
 	gler.update(ui)
-	testing.expect(t, gler.computed_style(ui, a).color != RED, "a lost :hover")
-	testing.expect_value(t, gler.computed_style(ui, b).color, RED)
+	testing.expect_value(t, gler.computed_style(ui, in_a).background, RED)
+	testing.expect_value(t, gler.computed_style(ui, a).background, RED)
+	gler.move_node(ui, x, b) // (away from under it: `a` is there)
+	gler.update(ui)
+	testing.expect(t, gler.computed_style(ui, in_a).background != RED, "what x was in lost :hover")
+	testing.expect_value(t, gler.computed_style(ui, a).background, RED)
+	testing.expect(t, gler.computed_style(ui, b).background != RED, "the hover is under the pointer, not where x went")
 }
 
 // clear_children removes the subtrees as `remove` does: the focus inside

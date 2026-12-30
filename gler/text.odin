@@ -226,7 +226,8 @@ Glyph :: struct {
 // Rasterized masks (and the emoji bitmaps) are cached for the life of the
 // app until a cache outgrows its budget; the next `update` then frees the
 // ones least recently drawn, down to half the budget. Whatever the last
-// frame drew stays (its draw list points at the masks).
+// frame drew stays (its draw list points at the masks), and all of them while
+// a picture of what went shows (leave.odin), whose commands point at masks too.
 GLYPH_CACHE_BYTES :: 4 << 20
 @(private)
 COLOR_GLYPH_CACHE_BYTES :: 16 << 20
@@ -287,6 +288,13 @@ color_glyph_cache_put :: proc(ui: ^UI, key: Glyph_Key, glyph: Color_Glyph) -> Co
 @(private)
 glyph_cache_trim :: proc(ui: ^UI) {
 	f := &ui.fonts
+	// A picture draws its masks each frame without asking for them: none is
+	// freed while one shows. Pictures that follow each other without end do
+	// not keep a cache growing: at twice its budget they go.
+	if len(ui.leaving) > 0 {
+		if f.glyph_bytes <= 2 * GLYPH_CACHE_BYTES && f.color_bytes <= 2 * COLOR_GLYPH_CACHE_BYTES do return
+		leave_clear(ui)
+	}
 	Stale :: struct {
 		used: u64,
 		key:  Glyph_Key,

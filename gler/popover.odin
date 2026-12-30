@@ -168,12 +168,13 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 	if k < 0 || k >= len(ui.popovers) do return
 	base := ui.popovers[k]
 	inside := false
+	// (Their pictures from the lowest up, as they were over each other.)
+	for p in ui.popovers[k:] do if n := live(ui, p.node); n != 0 do leave_keep(ui, n)
 	for len(ui.popovers) > k {
 		p := pop(&ui.popovers)
 		n := live(ui, p.node)
 		f := live(ui, ui.focused)
 		inside ||= f != 0 && is_ancestor_or_self(ui, n, f)
-		if n != 0 do leave_keep(ui, n)
 		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, n, d) do close_dropdown(ui)
 		set_flag(ui, n, .Open, false)
 		if is_submenu(ui, n) do restyle_state(ui, ui.nodes[n].parent, {.Open})

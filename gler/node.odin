@@ -76,7 +76,7 @@ Node_Data :: struct {
 	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)
 	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
 	lay:          Lay_Flags, // what changed for that layout (mark_layout)
-	bits:         Node_Bits, // what layout and generated content note on it (Node_Bit)
+	bits:         Node_Bits, // what layout, generated content and paint note on it (Node_Bit)
 	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
 	ext:          u32,    // its data only some kinds of node have, in `UI.exts` (Node_Ext; 0 = none)
 	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
@@ -106,7 +106,7 @@ Node_Data :: struct {
 	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling, in `box`'s space
 }
 
-// What layout and generated content note on a node, and what the app
+// What layout, generated content and paint note on a node, and what the app
 // turned on for it that few nodes have, one bit each (`Node_Data.bits`).
 @(private)
 Node_Bit :: enum u8 {
@@ -128,9 +128,10 @@ Node_Bit :: enum u8 {
 	Selected,       // the text selection runs over it and others (text_select.odin)
 	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
 	Disabled_Self,  // the app disabled it, not only something it is in (set_disabled)
+	Painted,        // a frame drew it since it was last shown (paint_node): going, it leaves a picture (leave.odin)
 }
 @(private)
-Node_Bits :: bit_set[Node_Bit; u16]
+Node_Bits :: bit_set[Node_Bit; u32]
 
 @(private)
 set_bit :: #force_inline proc(ui: ^UI, i: u32, b: Node_Bit, on: bool) {

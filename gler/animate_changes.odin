@@ -20,6 +20,7 @@ Changes_Was :: struct {
 	node:   Node,
 	parent: Node,
 	at:     [2]f32, // its box in its parent's, whatever scrolls
+	scroll: [2]f32, // how far its parent was scrolled
 	rect:   Rect, // where its box was
 	off:    [2]f32, // and how far from it a transform showed it
 }
@@ -27,10 +28,6 @@ Changes_Was :: struct {
 // The most nodes it looks at: a change inside more is not animated.
 @(private = "file")
 CHANGES_MAX :: 20_000
-
-// The most new and removed ones that fade (each is a layer of its own).
-@(private = "file")
-CHANGES_FADE_MAX :: 100
 
 @(private = "file")
 CHANGES_EASE :: Timing{kind = .Bezier, p = {0.2, 0, 0, 1}}
@@ -54,9 +51,11 @@ CHANGES_GONE_MS :: 90
 // when that goes with the change.
 //
 // Nodes are the same when their handles are: move them (`move_node`), rather
-// than build them again. Scrolling is no move. The tree itself is as after
-// the change at once; so are sizes. Nothing moves when the user asked the
-// system for less motion.
+// than build them again. Scrolling is no move, but where the change left less
+// to scroll and took an offset back: there things stay where they showed and
+// slide. The tree itself is as after the change at once; so are sizes. Of
+// more than 100 new nodes none fades in, and of more than 100 removed ones
+// none out. Nothing moves when the user asked the system for less motion.
 animate_changes :: proc(ui: ^UI, node: Node, ms: i64 = 200, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ms <= 0 || media_prefs(ui).reduced_motion || ui.nodes[i].style == nil do return
@@ -81,7 +80,7 @@ changes_note :: proc(ui: ^UI, i: u32) {
 	if !changes_noted(ui, i) {
 		at: [2]f32
 		if n.parent != 0 do at = {n.box.x, n.box.y} - {ui.nodes[n.parent].box.x, ui.nodes[n.parent].box.y}
-		append(&c.was, Changes_Was{node = handle(ui, i), parent = handle(ui, n.parent), at = at, rect = n.rect, off = changes_off(ui, i)})
+		append(&c.was, Changes_Was{node = handle(ui, i), parent = handle(ui, n.parent), at = at, scroll = ui.nodes[n.parent].scroll, rect = n.rect, off = changes_off(ui, i)})
 		c.mark[i] = n.gen + 1
 	}
 	if n.kind == .Text do return // (its spans are its text)
@@ -142,8 +141,17 @@ changes_start :: proc(ui: ^UI) {
 		if n.parent == 0 || (n.parent != w.parent.index) != moved || n.style.display == .None do continue
 		if n.style.position == .Fixed || n.style.position == .Sticky || .Popup in n.flags do continue
 		by: [2]f32
-		if moved do by = {w.rect.x, w.rect.y} - {n.rect.x, n.rect.y} - above(ui, &shifts, i)
-		else do by = w.at - ({n.box.x, n.box.y} - {ui.nodes[n.parent].box.x, ui.nodes[n.parent].box.y})
+		if moved {
+			by = {w.rect.x, w.rect.y} - {n.rect.x, n.rect.y} - above(ui, &shifts, i)
+		} else {
+			by = w.at - ({n.box.x, n.box.y} - {ui.nodes[n.parent].box.x, ui.nodes[n.parent].box.y})
+			// Its parent has less to scroll now and was scrolled further: the
+			// layout took that back, which moved it on the screen.
+			p := &ui.nodes[n.parent]
+			for axis in 0 ..< 2 do if w.scroll[axis] > p.scroll_max[axis] && p.scroll[axis] == p.scroll_max[axis] && p.kind != .List {
+				by[axis] -= (w.scroll[axis] - p.scroll[axis]) * scroll_sign(ui, n.parent)[axis]
+			}
+		}
 		by += w.off - changes_off(ui, i)
 		if abs(by.x) < 0.5 && abs(by.y) < 0.5 do continue
 		if !overlaps(w.rect, window) && !overlaps(n.rect, window) do continue
@@ -151,11 +159,12 @@ changes_start :: proc(ui: ^UI) {
 		by = {clamp(by.x, -ui.size.x, ui.size.x), clamp(by.y, -ui.size.y, ui.size.y)}
 		if changes_run(ui, i, .Translate, by, c.ms) do shifts[i] = by
 	}
-	fades := 0
+	// The new ones fade in, all or none (FADES_MAX: each is a layer of its own).
+	new := make([dynamic]u32, context.temp_allocator)
 	#reverse for w in c.was {
-		if !is_valid(ui, w.node) || fades >= CHANGES_FADE_MAX do continue
+		if !is_valid(ui, w.node) do continue
 		if ui.nodes[w.node.index].kind == .Text do continue
-		for k := ui.nodes[w.node.index].first_child; k != 0 && fades < CHANGES_FADE_MAX; k = ui.nodes[k].next_sibling {
+		for k := ui.nodes[w.node.index].first_child; k != 0; k = ui.nodes[k].next_sibling {
 			n := &ui.nodes[k]
 			// A list's row that came into view after one that slides: with it.
 			if .List_Row in n.flags && !changes_noted(ui, k) && n.style.display != .None {
@@ -165,9 +174,10 @@ changes_start :: proc(ui: ^UI) {
 				}
 			}
 			if changes_noted(ui, k) || n.style.display == .None || n.style.animation_name != 0 || .Popup in n.flags || !overlaps(n.rect, window) do continue
-			if is_valid(ui, w.node) && changes_run(ui, k, .Opacity, {}, c.ms) do fades += 1
+			append(&new, k)
 		}
 	}
+	if len(new) <= FADES_MAX do for k in new do changes_run(ui, k, .Opacity, {}, c.ms)
 }
 
 // Runs `prop` of node `i` from `by` px away (`.Translate`, from where it is

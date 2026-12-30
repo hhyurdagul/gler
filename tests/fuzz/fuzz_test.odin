@@ -199,6 +199,7 @@ build_tree :: proc(ui: ^gler.UI, rich: bool) {
 			gler.submenu("More", id = "more", items = {gler.menu_item("Deep", Msg.A), gler.menu_item("Down", Msg.B)}),
 		}),
 		gler.popover(id = "pp", children = {gler.text("Pop"), gler.input(id = "pi"), gler.button("Done", Msg.B, id = "pd")}),
+		gler.col(id = "moves", children = {gler.text("m1", class = "row"), gler.text("m2", class = "row b"), gler.text("m3", class = "row")}),
 	}))
 	gler.set_tooltip(ui, gler.find(ui, "b1"), "Go there")
 	gler.set_labelled_by(ui, gler.find(ui, "i1"), gler.find(ui, "t1"))
@@ -208,6 +209,20 @@ build_tree :: proc(ui: ^gler.UI, rich: bool) {
 fill :: proc(ui: ^gler.UI) {
 	for ev in gler.poll(ui) do if ev.kind == .Fill && gler.is_valid(ui, ev.node) {
 		gler.add(ui, ev.node, gler.text(fmt.tprintf("Item %d", ev.index)))
+	}
+}
+
+// What an app does between its events, the `k`th time: a row comes, goes, moves or hides (with
+// the stylesheet's `leave-animation` and the change animated, pictures and slides at any moment).
+change_rows :: proc(ui: ^gler.UI, k: int) {
+	box := gler.find(ui, "moves")
+	first, any := gler.first_child(ui, box)
+	switch k % 5 {
+	case 0: if gler.child_count(ui, box) < 8 do gler.insert_at(ui, box, k % (gler.child_count(ui, box) + 1), gler.text(fmt.tprintf("m%d", k), class = "row"))
+	case 1: if any do gler.remove(ui, first)
+	case 2: if any do gler.move_node(ui, first, box)
+	case 3: if any do gler.set_class(ui, first, "hidden", !gler.has_class(ui, first, "hidden"))
+	case 4: if last, ok := gler.last_child(ui, box); ok do gler.move_node(ui, last, box, 0)
 	}
 }
 
@@ -644,6 +659,7 @@ button:focus-visible { outline: 2px solid #ff0000 }
 #inner { width: 20px; height: 20px; animation: pulse 300ms 2 }
 @keyframes goes { to { opacity: 0; translate: 5px 3px; rotate: 10deg } }
 * { leave-animation: goes 200ms }
+.hidden { display: none }
 `
 
 run_commands :: proc(script, out_dir: string) {
@@ -654,6 +670,7 @@ run_commands :: proc(script, out_dir: string) {
 	for waits := 0; gler.wait(ui) && waits < 5000; waits += 1 {
 		gler.animate_changes(ui, gler.root(ui))
 		fill(ui)
+		change_rows(ui, waits + len(script))
 		// Drawn on the way: what closes or goes leaves a picture of what was drawn.
 		if size := gler.window_size(ui); waits % 3 == 0 && size.x * size.y < 200_000 do gler.render(ui, context.temp_allocator)
 	}

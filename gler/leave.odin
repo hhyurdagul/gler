@@ -8,13 +8,16 @@ import raster "raster"
 // What closes, hides or is removed can animate away (CSS `leave-animation`).
 // The node itself is gone at once: focus, input, `find` and screen readers see
 // the tree as it is. What is left is a picture of it, the draw commands that
-// showed it last, which the keyframes fade and move over everything else until
-// the animation ends.
+// showed it last, which the keyframes fade and move until the animation ends:
+// where its parent paints its children, or over the window when it was a
+// layer of its own (a popover, a dialog, a positioned box).
 
 // A picture of a node that went.
 @(private)
 Leaving :: struct {
 	node:   Node, // the one that went; when it shows again its picture goes
+	under:  Node, // its parent, which paints the picture over its children; none: over the window
+	drawn:  u64, // the paint that drew it last (`UI.paints`)
 	cmds:   []Draw_Cmd, // px at `scale`; what they point to is in `arena`
 	fixed:  int, // so many of them only fade (a dialog's backdrop)
 	clip:   Draw_Clip, // what cuts the picture stays where it was
@@ -36,10 +39,14 @@ Leave_Frame :: struct {
 	m:       Affine, // physical px
 }
 
-// The most pictures at once (the oldest goes for the next), and the most
-// commands in one: what is larger goes at once.
-@(private = "file")
-LEAVING_MAX :: 64
+// The most that fade at once: pictures (the oldest goes for the next), and of
+// one update the nodes that go and the new ones that come (animate_changes.odin).
+// Where an update has more, none of them fades: some that do beside others
+// that do not look like a fault.
+@(private)
+FADES_MAX :: 100
+
+// The most commands in a picture: what is larger goes at once.
 @(private = "file")
 LEAVE_CMDS_MAX :: 20_000
 
@@ -81,17 +88,20 @@ parse_leave_animation :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_V
 }
 
 // Called before node `i` closes, hides or is removed: keeps its picture when
-// it has a `leave-animation`, or `fade` ms when it has none.
+// it has a `leave-animation`, or `fade` ms when it has none. Not of what no
+// frame showed (`.Painted`), nor when the user asked the system for less motion.
 @(private)
 leave_keep :: proc(ui: ^UI, i: u32, fade: i64 = 0) {
 	n := &ui.nodes[i]
 	s := n.style
-	if ui.paint_scale == 0 || ui.drawing || s == nil || .Styled not_in n.marks || n.parent == 0 || is_span(n.kind) do return // (paint_scale: nothing was drawn yet)
+	if ui.leave_full || ui.drawing || .Painted not_in n.bits || n.parent == 0 || is_span(n.kind) do return
 	if s.leave_animation == 0 && fade <= 0 do return
-	if s.display == .None || s.opacity <= 0 || !(n.rect.w > 0 && n.rect.h > 0) do return
+	if s.display == .None || s.opacity <= 0 || !(n.rect.w > 0 && n.rect.h > 0) || media_prefs(ui).reduced_motion do return
 	for a := n.parent; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return
-	over := is_popover(n.kind) || n.kind == .Dialog || n.kind == .Tooltip || .Popup in n.flags
-	if m := top_modal(ui); m != 0 && !over && !is_ancestor_or_self(ui, m, i) do return // (its picture would be over the dialog that covers it)
+	// Under an open dialog nothing leaves a picture (it could be over the dialog
+	// that covers it), a dialog under it neither; what is opened over it does.
+	over := is_popover(n.kind) || n.kind == .Tooltip || .Popup in n.flags
+	if m := top_modal(ui); m != 0 && !over && !is_ancestor_or_self(ui, m, i) do return
 
 	kf: ^Compiled_Keyframes
 	timing := EASE
@@ -127,8 +137,23 @@ leave_keep :: proc(ui: ^UI, i: u32, fade: i64 = 0) {
 		free(l, ui.allocator)
 		return
 	}
+	if len(ui.leaving) >= FADES_MAX {
+		fresh := 0
+		for p in ui.leaving do fresh += int(p.start < 0)
+		if fresh >= FADES_MAX {
+			// More went since the last update than fade at once: none of them does.
+			#reverse for p, k in ui.leaving do if p.start < 0 do leave_drop(ui, k)
+			ui.leave_full = true
+			mem.dynamic_arena_destroy(&l.arena)
+			free(l, ui.allocator)
+			return
+		}
+		leave_drop(ui, 0)
+	}
 	l.cmds = clone_slice(out[:], ui.allocator)
 	l.node, l.scale, l.start, l.ms = handle(ui, i), scale, -1, ms
+	// (A layer was over the flow of its stacking context, wherever in it: its picture is over the window.)
+	if .Layer not_in n.flags do l.under = handle(ui, n.parent)
 
 	// Where the animation takes it, from how it shows now.
 	parent := ui.nodes[n.parent].style
@@ -149,7 +174,6 @@ leave_keep :: proc(ui: ^UI, i: u32, fade: i64 = 0) {
 	}
 	leave_forget(ui, l.node)
 	if ui.leaving == nil do ui.leaving = make([dynamic]^Leaving, ui.allocator)
-	if len(ui.leaving) >= LEAVING_MAX do leave_drop(ui, 0)
 	append(&ui.leaving, l)
 	ui.dirty += {.Paint}
 }
@@ -185,9 +209,12 @@ leave_forget_image :: proc(ui: ^UI, p: ^raster.Image) {
 	}
 }
 
-// Called by `update`: moves the pictures on when the clock did.
+// Called by `update`: moves the pictures on when the clock did. With less
+// motion asked for meanwhile they go.
 @(private)
 leave_tick :: proc(ui: ^UI) {
+	ui.leave_full = false
+	if len(ui.leaving) > 0 && media_prefs(ui).reduced_motion do leave_clear(ui)
 	now := clock_ms(ui)
 	#reverse for l, k in ui.leaving {
 		if l.start < 0 do l.start = now
@@ -205,12 +232,19 @@ leave_left_ms :: proc(ui: ^UI) -> (left: i64) {
 	return
 }
 
-// Draws the pictures over the tree, as far as each has gone.
+// Draws the pictures that node `under` paints over its children, as far as each
+// has gone; with 0, after the tree, those that no node drew in this paint: the
+// ones over the window, and the ones whose parent went or does not show.
 @(private)
-paint_leaving :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd, arena: mem.Allocator) {
+paint_leaving :: proc(ui: ^UI, under: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	if ui.picturing do return
 	now := clock_ms(ui)
+	drew := false
 	for l in ui.leaving {
 		if l.scale != scale do continue // (a screenshot at another scale)
+		if under != 0 && live(ui, l.under) != under do continue
+		if under == 0 && l.drawn == ui.paints do continue
+		l.drawn = ui.paints
 		at := clamp(f32(now - l.start) / f32(l.ms), 0, 1) * LEAVE_STEPS if l.start >= 0 else 0
 		k := min(int(at), LEAVE_STEPS - 1)
 		a, b, t := l.frames[k], l.frames[k + 1], at - f32(k)
@@ -219,6 +253,7 @@ paint_leaving :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd, arena: mem.A
 		// Text that only moves stays sharp: whole px.
 		if m.a == 1 && m.b == 0 && m.c == 0 && m.d == 1 do m.e, m.f = math.round(m.e), math.round(m.f)
 		if opacity <= 0 do continue
+		drew = true
 		for part in 0 ..< 2 {
 			cmds := l.cmds[:l.fixed] if part == 0 else l.cmds[l.fixed:]
 			if len(cmds) == 0 do continue
@@ -226,13 +261,14 @@ paint_leaving :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd, arena: mem.A
 			group := len(out)
 			append(out, Draw_Group{opacity = opacity})
 			moves := part == 1 && m != raster.IDENTITY
-			if part == 1 do append(out, leave_cmd(l.clip, l, m, false, arena))
+			if part == 1 do append(out, leave_cmd(l.clip, l, m, false, ps.arena))
 			if moves do append(out, Draw_Transform{m})
-			for cmd in cmds do append(out, leave_cmd(cmd, l, m, moves, arena))
+			for cmd in cmds do append(out, leave_cmd(cmd, l, m, moves, ps.arena))
 			end_group(out, group)
 		}
 	}
-	if len(ui.leaving) > 0 do append(out, Draw_Transform{raster.IDENTITY}, Draw_Clip{on = false})
+	// What paints next is in the transform and the clip it was in.
+	if drew do append(out, Draw_Transform{ps.xf}, clip_cmd(ps.clips[len(ps.clips) - 1]) if len(ps.clips) > 0 else Draw_Clip{on = false})
 }
 
 // A picture's command moved by `m`; what it points to is the paint arena's (the
@@ -253,7 +289,12 @@ leave_cmd :: proc(cmd: Draw_Cmd, l: ^Leaving, m: Affine, moves: bool, arena: mem
 	case Draw_Transform:
 		if moves do d.m = raster.affine_mul(m, d.m)
 	case Draw_Glyph:
-		if moves && d.device do d.x, d.y = d.x + i32(math.round(m.e)), d.y + i32(math.round(m.f))
+		// (Rasterized through a transform already, its mask stays as it is and
+		// goes where the picture takes its corner.)
+		if moves && d.device {
+			to := raster.affine_apply(m, f32(d.x), f32(d.y))
+			d.x, d.y = i32(math.round(to.x)), i32(math.round(to.y))
+		}
 	case Draw_Gradient:
 		d.stops = clone_slice(d.stops, arena)
 	case Draw_Polygon:

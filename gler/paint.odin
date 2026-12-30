@@ -39,7 +39,7 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	ui.paint_ps, ui.paint_window = &ps, {0, 0, ui.size.x * scale, ui.size.y * scale}
 	defer ui.paint_ps = nil
 	paint_context(ui, ui.root, scale, out, &ps)
-	paint_leaving(ui, scale, out, ps.arena)
+	paint_leaving(ui, 0, scale, out, &ps)
 	gpu_canvases_painted(ui)
 }
 
@@ -287,7 +287,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		for l in negatives do paint_layer(ui, l, scale, out, ps)
 		return
 	}
-	// Nothing paints changes nodes: the style is read in place.
+	// A frame shows it: what goes then leaves a picture (leave.odin).
+	ui.nodes[i].bits += {.Painted}
+	// Nothing else that paints changes nodes: the style is read in place.
 	s := ui.nodes[i].style
 	if is_span(ui.nodes[i].kind) {
 		// Its boxes and text paint with its paragraph's lines (runs.odin);
@@ -405,6 +407,8 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if clipping do push_clip(out, ps, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}, padding_radii(ui, i, scale))
 	if ui.nodes[i].first_child != 0 do paint_flow(ui, i, opacity, scale, out, ps)
 	if clipping do pop_clip(out, ps)
+	// The pictures of children that went, over the ones that stay.
+	if len(ui.leaving) > 0 do paint_leaving(ui, i, scale, out, ps)
 	if seen && (clips(ui, i) || ui.nodes[i].kind == .Textarea) do paint_scrollbars(ui, i, opacity, scale, out)
 	if seen && resizable(ui, i) do paint_resizer(ui, i, opacity, scale, out)
 

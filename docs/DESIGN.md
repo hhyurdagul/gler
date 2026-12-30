@@ -3358,7 +3358,14 @@ separate CLI. Reference: `docs/DRIVING.md`.
   (`paint_alone`, into an arena of its own), kept in `UI.leaving` when it closes,
   gets `display: none` or is removed. The keyframes are sampled then, 16 steps
   of an opacity and a matrix from how it shows, and `paint_leaving` draws the commands
-  over the tree in a group with both, cut by the clips it was in. Rejected: CSS's
+  in a group with both, cut by the clips it was in: when the node's parent has painted its
+  children (`Leaving.under`; so sticky headers, open menus and dialogs stay over it, and
+  its ancestors' groups, their opacity and filters, hold it), or after the tree for what was a layer
+  itself and for a picture whose parent went or does not show. Only what a frame showed leaves one
+  (`Node_Bit.Painted`, set by `paint_node`, taken back when `display` changes), never more than
+  `FADES_MAX` of one update (then none: `UI.leave_full`), and none under less motion. The glyph
+  cache frees no mask while a picture shows, whose commands point at masks without asking for them
+  each frame; at twice its budget the pictures go instead (`glyph_cache_trim`). Rejected: CSS's
   own way (`allow-discrete`, `@starting-style`), which keeps the real node
   displayed, and so in layout and `:open`, until the end, and has no answer for removed ones.
 - Changes that move (`animate_changes.odin`): `animate_changes(node)` notes where the
@@ -3366,8 +3373,11 @@ separate CLI. Reference: `docs/DRIVING.md`.
   them from there; the update after the change starts, for each that shows
   elsewhere, a transition of `translate` of Gler's own (`Running_Transition.own`: no
   `transition-*` lists it, no event ends it) from there, so painting, hit testing
-  and ink need nothing new. New nodes get one of `opacity`, removed ones a
-  picture; a list's rows that come into view after sliding ones slide with them. It is a call,
+  and ink need nothing new. New nodes get one of `opacity` (all, or with more than `FADES_MAX` none), removed ones a
+  picture; a list's rows that come into view after sliding ones slide with them. Scrolling is
+  no move, but for an offset the layout took back because the change left less to scroll
+  (`Changes_Was.scroll`): what was shown there slides from where it was. When a slide ends, and
+  after every layout, the hover goes to what is under the pointer now (`refresh_hover`), as after a scroll. It is a call,
   not a property: only the app knows a reorder from typing or a resize, which
   must show at once.
 - Transitions of lists and records (`transition_lists.odin`): the background
