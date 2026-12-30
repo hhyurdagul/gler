@@ -542,6 +542,54 @@ SCENES := []Scene {
 			{proc(ui: ^gler.UI) {move_to(ui, "r0")}, .Partial},
 		},
 	},
+	{
+		// Pictures of what went (leave.odin), in their parents' place and over
+		// the window, and rows that slide (animate_changes.odin), frame by frame.
+		name = "what goes and what slides",
+		css = `
+:root { background: #fff }
+@keyframes goes { to { opacity: 0; translate: 0 -6px } }
+@keyframes shrinks { to { opacity: 0; scale: 0.9 } }
+#list { height: 120px; width: 160px; overflow: auto; border-radius: 10px; background: #eee }
+#head { position: sticky; top: 0; height: 12px; flex: none; background: #393 }
+.row { height: 22px; flex: none; background: linear-gradient(90deg, #c33, #36c); color: #fff; leave-animation: goes 100ms linear }
+.row.b { leave-animation: none; opacity: 0.7 }
+.hidden { display: none }
+popover:open { background: #224; color: #fff; padding: 6px; box-shadow: 0 4px 12px #000 }
+popover, dialog { leave-animation: shrinks 100ms ease-in }
+dialog:open { background: #fff; padding: 10px }
+`,
+		size = {240, 200},
+		build = proc(ui: ^gler.UI) {
+			kids: [15]gler.Desc
+			kids[0] = gler.col(id = "head")
+			for &k, n in kids[1:] do k = gler.col(class = "row" if n % 2 == 0 else "row b", id = fmt.tprintf("w%d", n), children = {gler.text(fmt.tprintf("Row %d", n))})
+			gler.mount(ui, gler.col(children = {gler.col(id = "list", children = kids[:]), gler.popover(id = "pop", children = {gler.text("A menu here")}), gler.dialog(id = "dlg", children = {gler.text("Sure?")})}))
+		},
+		steps = {
+			{proc(ui: ^gler.UI) {gler.remove(ui, gler.find(ui, "w2"))}, .Partial},
+			{tick, .Partial}, {tick, .Partial}, {tick, .Any},
+			{proc(ui: ^gler.UI) {wheel(ui, "list", 15)}, .Any},
+			{proc(ui: ^gler.UI) {gler.remove(ui, gler.find(ui, "w0"))}, .Any}, // (half under the sticky head)
+			{tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any},
+			{proc(ui: ^gler.UI) {
+				list := gler.find(ui, "list")
+				gler.animate_changes(ui, list, 100)
+				gler.move_node(ui, gler.find(ui, "w4"), list)
+				gler.remove(ui, gler.find(ui, "w5"))
+				gler.insert_at(ui, list, 2, gler.col(class = "row", id = "new", children = {gler.text("New")}))
+			}, .Any},
+			{tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any},
+			{proc(ui: ^gler.UI) {gler.open_popover_at(ui, gler.find(ui, "pop"), {60, 40})}, .Partial},
+			{proc(ui: ^gler.UI) {gler.close_popover(ui, gler.find(ui, "pop"))}, .Any},
+			{tick, .Partial}, {tick, .Any},
+			{proc(ui: ^gler.UI) {toggle(ui, "w6", "hidden")}, .Any},
+			{tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any},
+			{proc(ui: ^gler.UI) {gler.open_dialog(ui, gler.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^gler.UI) {gler.close_dialog(ui, gler.find(ui, "dlg"))}, .Any},
+			{tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .Any}, {tick, .None},
+		},
+	},
 }
 
 @(test)

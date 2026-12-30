@@ -83,8 +83,10 @@ window_button :: proc(ui: ^UI, b: Window_Button) {
 // is in the node moves it too, but for controls and what tracks the pointer or
 // can be dragged: they keep their presses. The system has the pointer from the
 // press on: the node gets no events and its text cannot be selected. While a
-// menu, popover or dropdown is open a press there closes it, as elsewhere. In a
-// browser, on a phone and without a window it does nothing.
+// menu, popover or dropdown is open a press there closes it, as elsewhere. Under
+// an open dialog the node still moves the window, as Gler's bar does; the
+// controls in it are covered like the rest. In a browser, on a phone and
+// without a window it does nothing.
 set_window_handle :: proc(ui: ^UI, node: Node, on := true, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if !on && !node_ext(ui, i).moves_window do return
@@ -99,6 +101,8 @@ moves_window_at :: proc(ui: ^UI, pos: [2]f32) -> bool {
 	if hit == 0 do return false
 	if in_titlebar(ui, hit) do return ui.nodes[hit].kind != .Button
 	if !ui.window_handles || live(ui, ui.open_dropdown) != 0 || len(ui.popovers) > 0 do return false
+	// (What a dialog covers, not the dialog the press would go to: the bar is the window's.)
+	if hit == top_modal(ui) do hit = event_node(ui, hit_tree(ui, pos))
 	for n := hit; n != 0; n = ui.nodes[n].parent {
 		if node_ext(ui, n).moves_window do return true
 		if is_operable(ui, n) || ui.nodes[n].bits & {.Draggable, .Tracks_Pointer} != {} do return false

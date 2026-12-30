@@ -1,6 +1,8 @@
 package gler_tests
 
 import "core:fmt"
+import "core:mem"
+import "core:strings"
 import "core:testing"
 import "../gler"
 import raster "../gler/raster"
@@ -163,6 +165,10 @@ leave_only_what_showed :: proc(t: ^testing.T) {
 	gler.render(ui, context.temp_allocator)
 	n = gler.add(ui, root, gler.col(class = "box"))
 	gler.remove(ui, n) // nor was it laid out
+	testing.expect_value(t, len(ui.leaving), 0)
+	n = gler.add(ui, root, gler.col(class = "box"))
+	gler.update(ui) // (as opening a popover or a dialog does)
+	gler.remove(ui, n) // laid out, and no frame showed it there
 	testing.expect_value(t, len(ui.leaving), 0)
 
 	n = gler.add(ui, root, gler.col(class = "box"))
@@ -424,4 +430,290 @@ changes_in_a_list :: proc(t: ^testing.T) {
 	gler.insert_rows(ui, list, 1, 30)
 	gler.update(ui)
 	testing.expect_value(t, len(ui.leaving), 0)
+}
+
+// --- what the first review found ---
+
+// Fills what is freed with 0xff before it goes back: who draws it afterwards shows it.
+@(private = "file")
+poisoned_free :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	under := (^mem.Allocator)(data)
+	if mode == .Free && old_memory != nil && old_size > 0 do mem.set(old_memory, 0xff, old_size)
+	return under.procedure(under.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+// The masks a picture draws are not freed under it while other text fills the
+// glyph cache past its budget; at twice the budget the picture goes instead,
+// so that pictures without end keep no cache growing.
+@(test)
+leave_keeps_the_masks_it_draws :: proc(t: ^testing.T) {
+	under := context.allocator
+	context.allocator = mem.Allocator{poisoned_free, &under}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, ":root { background: #ffffff } @keyframes stays { to { opacity: 1 } } #root { padding-top: 100px } #gone { position: absolute; left: 0; top: 0; font-size: 40px; color: #000000; leave-animation: stays 100s linear } #big { white-space: nowrap }\n")
+	SIZES :: 120
+	for k in 0 ..< SIZES do fmt.sbprintf(&b, ".s%d {{ font-size: %dpx }}\n", k, 120 + 3 * k)
+	ui := new_ui(strings.to_string(b), {1600, 500})
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(id = "root"))
+	gone := gler.add(ui, root, gler.text("Qqzx", id = "gone"))
+	gler.render(ui, context.temp_allocator)
+	gler.remove(ui, gone)
+	gler.update(ui)
+	before := gler.render(ui, context.temp_allocator)
+	ink := 0
+	for y in 0 ..< 70 do for x in 0 ..< 300 do ink += int(before.pixels[y * before.w + x].r < 128)
+	testing.expect(t, ink > 200, "the picture shows its text")
+	big := gler.add(ui, root, gler.text("ABCDEFGHIJKLMNOP", id = "big"))
+	past, most := false, 0
+	for k in 0 ..< SIZES {
+		gler.set_class(ui, big, fmt.tprintf("s%d", k), true)
+		if k > 0 do gler.set_class(ui, big, fmt.tprintf("s%d", k - 1), false)
+		gler.update(ui)
+		past ||= ui.fonts.glyph_bytes > gler.GLYPH_CACHE_BYTES
+		most = max(most, ui.fonts.glyph_bytes)
+		if len(ui.leaving) == 0 do break
+		after := gler.render(ui, context.temp_allocator)
+		differ := 0
+		for y in 0 ..< 70 do for x in 0 ..< 300 do differ += int(after.pixels[y * after.w + x] != before.pixels[y * before.w + x])
+		if !testing.expectf(t, differ == 0, "after %d sizes of other text %d px of the picture's text changed: its masks were freed", k + 1, differ) do return
+	}
+	testing.expect(t, past, "the cache went past its budget while the picture showed")
+	testing.expect_value(t, len(ui.leaving), 0) // (at twice the budget)
+	testing.expectf(t, most < 3 * gler.GLYPH_CACHE_BYTES && ui.fonts.glyph_bytes <= gler.GLYPH_CACHE_BYTES, "the cache grew to %d bytes and holds %d", most, ui.fonts.glyph_bytes)
+}
+
+// The px of `c` that `want` takes: x0, y0, x1, y1.
+@(private = "file")
+bounds_of :: proc(c: raster.Canvas, want: proc(p: [4]u8) -> bool) -> (r: [4]int) {
+	r = {c.w, c.h, -1, -1}
+	for y in 0 ..< c.h do for x in 0 ..< c.w do if want(c.pixels[y * c.w + x]) do r = {min(r[0], x), min(r[1], y), max(r[2], x), max(r[3], y)}
+	return
+}
+
+// Text that was drawn through a transform (here half a px) stays in its box
+// while the picture shrinks.
+@(test)
+leave_scaled_text_stays_in_its_box :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+@keyframes shrinks { to { scale: 0.5 } }
+#box { position: absolute; left: 250px; top: 150px; width: 100px; height: 40px; background: #ffff00; color: #000000; font-size: 20px; leave-animation: shrinks 100ms linear; translate: 0.5px 0 }
+`)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col())
+	box := gler.add(ui, root, gler.col(id = "box", children = {gler.text("HHHH")}))
+	gler.render(ui, context.temp_allocator)
+	gler.remove(ui, box)
+	step(ui, 0)
+	step(ui, 50)
+	c := gler.render(ui, context.temp_allocator)
+	yellow := bounds_of(c, proc(p: [4]u8) -> bool {return p.r > 200 && p.g > 200 && p.b < 100})
+	black := bounds_of(c, proc(p: [4]u8) -> bool {return p.r < 90 && p.g < 90 && p.b < 90})
+	testing.expect(t, yellow[2] - yellow[0] > 60 && yellow[2] - yellow[0] < 90, "the box is three quarters its size")
+	testing.expectf(t, black[2] > 0 && black[0] >= yellow[0] && black[1] >= yellow[1] && black[2] <= yellow[2] && black[3] <= yellow[3], "the text %v left its box %v", black, yellow)
+}
+
+// A picture is where its node was among what is painted: under a sticky
+// header, under an open popover, and as faint as a parent made it.
+@(test)
+leave_in_its_parents_place :: proc(t: ^testing.T) {
+	ui := new_ui(LEAVE_CSS + `
+#list { height: 100px; width: 100px; overflow: auto }
+#head { position: sticky; top: 0; height: 20px; flex: none; background: #00ff00 }
+.row { height: 20px; flex: none; background: #ff0000; leave-animation: goes 100ms linear }
+#dim { opacity: 0.5; width: 60px; margin-left: 200px }
+popover:open { background: #0000ff }
+`)
+	defer gler.destroy(ui)
+	kids: [21]gler.Desc
+	kids[0] = gler.col(id = "head")
+	for k in 1 ..< 21 do kids[k] = gler.col(class = "row", id = fmt.tprintf("r%d", k))
+	pop: gler.Node
+	gler.mount(ui, gler.col(children = {gler.col(id = "list", children = kids[:]), gler.col(id = "dim", children = {gler.col(class = "box", id = "in-dim")}), gler.popover(id = "pop", ref = &pop)}))
+	gler.update(ui)
+	gler.scroll_to(ui, gler.find(ui, "list"), {0, 30})
+	gler.update(ui)
+	testing.expect_value(t, shown(ui, 5, 15), GREEN)
+	gler.remove(ui, gler.find(ui, "r2")) // (shows at 10..30, half under the header)
+	gler.update(ui)
+	testing.expect_value(t, shown(ui, 5, 15), GREEN)
+	testing.expect_value(t, shown(ui, 5, 25), RED)
+	gler.settle_clock(ui)
+
+	was := shown(ui, 210, 110)
+	testing.expect_value(t, was, [4]u8{128, 128, 128, 255})
+	gler.remove(ui, gler.find(ui, "in-dim"))
+	gler.update(ui)
+	testing.expect_value(t, shown(ui, 210, 110), was)
+	gler.settle_clock(ui)
+
+	gler.open_popover_at(ui, pop, {20, 40})
+	testing.expect_value(t, shown(ui, 30, 50), BLUE)
+	gler.remove(ui, gler.find(ui, "r5")) // (at 50..70, under the popover)
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 1)
+	testing.expect_value(t, shown(ui, 30, 50), BLUE)
+	testing.expect_value(t, shown(ui, 90, 55), RED)
+}
+
+// Pictures are over each other as what closed was: a menu's under its
+// submenu's, and a dialog that closes under another leaves none.
+@(test)
+leave_as_they_were_over_each_other :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+@keyframes goes { to { opacity: 0 } }
+popover, dialog { padding: 0; border: none; border-radius: 0; box-shadow: none; leave-animation: goes 100ms linear }
+dialog::backdrop { background-color: transparent }
+#p1:open, #a:open { background: #ff0000; width: 100px; height: 100px }
+#p2:open, #b:open { background: #0000ff; width: 60px; height: 60px }
+`)
+	defer gler.destroy(ui)
+	p1, p2, a, b: gler.Node
+	gler.mount(ui, gler.col(children = {gler.popover(id = "p1", ref = &p1, children = {gler.popover(id = "p2", ref = &p2)}), gler.dialog(id = "a", ref = &a), gler.dialog(id = "b", ref = &b)}))
+	gler.update(ui)
+	gler.open_popover_at(ui, p1, {20, 20})
+	gler.open_popover_at(ui, p2, {60, 60})
+	testing.expect_value(t, shown(ui, 90, 90), BLUE)
+	gler.close_popover(ui, p1)
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 2)
+	testing.expect_value(t, shown(ui, 90, 90), BLUE)
+	testing.expect_value(t, shown(ui, 30, 30), RED)
+	gler.settle_clock(ui)
+
+	gler.open_dialog(ui, a)
+	gler.open_dialog(ui, b)
+	testing.expect_value(t, shown(ui, 200, 150), BLUE)
+	gler.close_dialog(ui, a)
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 0)
+	testing.expect_value(t, shown(ui, 200, 150), BLUE)
+	gler.close_dialog(ui, b)
+	testing.expect_value(t, len(ui.leaving), 1)
+}
+
+// Of more nodes than fade at once that go in one update none leaves a
+// picture, and none of as many new ones fades in; of fewer all do.
+@(test)
+leave_all_or_none :: proc(t: ^testing.T) {
+	ui := new_ui(":root { background: #ffffff } @keyframes goes { to { opacity: 0 } } #grid { flex-wrap: wrap; width: 400px } .cell { width: 20px; height: 20px; flex: none; background: #000000 } .goes { leave-animation: goes 100ms linear }")
+	defer gler.destroy(ui)
+	grid := gler.mount(ui, gler.row(id = "grid"))
+	cells :: proc(ui: ^gler.UI, grid: gler.Node, n: int, class: string) -> (first: gler.Node) {
+		for k in 0 ..< n {
+			c := gler.add(ui, grid, gler.col(class = class))
+			if k == 0 do first = c
+		}
+		return
+	}
+	for n in ([]int{120, 100}) {
+		cells(ui, grid, n, "cell goes")
+		testing.expect_value(t, shown(ui, 10, 10), BLACK)
+		gler.clear_children(ui, grid)
+		gler.update(ui)
+		testing.expect_value(t, len(ui.leaving), 0 if n > 100 else n)
+		testing.expect_value(t, shown(ui, 10, 10), WHITE if n > 100 else BLACK)
+		testing.expect_value(t, shown(ui, 390, 90), WHITE if n > 100 else BLACK)
+		gler.settle_clock(ui)
+		gler.update(ui)
+	}
+	// The next update's leave again.
+	cells(ui, grid, 120, "cell goes")
+	gler.render(ui, context.temp_allocator)
+	gler.clear_children(ui, grid)
+	gler.update(ui)
+	one := cells(ui, grid, 1, "cell goes")
+	gler.render(ui, context.temp_allocator)
+	gler.remove(ui, one)
+	testing.expect_value(t, len(ui.leaving), 1)
+	gler.settle_clock(ui)
+	gler.update(ui)
+
+	for n in ([]int{120, 100}) {
+		gler.animate_changes(ui, grid, 100)
+		first := cells(ui, grid, n, "cell")
+		gler.update(ui)
+		testing.expect_value(t, gler.transitions_running(ui, first), 0 if n > 100 else 1)
+		gler.settle_clock(ui)
+		gler.clear_children(ui, grid)
+		gler.update(ui)
+	}
+}
+
+// With less motion asked for nothing leaves a picture, and the ones there go.
+@(test)
+leave_with_less_motion :: proc(t: ^testing.T) {
+	ui := new_ui(LEAVE_CSS)
+	defer gler.destroy(ui)
+	root := gler.mount(ui, gler.col(children = {gler.col(class = "box"), gler.col(class = "box")}))
+	gler.render(ui, context.temp_allocator)
+	first, _ := gler.first_child(ui, root)
+	gler.remove(ui, first)
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 1)
+	testing.expect_value(t, gler.emulate_media(ui, "prefers-reduced-motion", "reduce"), "")
+	gler.update(ui)
+	testing.expect_value(t, len(ui.leaving), 0)
+	gler.render(ui, context.temp_allocator)
+	first, _ = gler.first_child(ui, root)
+	gler.remove(ui, first)
+	testing.expect_value(t, len(ui.leaving), 0)
+	testing.expect_value(t, shown(ui, 10, 10), WHITE)
+}
+
+// Where a change leaves less to scroll, and the layout takes the offset back,
+// what was shown stays where it was and slides; other scrolling is no move
+// (changes_across_parents_and_scrolling).
+@(test)
+changes_where_the_scroll_was_taken_back :: proc(t: ^testing.T) {
+	ui := new_ui(":root { background: #ffffff } #list { height: 100px; width: 100px; overflow: auto } .row { height: 20px; flex: none; background: #ff0000 } .row.b { background: #0000ff } #last { background: #000000 }")
+	defer gler.destroy(ui)
+	kids: [10]gler.Desc
+	for &k, n in kids do k = gler.col(class = "row" if n % 2 == 0 else "row b", id = fmt.tprintf("r%d", n) if n < 9 else "last")
+	list := gler.mount(ui, gler.col(id = "list", children = kids[:]))
+	gler.update(ui)
+	gler.scroll_to(ui, list, {0, 100})
+	before := gler.render(ui, context.temp_allocator)
+	gler.animate_changes(ui, list, 100)
+	gler.remove(ui, gler.find(ui, "last"))
+	gler.update(ui)
+	testing.expect_value(t, gler.scroll_offset(ui, list).y, 80)
+	now := gler.render(ui, context.temp_allocator)
+	for y in 0 ..< 100 do for x in 0 ..< 80 { // (beside the scrollbar, which is another)
+		if !testing.expectf(t, now.pixels[y * now.w + x] == before.pixels[y * now.w + x], "(%d,%d) shows %v, not %v as before: the rows stay where they were, the one that went as a picture", x, y, now.pixels[y * now.w + x], before.pixels[y * now.w + x]) do return
+	}
+	testing.expect_value(t, gler.transitions_running(ui, gler.find(ui, "r5")), 1)
+	gler.settle_clock(ui)
+	testing.expect_value(t, shown(ui, 10, 90), RED) // r8
+	testing.expect_value(t, shown(ui, 10, 10), RED) // r4
+}
+
+// What is under a still pointer has the hover after rows moved, at once
+// without a slide and when the slide ended with one.
+@(test)
+changes_leave_the_hover_under_the_pointer :: proc(t: ^testing.T) {
+	GREY :: [4]u8{136, 136, 136, 255}
+	for slide in ([]bool{false, true}) {
+		ui := new_ui(ROWS_CSS + ".r:hover { background: #888888 !important }")
+		defer gler.destroy(ui)
+		box := rows(ui)
+		gler.render(ui, context.temp_allocator)
+		gler.pointer_move(ui, {10, 30}) // on b
+		testing.expect_value(t, shown(ui, 10, 30), GREY)
+		if slide do gler.animate_changes(ui, box, 100)
+		gler.remove(ui, gler.find(ui, "a"))
+		gler.update(ui)
+		if slide {
+			// Laid out again on the way, what shows under the pointer is b, which goes on.
+			gler.animate_changes(ui, box, 100)
+			gler.add(ui, box, gler.col(class = "r"))
+			gler.update(ui)
+			testing.expect_value(t, shown(ui, 10, 30), GREY)
+			step(ui, 100)
+		}
+		testing.expect_value(t, shown(ui, 10, 10), GREEN) // b, where a was
+		testing.expect_value(t, shown(ui, 10, 30), GREY) // c, under the pointer now
+	}
 }

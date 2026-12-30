@@ -829,3 +829,38 @@ menu_keeps_the_focus_of_an_item_that_goes :: proc(t: ^testing.T) {
 	gler.remove(ui, gler.find(ui, "paste"))
 	testing.expect_value(t, focused_id(ui), "ctx")
 }
+
+// A popover opened inside a box that is a layer of its own and is cut by a
+// scroll box (a sticky cell, one with a z-index, a faint one, a moved one)
+// is hit wherever it shows, past the scroll box too.
+@(test)
+popover_in_a_cut_layer_is_hit_where_it_shows :: proc(t: ^testing.T) {
+	for cell, k in ([]string{"position: sticky; top: 0", "position: relative; z-index: 1", "opacity: 0.9", "position: static", "translate: 2px 0"}) {
+		ui := new_ui(fmt.tprintf(`
+:root {{ background: #ffffff }}
+#box {{ width: 100px; height: 100px; overflow: auto; flex: none }}
+#cell {{ height: 30px; flex: none; background: #00ff00; %s }}
+#tall {{ height: 400px; flex: none }}
+popover:open {{ padding: 0; border: none; box-shadow: none; background: #0000ff; width: 80px; height: 60px }}
+`, cell))
+		defer gler.destroy(ui)
+		pop, box: gler.Node
+		gler.mount(ui, gler.col(children = {gler.col(id = "box", ref = &box, children = {gler.col(id = "cell", children = {gler.popover(id = "pop", ref = &pop)}), gler.col(id = "tall")})}))
+		gler.update(ui)
+		gler.open_popover_at(ui, pop, {70, 20})
+		for scroll in ([]f32{0, 10}) {
+			gler.scroll_to(ui, box, {0, scroll})
+			c := gler.render(ui, context.temp_allocator)
+			shows := 0
+			for y := 5; y < c.h; y += 10 do for x := 5; x < c.w; x += 10 {
+				px := c.pixels[y * c.w + x]
+				blue := px.b > 200 && px.g < 100
+				shows += int(blue && x > 100)
+				hit, _ := gler.node_at(ui, {f32(x), f32(y)})
+				if !testing.expectf(t, blue == (hit == pop), "%s, scrolled %v: (%d,%d) shows %v and hits %q", cell, scroll, x, y, px, gler.node_id(ui, hit)) do return
+			}
+			// (A transform holds what is fixed in it: the box cuts that popover.)
+			testing.expectf(t, (shows > 0) == (k < 4), "%s: %d points of the popover show past the box", cell, shows)
+		}
+	}
+}

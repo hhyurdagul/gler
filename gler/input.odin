@@ -976,9 +976,10 @@ inside :: proc(r: Rect, pos: [2]f32) -> bool {
 
 // Stacking context `c` at window point `pos` (`p` in its parent's space),
 // topmost first: its layers over its flow, its flow, its negative z-index
-// layers, then its own box; nothing outside its clip-path.
+// layers, then its own box; nothing outside its clip-path. Without `own`
+// only its layers: the point is outside what cuts `c` itself (hit_layer).
 @(private = "file")
-hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
+hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32, own := true) -> u32 {
 	q := p
 	if is_transformed(ui, ui.nodes[c].style) {
 		inv, ok := raster.affine_invert(node_matrix(ui, c, 1))
@@ -991,30 +992,35 @@ hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
 	for k := len(layers) - 1; k >= neg; k -= 1 {
 		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
 	}
-	if h := hit_children(ui, c, q); h != 0 do return h
+	if own do if h := hit_children(ui, c, q); h != 0 do return h
 	for k := neg - 1; k >= 0; k -= 1 {
 		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
 	}
-	if hits_self(ui, c, q) do return c
+	if own && hits_self(ui, c, q) do return c
 	return 0
 }
 
 // Layer `l` at window point `pos`: within its clip chain (each rounded or
 // rotated clip by its shape, as `hit_children` cuts the flow), through its
-// ancestors' transforms.
+// ancestors' transforms. The layers a context stacks are cut by their own
+// chains, as they are painted: a menu opened in a sticky cell shows past the
+// scroll box that cuts the cell, and is hit there.
 @(private = "file")
 hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
-	if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
-	for a := layer_clip_shape(ui, l); a != 0; a = layer_clip_shape(ui, a) {
-		if !inside_rounded(padding_box(ui, a), padding_radii(ui, a), to_local(ui, a, pos)) do return 0
+	if ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
+	own := inside(layer_clip(ui, l), pos)
+	for a := layer_clip_shape(ui, l); own && a != 0; a = layer_clip_shape(ui, a) {
+		own = inside_rounded(padding_box(ui, a), padding_radii(ui, a), to_local(ui, a, pos))
 	}
+	// (Past its own clip only what is out of its flow can be: .Out_Below.)
+	if !own && !(creates_context(ui, l) && .Out_Below in ui.nodes[l].bits) do return 0
 	p := pos
 	if m := ancestor_xf(ui, l, 1); m != raster.IDENTITY {
 		inv, ok := raster.affine_invert(m)
 		if !ok do return 0
 		p = raster.affine_apply(inv, pos.x, pos.y)
 	}
-	if creates_context(ui, l) do return hit_stack(ui, l, pos, p)
+	if creates_context(ui, l) do return hit_stack(ui, l, pos, p, own)
 	return hit_node(ui, l, p)
 }
 

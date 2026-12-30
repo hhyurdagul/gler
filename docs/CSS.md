@@ -1069,16 +1069,20 @@ menu, popover, dialog { leave-animation: goes 100ms ease-in; }
 ```
 
 The node is gone at once: focus, the pointer, `find`, `expect` and screen readers have the tree as
-it is after the change. What moves is a picture of how it showed last, over everything else, cut by the
-scroll containers it was in. The keyframes start from how the node shows (one that still faded
+it is after the change. What moves is a picture of how it showed last, cut by the
+scroll containers it was in. It is painted where the node was: over its parent's other children and under
+what was over them (a sticky header, an open menu), as faint as its ancestors' `opacity` makes it; what was a layer of
+its own (a popover, a dialog, a positioned box) is over the whole window, those that closed together in their order. The keyframes start from how the node shows (one that still faded
 in goes back from there); of them `opacity`, `translate`, `rotate`, `scale` and `transform` count. A dialog's
 `::backdrop` fades with it. Put it on the closed state too (`menu`, not `menu:open`: either works for what
 closes). Only the node that goes counts, not those in it. There is no picture of what no frame
-showed yet, of what an open dialog covers, or when it shows an image that is removed; one
-goes at once when its node shows again or the window's size changes. Like all animations it runs on the UI clock.
+showed yet, of what an open dialog covers (a dialog under it too), or when it shows an image that is removed; one
+goes at once when its node shows again or the window's size changes. When more than 100 nodes go
+in one update none of them has one: some fading and the others not would look like a fault. With
+`prefers-reduced-motion: reduce` there are none at all, whatever the sheet says. Like all animations it runs on the UI clock.
 
 Moves have no property: `gler.animate_changes(ui, node)` right before a change slides what is in `node`
-to its new place, fades in what is new and fades out what is removed.
+to its new place, fades in what is new and fades out what is removed (of more than 100 new ones none, as above).
 
 ## Not yet supported
 

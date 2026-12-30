@@ -177,8 +177,10 @@ UI :: struct {
 	paint_window:   Rect,         // the window in physical px (same)
 	leaving:        [dynamic]^Leaving, // pictures of what went, while they animate away (leave.odin)
 	leave_ms:       i64,          // clock ms they were last moved at
+	leave_full:     bool,         // more went since the last update than fade at once: no more pictures until the next (FADES_MAX)
 	picturing:      bool,         // such a picture is being painted
 	changes:        Changes,      // what animate_changes noted (animate_changes.odin)
+	slid:           bool,         // one of its slides ended: the hover goes to what is under the pointer now (update)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
 	style_index:     Style_Index, // the sheets' selectors by what they need, what a change restyles, parsed var() values (style_index.odin)
@@ -731,11 +733,12 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.drawing do return false // (a redraw asked for: the next frame's)
 	// (.Paint alone, on a tree that was up to date, is what animations do.)
 	if !(calm && ui.dirty == {.Paint} && anim_next_ms(ui) >= 0) do ui.a11y_due = true
-	scrolled := .Scroll in ui.dirty
-	update_stages(ui)
-	// Content scrolled under a still pointer: the hover (and with it the
-	// tooltip's owner) follows what is there now.
-	if scrolled {
+	moved := update_stages(ui) || ui.slid
+	ui.slid = false
+	// Content moved under a still pointer (scrolled, laid out again, slid to
+	// its place): the hover (and with it the tooltip's owner) follows what is
+	// there now.
+	if moved {
 		refresh_hover(ui)
 		if ui.dirty != {} do update_stages(ui)
 	}
@@ -763,9 +766,9 @@ update :: proc(ui: ^UI) -> bool {
 }
 
 // Style, content, layout and scroll stages for what is dirty; clears the
-// dirty bits.
+// dirty bits. True when boxes may have moved (a layout or a scroll).
 @(private)
-update_stages :: proc(ui: ^UI) {
+update_stages :: proc(ui: ^UI) -> (laid_out: bool) {
 	ui.units.viewport = ui.size
 	t := time.tick_now()
 	restyled := true
@@ -781,7 +784,7 @@ update_stages :: proc(ui: ^UI) {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()
 	}
-	laid_out := ui.dirty & {.Layout, .Layout_Nodes, .Scroll} != {} || ui.style_moved_layout
+	laid_out = ui.dirty & {.Layout, .Layout_Nodes, .Scroll} != {} || ui.style_moved_layout
 	if laid_out {
 		stage := Perf_Stage.Layout
 		if ui.dirty & {.Layout, .Layout_Nodes} != {} || ui.style_moved_layout {
@@ -813,6 +816,7 @@ update_stages :: proc(ui: ^UI) {
 	// field's caret can have moved.
 	scroll_inputs(ui, all = laid_out)
 	ui.dirty = {}
+	return
 }
 
 // Virtual lists build the rows that came into view: styles and lays them out

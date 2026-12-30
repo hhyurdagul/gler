@@ -947,6 +947,7 @@ add_transition :: proc(ui: ^UI, r: Running_Transition) {
 end_transition :: proc(ui: ^UI, k: int) {
 	r := ui.transitions[k]
 	if is_valid(ui, r.node) && !r.own do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
+	ui.slid ||= r.own
 	drop_transition(ui, k)
 }
 
@@ -1049,6 +1050,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, anima
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
 				if !r.own do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = p})
+				ui.slid ||= r.own
 				running = false
 			}
 			from = transition_value(r, transition_end_value(r, .From, ANIM_FLOATS), prev, now)

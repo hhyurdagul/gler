@@ -1038,7 +1038,8 @@ been run.
   decorations), `none`. With `none` an app can make its own top row the
   bar: `set_window_handle(ui, node)` has the same hit test drag the window
   there, but for the controls in it, and while a menu, popover or dropdown
-  is open a press on it closes that instead. On Linux SDL is asked for Wayland first: by itself
+  is open a press on it closes that instead. Under an open dialog it still moves the
+  window, as Gler's bar does; its controls are the app's and covered like the rest. On Linux SDL is asked for Wayland first: by itself
   it picks Xwayland on compositors without `wp_fifo_v1` (niri), which only
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
@@ -1120,7 +1121,8 @@ been run.
 - **A finger held still** (`touch_hold.odin`, 500 ms): on text it is the left
   button pressed twice (a word, more of them as it moves on) and, lifted, opens
   a menu of what to do with the selection (`#window-edit`, Gler's own like the
-  title bar: its choices are the editing keys), elsewhere the right button.
+  title bar: its choices are the editing keys), elsewhere the right button; so it is on
+  the text of a node that tracks the pointer (a row with `finger_scrolls`), whose presses are the left button's.
 - **Zooming** (`zoom.odin`, `set_zoomable`): a pinch over a zoomable node, or the
   wheel with Primary held, is a Zoom event (`zoom` the factor since the last,
   `pos` the middle, `moved` how far that came); what it scales is the app's. A
@@ -1414,7 +1416,9 @@ been run.
   before that pass, offsets it the same way.
   Stacking contexts nest (CSS 2.1 Appendix E): `scope_layers` lists a
   context's layers (positioned descendants and child contexts up to the next
-  context) by z-index; paint and hit testing walk the same order. Whether a
+  context) by z-index; paint and hit testing walk the same order, each layer cut by
+  its own clip chain and not by its context's (`hit_layer`: a menu opened in a sticky
+  cell shows past the scroll box that cuts the cell, and is hit there). Whether a
   node is a context, a layer, or not displayed is asked of every node by
   every paint and hit test, so it is kept as flags beside the style
   (`stacking_sync`, called where a node's style is stored); tests and
@@ -3355,7 +3359,14 @@ separate CLI. Reference: `docs/DRIVING.md`.
   (`paint_alone`, into an arena of its own), kept in `UI.leaving` when it closes,
   gets `display: none` or is removed. The keyframes are sampled then, 16 steps
   of an opacity and a matrix from how it shows, and `paint_leaving` draws the commands
-  over the tree in a group with both, cut by the clips it was in. Rejected: CSS's
+  in a group with both, cut by the clips it was in: when the node's parent has painted its
+  children (`Leaving.under`; so sticky headers, open menus and dialogs stay over it, and
+  its ancestors' groups, their opacity and filters, hold it), or after the tree for what was a layer
+  itself and for a picture whose parent went or does not show. Only what a frame showed leaves one
+  (`Node_Bit.Painted`, set by `paint_node`, taken back when `display` changes), never more than
+  `FADES_MAX` of one update (then none: `UI.leave_full`), and none under less motion. The glyph
+  cache frees no mask while a picture shows, whose commands point at masks without asking for them
+  each frame; at twice its budget the pictures go instead (`glyph_cache_trim`). Rejected: CSS's
   own way (`allow-discrete`, `@starting-style`), which keeps the real node
   displayed, and so in layout and `:open`, until the end, and has no answer for removed ones.
 - Changes that move (`animate_changes.odin`): `animate_changes(node)` notes where the
@@ -3363,8 +3374,11 @@ separate CLI. Reference: `docs/DRIVING.md`.
   them from there; the update after the change starts, for each that shows
   elsewhere, a transition of `translate` of Gler's own (`Running_Transition.own`: no
   `transition-*` lists it, no event ends it) from there, so painting, hit testing
-  and ink need nothing new. New nodes get one of `opacity`, removed ones a
-  picture; a list's rows that come into view after sliding ones slide with them. It is a call,
+  and ink need nothing new. New nodes get one of `opacity` (all, or with more than `FADES_MAX` none), removed ones a
+  picture; a list's rows that come into view after sliding ones slide with them. Scrolling is
+  no move, but for an offset the layout took back because the change left less to scroll
+  (`Changes_Was.scroll`): what was shown there slides from where it was. When a slide ends, and
+  after every layout, the hover goes to what is under the pointer now (`refresh_hover`), as after a scroll. It is a call,
   not a property: only the app knows a reorder from typing or a resize, which
   must show at once.
 - Transitions of lists and records (`transition_lists.odin`): the background

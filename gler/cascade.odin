@@ -1586,6 +1586,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	if shown && .Styled in n.marks {
 		if style.display != .None do leave_forget(ui, handle(ui, i))
 		else if n.kind != .Dialog && !is_popover(n.kind) do leave_keep(ui, i, changes_fade_ms(ui, i)) // (those: as they close)
+		n.bits -= {.Painted} // (shown again it is where no frame showed it)
 	}
 	if is_span(n.kind) {
 		span_style(&style) // what does not apply to an inline box
