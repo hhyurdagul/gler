@@ -60,7 +60,8 @@ clipboard_html_of_another_program :: proc(t: ^testing.T) {
 	state, said, wrong, err = os.process_exec({command = {exe}, env = all}, context.temp_allocator)
 	testing.expect(t, err == nil && state.exit_code == 0)
 	out := string(said)
-	testing.expectf(t, strings.contains(out, "<b>One</b> <i>two</i>") && !strings.contains(out, "StartFragment:") && strings.contains(out, `then "text" ""`), "%s%s", said, wrong)
+	theirs := out[:max(strings.index(out, "then "), 0)] // (what follows is what the system says of the app's own)
+	testing.expectf(t, strings.contains(theirs, "<b>One</b> <i>two</i>") && !strings.contains(theirs, "StartFragment:") && strings.contains(out, `then "text" ""`), "%s%s", said, wrong)
 	testing.expectf(t, strings.contains(out, `own "Üne"`) && strings.contains(out, "<b>Üne</b>"), "%s%s", said, wrong)
 	when ODIN_OS == .Windows {
 		testing.expectf(t, strings.contains(out, "<!--StartFragment--><b>") && strings.contains(out, "as text 220 110 101"), "%s%s", said, wrong)

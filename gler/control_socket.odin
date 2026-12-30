@@ -177,9 +177,9 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	wake_at := len(fds)
 	if s.wakes do append(&fds, poll_fd(s.wake_pair[0], true, false))
 	ready := socket_poll(fds[:], timeout_ms)
-	if end_asked() do ui.main.quit = true
+	if ready > 0 && s.wakes && poll_ready(fds[wake_at]).read do pair_drain(s.wake_pair)
+	if end_asked() do ui.main.quit = true // (after that: a signal in between left a wake that is gone now)
 	if ready <= 0 do return
-	if s.wakes && poll_ready(fds[wake_at]).read do pair_drain(s.wake_pair)
 
 	for &cl, k in s.clients {
 		r := poll_ready(fds[k + 1])
