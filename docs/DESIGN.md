@@ -3378,7 +3378,8 @@ separate CLI. Reference: `docs/DRIVING.md`.
   picture; a list's rows that come into view after sliding ones slide with them. Scrolling is
   no move, but for an offset the layout took back because the change left less to scroll
   (`Changes_Was.scroll`): what was shown there slides from where it was. When a slide ends, and
-  after every layout, the hover goes to what is under the pointer now (`refresh_hover`), as after a scroll. It is a call,
+  after every layout, the hover goes to what is under the pointer now (`refresh_hover`), as after a scroll; after a
+  layout not for a finger, which is gone, and without a tooltip where the focused node has its own or a press or key hid the last. It is a call,
   not a property: only the app knows a reorder from typing or a resize, which
   must show at once.
 - Transitions of lists and records (`transition_lists.odin`): the background

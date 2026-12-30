@@ -1156,7 +1156,7 @@ hidden :: proc(ui: ^UI, i: u32) -> bool {
 // Disabled nodes never become active. Only the nodes that hold it now (the
 // chain it was last moved to, `ui.state_chains`) can lose it.
 @(private)
-set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
+set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32, still := false) {
 	assert(flag == .Hover || flag == .Active)
 	chain := &ui.state_chains[0 if flag == .Hover else 1]
 	for h in chain {
@@ -1185,6 +1185,6 @@ set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 		}
 	}
 	if flag == .Hover {
-		tooltip_hover(ui, target)
+		tooltip_hover(ui, target, still)
 	}
 }

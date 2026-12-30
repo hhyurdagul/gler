@@ -166,3 +166,61 @@ tooltip_of_a_hidden_owner_stops_waiting_and_goes :: proc(t: ^testing.T) {
 		gler.destroy(ui)
 	}
 }
+
+// What a layout moves under a pointer that rests is hovered, but its tooltip
+// does not take the place of the focused node's, nor come back after a press
+// for what the app built anew there. A finger that tapped hovers nothing later.
+@(test)
+tooltip_does_not_follow_a_layout :: proc(t: ^testing.T) {
+	CSS :: "button, .r { width: 100px; height: 30px; flex: none } .r:hover { background: #ff0000 }"
+	build :: proc(ui: ^gler.UI) -> (box: gler.Node) {
+		gler.mount(ui, gler.col(ref = &box, children = {gler.button("A", Msg.Inc, id = "a", tooltip = "Tip a"), gler.button("B", Msg.Inc, id = "b", tooltip = "Tip b"), gler.col(class = "r", id = "c")}))
+		gler.update(ui)
+		gler.step_clock(ui, 0)
+		return
+	}
+	wait :: proc(ui: ^gler.UI) {
+		for _ in 0 ..< 12 {
+			gler.step_clock(ui, 100)
+			gler.update(ui)
+		}
+	}
+	{
+		ui := new_ui(CSS)
+		defer gler.destroy(ui)
+		build(ui)
+		gler.pointer_move(ui, {20, 15})
+		gler.key_down(ui, .Tab)
+		gler.key_down(ui, .Tab)
+		testing.expect(t, ui.focused == gler.find(ui, "b"))
+		wait(ui) // (building the tooltip lays out)
+		tip, ok := tooltip_node(ui)
+		testing.expect(t, ok)
+		if ok do testing.expect_value(t, gler.get_text(ui, tip), "Tip b")
+	}
+	{
+		ui := new_ui(CSS)
+		defer gler.destroy(ui)
+		box := build(ui)
+		gler.click(ui, gler.find(ui, "a"))
+		gler.remove(ui, gler.find(ui, "a"))
+		gler.insert_at(ui, box, 0, gler.button("A", Msg.Inc, id = "a", tooltip = "Tip a"))
+		wait(ui)
+		_, ok := tooltip_node(ui)
+		testing.expect(t, !ok, "a tooltip after a press, though the pointer rests")
+		gler.pointer_move(ui, {21, 15})
+		wait(ui)
+		_, ok = tooltip_node(ui)
+		testing.expect(t, ok)
+	}
+	{
+		ui := new_ui(CSS)
+		defer gler.destroy(ui)
+		build(ui)
+		gler.touch_down(ui, {20, 45})
+		gler.touch_up(ui, {20, 45})
+		gler.remove(ui, gler.find(ui, "b"))
+		gler.update(ui)
+		testing.expect(t, gler.computed_style(ui, gler.find(ui, "c")).background != RED, "hovered by a finger that is gone")
+	}
+}

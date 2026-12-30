@@ -733,13 +733,14 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.drawing do return false // (a redraw asked for: the next frame's)
 	// (.Paint alone, on a tree that was up to date, is what animations do.)
 	if !(calm && ui.dirty == {.Paint} && anim_next_ms(ui) >= 0) do ui.a11y_due = true
+	scrolled := .Scroll in ui.dirty
 	moved := update_stages(ui) || ui.slid
 	ui.slid = false
 	// Content moved under a still pointer (scrolled, laid out again, slid to
 	// its place): the hover (and with it the tooltip's owner) follows what is
 	// there now.
 	if moved {
-		refresh_hover(ui)
+		refresh_hover(ui, still = !scrolled)
 		if ui.dirty != {} do update_stages(ui)
 	}
 	// Focus fixup, as browsers do it: a node that the new styles hide (or a

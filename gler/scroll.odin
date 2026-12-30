@@ -812,11 +812,13 @@ overlays_stale :: proc(ui: ^UI, slack: f32 = 0.01) -> bool {
 // Content may have moved under a still pointer (a scroll that is not the
 // wheel's: keys, scrollbars, smooth scrolls, the app, focus): the hover goes
 // to what is there now, as browsers do after a scroll. Returns true when it
-// changed something to restyle.
+// changed something to restyle. `still`: a layout moved it, no scroll: a
+// tooltip does not start or go for that as it does for the pointer (tooltip_hover).
 @(private)
-refresh_hover :: proc(ui: ^UI) {
+refresh_hover :: proc(ui: ^UI, still := false) {
 	if .Hover not_in ui.nodes[ui.root].flags do return // the pointer is not over the window
-	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
+	if still && ui.scroll_input.finger do return // (one that tapped is not there any more)
+	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer), still)
 }
 
 // Scrolls node `i` by `delta` (window px) on the axes the user may scroll.

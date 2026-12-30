@@ -51,9 +51,12 @@ get_tooltip :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 }
 
 // The hovered node changed to `hit`: the nearest node with a tooltip at or
-// above it becomes the tooltip's owner, and its delay starts over.
+// above it becomes the tooltip's owner, and its delay starts over. With the
+// pointer `still` (what is under it moved: refresh_hover) the focused node's
+// tooltip stays, and one that a press or a key hid does not come back for
+// what the app built in its place.
 @(private)
-tooltip_hover :: proc(ui: ^UI, hit: u32) {
+tooltip_hover :: proc(ui: ^UI, hit: u32, still: bool) {
 	owner: u32
 	for n := hit; n != 0; n = ui.nodes[n].parent {
 		if ui.nodes[n].tooltip != "" {
@@ -62,7 +65,11 @@ tooltip_hover :: proc(ui: ^UI, hit: u32) {
 		}
 	}
 	if owner == live(ui, ui.tip_owner) do return
-	if owner == 0 && ui.tip_focus do return // the focused node's stays
+	if ui.tip_focus && (still || owner == 0) do return // the focused node's stays
+	if still && ui.tip_dismissed {
+		if owner == 0 do ui.tip_owner = {} // (the pointer may come back to it)
+		return
+	}
 	tooltip_start(ui, owner, false)
 }
 
