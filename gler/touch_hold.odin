@@ -59,7 +59,8 @@ hold_tick :: proc(ui: ^UI) {
 	hit := hit_test(ui, t.start)
 	target := event_target(ui, hit)
 	owner := text_owner(ui, hit)
-	plain := owner != 0 && selectable(ui, owner) && clickable_box_of(ui, hit) == 0 && !focusable(ui, target) && draggable_of(ui, hit) == 0
+	// (What tracks the pointer has the left button's presses: a finger that scrolls over it and stays is the right one.)
+	plain := owner != 0 && selectable(ui, owner) && clickable_box_of(ui, hit) == 0 && !focusable(ui, target) && draggable_of(ui, hit) == 0 && tracker_of(ui, hit) == 0
 	if plain || target != 0 && is_editor(ui, target) {
 		t.held = .Text
 		pointer_down(ui, t.start, clicks = 2)

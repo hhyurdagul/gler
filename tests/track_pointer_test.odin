@@ -212,6 +212,31 @@ track_pointer_lets_a_finger_scroll :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(take(ui)), 3)
 }
 
+// A finger held on such a row is the right button, on its text too (elsewhere a held finger selects
+// the word there: the left button twice, which here would press the row).
+@(test)
+track_pointer_held_finger_opens_the_menu :: proc(t: ^testing.T) {
+	ui := new_ui("#box { height: 100px; overflow: auto } #pad { height: 400px; flex-shrink: 0 }")
+	defer gler.destroy(ui)
+	pad: gler.Node
+	gler.mount(ui, gler.col(id = "box", children = {gler.col(id = "pad", ref = &pad, children = {gler.text("A page's name")})}))
+	gler.set_track_pointer(ui, pad, true, finger_scrolls = true)
+	gler.update(ui)
+	clear(&ui.events)
+	gler.touch_down(ui, {20, 8})
+	gler.step_clock(ui, 600)
+	gler.update(ui)
+	gler.touch_move(ui, {20, 40})
+	gler.touch_up(ui, {20, 40})
+	menus := 0
+	for ev in gler.poll(ui) {
+		testing.expectf(t, ev.kind != .Pointer_Down && ev.kind != .Pointer_Move && ev.kind != .Pointer_Up, "the held finger pressed the row: %v", ev.kind)
+		menus += int(ev.kind == .Context_Menu)
+	}
+	testing.expect_value(t, menus, 1)
+	testing.expect_value(t, gler.selected_text(ui), "")
+}
+
 // The `drag` and `click` commands reach a node that tracks the pointer.
 @(test)
 track_pointer_drag_command :: proc(t: ^testing.T) {

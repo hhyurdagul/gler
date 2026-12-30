@@ -1120,7 +1120,8 @@ been run.
 - **A finger held still** (`touch_hold.odin`, 500 ms): on text it is the left
   button pressed twice (a word, more of them as it moves on) and, lifted, opens
   a menu of what to do with the selection (`#window-edit`, Gler's own like the
-  title bar: its choices are the editing keys), elsewhere the right button.
+  title bar: its choices are the editing keys), elsewhere the right button; so it is on
+  the text of a node that tracks the pointer (a row with `finger_scrolls`), whose presses are the left button's.
 - **Zooming** (`zoom.odin`, `set_zoomable`): a pinch over a zoomable node, or the
   wheel with Primary held, is a Zoom event (`zoom` the factor since the last,
   `pos` the middle, `moved` how far that came); what it scales is the app's. A
