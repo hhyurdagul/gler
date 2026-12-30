@@ -989,9 +989,11 @@ async function runGler(wasm, options = {}) {
 			},
 			gler_clipboard_write: (ptr, len, html, htmlLen) => {
 				const text = mem.loadString(ptr, len);
-				if (!htmlLen) { navigator.clipboard?.writeText(text).catch(() => {}); return; }
+				const plain = () => { navigator.clipboard?.writeText(text).catch(() => {}); };
+				if (!htmlLen) { plain(); return; }
+				// (A browser that takes no HTML here gets the text alone, as a phone does.)
 				const as = (type, s) => new Blob([s], { type });
-				try { navigator.clipboard.write([new ClipboardItem({ "text/plain": as("text/plain", text), "text/html": as("text/html", mem.loadString(html, htmlLen)) })]).catch(() => {}); } catch {}
+				try { navigator.clipboard.write([new ClipboardItem({ "text/plain": as("text/plain", text), "text/html": as("text/html", mem.loadString(html, htmlLen)) })]).catch(plain); } catch { plain(); }
 			},
 			// Sound is wanted (at `rate` Hz): false when this browser cannot
 			// give it (the app then plays silently).

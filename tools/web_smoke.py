@@ -712,6 +712,13 @@ def run_clipboard(chromium, profile, url):
         } catch (e) { return String(e); } })()''')
         if not isinstance(got, list) or got[0] != 'D\u00fc' or '<b>D\u00fc</b>' not in got[1]:
             return f'text with HTML put on the clipboard: {got}'
+        # A browser that refuses the HTML, or knows no ClipboardItem, still gets the text.
+        for k, without in enumerate(('navigator.clipboard.write = () => Promise.reject(new Error("no"))', 'delete window.ClipboardItem')):
+            evaluate(f'(() => {{ {without}; window.gler.run("clipboard html <b>E{k}</b> E{k}"); }})()')
+            time.sleep(0.3)
+            got = evaluate('navigator.clipboard.readText().catch(String)')
+            if got != f'E{k}':
+                return f'text with HTML put on the clipboard after `{without}`: {got}'
         errors = evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:
